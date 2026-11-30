@@ -4,7 +4,9 @@ HELD (insufficient evidence) = a required supplied piece is absent/unresolved/un
 import copy, struct
 from ...errors import Refusal
 from ...schema import objects as O
+from types import SimpleNamespace as _NS
 from ..typed_program_runtime import typed_reference_step, _program
+from ..typed_manifest_store import common_identity_check
 
 class TypedRowRoute:
     def __init__(self, *, binding, expression_hash, certification, program_resolver, resolve_step_classes, transition_class_of, projection_name, tables):
@@ -30,6 +32,7 @@ class TypedRowRoute:
         except Refusal as e: raise Refusal(e.code, code="TYPED_ROW_MANIFEST_" + ("HELD" if e.code.endswith("_HELD") or e.code == "TYPED_MANIFEST_NOT_PERSISTED" else "REFUSED") + ":" + e.code)
         if getattr(c, "typed_manifest_hash", None) != th: raise Refusal(th, code="TYPED_ROW_CERTIFICATION_NOT_FOR_THIS_TYPED_MANIFEST")
         if builder._fixed["quant_manifest_hash"] != bytes.fromhex(th): raise Refusal(th, code="TYPED_ROW_PROFILE_NOT_THE_TYPED_MANIFEST")
+        common_identity_check(_NS(**builder._fixed), th, m)                      # the SAME relation the independent verifier applies: feature id/version, state schema / logical encoding / arithmetic contract versions, BEFORE any commit
         pname, pref, shown = self._relation(m)
         step = typed_reference_step(m, tables=self._tables, resolve_step_classes=self._rsc, transition_class_of=self._tco, program_resolver=self._res)      # certified cover re-derived; foreign/unresolved programs refuse
         if step.manifest_hash != th: raise Refusal(th, code="TYPED_ROW_PROGRAMS_NOT_THE_TYPED_MANIFESTS")
