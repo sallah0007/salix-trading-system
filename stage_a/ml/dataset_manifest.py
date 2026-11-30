@@ -40,6 +40,7 @@ class DatasetRegistry:
         if self._ledger and ts < self._ledger[-1][1]: raise Refusal("ts", code="ML_LIFECYCLE_TS_REGRESSED")
         if any(e[0] == mid for e in self._ledger): return                                      # already revoked: idempotent, first reason stays
         self._ledger.append((mid, ts, reason, authority))
+    def ledger(self): return tuple(self._ledger)
     def is_revoked(self, mid, as_of_ts=None):
         """True/False for a registered dataset; None for an UNKNOWN id (never False)."""
         if mid not in self._m: return None
