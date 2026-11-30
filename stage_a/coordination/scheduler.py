@@ -43,3 +43,25 @@ class ReplayScheduler:
             for b in self.plan(by[c]) if by[c] else []:
                 flat.extend(b)
         return [flat[i:i + self.max_batch] for i in range(0, len(flat), self.max_batch)]
+
+
+class SubjectPlanner:
+    """R56 OPTIONAL SUPPLIED selection port for a maintenance pass: orders the due/event work by `ReplayScheduler.plan_prioritized` (strict P0->P1->P2, per-call round-robin over supplied FAMILY groups, aggregate ceiling = the scheduler's `max_total`).
+    `metadata_of(subject) -> (priority_class, family)` is SUPPLIED from admitted manifest/resource metadata / policy readback; nothing is invented here: a missing/malformed/raising answer is HELD (Refusal, before any effect), an unknown class is refused by `plan_prioritized`.
+    NOT claimed: anti-starvation across calls (BuildPlan 1711), per-family bursts/floors (1714-1715), refs-bound ceilings (1716), materializer/verifier/pending/commit ceilings (1713) or the QUANT_EXECUTION_SCHEDULING_POLICY_REF binding (1704/1706): those need the frozen policy values and stay HELD. This is NOT scheduler qualification."""
+    def __init__(self, scheduler, metadata_of):
+        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
+        self._s, self._m = scheduler, metadata_of
+
+    def __call__(self, work: dict):
+        pending = {}
+        for sub in sorted(work):
+            try: md = self._m(sub)
+            except Refusal: raise
+            except Exception: raise Refusal(str(sub), code="SCHEDULER_METADATA_RAISED")
+            if md is None: raise Refusal(str(sub), code="SCHEDULER_METADATA_HELD")
+            if not (isinstance(md, tuple) and len(md) == 2 and isinstance(md[0], str) and isinstance(md[1], str) and md[1]): raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
+            cls, fam = md; pending.setdefault(fam + "\x00" + cls, (cls, []))
+            if pending[fam + "\x00" + cls][0] != cls: raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
+            pending[fam + "\x00" + cls][1].append(sub)
+        return [sub for batch in self._s.plan_prioritized(pending) for _ns, sub in batch]
