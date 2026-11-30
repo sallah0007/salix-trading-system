@@ -27,6 +27,7 @@ from .quant_intake_adapter import (admit, reserve_authority, build_safe_intake_r
                                    QUANT_FEATURE, NO_QUANT_FEATURE, CLASSIFICATION_UNRESOLVED, FAILED_REQUESTED_BUILD, BuildPackage, DutyEvidence, unresolved_mandatory)
 from ..composer.expression.canonical_encoding import encode_manifest
 from .quant_certification import certify
+from ..composer.expression.hashing import manifest_hash
 from .materialization.stateful_materializer import StatefulMaterializer
 from .verification.stateful_verifier import verify_materialization, probe_for
 from .verification.verification_result import SCOPE_MATERIALIZATION
@@ -52,6 +53,7 @@ class Outcome:
     failures: list = field(default_factory=list)
     duty_evidence: Optional[object] = None
     simulation: bool = False
+    typed_certification: Any = None       # R56 optional supplied typed certification result (None = legacy route: NOT typed-certified)
     terminal_identities: tuple = ()      # typed, subject-bound TerminalIdentity results (report-only); NOT in the intake report: CANONICAL_SURVIVOR stays None
 
     @property
@@ -66,16 +68,24 @@ class Outcome:
         return tuple(u for u in getattr(self.admission, "unverified", ()) if u[0] not in done) + extra
 
     @property
+    def typed_certification_label(self):
+        """Separate from `limits` (its contents are a pinned contract). Legacy SIM route (no port) is explicitly NOT typed-certified; a supplied PASS is function-identity over SUPPLIED inputs only."""
+        t = self.typed_certification
+        if t is None: return "NOT_SUPPLIED_LEGACY_SIM_ROUTE_NOT_TYPED_CERTIFIED"
+        return "SUPPLIED_%s_FUNCTION_IDENTITY_ONLY_NOT_QUALIFIED" % getattr(t, "status", "UNKNOWN")
+    @property
     def accepted_ok(self):
         return self.accepted is not None
 
 class TrackerPipeline:
-    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None):
+    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None):
         self._store, self._claims, self._journals = store, claims, journals
         self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
         self._baseline = baseline
         self._conformance_source = conformance_source
+        if typed_certification is not None and not callable(typed_certification): raise Refusal("typed_certification", code="PIPELINE_TYPED_CERTIFICATION_PORT_INVALID")
+        self._typed_cert = typed_certification          # OPTIONAL SUPPLIED typed certification (`typed_certification.typed_certification_port`); absent = legacy SIM route, explicitly NOT typed-certified (limits), never a global denial
         if attempt_time_port is not None: AT.port_ok(attempt_time_port)          # R52 E03-F1: SUPPLIED candidate acceptance-time port (None => no time field is written; historical/untimed records stay UNKNOWN). A plain supplied port is NOT an admitted clock: nothing here qualifies.
         self._attempt_time_port = attempt_time_port
         self._input_resolver = input_resolver                # R55: SUPPLIED resolver for s28 'every input must resolve' (None => duty stays unverified, named)
@@ -157,6 +167,15 @@ class TrackerPipeline:
             o = self._reject(pkg, adm, "CERTIFICATION", claim_id, [("CERTIFICATION", r) for r in cert.reasons])
             o.certification = cert
             return o
+        tc = None
+        if self._typed_cert is not None:                       # s27 CERTIFICATION on the SAME exact typed manifest, BEFORE materialization; HELD or FAIL refuses here
+            try: tc = self._typed_cert(manifest_hash(manifest))
+            except Exception as e: tc = None; tcode = "TYPED_CERTIFICATION_PORT_RAISED:" + type(e).__name__
+            else: tcode = None
+            if tcode is not None or getattr(tc, "status", None) != "PASS":
+                o = self._reject(pkg, adm, "CERTIFICATION", claim_id, [("TYPED_CERTIFICATION", tcode)] if tcode else ([("TYPED_CERTIFICATION", r) for r in getattr(tc, "reasons", ())] or [("TYPED_CERTIFICATION", "RESULT_NOT_PASS")]))
+                o.certification, o.typed_certification = cert, tc
+                return o
 
         try:
             rec = self._mat.materialize(manifest, probe)
@@ -200,7 +219,7 @@ class TrackerPipeline:
         ref = AuthorityRef(fk.namespace(), accepted.seq, accepted.record_hash).to_str()
         self._emit("CANONICAL_ACCEPTED", attempt=pkg.attempt_id, authority=ref)
         return Outcome("CANONICAL_ACCEPTANCE", QUANT_FEATURE, report=report, admission=adm, certification=cert,
-                       materialization=rec, verification=ver, accepted=accepted, authority_ref=ref, duty_evidence=duty_ev, simulation=self._simulation)
+                       materialization=rec, verification=ver, accepted=accepted, authority_ref=ref, duty_evidence=duty_ev, simulation=self._simulation, typed_certification=tc)
 
     def _emit(self, kind, **fields):
         try: self._events.emit(kind, **fields)
