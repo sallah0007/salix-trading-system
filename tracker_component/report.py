@@ -75,6 +75,11 @@ def _check_body(body: dict):
     if v == "ACCEPT_FOR_REGISTRY":
         if fd or body["ANCESTRY_COMPLETENESS"] != "PASS" or body["RESULTING_FEATURE"] is None:
             raise ReportError("ACCEPT_FOR_REGISTRY needs no failed dimensions, ancestry PASS and a resulting feature")
+    # R55 (item 8, reviewer judgement from Composer s28 'CANONICAL_SURVIVOR_ID ... where applicable' / 'FEATURE_VERSION_RELATIONSHIP_REF where applicable'): the decision that IS the survivor/relationship case must carry the reference, else a consumer reads a duplicate/relationship verdict with nothing to follow.
+    if body["IDENTITY_DECISION"] == "PURE_DUPLICATE_CANONICAL_SURVIVOR" and body["CANONICAL_SURVIVOR"] is None:
+        raise ReportError("PURE_DUPLICATE_CANONICAL_SURVIVOR needs CANONICAL_SURVIVOR")
+    if body["IDENTITY_DECISION"] == "NEW_VERSION_OR_RELATIONSHIP" and body["FEATURE_VERSION_RELATIONSHIP_REF"] is None:
+        raise ReportError("NEW_VERSION_OR_RELATIONSHIP needs FEATURE_VERSION_RELATIONSHIP_REF")
     if v in ("REJECT_FAIL_CLOSED", "QUARANTINE_REQUIRED") and not fd:
         raise ReportError("%s needs at least one failed dimension" % v)
 
