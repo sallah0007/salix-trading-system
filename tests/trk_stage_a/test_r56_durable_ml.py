@@ -34,19 +34,19 @@ class Logs(unittest.TestCase):
         g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(st, "ml/gen", H)); self.assertEqual(code(g2.append_lifecycle, "G2", "COMPLETE_CERTIFIED", 13, "x", "A"), "ML_LIFECYCLE_RESTORATION_HELD"); self.assertEqual(code(d2.register, "w", ds("D1", manifest_hash="other")), "DATASET_MANIFEST_IMMUTABLE"); self.assertEqual(code(d2.revoke, "w", "D1", 1, "x", "A"), "ML_LIFECYCLE_TS_REGRESSED"); self.assertEqual(code(d2.register, "evil", ds("D3")), "ML_CALLER_NOT_GRANTED")
         d2.register("w", ds("D3")); d3 = DML.DurableDatasetRegistry.recover(DML.EventLog(st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL"); self.assertIn("D3", d3._m)
     def test_gap_corruption_tamper_wrong_grants_and_replay_refusals_refuse_everything(self):
-        st = MemL(); populate(st); ks = sorted(k for k in st.d if k.startswith("ml/ds/")); orig = dict(st.d)
+        st = MemL(); populate(st); ks = sorted(k for k in st.d if k.startswith("ml/ds/") and not k.endswith("/HEAD")); orig = dict(st.d)
         def rec(): return code(DML.DurableDatasetRegistry.recover, DML.EventLog(st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL")
         del st.d[ks[1]]; self.assertEqual(rec(), "DURABLE_ML_LOG_SEQUENCE_GAP"); st.d = dict(orig)
         st.d[ks[0]] = (b"{", 1); self.assertEqual(rec(), "DURABLE_ML_LOG_EVENT_CORRUPT"); st.d = dict(orig)
         e = json.loads(orig[ks[0]][0]); e["m"]["dataset_hash"] = "tampered"; st.d[ks[0]] = (DML._enc(e), 1); self.assertEqual(rec(), "DURABLE_ML_LOG_EVENT_CORRUPT"); st.d = dict(orig)
         self.assertTrue(code(DML.DurableDatasetRegistry.recover, DML.EventLog(st, "ml/ds", H), {"other"}, "TEST-GRANT-LABEL").startswith("DURABLE_ML_REPLAY_REFUSED:ML_CALLER_NOT_GRANTED"))      # wrong supplied grants
-        e = json.loads(orig[ks[-1]][0]); e["ts"] = -1; e.pop("check"); e["check"] = H(e); st.d[ks[-1]] = (DML._enc(e), 1); self.assertTrue(rec().startswith("DURABLE_ML_REPLAY_REFUSED:"))      # a self-consistent but invalid event still re-validates
+        e = json.loads(orig[ks[-1]][0]); e["ts"] = -1; e.pop("check"); e["check"] = H(e); st.d[ks[-1]] = (DML._enc(e), 1); self.assertEqual(rec(), "DURABLE_ML_LOG_HEAD_MISMATCH"); hh = {"n": len(ks), "last": e["check"]}; hh["check"] = H({"n": hh["n"], "last": hh["last"]}); st.d["ml/ds/HEAD"] = (DML._enc(hh), 9); self.assertTrue(rec().startswith("DURABLE_ML_REPLAY_REFUSED:"))      # a self-consistent but invalid event still re-validates
         st.d = dict(orig); self.assertIsNone(rec())                                                                                                   # restoration
         self.assertEqual(code(DML.EventLog, object(), "p", H), "DURABLE_ML_PORTS_NOT_SUPPLIED_HELD")
     def test_unacknowledged_append_poisons_the_instance_and_other_winner_refuses(self):
         st = MemL(); d, g, ld, lg = fresh(st); d.register("w", ds("D1")); st.drop = True
         self.assertEqual(code(d.register, "w", ds("D2")), "DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER"); st.drop = False; self.assertEqual(code(d.register, "w", ds("D3")), "DURABLE_ML_INSTANCE_POISONED"); self.assertEqual(code(d.revoke, "w", "D1", 1, "r", "a"), "DURABLE_ML_INSTANCE_POISONED")
-        st2 = MemL(); a = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b._log.events(); a.register("w", ds("D1")); self.assertEqual(code(b.register, "w", ds("D9")), "DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER")      # a concurrent writer already took sequence 0
+        st2 = MemL(); a = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b._log.events(allow_empty=True); a.register("w", ds("D1")); self.assertEqual(code(b.register, "w", ds("D9")), "DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER")      # a concurrent writer already took sequence 0
 class Child(unittest.TestCase):
     def test_separate_os_process_rebuilds_both_registries_only_from_files(self):
         with tempfile.TemporaryDirectory() as t:
@@ -88,7 +88,7 @@ class Chain(_Cur):
         env = self._env(); cob, eb, ob = env[0], env[1], env[2]
         d2, g2, wf2, a2 = self._recover(wf=False); self.assertTrue(any(b.startswith("GENERATION_MISMATCH") for b in self._go((cob, eb, ob, g2, wf2, d2, a2), None).blockers))          # no recovered writer/finalizer audit
         d2, g2, wf2, a2 = self._recover(union=False); self.assertTrue(self._go((cob, eb, ob, g2, wf2, d2, a2), None).blockers)                                                            # no recovered union declarations
-        d2, g2, wf2, a2 = self._recover(); env2 = (cob, eb, ob, g2, wf2, d2, a2); d2.revoke("w", "D1", 100, "bad", "ROGUE"); self.assertIn("DATASET_REVOKED", self._go(env2, None).blockers); self.assertEqual(self._go(env, None).blockers, ())
+        d2, g2, wf2, a2 = self._recover(); env2 = (cob, eb, ob, g2, wf2, d2, a2); d2.revoke("w", "D1", 100, "bad", "ROGUE"); self.assertIn("DATASET_REVOKED", self._go(env2, None).blockers); self.assertEqual(code(self._go, env, None), "DURABLE_ML_LOG_HEAD_NOT_COMMITTED")      # the ORIGINAL instance is now a stale writer (another writer advanced HEAD): it refuses rather than overwrite
     def test_facade_and_union_recovery_refuses_unfaithful_logs(self):
         env = self._env(); d2 = DML.DurableDatasetRegistry.recover(DML.EventLog(self.st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL"); g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(self.st, "ml/gen", H))
         self.assertTrue(code(DML.DurableGenerationAuthority.recover, g2, {"MANIFEST_WRITER": {"other"}, "FINALIZER": {"f1"}}, "L", DML.EventLog(self.st, "ml/wf", H)).startswith("DURABLE_ML_REPLAY_REFUSED:ML_CALLER_NOT_GRANTED"))
@@ -98,3 +98,60 @@ class Chain(_Cur):
         e = json.loads(orig[0]); e["ts"] = 77; e.pop("check"); e["check"] = H(e); self.st.d[fk] = (DML._enc(e), 1)            # self-consistent event that is NOT in the recovered ledger
         self.assertTrue(code(DML.DurableGenerationAuthority.recover, g2, GRANTS, "L", DML.EventLog(self.st, "ml/wf", H)).startswith("DURABLE_ML_REPLAY_REFUSED:FINALIZE_NOT_IN_THE_RECOVERED_LEDGER")); self.st.d[fk] = orig
         self.assertIsNone(code(DML.DurableGenerationAuthority.recover, g2, GRANTS, "L", DML.EventLog(self.st, "ml/wf", H)))                                                 # restoration
+class Wrap:
+    """The SAME store behind a port whose list_prefix hides chosen keys (get/put untouched) — the public list-only omission."""
+    def __init__(self, inner, hide=(), moving=None): self.i, self.hide, self.moving, self.n = inner, set(hide), moving, 0
+    def get(self, k):
+        if self.moving and k == self.moving:
+            self.n += 1
+            if self.n >= 2: return self.i.get(k)[0:1] + (self.i.get(k)[1] + 5,) if False else self._moved(k)
+        return self.i.get(k)
+    def _moved(self, k):
+        import json as _j
+        v = _j.loads(self.i.get(k)[0]); v["n"] = v["n"] + 1; v["check"] = H({"n": v["n"], "last": v["last"]}); return (DML._enc(v), 99)
+    def put_if_absent(self, k, v): return self.i.put_if_absent(k, v)
+    def put_if_match(self, k, v, e): return self.i.put_if_match(k, v, e)
+    def list_prefix(self, p): return [k for k in self.i.list_prefix(p) if k not in self.hide]
+class HeadCoherence(Chain):
+    test_each_missing_durable_piece_fails_closed_with_named_blockers_and_the_recovered_ledger_keeps_governing = None
+    test_facade_and_union_recovery_refuses_unfaithful_logs = None
+    test_consume_over_fully_recovered_registries_authority_and_facade_matches_the_original = None
+    def _last(self, prefix): return sorted(k for k in self.st.d if k.startswith(prefix + "/") and not k.endswith("/HEAD"))[-1]
+    def _rec_ds(self, store): return code(DML.DurableDatasetRegistry.recover, DML.EventLog(store, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL")
+    def test_list_only_omission_of_the_final_revocation_is_refused_not_certified_current(self):
+        env = self._env(); cob, eb, ob = env[0], env[1], env[2]; env[5].revoke("w", "D1", 100, "bad", "AUTH")
+        self.assertIn("DATASET_REVOKED", self._go(env, None).blockers)                                                      # the original: revoked
+        full = DML.DurableDatasetRegistry.recover(DML.EventLog(self.st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL"); self.assertIs(full.is_revoked("D1"), True)       # genuine complete
+        w = Wrap(self.st, hide={self._last("ml/ds")}); self.assertEqual(self._rec_ds(w), "DURABLE_ML_LOG_TAIL_MISSING")      # only the final event key is filtered from list_prefix: NOT a shortened 'complete' state with is_revoked False
+        self.assertEqual(self._rec_ds(self.st), None); self.assertEqual(self._rec_ds(w), "DURABLE_ML_LOG_TAIL_MISSING")      # exact retry / restoration is deterministic
+    def test_internal_whole_log_head_missing_and_unreadable_basis_refuse(self):
+        self._env(); ks = sorted(k for k in self.st.d if k.startswith("ml/ds/") and not k.endswith("/HEAD"))
+        self.assertEqual(self._rec_ds(Wrap(self.st, hide={ks[0]})), "DURABLE_ML_LOG_SEQUENCE_GAP")                         # internal entry (first)
+        self.assertEqual(self._rec_ds(Wrap(self.st, hide=set(ks))), "DURABLE_ML_LOG_TAIL_MISSING")                          # every event hidden, HEAD says n>0
+        saved = dict(self.st.d)
+        for k in ks + ["ml/ds/HEAD"]: del self.st.d[k]
+        self.assertEqual(self._rec_ds(self.st), "DURABLE_ML_LOG_HEAD_MISSING")                                              # the whole relevant log (HEAD included) is gone: not an empty-but-current registry
+        self.assertIsNone(code(DML.DurableDatasetRegistry.recover, DML.EventLog(self.st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL", True))      # only an explicit fresh-store caller accepts empty
+        self.st.d = saved
+        orig = self.st.d.pop("ml/ds/HEAD"); self.assertEqual(self._rec_ds(self.st), "DURABLE_ML_LOG_HEAD_MISSING"); self.st.d["ml/ds/HEAD"] = orig; self.assertIsNone(self._rec_ds(self.st))
+        class Boom(Wrap):
+            def list_prefix(s, p): raise OSError("x")
+        self.assertEqual(self._rec_ds(Boom(self.st)), "DURABLE_ML_LOG_BASIS_UNREADABLE")
+        hd = json.loads(self.st.d["ml/ds/HEAD"][0]); hd["n"] += 1; self.st.d["ml/ds/HEAD"] = (DML._enc(hd), 7); self.assertEqual(self._rec_ds(self.st), "DURABLE_ML_LOG_HEAD_CORRUPT"); self.st.d["ml/ds/HEAD"] = orig
+    def test_event_without_head_commit_is_unknown_and_a_moving_basis_refuses(self):
+        self._env(); n = len([k for k in self.st.d if k.startswith("ml/ds/") and not k.endswith("/HEAD")]); head = self.st.d["ml/ds/HEAD"]
+        self.st.d["ml/ds/%010d" % n] = (DML._enc({"op": "revoke", "caller": "w", "mid": "D1", "ts": 100, "reason": "r", "auth": "a", "seq": n, "check": "x"}), 1)
+        self.assertEqual(self._rec_ds(self.st), "DURABLE_ML_LOG_EVENT_CORRUPT"); del self.st.d["ml/ds/%010d" % n]
+        e = {"op": "revoke", "caller": "w", "mid": "D1", "ts": 100, "reason": "r", "auth": "a", "seq": n}; e["check"] = H(e); self.st.d["ml/ds/%010d" % n] = (DML._enc(e), 1)
+        self.assertEqual(self._rec_ds(self.st), "DURABLE_ML_LOG_HEAD_BEHIND_UNKNOWN")                                       # written, never committed to HEAD: Unknown, never adopted
+        del self.st.d["ml/ds/%010d" % n]; self.assertIsNone(self._rec_ds(self.st)); self.assertEqual(self.st.d["ml/ds/HEAD"], head)
+        self.assertEqual(self._rec_ds(Wrap(self.st, moving="ml/ds/HEAD")), "DURABLE_ML_LOG_BASIS_MOVED")                   # HEAD advanced between the two reads
+    def test_every_other_log_has_the_same_final_event_protection_and_unrelated_base_consume_continues(self):
+        env = self._env(); cob, eb, ob = env[0], env[1], env[2]
+        for pre in ("ml/gen", "ml/wf", "ml/union"):
+            w = Wrap(self.st, hide={self._last(pre)}); lg = DML.EventLog(w, pre, H)
+            self.assertEqual(code(lg.events), "DURABLE_ML_LOG_TAIL_MISSING", pre); self.assertEqual(code(DML.EventLog(self.st, pre, H).events), None, pre)
+        g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(self.st, "ml/gen", H)); self.assertEqual(code(DML.DurableGenerationAuthority.recover, g2, GRANTS, "L", DML.EventLog(Wrap(self.st, hide={self._last("ml/wf")}), "ml/wf", H)), "DURABLE_ML_LOG_TAIL_MISSING")
+        d2 = DML.DurableDatasetRegistry.recover(DML.EventLog(self.st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL"); self.assertEqual(code(DML.DurableDatasetAuthority.recover, d2, g2, DML.EventLog(Wrap(self.st, hide={self._last("ml/union")}), "ml/union", H)), "DURABLE_ML_LOG_TAIL_MISSING")
+        self.assertEqual(self._rec_ds(Wrap(self.st, hide={self._last("ml/ds")})), "DURABLE_ML_LOG_TAIL_MISSING")              # affected ancestry unknown
+        self.assertEqual(self._go(env, None).blockers, ())                                                                    # an UNRELATED actual BASE consume on the intact route still runs (the refused recovery changed nothing)

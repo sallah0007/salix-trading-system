@@ -43,6 +43,10 @@ class Mem:
     def put_if_absent(self, k, v):
         if self.drop or k in self.d: return False
         self.d[k] = (v, 1); return True
+    def put_if_match(self, k, v, etag):
+        cur = self.d.get(k)
+        if self.drop or cur is None or cur[1] != etag: return False
+        self.d[k] = (v, etag + 1); return True
 def route(store):
     g = TB._gw(); reg = registry(); g.request_manifests = reg; reg.register("q", manifest()); g.resolve("q", TB._entry(), TB.I, TB.I, 3, 50, TB._health(), True, consumer_id="FW"); return g, reg, issuer(g, reg, durable=store)
 def cold(store, g):
