@@ -52,11 +52,24 @@ def projection_of(schema, state):
     return pub[0]["COMPONENT_NAME"], struct.pack(">d", state.as_dict()[pub[0]["COMPONENT_NAME"]].data)
 
 class StateRowBuilder:
-    def __init__(self, components, tables, encode, decode, fixed, ceilings=None):
+    def __init__(self, components, tables, encode, decode, fixed, ceilings=None, projection=None):
         self._schema = validate_state_schema(copy.deepcopy(components), ceilings)      # R53: detach from caller-owned (mutable, nested) profile data
         if not callable(encode) or not callable(decode): raise Refusal("encoder/decoder", code="STATE_TUPLE_CODEC_NOT_SUPPLIED")
         if not isinstance(fixed, dict) or set(fixed) != set(_FIXED): raise Refusal(sorted(fixed) if isinstance(fixed, dict) else "fixed", code="ROW_FIXED_FIELD_SET")
         self._t, self._enc, self._dec, self._fixed = copy.deepcopy(tables), encode, decode, copy.deepcopy(dict(fixed))
+        if projection is not None and not callable(projection): raise Refusal("projection", code="PROJECTION_RULE_NOT_CALLABLE")
+        self._proj = projection if projection is not None else projection_of          # R56: OPTIONAL SUPPLIED projection rule `(schema, state) -> (name, bits)` (typed route); absent = the single-published-scalar rule above, unchanged
+
+    def bound(self, projection):
+        """A COPY of this builder (same schema/codec/fixed identity) whose projection rule is the supplied one; this builder is unchanged."""
+        b = copy.copy(self); 
+        if not callable(projection): raise Refusal("projection", code="PROJECTION_RULE_NOT_CALLABLE")
+        b._proj = projection; return b
+
+    def _project(self, state):
+        r = self._proj(self._schema, state)
+        if not (isinstance(r, tuple) and len(r) == 2 and type(r[0]) is str and type(r[1]) is bytes and len(r[1]) == 8): raise Refusal("projection", code="PROJECTION_RULE_ANSWER_MALFORMED")
+        return r
 
     def _encode(self, state):
         b = self._enc(state)
@@ -72,7 +85,7 @@ class StateRowBuilder:
             if getattr(row, k) != self._fixed[k]: raise Refusal(k, code="PRIOR_ROW_FOREIGN_PROFILE")
         st = build_state(self._schema, self._dec(row.state_tuple))
         if self._encode(st) != row.state_tuple: raise Refusal("bytes", code="PRIOR_STATE_NOT_CANONICAL")
-        name, bits = projection_of(self._schema, st)
+        name, bits = self._project(st)
         if row.published_projection_name != name or row.published_projection_bits != bits: raise Refusal(name, code="PRIOR_PROJECTION_DISAGREES_WITH_TUPLE")
         return st
 
@@ -84,7 +97,7 @@ class StateRowBuilder:
             self.decode_row_state(predecessor)
             if step_index != predecessor.step_index + 1: raise Refusal(str(step_index), code="STEP_INDEX_NOT_PREDECESSOR_PLUS_ONE")
             pred_hash = O.row_content_hash(self._t, predecessor)
-        name, bits = projection_of(self._schema, state)
+        name, bits = self._project(state)
         row = O.PendingRow(**self._fixed, step_index=step_index, event_time=event_time, state_tuple=self._encode(state),
                            published_projection_name=name, published_projection_bits=bits, input_refs_and_hashes=tuple(input_refs_and_hashes),
                            predecessor_row_hash=pred_hash, state_origin_ref=state_origin_ref, gate_dependency_hash=gate_dependency_hash)
