@@ -176,7 +176,7 @@ class ReplicaLifecycle(ClaimService):
             if not ds or ds[-1]["report_hash"] != prior_report_hash or ds[-1]["verdict"] != "REVIEW_REQUIRED" or ds[-1]["package_hash"] != package_hash:
                 raise Refusal("REVIEW_NOT_AGAINST_CURRENT_REVIEW_REQUIRED_REPORT")
             have = sum(1 for k in self._p.reviews if k[0] == package_id)
-            if expected_review_generation != have:
+            if type(expected_review_generation) is not int or expected_review_generation != have:      # R56 D10: bool/float must not satisfy the optimistic-concurrency generation
                 raise Refusal("REVIEW_GENERATION_MISMATCH")
             if (package_id, prior_report_hash) in self._p.reviews:
                 return None, None
