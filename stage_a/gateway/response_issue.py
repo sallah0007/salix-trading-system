@@ -6,12 +6,20 @@ Restart level: in-memory in one process. A fresh issuer holds NOTHING (it never 
 from ..errors import Refusal
 from . import consumer_request as CR
 from . import contracts as G
+import dataclasses, json
+def _t(x): return tuple(_t(i) for i in x) if isinstance(x, (list, tuple)) else x
+def _enc(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("utf-8")
+def _dec(b, code):
+    try: o = json.loads(b.decode("utf-8"))
+    except Exception: raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
+    if not isinstance(o, dict): raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
+    return o
 def _hex(h): return h.hex() if isinstance(h, (bytes, bytearray)) else None
 class ResponseIssuer:
-    def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False):
+    def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
         self._g, self._r, self._h, self._c, self._s, self._rp, self._la, self._mb, self._deg = gateway, registry, hasher, content_of, successor_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted
-        self._fid = formula_identity_of; self._issued = {}
+        self._fid = formula_identity_of; self._issued = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
     def bound_to(self, gateway):
         """True only for the Gateway this issuer reads AND whose registered manifests are this issuer's registry: a foreign issuer (own gateway/registry, own valid package) cannot certify a route it does not own."""
         return self._g is gateway and getattr(gateway, "request_manifests", None) is self._r
@@ -25,6 +33,7 @@ class ResponseIssuer:
         o = self._g.outcome(sub, consumer)
         return o if o is not None else self._g.outcome(sub)
     def issue(self, request_id, sub_ids, *, query_asof):
+        if request_id not in self._issued and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id)      # a durable record exists: never re-derive; rebuild and compare
         m = self._r._m.get(request_id)
         if m is None: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_MISSING")
         keys = {e[:2] for e in m.features}
@@ -49,9 +58,42 @@ class ResponseIssuer:
         pkg = CR.ResponsePackage(m.policy, self._rp, m.instrument, tuple(sorted(m.timeframes)), query_asof, tuple(feats), tuple(oms), "x")
         import dataclasses; pkg = dataclasses.replace(pkg, package_hash=self._h(self._c(pkg)))
         CR.check_response(m, pkg, **self._kw())                 # required unavailable / silent omission / successor reference refuse BEFORE storing
+        if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs)
         self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); return pkg
+    def _persist(self, request_id, m, pkg, sub_ids, dhs):
+        rec = {"request_id": request_id, "manifest": dataclasses.asdict(m), "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
+        rec["check"] = self._h(rec)                                                                  # SUPPLIED hasher over the record body (self-check only; no layout claim)
+        data = _enc(rec); key = "issue/package/" + request_id
+        self._dur.put_if_absent(key, data); got = self._dur.get(key)
+        if got is None or got[0] != data: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_NOT_THE_ISSUED_ONE")            # unknown outcome / foreign winner: read back and compare
+    def recover(self, request_id):
+        """Rebuild one issued record from the durable store WITHOUT any retained in-process object: manifest re-registered, package re-checked, every pinned outcome re-read from THIS route's Gateway and compared to the recorded delivered hash / omission reason / formula identity."""
+        if self._dur is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+        got = self._dur.get("issue/package/" + request_id)
+        if got is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+        rec = _dec(got[0], request_id)
+        try:
+            check = rec.pop("check"); body_ok = check == self._h(rec)
+            if not body_ok or rec["request_id"] != request_id: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
+            m = CR.ConsumerRequestManifest(**{k: _t(v) for k, v in rec["manifest"].items()}); pkg = CR.ResponsePackage(**{k: _t(v) for k, v in rec["package"].items()})
+            subs = {(a, b): c for a, b, c in rec["sub_ids"]}; dhs = {(a, b): c for a, b, c in rec["delivered"]}
+        except Refusal: raise
+        except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        self._r.register(request_id, m); CR.check_response(m, pkg, **self._kw())
+        pins = {}
+        for k, sub in subs.items():
+            o = self._outcome(sub, m.consumer)
+            if o is None: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_NOT_RESOLVED")
+            if isinstance(o, G.Binding):
+                if _hex(o.delivered_feature_hash) != dhs.get(k): raise Refusal(repr(k), code="CONSUMER_RESPONSE_DELIVERED_HASH_CHANGED")
+                if self._formula(o.entry) != next((e[2] for e in pkg.features if e[:2] == k), None): raise Refusal(repr(k), code="CONSUMER_RESPONSE_FORMULA_IDENTITY_CHANGED")
+            elif not (isinstance(o, G.NonDeliveryResolution) and any(e[:2] == k and e[2] == o.reason for e in pkg.omissions)): raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
+            pins[k] = o
+        if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        self._issued[request_id] = (pkg, m, pins, subs, dhs); return pkg
     def readback(self, request_id, consumer_id, package, context, outcome=None):
         st = self._issued.get(request_id)
+        if st is None and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id); st = self._issued.get(request_id)
         if st is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
         pkg, m, pins, subs, dhs = st
         if consumer_id != m.consumer: raise Refusal(repr(consumer_id), code="CONSUMER_RESPONSE_FOREIGN_CONSUMER")
