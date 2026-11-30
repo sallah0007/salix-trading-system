@@ -1,6 +1,6 @@
 # A07 ALL100 qualifiers — Coder semantic comparison (R55)
 
-Status: corrected 30 Nov 12:56 after root review of PR #186 (rows 1-3, 20, 21, 23, 84, 85, 88, 89, 98; labels 4, 5, 49). Coder reading, scoped finding pending independent review. CODER FINDING != SALIX DECISION. No qualifier is awarded; all 100 remain UR / QUALIFIED false. No governing-source text is copied: sources cited by paragraph number only (MLCore native paragraph N = pN; current controlling = p1–p459) and by artifact ID.
+Status: Coder reading, scoped finding pending independent review. CODER FINDING != SALIX DECISION. No qualifier is awarded; all 100 remain UR / QUALIFIED false. No governing-source text is copied: sources cited by paragraph number only (MLCore native paragraph N = pN; current controlling = p1–p459) and by artifact ID.
 
 ## Evidence floor
 - DERIVATION_CLASS: INDEPENDENTLY_DERIVED for the class/gap/recommendation columns (each of the 100 packets read by Coder: qualifier wording, historical source, controlling MLCore paragraphs, V235 oracle text); R52 class column is carried from the committed R52 record for comparison only.
@@ -29,7 +29,7 @@ Status: corrected 30 Nov 12:56 after root review of PR #186 (rows 1-3, 20, 21, 2
 | 20 | NL-0034 q1 | PARTIAL | COVERED_BY_PROPOSED | general architecture adversarial family and freshness duty are covered; the qualifier's extra conditions (REQU |
 | 21 | NL-0034 q2 | PARTIAL | COVERED_BY_PROPOSED | general architecture adversarial family and freshness duty are covered; the qualifier's extra conditions (REQU |
 | 25 | NL-0056 q1 | PARTIAL | PROPOSED_WORDING_ONLY | selective/versioned/validated covered; raw-observation retention and redundancy testing absent (differs from R |
-| 27 | NL-0056 q3 | COVERED | PARTIAL | document-level ownership only |
+| 27 | NL-0056 q3 | COVERED | PARTIAL | p56 states the functional boundary; oracle covers persisting a reusable private transform as an ML shadow libr |
 | 33 | NL-0076 q1 | COVERED | PARTIAL | covered/partial |
 | 36 | NL-0076 q4 | ABSENT_IN_CURRENT_1-459 | SELF_ADMITTED_RESIDUAL | no anchor in 1-459 |
 | 38 | NL-0078 q2 | LINEAGE_ONLY_AFTER_459 | PARTIAL | lineage-only |
@@ -37,7 +37,7 @@ Status: corrected 30 Nov 12:56 after root review of PR #186 (rows 1-3, 20, 21, 2
 | 51 | NL-0113 q2 | LINEAGE_ONLY_AFTER_459 | CONTAINER_ONLY | no current wording |
 | 55 | NL-0126 q3 | PARTIAL | WORDING_CARRIES | p203 says no reopen now; Owner-governed reopen path wording is carried by V235 but its ranges omit p203 (ancho |
 | 60 | NL-0162 q3 | LINEAGE_ONLY_AFTER_459 | PARTIAL_LINEAGE_ONLY | compatibility-contract exception only in lineage |
-| 84 | NL-0223 q2 | PARTIAL | WORDING_DIVERGES_FROM_HISTORICAL_MUST | dynamic trust resolution replaces mandatory annotation (wording diverges from historical MUST) |
+| 84 | NL-0223 q2 | PARTIAL | WORDING_DIVERGES_FROM_HISTORICAL_MUST | dynamic trust resolution (p319) replaces the mandatory annotation; wording diverges from the historical MUST |
 | 89 | NL-0249 q1 | PARTIAL | COVERED_BY_PROPOSED | payload fields FORECAST_TS/INSTRUMENT_ID in the applicable payload list do not by themselves establish the gov |
 | 95 | NL-0258 q1 | PARTIAL | COVERED_BY_PROPOSED | epoch/watermark present; resolver-level minimum fields not enumerated |
 | 98 | NL-0262 q1 | PARTIAL | COVERED_BY_PROPOSED | general architecture adversarial family and freshness duty are covered; the qualifier's extra conditions (REQU |
@@ -45,12 +45,12 @@ Status: corrected 30 Nov 12:56 after root review of PR #186 (rows 1-3, 20, 21, 2
 ## Cross-cutting findings
 1. Rows 20, 21, 98 (root review correction): p361 names only a general adversarial test family and p319 a freshness duty; the REQUIRED / HELD-BACK / dedicated lag-injection / lagged-replica conditions are not established by any cited controlling source. Class PARTIAL. Adding an oracle case would not create the missing normative requirement.
 2. Anchor/wording defects: row 55 (V235 ranges omit p203), row 89 (V235 wording omits forecast timestamp+instrument although p405–p424 state it).
-3. Owner-choice rows: 84, 85, 88 (annotation vs dynamic trust resolution, linked to NL-0223); row 50 (self-containment confirmation).
+3. Rows 84, 85, 88 (annotation vs dynamic trust resolution, NL-0223): reconcile with already-selected D19/D22 and pending effectiveness/D26 duties; NOT a fresh Owner choice; underlying obligation UR. Row 50 (self-containment confirmation) remains an Owner-reserved confirmation.
 4. Tokens present only after p459 (lineage region): POCKET_SUPPORT_STATE, ARTIFACT_INSTRUMENT_SCOPE, POOLED_MODEL_CLASS, DERIVED_FROM_REVOKED_GENERATION_ID, CONTRIBUTOR_LATER_REVOKED, EVENT_TS, ASOF_TS_RECONSTRUCTED. Any tracker code that treats them as current field names would be inventing grammar (D13); none is invented here.
 5. Row 25 differs from R52 ('no anchor'): Coder finds p253 covers selective/versioned/validated; retention/redundancy remain absent → PARTIAL.
 6. Rows 4, 5, 49, 85 are reviewer-note labels only; the underlying unresolved historical-equivalence/programme obligations are not erased.
 
-7. Row 23 (root review correction): COVERED withdrawn; PARTIAL with unresolved storage/export planes. Rows 1–3 now carry per-row gaps (upstream model/version; upstream train window/evidence class; upstream prediction ts + causal generation method). Row 89 PARTIAL: payload fields are not the trigger identity relation. Rows 84/85/88 reconcile with already-selected D19/D22 and pending effectiveness; no fresh Owner choice.
+7. Citation corrections (root review of PR189): row 27 now cites p56; row 29 stale 'rename-only' withdrawn (oracle already has class/failure cases; residual = literal CONFIRMATORY/EXPLORATORY labels absent from p1-459); row 43 adds p276. Row 23 (root review correction): COVERED withdrawn; PARTIAL with unresolved storage/export planes. Rows 1–3 now carry per-row gaps (upstream model/version; upstream train window/evidence class; upstream prediction ts + causal generation method). Row 89 PARTIAL: payload fields are not the trigger identity relation. Rows 84/85/88 reconcile with already-selected D19/D22 and pending effectiveness; no fresh Owner choice.
 
 ## Full per-qualifier record
 See `V232_26S_R55_CODER_SEMANTIC_COMPARISON_ALL100.csv` (columns: wording, historical source key, V235 disposition/family, oracle canonical text, Coder class, controlling paragraphs, oracle coverage, equivalence gap, missing input, source-owner ROLE, recommendation, R52 class, agreement, award).
@@ -86,9 +86,9 @@ Equivalence of every qualifier to the historical source remains UR. A07/COVERAGE
 | 24 | NL-0042 q1 | COVERED | p203 | covered | none | none | Equivalence UR |
 | 25 | NL-0056 q1 | PARTIAL | p253 | selective/versioned/validated covered; raw-observation retention and redundancy testing absent (differs from R52 'no anchor') | retention/redundancy statement | Source owner | Strengthener decision |
 | 26 | NL-0056 q2 | PARTIAL | p424 (28: payload only) | partial | full field/semantic statement | Source owner | Strengthener decision |
-| 27 | NL-0056 q3 | COVERED | p47,p51 | document-level ownership only | none | none | Equivalence UR |
+| 27 | NL-0056 q3 | COVERED | p56 (private ML-local transforms ML-owned; reusable/persistent/materialized/independently monitored/meaningful transforms cross the Tracker boundary); p47,p51 | p56 states the functional boundary; oracle covers persisting a reusable private transform as an ML shadow library, missing identity/time contract, and availability-as-predictive; no missing input from this reading (equivalence UR) | none | none | Equivalence UR |
 | 28 | NL-0063 q1 | PARTIAL | p424 (28: payload only) | partial | full field/semantic statement | Source owner | Strengthener decision |
-| 29 | NL-0065 q1 | COVERED | p250 | covered; oracle rename-only | none | none | Equivalence UR |
+| 29 | NL-0065 q1 | COVERED | p167-p178 (family/multiplicity accounting); p274-p276 (p275 retains failures, actual search breadth, evidence exposures); p250 is candidate-feature metadata only | STALE DESCRIPTION WITHDRAWN: the stored oracle is not rename-only; it already tests omitted CONFIRMATORY/EXPLORATORY class and removal of failed/rejected attempts, and carries explicit proposed (NOT RUN) boundary additions. Residual named: the literal CONFIRMATORY/EXPLORATORY labels do not occur in p1-459 (class accounting is stated generically) | literal class vocabulary only if the source owner wants it fixed; no oracle repair demanded | Source owner (vocabulary only) | Equivalence UR |
 | 30 | NL-0073 q1 | COVERED | p391 | covered | none | none | Equivalence UR |
 | 31 | NL-0073 q2 | COVERED | p391 | covered | none | none | Equivalence UR |
 | 32 | NL-0073 q3 | PARTIAL | none specific | diversity-by-target/model class not stated | statement of diversity rule | Source owner | Strengthener decision |
@@ -102,7 +102,7 @@ Equivalence of every qualifier to the historical source remains UR. A07/COVERAGE
 | 40 | NL-0079 q1 | PARTIAL | p236,p237,p239 | fitted artifacts carry fit set; versioned contract for EVERY information-altering stage not stated | versioned-contract-per-stage statement | Source owner | Strengthener decision |
 | 41 | NL-0079 q2 | PARTIAL | p250,p256 | composed intervals named; rejection of raw lookback/scalar maximum not stated | explicit rejection sentence | Source owner | Restore delta recommended |
 | 42 | NL-0080 q1 | PARTIAL | p273,p346 | mutation/stress families named; three-way split (transparent/generated/held-back) not instantiated | three-family split statement | Source owner | Strengthener decision |
-| 43 | NL-0080 q2 | COVERED | p174-p176 | exposure visible/versioned; oracle covers exposure ledger | none | none | Equivalence UR |
+| 43 | NL-0080 q2 | COVERED | p174-p176 (cross-program exposure); p276 (exhaustible/versioned held-back families; repeated redesign after exposure consumes the generation) | exposure visible/versioned and repeated-redesign-consumes both stated; oracle covers exposure ledger and fresh generation | none | none | Equivalence UR |
 | 44 | NL-0080 q3 | ABSENT_IN_CURRENT_1-459 | none in 1-459 | scoped held-back pass claim has no controlling paragraph; oracle refuses 'untouched/universal' | controlling clause for scoped held-back pass | Source owner | Incorporation decision |
 | 45 | NL-0096 q1 | COVERED | p265 | NO MODEL valid outcome; oracle boundary case covers | none | none | Equivalence UR |
 | 46 | NL-0096 q2 | COVERED | p208,p211,p393 | no engine control / no forced profit covered | none | none | Equivalence UR |
@@ -143,11 +143,11 @@ Equivalence of every qualifier to the historical source remains UR. A07/COVERAGE
 | 81 | NL-0221 q2 | PARTIAL | p304 | review stated; recording original reason and removed/irrelevant/remediated finding not stated | record fields | Source owner | Restore delta recommended |
 | 82 | NL-0221 q3 | COVERED | p304,p305 | covered | none | none | Equivalence UR |
 | 83 | NL-0223 q1 | COVERED | p298,p323 | append-only ledger + immutable records; covered | none | none | Equivalence UR |
-| 84 | NL-0223 q2 | PARTIAL | p319 | dynamic trust resolution replaces mandatory annotation (wording diverges from historical MUST) | Owner choice: annotation vs dynamic | Owner; reconcile with already-selected D19/D22 records and pending effectiveness/D26 source-owner duties; not a fresh Owner choice and no repeated appointment/approval ask | Owner decision |
+| 84 | NL-0223 q2 | PARTIAL | p319 | dynamic trust resolution (p319) replaces the mandatory annotation; wording diverges from the historical MUST | annotation-vs-dynamic equivalence determination under the selected D19/D22 records | Source owner / Manager reconciliation (selected D19/D22 and D26 duties pending effectiveness) | Reconcile with already-selected D19/D22 and pending effectiveness; underlying obligation stays UR; no fresh Owner choice or repeated approval ask |
 | 85 | NL-0224 q1 | NOT_A_NORMATIVE_CLAUSE | p319,p361 | reviewer-note label only; the underlying NL-0223/NL-0224 annotation-vs-dynamic-trust historical-equivalence obligation stays UNRESOLVED (UR) and current trust requirements are retained | same as row 84; no obligation erased by the label | Source owner (pending effectiveness of selected D19/D22 and D26) | Resolve with 0223; label does not discharge the obligation |
 | 86 | NL-0242 q1 | PARTIAL | p319,p333 | stale views cannot masquerade; per-artifact freshness carrier not required | carrier requirement | Source owner | Strengthener decision |
 | 87 | NL-0242 q2 | COVERED | p298,p319 | covered | none | none | Equivalence UR |
-| 88 | NL-0242 q3 | PARTIAL | p316,p319 | dynamic read is alternative mechanism; equivalence needs decision | Owner choice as 0223 | Owner; reconcile with already-selected D19/D22 records and pending effectiveness/D26 source-owner duties; not a fresh Owner choice and no repeated appointment/approval ask | Owner decision |
+| 88 | NL-0242 q3 | PARTIAL | p316,p319 | dynamic read is an alternative mechanism to immutability-plus-annotation; equivalence needs determination | same as row 84 | Source owner / Manager reconciliation (selected D19/D22 and D26 duties pending effectiveness) | Reconcile with row 84; no fresh Owner choice; obligation stays UR |
 | 89 | NL-0249 q1 | PARTIAL | p405-p424 (payload field list, AS-APPLICABLE); p324 (deterministic event identity for shadow predictions) | payload fields FORECAST_TS/INSTRUMENT_ID in the applicable payload list do not by themselves establish the governed deterministic TRIGGER/event identity relation; p324 governs shadow prediction event identity, not forecast-trigger event identity | controlling binding of forecast-trigger causal event identity (trigger identity relation), same missing-minimum-identity-field pattern as row 75 | Source owner | Retain missing relation as partial; V235 wording correction still needed |
 | 90 | NL-0249 q2 | PARTIAL | p424 | target/horizon in payload; source-event and knowledge-time composition not stated | composition statement | Source owner | Strengthener decision |
 | 91 | NL-0249 q3 | COVERED | p313,p316 | covered | none | none | Equivalence UR |
