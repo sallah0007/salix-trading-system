@@ -31,7 +31,7 @@ class MLConsumerPath:
     def __init__(self, *, gateway, final_store, authority, generations, writer, tables):
         if any(x is None for x in (gateway, final_store, authority, generations, writer, tables)): raise Refusal("ports", code="ML_CONSUMER_PATH_PORT_MISSING")
         self._g, self._f, self._a, self._gr, self._w, self._t = gateway, final_store, authority, generations, writer, tables
-    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, feature_view=None, snapshot=None):
+    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None):
         bh = self._a.request_binding(caller, dataset_manifest, outcome, gateway=self._g, final_store=self._f, request_id=request_id)           # refuses foreign / forged / unissued / re-linked
         row = MLR.build_row(row_id, generation_ref, [entry], [outcome], self._g, vintage_mode, eligibility_reason, exclusion_reason_for_missing, tables=self._t, expected_request_ids={(entry.feature_id, entry.feature_version): getattr(outcome, "request_id", None)})
         if not row.included: return MLConsumption(row, bh, None, None, None, None, ("ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED",), HELD)
@@ -61,6 +61,9 @@ class MLConsumerPath:
             held = held + ("VIEW_SOURCE_DEPENDENCY_VINTAGE_READBACK_NOT_BOUND_HELD",)      # p339 source/dependency identities+vintage: no source in hand relates the view's (ref, hash) sources to the delivered entry's source_or_causal_policy_ref, so that readback is NAMED, never inferred or passed
             if "expected_replay_identity" not in feature_view: held = held + ("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD",)      # legacy scope, disclosed: without a caller-pinned identity a re-registered CHANGED manifest under the same id is judged on its own duties
         else: held = held + ("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED",)
+        if consumer_h1 is not None or context_h2 is not None:                                              # R55: Event/Context presented with this consumption must be exactly the context the final-resolution identity was resolved with (pin readback; supplied/unadmitted instances)
+            ident = self._f.identity_of("ML", request_id)
+            blockers += list(self._g.context_readback(request_id, ident, consumer_h1, context_h2)) if ident is not None else ["CONTEXT_IDENTITY_NOT_ISSUED"]
         required = getattr(entry, "requirement_class", None) == REQUIRED
         if health is None:
             if required: blockers.append("HEALTH_IMPACT_NOT_EVALUATED_FOR_REQUIRED_USE")          # a required use is never allowed by omission (R49)

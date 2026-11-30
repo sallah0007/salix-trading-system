@@ -58,7 +58,7 @@ def _norm(x):
 _IDENT = ("feature_id", "feature_version", "quant_manifest_hash", "instrument_id", "timeframe_id", "materialization_version", "state_schema_version",
           "logical_encoding_version", "arithmetic_contract_version")
 
-def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None):
+def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None):
     schema = _snap(schema); input_symbols = _snap(input_symbols)      # R53: snapshot what is validated; a supplied port can never change it afterwards
     checks, reasons = [], []
     subject = {"row_content_hash": str(expect_row_hash), "state_tuple_sha256": hashlib.sha256(getattr(row, "state_tuple", b"") if isinstance(getattr(row, "state_tuple", b""), bytes) else b"").hexdigest(),
@@ -86,6 +86,10 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     try: rh = recompute_row_hash(row)
     except Exception as e: rh = None; reasons.append("row_hash_port:%s" % type(e).__name__)
     if not chk("row_hash_recomputed", rh == expect_row_hash): pad(); return done(FAIL)
+    if typed_manifest_check is not None:                                  # R55: OPTIONAL supplied typed-manifest binding (mapped + persisted + independently re-verified typed manifest agrees with the row identity). Absent = the legacy SIM route, unchanged and NOT a typed binding; present = an extra check that must pass (never a default mapping)
+        try: typed_manifest_check(row); tm_ok, tm_why = True, ""
+        except Exception as e: tm_ok, tm_why = False, getattr(e, "code", type(e).__name__)
+        chk("typed_manifest_bound", tm_ok, tm_why); subject["typed_manifest_binding"] = "BOUND" if tm_ok else "REFUSED_OR_HELD"
     ok = (predecessor is None) == (row.predecessor_row_hash is None) and (predecessor is None) != (row.state_origin_ref is None)
     prior = None
     if ok and predecessor is not None:

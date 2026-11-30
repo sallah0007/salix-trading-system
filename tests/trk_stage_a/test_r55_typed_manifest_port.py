@@ -50,3 +50,40 @@ def test_row_publication_uses_the_typed_binding_and_refuses_each_wrong_identity(
     wrongid = s.put(SA.manifest(feature_id=bytes(range(32, 48)), feature_version=fk.feature_version)).manifest_hash
     rowx = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(wrongid)); b = TM.TypedManifestBinding(s, {body["manifest_hash"]: wrongid}.get)
     assert code(b.check_row, rowx, body["manifest_hash"]) == "ROW_FEATURE_IDENTITY_NOT_THE_TYPED_MANIFESTS"
+
+def test_put_never_returns_a_receipt_over_a_corrupt_existing_sidecar_and_never_overwrites_it():
+    s = store(); m = SA.manifest(); h = s.put(m).manifest_hash; st = s._st
+    side, es = st._d[TM.sidecar_key(h)]; bad = side.replace(b'"f1"', b'"f9"', 1); st._d[TM.sidecar_key(h)] = (bad, es)
+    assert code(s.put, m) == "TYPED_MANIFEST_SIDECAR_DISAGREES_WITH_BYTES"; assert st._d[TM.sidecar_key(h)][0] == bad       # refused, and the corruption is preserved as evidence (no silent repair)
+    assert code(s.load, h) == "TYPED_MANIFEST_SIDECAR_DISAGREES_WITH_BYTES"
+def test_missing_sidecar_is_recovered_by_a_retry_and_conflicting_key_bytes_are_refused():
+    s = store(); m = SA.manifest(); h = s.put(m).manifest_hash; st = s._st; del st._d[TM.sidecar_key(h)]
+    assert code(s.load, h) == "TYPED_MANIFEST_NOT_PERSISTED"; assert s.put(m).manifest_hash == h and s.load(h) == m              # control: the retry lands the missing sidecar then reads back
+    raw, et = st._d[TM.key(h)]; st._d[TM.key(h)] = (raw + b"x", et); assert code(s.put, m) == "TYPED_MANIFEST_KEY_CONFLICT"
+def test_unknown_commit_landed_is_found_and_absent_is_retried_and_a_write_that_never_lands_refuses():
+    s = store(); s._st.lose_ack_on_next_write = True; r = s.put(SA.manifest()); assert s.load(r.manifest_hash) == SA.manifest()     # landed, ack lost: found by readback
+    s2 = store(); s2._st.drop_next_write = True; r2 = s2.put(SA.manifest()); assert s2.load(r2.manifest_hash) == SA.manifest()       # dropped: re-attempted
+    s3 = store()
+    class Never(type(s3._st)):
+        def put_if_absent(self, k, d): raise TM.UnknownCommit("x")
+    s3._st.__class__ = Never; assert code(s3.put, SA.manifest()) == "TYPED_MANIFEST_WRITE_NOT_LANDED"
+def test_caller_mutation_of_the_supplied_code_tables_cannot_reinterpret_stored_or_new_operations():
+    import copy
+    T2 = copy.deepcopy(SA.T); s = TM.TypedManifestStore(InMemoryObjectStore(), T2); m = SA.manifest(); r = s.put(m); assert s.load(r.manifest_hash) == m
+    T2.ref_types["RULE"] = 99; T2.enums["REFIT_MODE"]["NONE"] = 7                                                                  # the caller mutates ITS tables (nested maps)
+    assert s.load(r.manifest_hash) == m and s.put(m).manifest_hash == r.manifest_hash                                              # existing artifact still loads, the same put still returns the same hash
+
+def test_row_step_verifier_requires_the_typed_binding_when_supplied_and_the_legacy_route_is_unchanged():
+    from tests.trk_stage_a import test_r53_row_step_verifier as RV
+    from tests.trk_stage_a.test_r53_row_acceptance import T as RT
+    from stage_a.tracker.verification.verification_result import PASS, FAIL
+    rows = RV.chain(); row = rows[0]; s = store(); typed = SA.manifest(feature_id=row.feature_id, feature_version=row.feature_version); th = s.put(typed).manifest_hash; expr = "ab" * 32
+    legacy = RV.verify(row, None); assert legacy.status == PASS and "typed_manifest_bound" not in {n for n, _ in legacy.checks}             # legacy SIM route: unchanged, explicitly not typed-bound
+    row_t = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(th))
+    def v(r, binding): return RV.V.verify_row_step(**dict(row=r, predecessor=None, schema=RV.SCHEMA, reference_step=RV.ref_step, decode=RV.i_dec, encode=RV.i_enc, resolve_inputs=RV.resolver, input_symbols={"x": 0}, recompute_row_hash=lambda x: RV.X.row_hash(RV.RS.independent_dict(RT, x), RT.enums).hex(), expect_row_hash=RV.O.row_content_hash(RT, r).hex(), schema_registry=lambda ver: __import__("copy").deepcopy(RV.SCHEMA), typed_manifest_check=binding))
+    ok = v(row_t, lambda r: TM.TypedManifestBinding(s, {expr: th}.get).check_row(r, expr)); assert ok.status == PASS and ("typed_manifest_bound", True) in ok.checks      # genuine mapped + persisted + re-verified
+    for why, r, b in (("unbound", row_t, TM.TypedManifestBinding(s)), ("absent", row_t, TM.TypedManifestBinding(s, lambda e: None)), ("wrong hash", row, TM.TypedManifestBinding(s, {expr: th}.get)),
+                      ("not persisted", row_t, TM.TypedManifestBinding(s, {expr: "1" * 64}.get))):
+        res = v(r, lambda x, b=b: b.check_row(x, expr)); assert res.status == FAIL and ("typed_manifest_bound", False) in res.checks, why
+    st = s._st; raw, et = st._d[TM.key(th)]; st._d[TM.key(th)] = (bytes([raw[0] ^ 0xFF]) + raw[1:], et)                                      # changed artifact after mapping
+    assert v(row_t, lambda x: TM.TypedManifestBinding(s, {expr: th}.get).check_row(x, expr)).status == FAIL

@@ -28,7 +28,7 @@ def _profile():
 def _verify(store, rows, p, h):
     row = rows.load(h); pred = None if row.predecessor_row_hash is None else rows.load(row.predecessor_row_hash.hex())
     return verify_row_step(row=row, predecessor=pred, schema=p["schema"], reference_step=p["reference_step"], decode=p["decode"], encode=p["encode"], resolve_inputs=p["resolve_inputs"], input_symbols=p["input_symbols"],
-                           recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(p["tables"], r), p["tables"].enums).hex(), expect_row_hash=h, schema_registry=p["schema_registry"], invariant_resolver=p.get("invariant_resolver"))
+                           recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(p["tables"], r), p["tables"].enums).hex(), expect_row_hash=h, schema_registry=p["schema_registry"], invariant_resolver=p.get("invariant_resolver"), typed_manifest_check=p.get("typed_manifest_check"))
 def row_verify(job):
     store = _store(); p = _profile(); h = _ref(job, "row"); rows = RS.PendingRowStore(store, p["tables"]); res = _verify(store, rows, p, h)
     if res.status != PASS or res.scope != SCOPE_ROW_STEP: raise Refusal(",".join(res.reasons), code="SEP_ROW_VERIFICATION_NOT_PASS")
