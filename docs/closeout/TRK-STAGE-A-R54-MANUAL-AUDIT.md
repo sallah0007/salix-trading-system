@@ -20,7 +20,7 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | B14 | IA | N | composition L2 + all-segment maintenance on both consumers (R52/R53) | 35/51 | none generic | - |
 | B15 | SD | N | health envelope/expectation payload-bound | 10/12 | D17/D18 thresholds/profile registry | - |
 | B16 | SD | N | blast_radius.consumer_use refuses undetermined+required; non-required unknown only named | 29/12 | rule for non-required undetermined (Spec function) | - |
-| B17 | MR | N (Blueprint prefix only; Manager evidence) | replay.py invoked; release-identity coupling object not recovered | 34/48 | the coupling wire object | Codex/Manager: which Blueprint section after Appendix A or S3 s18 defines the release-identity coupling object? A bounded read of that span, not the whole Blueprint, answers it. |
+| B17 | MR | N (Blueprint prefix only; Manager evidence) | replay.py invoked; release-identity coupling object not recovered | 35/50 | the coupling wire object | Codex/Manager: which Blueprint section after Appendix A or S3 s18 defines the release-identity coupling object? A bounded read of that span, not the whole Blueprint, answers it. |
 | B18 | OP | N | four source-named planes enforced across restart; E05 rebuild on the shared assembly (R54 test_r54_shared_rebuild) | 72/90 | provider qualification (SQLite/in-memory are test adapters) | - |
 | B19 | OP | N | evidence_resolver/evidence_truth receipt API exercised by tests; no restricted writer | 4/4 | admitted store + writer instance (provider) | - |
 | B20 | OP | N | research_lineage; news_hub_v2.resolve_context; counts are not authority | 17/26 | governed battery definitions/currentness/revocation | - |
