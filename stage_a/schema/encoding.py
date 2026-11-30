@@ -42,9 +42,9 @@ def boolean(x):
 timestamp_utc = i64
 
 def byte_string(b, max_len=2**32 - 1):
-    if not isinstance(b, (bytes, bytearray)) or len(b) > max_len:
+    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) > max_len:           # R56: measure the COPY that is emitted, never a subclass's own __len__
         raise Refusal("byte string", code="BAD_BYTE_STRING")
-    return u32(len(b)) + bytes(b)
+    b = bytes(b); return u32(len(b)) + b
 
 def version_id(s):
     if not isinstance(s, str):
@@ -55,17 +55,17 @@ def version_id(s):
     return u32(len(b)) + b
 
 def id128(b):
-    if not isinstance(b, (bytes, bytearray)) or len(b) != 16:
+    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) != 16:
         raise Refusal("ID128 must be 16 raw bytes", code="BAD_ID128")
     return bytes(b)
 
 def hash256(b):
-    if not isinstance(b, (bytes, bytearray)) or len(b) != 32:
+    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) != 32:
         raise Refusal("HASH256 must be 32 raw bytes", code="BAD_HASH256")
     return bytes(b)
 
 def binary64_bits(b):
-    if not isinstance(b, (bytes, bytearray)) or len(b) != 8:
+    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) != 8:
         raise Refusal("BINARY64_BITS must be 8 raw bytes", code="BAD_BINARY64_BITS")
     return bytes(b)
 
