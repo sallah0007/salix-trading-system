@@ -1,6 +1,6 @@
 """R56 ONE-WORKER COLD CHAIN (NOT a test module). `Parent` seeds ONE shared TEST FileObjectStore directory: the separated-child accepted feature, committed SIM status + row publications, accepted/published rows, a journal-backed Tracker Core (health/ancestry/association), the durable final-resolution store, durable ML registries/claims and the durable FeatureViewStore. `worker(d, mode)` runs in a SEPARATE OS process
 that receives ONLY the directory (plus labelled static code/SUPPLIED profile below): it replays the Core from its journal, rebuilds the owning stores/journals/publication path over the directory, cold-recovers the publication (`Composition.recover_publication`), reads the view back from its durable record, recovers the ML registries/claims, re-reads the stored windows through the durable final store and calls the ACTUAL
-`MLConsumerPath.consume(feature_view=...)`. NO world_obj/_feature, no retained parent object, no manual view re-registration. SUPPLIED/static (not durable, unqualified): the test code profile (table/schema/spec constants), grants labels, the test codec for the view, resolver lambdas that read the RECOVERED stores, the instrument/timeframe labels. The snapshot composition IS replayed (snap-core journal -> real snapshot_carrier -> `snapshot=`), but its manifest/held relation is the SUPPLIED test one. The six-join evidence is only PARTLY recovered: J4/J5 come from the recovered generation state and the dataset manifest is read from the recovered registry (`dsr.manifest`); J1/J2/J3/J6 (hash/ds-f-g/event/family literals), `catalog_snapshot` and `HF.ml_supplier` health are re-SUPPLIED fixture literals, NOT recovered facts. The view pin (`expected_replay_identity`) is persisted as labelled TEST request evidence under TESTREQ/ and read back. `legacy_same_feature_no_view` is the SAME feature FB/mom4/D1/G1 consumed WITHOUT a view; it is not an independent unrelated feature. NOT covered here: the issuer/H1/H2 request path, deleted (missing) row/transition negatives."""
+`MLConsumerPath.consume(feature_view=...)`. NO world_obj/_feature, no retained parent object, no manual view re-registration. SUPPLIED/static (not durable, unqualified): the test code profile (table/schema/spec constants), grants labels, the test codec for the view, resolver lambdas that read the RECOVERED stores, the instrument/timeframe labels. The snapshot composition IS replayed (snap-core journal -> real snapshot_carrier -> `snapshot=`), but its manifest/held relation is the SUPPLIED test one. The six-join evidence is only PARTLY recovered: J4/J5 come from the recovered generation state and the dataset manifest is read from the recovered registry (`dsr.manifest`); J1/J2/J3/J6 (hash/ds-f-g/event/family literals), `catalog_snapshot` and `HF.ml_supplier` health are re-SUPPLIED fixture literals, NOT recovered facts. The view pin (`expected_replay_identity`) is REQUIRED for the exact route (missing/undecodable -> exact not consumed, state reported) and is persisted as labelled TEST request evidence under TESTREQ/ and read back. `legacy_same_feature_no_view` is the SAME feature FB/mom4/D1/G1 consumed WITHOUT a view; it is not an independent unrelated feature. NOT covered here: the issuer/H1/H2 request path, deleted (missing) row/transition negatives."""
 import dataclasses as dc, json, sys
 from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G
@@ -79,9 +79,14 @@ def worker(d, mode):
         return None
     res = dict(accepted_hash=lambda f, v: mh if (f, v) == (FK.feature_id, FK.feature_version) else None, row_availability=avail, row_scope=lambda h: (I.hex(), I.hex()), row_fit_ref=lambda h: None, eligible=lambda *x: True, identity_fn=ident,
                row_owner=lambda h: (FK.feature_id, rows.load(h).feature_version, rows.load(h).quant_manifest_hash.hex()) if rows.load(h).feature_id == FB else None, lineage_of=lambda f, v: {"SRC/close"}, target_known=lambda t, h: True, split_policy=lambda sp: True)
-    pin_g = fs.get(PIN_KEY); pin = None if pin_g is None else pin_g[0].decode()                                   # the ORIGINALLY requested identity, persisted by the parent as labelled TEST request evidence
+    pin_g = fs.get(PIN_KEY); pin = None; pin_state = "OK"                                                         # the ORIGINALLY requested identity, persisted by the parent as labelled TEST request evidence; the EXACT-view route REQUIRES it (a lost record must not silently turn the request into the legacy no-pin path)
+    if pin_g is None: pin_state = "MISSING"
+    else:
+        try: pin = pin_g[0].decode("utf-8")
+        except Exception: pin_state = "MALFORMED"
     fv = dict(store=st, manifest_id="fv-1", resolvers=res, symbol_of=lambda f: FK.feature_id if f == FB else None, row_of_transition=bridge, **({} if pin is None else {"expected_replay_identity": pin}))
-    out = {"recovered": {"core_head": core._j.head().seq, "accepted_manifest_hash": mh}}
+    # (the legacy_same_feature_no_view path below never uses fv and is unchanged)
+    out = {"exact_pin_state": pin_state, "recovered": {"core_head": core._j.head().seq, "accepted_manifest_hash": mh}}
     try: mv = st.get("fv-1"); out["recovered"]["view_rows"] = None if mv is None else len(mv.rows)
     except Refusal as e: mv = None; out["recovered"]["view_error"] = e.code
     def window(step, tag, bind, proj_from=None):
@@ -117,8 +122,9 @@ def worker(d, mode):
     try: sc = snap_core(rig.store, "wW"); snap, sst = snap_compose(sc); out["snapshot_state"] = sst; out["snapshot_hash"] = snap["resolved_manifest_hash"]
     except Refusal as e: snap = None; out["snapshot_state"] = {"refused": e.code}
     except Exception as e: snap = None; out["snapshot_state"] = {"exc": type(e).__name__, "msg": str(e)[:160]}
-    if o_ex is not None and snap is not None: run("exact_snapshot", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv, snapshot=snap))
-    if o_ex is not None: run("exact", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv)); run("exact_again", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv))
+    exact_ok = pin_state == "OK"                                                                                 # exact requested-view route only; missing/undecodable pin -> NOT consumed (request continuity lost), never reinterpreted as legacy
+    if exact_ok and o_ex is not None and snap is not None: run("exact_snapshot", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv, snapshot=snap))
+    if exact_ok and o_ex is not None: run("exact", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv)); run("exact_again", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv))
     if o_lg is not None: run("legacy_same_feature_no_view", lambda: consume("B1", "BIND-B1", e_lg, o_lg))
     print(json.dumps(out))
 def main(d, mode):
