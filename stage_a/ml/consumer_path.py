@@ -58,6 +58,7 @@ class MLConsumerPath:
             held = held + tuple(x for x in row_snapshot_held(snapshot, None) if x not in held)
         if feature_view is not None:                                                                      # R53: the Tracker REGISTRY section 14 thirteen duties over the registered view that this consumption reads
             blockers += self._view_blockers(feature_view, entry, row)
+            if "expected_replay_identity" not in feature_view: held = held + ("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD",)      # legacy scope, disclosed: without a caller-pinned identity a re-registered CHANGED manifest under the same id is judged on its own duties
         else: held = held + ("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED",)
         required = getattr(entry, "requirement_class", None) == REQUIRED
         if health is None:
@@ -78,7 +79,12 @@ class MLConsumerPath:
         if not isinstance(fv, dict) or any(k not in fv for k in ("store", "manifest_id", "resolvers", "symbol_of")): return ["TRACKER_ML_VIEW_INPUT_INVALID"]
         m = fv["store"].get(fv["manifest_id"])
         if m is None: return ["TRACKER_ML_VIEW_NOT_REGISTERED"]
-        out = ["TRACKER_ML_DUTY_%s_%s" % (p, st) for p, (_n, st, _d) in TM.evaluate(m, store=fv["store"], **fv["resolvers"])["duties"].items() if st != TM.PASS]
+        out = []
+        if "expected_replay_identity" in fv:                                                              # R55 (reviewer item 6): the identity of the view the caller ORIGINALLY requested. Caller-supplied value (no hash rule/layout chosen here); the registered manifest must carry exactly it, and p349 below must recompute it from the body, so changed same-id content cannot pass an old pin
+            pin = fv["expected_replay_identity"]
+            if not (isinstance(pin, str) and pin.strip()): out.append("TRACKER_ML_VIEW_PIN_INVALID")
+            elif m.replay_identity != pin: out.append("TRACKER_ML_VIEW_IDENTITY_PIN_MISMATCH")
+        out += ["TRACKER_ML_DUTY_%s_%s" % (p, st) for p, (_n, st, _d) in TM.evaluate(m, store=fv["store"], **fv["resolvers"])["duties"].items() if st != TM.PASS]
         declared = {(f[0], f[1]) for f in m.features}; view_rows = set(m.rows); bridge = fv.get("row_of_transition")
         for b in row.bindings:
             sym = fv["symbol_of"](b.entry.feature_id) if callable(fv["symbol_of"]) else None
