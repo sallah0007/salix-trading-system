@@ -34,3 +34,6 @@ DERIVATION_CLASS = INDEPENDENTLY_DERIVED for the passage CONTENT below; EXACT_IN
 
 ## Root independent bounded note (1 Dec 2026; received from the Manager; NOT Coder-read, NOT an award; all 100 stay UR)
 MANAGER_CLAIM (Root's report): MLCore re-fetched, same text after BOM normalization; qualifiers 66-100 compared to selected current paragraphs. p361 lists shadow-write partiality; p323/p324 immutable prospective + idempotent semantics were statically mapped to `AtomicRecordStore`/`ShadowPublisher` owning and test bodies (not re-run by Root). Not established by this: the full mandatory-field set, extra every-reader or global-key requirements. p304/p305 carry learned AND data ancestry; p319 the current-trust watermark duty stands while annotation equivalence and extra carrier fields stay UR. p405-p424 AS-APPLICABLE payload fields are not automatically a forecast-trigger identity composition. Coder has not re-read these passages in this pass.
+
+## Correction (1 Dec 2026, after the Root review recorded in `A07_R56_ALL100_RECONCILIATION.md` section 4)
+Row 25's residual is the exact historical raw-observation retention/redundancy relation, NOT a retention duration; p251-253 widen the cited anchor. Row 36's anchors include p275 and p379 (the exact justified denominator-reduction method stays unresolved). All 100 remain UR / no awards.
