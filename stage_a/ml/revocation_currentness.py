@@ -28,6 +28,7 @@ class RevocationCurrentnessGate:
         if datasets is None or generations is None or not callable(clock): raise Refusal("ports", code="REVOCATION_CURRENTNESS_PORT_MISSING")
         if policy is not None and not isinstance(policy, CurrentnessPolicy): raise Refusal("policy", code="REVOCATION_CURRENTNESS_POLICY_MALFORMED")
         self._d, self._g, self._clock, self._policy, self._issued, self._n = datasets, generations, clock, policy, {}, 0
+    def bound_to(self, datasets, generations): return self._d is datasets and self._g is generations
     def _now(self):
         t = self._clock()
         if not _i(t): raise Refusal("clock", code="REVOCATION_CURRENTNESS_CLOCK_INVALID")

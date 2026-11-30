@@ -75,3 +75,9 @@ class Currentness(MLIntegration):
             def ledger(self): Moving.n += 1; return ((("x", Moving.n),))
         self.assertEqual(code(RC.RevocationCurrentnessGate(datasets=Moving(), generations=reg, clock=Clock(), policy=pol).observe, "w", "A", "D1", "G1"), "REVOCATION_LEDGER_READBACK_DISAGREES")
         self.assertEqual(code(RC.RevocationCurrentnessGate(datasets=dsr, generations=reg, clock=Clock(), policy=pol).observe, "", "A", "D1", "G1"), "REVOCATION_OBSERVATION_REQUEST_MALFORMED")
+    def test_a_foreign_gate_and_its_own_observation_cannot_certify_the_route(self):
+        env = self._env(); reg, dsr = env[3], env[5]; clk = Clock(100); pol = RC.CurrentnessPolicy(10, frozenset({"TRAIN"}), frozenset({"FORENSIC"}), "SUPPLIED-TEST-POLICY-NOT-GOVERNED")
+        fg = RC.RevocationCurrentnessGate(datasets=DM.DatasetRegistry({"w"}, "L"), generations=GL.GenerationRegistry(), clock=clk, policy=pol); fo = fg.observe("w", "TRAIN", "D1", "G1")
+        self.assertEqual(code(self._go, env, fg, currentness_observation=fo, currentness_use="TRAIN"), "REVOCATION_CURRENTNESS_GATE_NOT_BOUND_TO_THIS_ROUTES_LEDGERS")
+        half = RC.RevocationCurrentnessGate(datasets=dsr, generations=GL.GenerationRegistry(), clock=clk, policy=pol); self.assertEqual(code(self._go, env, half, currentness_use="TRAIN"), "REVOCATION_CURRENTNESS_GATE_NOT_BOUND_TO_THIS_ROUTES_LEDGERS")
+        own = RC.RevocationCurrentnessGate(datasets=dsr, generations=reg, clock=clk, policy=pol); self.assertEqual(self._go(env, own, currentness_observation=own.observe("w", "TRAIN", "D1", "G1"), currentness_use="TRAIN").blockers, ())
