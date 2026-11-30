@@ -1,0 +1,65 @@
+"""R56 B07 (Registry p132 seven duties): OPTIONAL SUPPLIED fitting-manifest readback through the ACTUAL admit/pipeline intake. Candidate duty labels, OPAQUE values, no fitting algorithm/carrier/codec; real fitting-manifest instances and their owner stay HELD. Legacy (no source) admission is unchanged."""
+import copy, dataclasses, unittest
+from stage_a.tracker.quant_intake_adapter import admit, FITTING_DUTY_KEYS
+from tests.trk_stage_a.fixtures import package, momentum_manifest, SIM_CONF
+from tests.trk_stage_a.test_r54_ancestry import FITS, FR, genuine_resolver, Rig
+PERMIT = "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT"
+def rec(**k):
+    d = dict(generation=2, ref_hash="b" * 64, fitting_window=(0, 90), target_outcome_consulted=False, data_vintage="ORIGINAL_AS_OBSERVED", instrument_set=("XAUUSD",), holdout_exposure_state="NONE_RECORDED", attempt_identity="ATT-1", code_formula_hash="c" * 64); d.update(k); return d
+def adm(src, *, access=None, fit_refs=FR, **kw):
+    p = package(momentum_manifest(fit_refs=fit_refs))
+    if access is not None: p = dataclasses.replace(p, request_record=dict(p.request_record or {}, OUTCOME_INFORMATION_ACCESS=access))
+    return admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, fitting_source=src, **kw)
+def fm(a): return [x for x in a.failed if x[0] == "FITTING_MANIFEST"]
+class Fitting(unittest.TestCase):
+    def test_genuine_record_passes_and_legacy_without_a_source_is_unchanged(self):
+        base = adm(None); self.assertEqual(fm(base), []); self.assertEqual(base.failed, adm(lambda g, h: rec()).failed)                      # same other failures (ancestry etc.), no fitting failure
+        self.assertEqual(fm(adm(lambda g, h: rec())), []); self.assertEqual(fm(adm(lambda g, h: rec(), fit_refs=[])), [])                      # no fit refs: the source is never consulted
+        seen = []; adm(lambda g, h: seen.append((g, h)) or rec()); self.assertEqual(seen, [(2, "b" * 64)])                                   # read once per reference
+    def test_missing_each_duty_is_HELD_foreign_malformed_and_raising_refuse(self):
+        for k in FITTING_DUTY_KEYS:
+            r = rec(); r.pop(k); self.assertEqual(fm(adm(lambda g, h, r=r: r)), [("FITTING_MANIFEST", "FITTING_MANIFEST_HELD:MISSING:" + k)], k)
+            self.assertEqual(fm(adm(lambda g, h, k=k: rec(**{k: None}))), [("FITTING_MANIFEST", "FITTING_MANIFEST_HELD:MISSING:" + k)], k)
+        self.assertEqual(fm(adm(lambda g, h: None)), [("FITTING_MANIFEST", "FITTING_MANIFEST_HELD:NO_RECORD:2")]); self.assertEqual(fm(adm(lambda g, h: "x")), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED")])
+        self.assertEqual(fm(adm(lambda g, h: rec(generation=1))), [("FITTING_MANIFEST", "FITTING_MANIFEST_FOREIGN_TO_FIT_REF:2")]); self.assertEqual(fm(adm(lambda g, h: rec(ref_hash="a" * 64))), [("FITTING_MANIFEST", "FITTING_MANIFEST_FOREIGN_TO_FIT_REF:2")])
+        def boom(g, h): raise RuntimeError()
+        self.assertEqual(fm(adm(boom)), [("FITTING_MANIFEST", "FITTING_MANIFEST_SOURCE_RAISED")])
+        for bad in (dict(target_outcome_consulted=0), dict(target_outcome_consulted="no")): self.assertEqual(fm(adm(lambda g, h, bad=bad: rec(**bad))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:target_outcome_consulted")])
+        self.assertEqual(fm(adm(lambda g, h: rec(instrument_set="XAUUSD"))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:instrument_set")]); self.assertEqual(fm(adm(lambda g, h: rec(instrument_set=("EURUSD",)))), [("FITTING_MANIFEST", "FITTING_MANIFEST_INSTRUMENT_NOT_IN_FITTING_SET")])
+        self.assertEqual(fm(adm(lambda g, h: rec(attempt_identity=5))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:identity")])
+    def test_outcome_consulted_must_not_contradict_the_orders_outcome_access_declaration(self):
+        outcome = lambda g, h: rec(target_outcome_consulted=True)
+        self.assertEqual(fm(adm(outcome, access="FORBIDDEN")), [("FITTING_MANIFEST", "FITTING_MANIFEST_CONTRADICTS_OUTCOME_ACCESS_DECLARATION")])
+        self.assertEqual(fm(adm(outcome)), [("FITTING_MANIFEST", "FITTING_MANIFEST_CONTRADICTS_OUTCOME_ACCESS_DECLARATION")])                      # no declaration at all is not permission
+        self.assertEqual(fm(adm(outcome, access=PERMIT)), [])                                                                                        # declared permitted: consistent
+        self.assertEqual(fm(adm(lambda g, h: rec(), access="FORBIDDEN")), [])                                                                        # FORBIDDEN + not consulted: consistent (restoration)
+    def test_the_source_result_is_snapshotted_so_a_later_mutation_cannot_change_the_verdict(self):
+        r = rec(); a = adm(lambda g, h: r); r["target_outcome_consulted"] = True; self.assertEqual(fm(a), [])         # (a later mutation of the source dict cannot change an already-made verdict)
+    def test_the_actual_pipeline_route_with_a_real_issued_order_correlates_the_order_constraint(self):
+        from stage_a.composer import order_authority as OA
+        from stage_a.composer.build_gate import accept_build_start as abs_
+        from tests.trk_stage_a.test_r29_intake_order import issue, br
+        def run(src, *, ordered=True):
+            rig = Rig(fits=FITS, ancestry_resolver=lambda *a: genuine_resolver(*a)); rig.pipe._fitting_source = src; oid = OA.order_id_for("cand-1"); p = package(momentum_manifest(fit_refs=FR), order_id=oid)
+            if ordered: sk = admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF).subject_key; issue(rig.claims, subject_key=sk); abs_(rig.claims, oid, br())
+            else: rig.issue(p)
+            return rig.pipe.run(p), rig, p
+        o, rig, p = run(lambda g, h: rec()); self.assertEqual(rig.claims.verified_order(p.order_id).constraints["OUTCOME_INFORMATION_ACCESS"], "FORBIDDEN"); self.assertTrue(o.accepted_ok, o.failures)             # the order's OWN constraint == the package declaration
+        self.assertTrue(run(None)[0].accepted_ok)                                                                                                                                                         # legacy BASE: no source, unchanged
+        bad = run(lambda g, h: rec(code_formula_hash=None))[0]; self.assertFalse(bad.accepted_ok); self.assertIn(("FITTING_MANIFEST", "FITTING_MANIFEST_HELD:MISSING:code_formula_hash"), bad.failures)
+        con = run(lambda g, h: rec(target_outcome_consulted=True))[0]; self.assertFalse(con.accepted_ok); self.assertIn(("FITTING_MANIFEST", "FITTING_MANIFEST_CONTRADICTS_OUTCOME_ACCESS_DECLARATION"), con.failures)   # order says FORBIDDEN, the fit consulted the outcome
+        un = run(lambda g, h: rec(), ordered=False)[0]; self.assertFalse(un.accepted_ok); self.assertIn(("FITTING_MANIFEST", "FITTING_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER"), un.failures)       # an order that stores no such constraint cannot confirm the package's supplied declaration
+        self.assertTrue(run(lambda g, h: rec())[0].accepted_ok)                                                                                                                                          # restoration
+    def test_PERMITTED_declaration_stays_hard_refused_by_the_existing_conformance_check_even_with_a_consistent_seven_field_record(self):
+        a = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT); self.assertEqual(fm(a), []); self.assertIn(("BUILD_CONFORMANCE", "OUTCOME_ACCESS_DECLARATION_CONFLICT"), a.failed)      # the hold is NOT released by the seam: with this fixture the build output declares FORBIDDEN so the EXISTING check refuses with CONFLICT (when both declare PERMITTED it refuses PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE per Root read of check_conformance; not re-driven here)
+    def test_a_dict_subclass_record_is_refused_because_it_could_answer_differently_per_call(self):
+        class H(dict): pass
+        self.assertEqual(fm(adm(lambda g, h: H(rec()))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED")])
+    def test_order_readback_port_held_differs_and_authoritative_value_on_admit(self):
+        outcome = lambda g, h: rec(target_outcome_consulted=True)
+        self.assertEqual(fm(adm(lambda g, h: rec(), access="FORBIDDEN", order_access_of=lambda oid: "FORBIDDEN")), [])
+        self.assertEqual(fm(adm(lambda g, h: rec(), access="FORBIDDEN", order_access_of=lambda oid: PERMIT)), [("FITTING_MANIFEST", "FITTING_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER")])
+        def boom(oid): raise RuntimeError()
+        self.assertEqual(fm(adm(lambda g, h: rec(), access="FORBIDDEN", order_access_of=boom)), [("FITTING_MANIFEST", "FITTING_ORDER_READBACK_HELD")])
+        self.assertEqual(fm(adm(outcome, access=PERMIT, order_access_of=lambda oid: PERMIT)), [])
+if __name__ == "__main__": unittest.main()
