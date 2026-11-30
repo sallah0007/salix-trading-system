@@ -81,6 +81,7 @@ class SimulatedGateway:
         self.allow_shape_only_health = allow_shape_only_health  # LEGACY shape-only harness switch: a plain HealthSnapshot proves nothing about any subject. Default False: denied.
         self.cross_instrument = None                            # R36: optional gateway.cross_instrument.CrossInstrumentPolicy; with `target_instrument` given and no policy/grant the dependency is DENIED (default cross-instrument deny)
         self.final_store = None                                 # R35: optional v038.FinalResolutionStore; `resolve_window` is the ONLY path that uses it
+        self.binding_registry = None                           # R55 E09-M1: optional gateway.binding_registry.FinalBindingRegistry (one final immutable H1 object per CBID)
         self._window_outcome: Dict[object, object] = {}       # identity -> the durably CONFIRMED outcome object
         self._window_issued: Dict[tuple, object] = {}         # (consumer_id, request_id) -> confirmed outcome; consumer-local namespace, never mixed with the legacy request-id cache
         self.rows: Dict[tuple, list] = {}
@@ -212,7 +213,8 @@ class SimulatedGateway:
         if consumer_h1 is not None or context_h2 is not None:                                    # R55: Event/Context delivery rides THIS final-resolution path (Registry p294 / Contract H1+H2): the validated H1 + H2 are pair-checked BEFORE any pin or evaluation and become part of the identity's GOVERNING parameters
             gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2)]
         prior = self.final_store.pin_of(identity)
-        if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")        # governing parameters only; the retry's observation clock is NOT part of the identity
+        if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
+        if consumer_h1 is not None and getattr(self, "binding_registry", None) is not None: self.binding_registry.register(consumer_h1)       # E09-M1: one final immutable binding object per CBID (optional port; absent = unchanged)        # governing parameters only; the retry's observation clock is NOT part of the identity
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
         def evaluate():
             if prior is None: self.final_store.set_pin(identity, gov, {"observed_at": observed_at, "watermark": self.watermark})   # facts of the FIRST evaluation: immutable, never compared

@@ -37,6 +37,8 @@ class OutcomeSeriesDesk:
         if old is not None and old != h1: raise Refusal(cbid, code="CONSUMER_BINDING_H1_CONTENT_IMMUTABLE")           # E09-M1: one final immutable binding per CBID in this desk; a second payload is refused unless identical
         pin = getattr(self._g, "final_store", None) and self._g.final_store.pin_of(identity)
         if pin and isinstance(pin[-1], dict) and "H1" in pin[-1] and pin[-1]["H1"] != json.loads(json.dumps(h1.thaw(), sort_keys=True)): raise Refusal(cbid, code="CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE")   # and it must be the H1 the window identity was resolved with (durable pin, survives restart)
+        reg = getattr(self._g, "binding_registry", None)
+        if reg is not None: reg.register(h1)                                                                      # E09-M1 final object per CBID (cross-identity / cross-desk / restart); refuses a second payload
         out = self.register_consumer_binding(rec, identity=identity); self._h1[cbid] = h1; return out
     def request(self, request_id, pkg, ctx, *, identity, consumer_h1=None, context_h2=None):
         if not isinstance(pkg, H.OutcomeSeriesPackage) or not isinstance(request_id, str) or not request_id: raise Refusal("request", code="OUTCOME_REQUEST_MALFORMED")
