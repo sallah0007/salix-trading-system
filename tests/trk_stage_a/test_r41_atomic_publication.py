@@ -14,9 +14,9 @@ class Atomic(unittest.TestCase):
         self.assertIsNone(self.a.read("k1")); self.assertEqual(len(self.s.list_prefix("atomic/body/")), 1)          # orphan body, unreachable
         self.a.publish("k1", R); self.assertEqual(self.a.read("k1"), R)
     def test_a_concurrent_reader_sees_absent_or_complete_never_partial(self):
-        """Deterministic coordination (R56 fix of MAIN CI flake MAIN46509868494: the old body published then set `stop` at once, so no reader was guaranteed to run AFTER the pointer commit and `seen` could be {None}). Now every reader is proven to complete >=1 read inside the `_after_body` window (body durable, pointer NOT yet) and, after publish returns, >=1 read that STARTED
-        after it returned. Waits are bounded Condition waits (no sleep-as-synchronization); `stop` is always set and readers always joined. Assertions keep full strength: only absent/complete observed, AND both absent and complete observed."""
-        done = tuple(sorted(R)); seen = set(); errs = []; stop = threading.Event(); cv = threading.Condition(); phase = ["pre"]; pre = [0] * 4; post = [0] * 4; N = len(pre)
+        """Deterministic coordination (R56 fix of MAIN CI flake MAIN46509868494: the old body published then set `stop` at once, so no reader was guaranteed to run AFTER the pointer commit and `seen` could be {None}). Now `phase` becomes 'body' ONLY inside the `_after_body` hook (body already written and read back, pointer NOT yet written), `phase` is sampled BEFORE each read starts, and only reads that started in phase 'body' count toward the window: every reader must complete >=1 such read (ABSENT) before the pointer write is allowed, and after publish returns >=1 read that STARTED
+        after it returned (phase 'post'). Reads from thread startup (phase 'pre') are NOT counted as window evidence. Waits are bounded Condition waits (no sleep-as-synchronization); `stop` is always set and readers always joined. Assertions keep full strength: only absent/complete observed, AND both absent and complete observed."""
+        done = tuple(sorted(R)); seen = set(); errs = []; stop = threading.Event(); cv = threading.Condition(); phase = ["pre"]; body = [0] * 4; post = [0] * 4; N = len(body)
         def reader(i):
             try:
                 while not stop.is_set():
@@ -24,7 +24,7 @@ class Atomic(unittest.TestCase):
                     r = self.a.read("k1"); v = None if r is None else tuple(sorted(r))
                     with cv:
                         seen.add(v)
-                        if ph == "pre" and v is None: pre[i] += 1
+                        if ph == "body" and v is None: body[i] += 1
                         elif ph == "post": post[i] += 1
                         cv.notify_all()
             except BaseException as e:
@@ -32,9 +32,9 @@ class Atomic(unittest.TestCase):
         ts = [threading.Thread(target=reader, args=(i,), daemon=True) for i in range(N)]
         try:
             [t.start() for t in ts]
-            def window():                                                      # every reader has read ABSENT with the body written and the pointer not
-                with cv: ok = cv.wait_for(lambda: errs or all(c >= 1 for c in pre), timeout=10)
-                if not ok or errs: raise AssertionError("readers did not run in the pre-commit window: %r %r" % (pre, errs))
+            def window():                                                      # runs after the body write, before the pointer write: open the 'body' phase, then require a fresh read per reader that STARTED in it and saw ABSENT
+                with cv: phase[0] = "body"; cv.notify_all(); ok = cv.wait_for(lambda: errs or all(c >= 1 for c in body), timeout=10)
+                if not ok or errs: raise AssertionError("readers did not run in the body-written/pointer-absent window: %r %r" % (body, errs))
             self.a.publish("k1", R, _after_body=window)
             with cv: phase[0] = "post"; ok = cv.wait_for(lambda: errs or all(c >= 1 for c in post), timeout=10)
             self.assertEqual(errs, []); self.assertTrue(ok, "a reader never completed a read after the pointer commit: %r" % (post,))
