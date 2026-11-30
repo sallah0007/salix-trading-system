@@ -61,9 +61,9 @@ class MLConsumerPath:
             held = held + ("VIEW_SOURCE_DEPENDENCY_VINTAGE_READBACK_NOT_BOUND_HELD",)      # p339 source/dependency identities+vintage: no source in hand relates the view's (ref, hash) sources to the delivered entry's source_or_causal_policy_ref, so that readback is NAMED, never inferred or passed
             if "expected_replay_identity" not in feature_view: held = held + ("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD",)      # legacy scope, disclosed: without a caller-pinned identity a re-registered CHANGED manifest under the same id is judged on its own duties
         else: held = held + ("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED",)
-        if consumer_h1 is not None or context_h2 is not None:                                              # R55: Event/Context presented with this consumption must be exactly the context the final-resolution identity was resolved with (pin readback; supplied/unadmitted instances)
-            ident = self._f.identity_of("ML", request_id)
-            blockers += list(self._g.context_readback(request_id, ident, consumer_h1, context_h2)) if ident is not None else ["CONTEXT_IDENTITY_NOT_ISSUED"]
+        ident = self._f.identity_of("ML", request_id)                                                      # R55: ALWAYS read back the pin of the issued ML identity (context requirement derives from it, not from optional arguments)
+        if ident is not None: blockers += list(self._g.context_readback(request_id, ident, consumer_h1, context_h2))
+        elif consumer_h1 is not None or context_h2 is not None: blockers.append("CONTEXT_IDENTITY_NOT_ISSUED")
         required = getattr(entry, "requirement_class", None) == REQUIRED
         if health is None:
             if required: blockers.append("HEALTH_IMPACT_NOT_EVALUATED_FOR_REQUIRED_USE")          # a required use is never allowed by omission (R49)

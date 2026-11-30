@@ -33,6 +33,9 @@ class FWRestart(unittest.TestCase):
         self.assertEqual(g2.context_readback("rq1", w, h1, h2b), ("CONTEXT_NOT_THE_RESOLVED_ONES",))
         d = OD.OutcomeSeriesDesk(g2); d.register_h1(TypedH1(h1), identity=w); self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=w, consumer_h1=h1, context_h2=h2b), "CONTEXT_NOT_THE_RESOLVED_ONES")
         self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=w, consumer_h1=h1, context_h2=None), "CONTEXT_H2_REQUIRED_FOR_REQUESTED_CONTEXT")
+        for kw in ({}, {"consumer_h1": None, "context_h2": None}, {"consumer_h1": h1}, {"context_h2": h2}, {"consumer_h1": CC.fwh1(REQUEST_ID="other"), "context_h2": h2}):
+            self.assertTrue(code(d.request, "rq1", pkg(), ctx(), identity=w, **kw), kw)                                           # R55 208: BOTH omitted / one omitted / foreign H1 on a context-pinned identity is REFUSED (requirement comes from the issued pin)
+        self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=w), "CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK")
         self.assertEqual(d.request("rq1", pkg(), ctx(), identity=w, consumer_h1=h1, context_h2=h2).delivered, False)                # genuine: the same context is presented, the FW return is issued
         w2 = FI("FW", "M1", "XAUUSD", "W2"); h1b = CC.fwh1(REQUEST_ID="rq2"); g2.resolve_window("rq2", w2, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=h1b, context_h2=r.bind(s, h1b, event_idents=["E1", "E2"])["h2"])   # a new identity gets its own resolution
         self.assertEqual(g2.final_store.pin_of(w2)[-1]["CONTEXT"]["EVENT_RECORD_REFS"], ["E1", "E2"])
@@ -40,6 +43,7 @@ class FWRestart(unittest.TestCase):
         r = GD.Route(); s = r.store(); h1 = CC.fwh1(); h2 = r.bind(s, h1)["h2"]; g = _gw(); g.final_store = DS(InMemoryObjectStore()); w = FI("FW", "M1", "XAUUSD", "WB")
         self.assertEqual(g.context_readback("rq1", w, h1, h2), ("CONTEXT_PIN_ABSENT",)); g.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health())
         self.assertEqual(g.context_readback("rq1", w, h1, h2), ("CONTEXT_NOT_THE_RESOLVED_ONES",))                                  # a no-context window cannot be presented with context
+        self.assertEqual(g.context_readback("rq1", w, None, None), ())                                                           # a genuinely no-context identity is NOT globally blocked when no context is presented
 class MLReadback(_Caller):
     test_separated_child_acceptance_then_committed_status_core_gateway_with_unknown_ancestry_denied_and_the_unrelated_baseline_delivered = None
     test_a_failed_child_job_never_yields_an_acceptance_or_publication = None
@@ -65,6 +69,9 @@ class MLReadback(_Caller):
         for kw, why in (({"consumer_h1": h1, "context_h2": None}, "CONTEXT_H2_REQUIRED_FOR_REQUESTED_CONTEXT"), ({"consumer_h1": h1, "context_h2": dict(h2, EVENT_RECORD_REFS=["E9"])}, "CONTEXT_NOT_THE_RESOLVED_ONES"),
                         ({"consumer_h1": dict(h1, REQUEST_ID="other"), "context_h2": h2}, "CONTEXT_CONTEXT_H1_REQUEST_ID_DIFFERS"), ({"consumer_h1": None, "context_h2": h2}, "CONTEXT_CONTEXT_H2_WITHOUT_H1_BINDING")):
             self.assertIn(why, consume(e, o, "C1", "D1", **kw).blockers, kw)                                                       # missing / mismatched / unbound context is DENIED on the actual consume path
+        for kw in ({}, {"consumer_h1": None, "context_h2": None}):
+            self.assertIn("CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK", consume(e, o, "C1", "D1", **kw).blockers)       # R55 208: BOTH omitted on the actual ML consume of a context-pinned identity is DENIED
+        self.assertFalse(consume(e, o, "C1", "D1").usable_for_simulation)
         eb, ob = resolve("B1", "BIND-B1"); base = consume(eb, ob, "B1", "D2"); self.assertEqual(base.blockers, ()); self.assertTrue(base.usable_for_simulation)   # unrelated BASE (no context args) stays delivered
         self.assertTrue(any(b.startswith("CONTEXT_") for b in consume(eb, ob, "B1", "D2", consumer_h1=dict(h1, REQUEST_ID="ml-B1", MANIFEST_OR_DATASET_BINDING_ID="BIND-B1"), context_h2=h2).blockers))   # a no-context window cannot be dressed with context
 if __name__ == "__main__": unittest.main()

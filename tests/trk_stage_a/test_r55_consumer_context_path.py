@@ -26,7 +26,7 @@ class ConsumerContext(unittest.TestCase):
     def test_fw_context_rides_the_final_resolution_path_into_the_real_desk_and_retry_keeps_the_original_context(self):
         g = self.rig(); h1 = fwh1(); w = FI("FW", "M1", "XAUUSD", "W1"); h2 = self.h2(h1); self.assertEqual(h2["EVENT_RECORD_REFS"], ["E1"])
         o = self.win(g, w, h1, h2); self.assertEqual(g.final_store.evaluations, 1); self.assertEqual(g.final_store.pin_of(w)[-1]["CONTEXT"]["EVENT_RECORD_REFS"], ["E1"])
-        d = OD.OutcomeSeriesDesk(g); d.register_h1(TypedH1(h1), identity=w); r = d.request("rq1", pkg(), ctx(), identity=w); self.assertEqual((r.consumer_binding_id, r.delivered), ("B1", False))
+        d = OD.OutcomeSeriesDesk(g); d.register_h1(TypedH1(h1), identity=w); r = d.request("rq1", pkg(), ctx(), identity=w, consumer_h1=h1, context_h2=h2); self.assertEqual((r.consumer_binding_id, r.delivered), ("B1", False))
         self.assertEqual(self.win(g, w, h1, h2), o); self.assertEqual(g.final_store.evaluations, 1)                       # same identity + same context = stored outcome, no re-evaluation
         self.s.put(ev("E2", rev_at=15, PUBLICLY_AVAILABLE_AT=15, SALIX_RECEIVED_AT=15, AVAILABLE_ASOF=15)); h2b = self.h2(h1, event_idents=["E1", "E2"]); self.assertEqual(h2b["EVENT_RECORD_REFS"], ["E1", "E2"])
         self.assertEqual(code(self.win, g, w, h1, h2b), "RESOLUTION_IDENTITY_PARAMETERS_DIFFER"); self.assertEqual(g.final_store.pin_of(w)[-1]["CONTEXT"]["EVENT_RECORD_REFS"], ["E1"])   # the changed context is refused; the original is retained

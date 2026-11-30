@@ -87,3 +87,26 @@ def test_row_step_verifier_requires_the_typed_binding_when_supplied_and_the_lega
         res = v(r, lambda x, b=b: b.check_row(x, expr)); assert res.status == FAIL and ("typed_manifest_bound", False) in res.checks, why
     st = s._st; raw, et = st._d[TM.key(th)]; st._d[TM.key(th)] = (bytes([raw[0] ^ 0xFF]) + raw[1:], et)                                      # changed artifact after mapping
     assert v(row_t, lambda x: TM.TypedManifestBinding(s, {expr: th}.get).check_row(x, expr)).status == FAIL
+
+
+@pytest.mark.parametrize("field", ["state_schema_version", "logical_encoding_version", "arithmetic_contract_version"])
+def test_a_genuinely_persisted_typed_manifest_with_a_foreign_common_version_field_is_not_bound_to_the_row(field):
+    """R55 (Root 208): the typed manifest's OWN state/encoding/arithmetic identity must be the row's. A self-consistent, honestly persisted manifest (same feature id/version, real hash, supplied mapping) naming a DIFFERENT contract is refused by the shared
+    TypedManifestBinding (both callers inherit it); the matching genuine control passes. No program/grammar/opcode instance is involved (HELD)."""
+    from tests.trk_stage_a import test_r53_row_step_verifier as RV
+    from tests.trk_stage_a.test_r53_row_acceptance import T as RT
+    from stage_a.tracker.verification.verification_result import PASS, FAIL
+    row = RV.chain()[0]; s = store(); expr = "ab" * 32
+    good = s.put(SA.manifest(feature_id=row.feature_id, feature_version=row.feature_version)).manifest_hash
+    bad = s.put(SA.manifest(feature_id=row.feature_id, feature_version=row.feature_version, **{field: "FOREIGN-VERSION"})).manifest_hash; assert bad != good
+    def v(r, th):
+        b = TM.TypedManifestBinding(s, {expr: th}.get)
+        return RV.V.verify_row_step(**dict(row=r, predecessor=None, schema=RV.SCHEMA, reference_step=RV.ref_step, decode=RV.i_dec, encode=RV.i_enc, resolve_inputs=RV.resolver, input_symbols={"x": 0}, recompute_row_hash=lambda x: RV.X.row_hash(RV.RS.independent_dict(RT, x), RT.enums).hex(),
+                                           expect_row_hash=RV.O.row_content_hash(RT, r).hex(), schema_registry=lambda ver: __import__("copy").deepcopy(RV.SCHEMA), typed_manifest_check=lambda x: b.check_row(x, expr)))
+    assert getattr(row, field) != "FOREIGN-VERSION"
+    r_good = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(good)); r_bad = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(bad))
+    ok = v(r_good, good); assert ok.status == PASS and ("typed_manifest_bound", True) in ok.checks                                                 # genuine control through the actual verifier
+    bv = v(r_bad, bad); assert bv.status == FAIL and ("typed_manifest_bound", False) in bv.checks                                                  # self-consistent hash, foreign common version: verifier FAILS
+    with pytest.raises(Refusal) as e: TM.TypedManifestBinding(s, {expr: bad}.get).check_row(r_bad, expr)
+    assert e.value.code == "ROW_" + field.upper() + "_NOT_THE_TYPED_MANIFESTS"
+    assert TM.TypedManifestBinding(s, {expr: good}.get).check_row(r_good, expr) == good                                                       # the refusal changed nothing
