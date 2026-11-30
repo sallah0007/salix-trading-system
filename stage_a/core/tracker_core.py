@@ -508,10 +508,12 @@ class TrackerCore:
         r = TF.resolve_snapshot(self._timeframes, query_asof, streams)
         self._commit(lambda st: (None, ("SNAPSHOT_RESOLVED", {"query_asof": query_asof, "state": r.state, "entries": [[e.timeframe, e.selection.state, e.selection.parent_id, e.vintage, e.watermark, e.state, list(e.reasons)] for e in r.entries]})))
         return r
-    def resolve_sealed_snapshot(self, instrument: str, query_asof: int, fence: int, member_keys: list, parents_by_tf: dict, watermarks_by_tf: dict, mixed_policy_id=None) -> dict:
+    def resolve_sealed_snapshot(self, instrument: str, query_asof: int, fence: int, member_keys: list, parents_by_tf: dict, watermarks_by_tf: dict, mixed_policy_id=None, segmentation=None) -> dict:
         """ONE bounded callpath: seal (store-backed members, half-open fence, mixed-vintage default-deny) -> per-timeframe selection ONLY among SEALED members -> per-timeframe vintage read from the sealed records -> resolve over the bound
         timeframe registry. `parents_by_tf` = {timeframe: [(member_key, complete_bool)]}: the caller names candidate parents and their completeness (segmentation proof is `time_family.parent_complete`, supplied) but AVAILABILITY and VINTAGE come
         from the sealed observation records, never from the caller; a parent excluded by the fence or absent from the seal cannot be selected. `watermarks_by_tf` are SUPPLIED per-timeframe currentness watermarks (no store source exists; unadmitted).
+        R55 (Registry p100): a candidate may be `(key, {"children": [child member keys]})` = PROOF form: the parent id and child ids are the RECORDED `bar_identity` facts of sealed members (children must be sealed members of the child timeframe the registry names), and completeness is `time_family.parent_completeness` against the SUPPLIED `segmentation`
+        ({parent_id: [child ids]}, governed calendar source, never derived/defaulted here): COMPLETE only; INCOMPLETE / UNDETERMINED (no or foreign segmentation) is HELD (not complete); extra/duplicate children and unregistered timeframes refuse. A legacy `(key, bool)` stays accepted but is recorded as CALLER_ASSERTED_UNVERIFIED and is not a proven completeness.
         A non-SEALED kind (mixed view / held policy) is returned UNRESOLVED_HELD with no selection. The result journals the sealed hash it bound. Candidate mechanics: no calendar, freshness policy or threshold is invented."""
         from . import time_family as TF
         if self._timeframes is None: raise Refusal("registry", code="TIMEFRAME_REGISTRY_UNBOUND")
@@ -520,7 +522,7 @@ class TrackerCore:
         if kind != "SEALED" or h is None: return {"state": "UNRESOLVED_HELD", "reason": kind, "base_seal_hash": h, "resolved_manifest_hash": None, "resolution": None}
         st = self._replay(); members = {m["key"]: m for m in st["snaps"][h]["members"]}
         if not self.verify_snapshot(h, instrument, query_asof, fence, member_keys): raise IntegrityFailure("sealed snapshot does not re-derive")
-        streams = {}
+        streams = {}; basis = {}
         for tf, cands in sorted(parents_by_tf.items()):
             self._timeframes.require(tf)
             vint = sorted({m["vintage"] for m in members.values() if m["timeframe"] == tf})
@@ -529,6 +531,22 @@ class TrackerCore:
                 m = members.get(key)
                 if m is None: raise Refusal(key, code="PARENT_NOT_IN_SEALED_SNAPSHOT")                 # excluded by the half-open fence, unknown, or not a member
                 if m["timeframe"] != tf: raise Refusal(key, code="PARENT_TIMEFRAME_MISMATCH")
+                if isinstance(complete, dict):
+                    if set(complete) != {"children"} or not isinstance(complete["children"], (list, tuple)): raise Refusal(key, code="PARENT_COMPLETENESS_PROOF_MALFORMED")
+                    ct = self._timeframes.child_of(tf); ids = []
+                    for ck in complete["children"]:
+                        cm = members.get(ck)
+                        if cm is None: raise Refusal(str(ck), code="CHILD_NOT_IN_SEALED_SNAPSHOT")       # future / fence-excluded / unknown child is not a witness
+                        if cm["timeframe"] != ct: raise Refusal(str(ck), code="CHILD_TIMEFRAME_MISMATCH")
+                        cf = self.observation_facts(ck)
+                        if cf is None: raise Refusal(str(ck), code="CHILD_OBSERVATION_NOT_USABLE")
+                        ids.append(cf["bar_identity"])
+                    pf = self.observation_facts(key)
+                    if pf is None: raise Refusal(key, code="PARENT_OBSERVATION_NOT_USABLE")
+                    state, _ = TF.parent_completeness(self._timeframes, tf, pf["bar_identity"], segmentation, ids)
+                    complete = state == TF.COMPLETE; basis[key] = "SEGMENTATION_PROVEN" if complete else "SEGMENTATION_NOT_COMPLETE_HELD"
+                elif type(complete) is bool: basis[key] = "CALLER_ASSERTED_UNVERIFIED"
+                else: raise Refusal(key, code="PARENT_COMPLETENESS_NOT_BOOLEAN_OR_PROOF")
                 plist.append((key, m["available_asof"], complete))
             streams[tf] = TF.StreamView(tuple(plist), vint[0] if vint else None, watermarks_by_tf.get(tf))       # a SEALED snapshot is single-vintage (mixed => held above), so >1 is unreachable; none => VINTAGE_NOT_RESOLVED
         r = TF.resolve_snapshot(self._timeframes, query_asof, streams)
@@ -536,6 +554,9 @@ class TrackerCore:
                  "vintage": e.vintage, "watermark": e.watermark, "state": e.state, "reasons": list(e.reasons)} for e in r.entries]
         body = {"label": "CANDIDATE_RESOLVED_SNAPSHOT_COMPOSITION_NOT_THE_REGISTRY_TRACKER_SNAPSHOT_MANIFEST", "base_seal_hash": h, "instrument": instrument, "query_asof": query_asof, "fence": fence, "mixed_policy": mixed_policy_id,
                 "registry_basis": [list(x) for x in self._timeframes.basis()], "state": r.state, "entries": ents, "supplied_unadmitted": ["watermarks", "parent_completeness", "segmentation"]}
+        if "SEGMENTATION_PROVEN" in basis.values() or any(v == "SEGMENTATION_NOT_COMPLETE_HELD" for v in basis.values()):          # legacy-only calls keep the original body/hash
+            body["completeness_basis"] = dict(sorted(basis.items()))
+            if "CALLER_ASSERTED_UNVERIFIED" not in basis.values(): body["supplied_unadmitted"] = ["watermarks", "segmentation"]
         mh = domain_hash("TRK/RESOLVED_SNAPSHOT_CANDIDATE", canonical_bytes(body))
         self._commit(lambda st2: (None, None) if mh in st2["resolved"] else (None, ("SNAPSHOT_RESOLVED_MANIFEST", dict(body, resolved_manifest_hash=mh))))
         self._commit(lambda st2: (None, ("SNAPSHOT_RESOLVED", {"query_asof": query_asof, "base_seal_hash": h, "resolved_manifest_hash": mh, "state": r.state, "entries": [[e.timeframe, e.selection.state, e.selection.parent_id, e.vintage, e.watermark, e.state, list(e.reasons)] for e in r.entries]})))
