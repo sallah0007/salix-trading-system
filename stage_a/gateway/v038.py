@@ -209,6 +209,20 @@ def check_h2(fields: dict) -> None:
         if (fields.get(a) is None) != (fields.get(b) is None): raise Refusal(a + "/" + b, code="H2_CONDITIONAL_GROUP_INCOMPLETE")
     if fields["COVERAGE_STATE"] not in ("COMPLETE", "PARTIAL", "DELAYED", "UNKNOWN", "NOT_EVALUATED"): raise Refusal(str(fields["COVERAGE_STATE"]), code="H2_COVERAGE_STATE_VOCABULARY")
 
+def h1_has_context_request(h1: dict) -> bool:
+    """H1 says Event/Context is requested/evaluated iff its CONTEXT group is present with a class other than NOT_REQUESTED (group completeness is `check_h1`'s)."""
+    c = h1.get("CONTEXT_REQUIREMENT_CLASS"); return c is not None and c != "NOT_REQUESTED"
+def check_h1_h2_agree(h1: dict, h2: dict) -> None:
+    """R55 (Registry p294 / Contract H2): the delivery's H2 EVENT_CONTEXT_DELIVERY_BINDING must be the one the H1 consumer binding announces: same CONSUMER_BINDING_ID, and the shared context fields equal (COVERAGE_BASIS only when H1 carries it). Refuses; never reconciles."""
+    check_h2(h2)
+    if h2["CONSUMER_BINDING_ID"] != h1.get("CONSUMER_BINDING_ID"): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
+    for k in H1_CONTEXT_GROUP + ("COVERAGE_BASIS",):
+        if h1.get(k) is not None and h1[k] != h2[k]: raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
+def check_h2_applicability(h1: dict, h2) -> None:
+    if h1_has_context_request(h1):
+        if h2 is None: raise Refusal(str(h1.get("CONSUMER_ID")), code="H2_REQUIRED_FOR_REQUESTED_CONTEXT")           # source: H2 REQUIRED WHEN EVENT/CONTEXT IS PART OF THE DELIVERY
+        check_h1_h2_agree(h1, h2)
+    elif h2 is not None: raise Refusal(str(h1.get("CONSUMER_ID")), code="H2_SUPPLIED_FOR_UNREQUESTED_CONTEXT")             # no context delivery the binding did not announce
 def check_h1_ml_binding(fields: dict, bound_manifest_class, bound_generation_authority_class) -> None:
     """The source-owned part: the classes carried in H1 must equal those of the ACTUAL bound ML manifest / generation, supplied by their owner. Without that owner input the H1 classes are only vocabulary-valid, not verified
     (an exact held slot; nothing is inferred)."""
@@ -255,13 +269,14 @@ def check_binding_matches_identity(h1: dict, identity: FinalResolutionIdentity) 
         raise Refusal("%r!=%r" % (identity.manifest_or_dataset_binding_id, b), code="IDENTITY_BINDING_DIFFERS_FROM_BINDING")
 
 def resolve_both(store: FinalResolutionStore, fw_h1: dict, ml_h1: dict, fw_identity: FinalResolutionIdentity,
-                 ml_identity: FinalResolutionIdentity, evaluate_fw, evaluate_ml) -> dict:
+                 ml_identity: FinalResolutionIdentity, evaluate_fw, evaluate_ml, fw_h2: Optional[dict] = None, ml_h2: Optional[dict] = None) -> dict:
     """Pair-validate first (a pair defect refuses BOTH lanes before any evaluation), then resolve each lane independently under its own
     consumer-local (consumer_id, REQUEST_ID) key through the ordinary store path: no alias namespace, no request-key suffix. A lane's
     failure is returned as that lane's refusal and never alters or blocks the other lane's stored outcome."""
     check_both_separation(fw_h1, ml_h1)
     check_binding_matches_identity(fw_h1, fw_identity)
     check_binding_matches_identity(ml_h1, ml_identity)
+    check_h2_applicability(fw_h1, fw_h2); check_h2_applicability(ml_h1, ml_h2)          # R55: a pair defect in the Event/Context binding refuses BOTH lanes before any evaluation
     out = {}
     for lane, h1, ident, ev in (("FW", fw_h1, fw_identity, evaluate_fw), ("ML", ml_h1, ml_identity, evaluate_ml)):
         try:

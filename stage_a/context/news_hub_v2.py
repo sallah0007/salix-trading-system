@@ -274,7 +274,9 @@ def resolve_context_from_store(store, requirement: str, daily_ident, event_ident
         return f
     daily = None if daily_ident is None else one(daily_ident)
     r = resolve_context(requirement, daily, [one(i) for i in event_idents], decision_cutoff, governed_revision_rule, cutoff_kind)
-    r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}; return r
+    r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
+    r["daily_context"] = None if daily is None else {k: daily.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION")}
+    r["used_event_refs"] = sorted(str(e.get("EVENT_ID") or e.get("EVENT_RECORD_ID")) for e in r["events"]); return r
 
 ADMISSION_STATE = "STRUCTURAL_ONLY_NOT_PROVIDER_OR_SOURCE_ADMITTED"
 
