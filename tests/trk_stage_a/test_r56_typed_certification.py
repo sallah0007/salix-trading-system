@@ -51,6 +51,30 @@ def test_step_cover_classifier_and_projection_breaks_fail_unresolved_is_held():
     assert status(th, m, projection_outputs=lambda n, r: ["P0", "PX"]).status == FAIL
     assert status(th, m, declared_projections=lambda r: None).status == HELD and status(th, m, projection_outputs=None).status == HELD
 
+class Moving:
+    """Root #255 finding: a resolve_step_classes port that answers DIFFERENTLY on a second call for the SAME ref."""
+    def __init__(self, *answers): self.a = list(answers); self.calls = 0
+    def __call__(self, ref): i = min(self.calls, len(self.a) - 1); self.calls += 1; return copy.deepcopy(self.a[i])
+def test_the_class_set_is_resolved_ONCE_and_pinned_for_both_coverage_and_classifier_membership():
+    s, m, th = fx()
+    mv = Moving(["C1"], ["C0"]); r = status(th, m, resolve_step_classes=mv, transition_class_of=lambda n, r: "C0", classifier_outputs=lambda r: ["C1"])
+    assert mv.calls == 1 and r.status == FAIL and any(c[0].startswith("STEP_CLASS_SET") and c[1] == FAIL for c in r.checks)             # one population ['C1']: the C0 transition is for an undeclared class
+    mv = Moving(["C0"], ["C1"]); r = status(th, m, resolve_step_classes=mv); assert mv.calls == 1 and r.status == PASS               # a later different answer is never read
+    mv = Moving(["C0"], ["C0"]); assert status(th, m, resolve_step_classes=mv).status == PASS and mv.calls == 1                       # genuine stable positive, restored same own inputs
+    for bad, want in ((None, HELD), (["C0", "C0"], FAIL), ([1], FAIL), ("C0C", FAIL), ([], FAIL), (5, FAIL)):
+        mv = Moving(bad, ["C0"]); r = status(th, m, resolve_step_classes=mv); assert r.status == want and mv.calls == 1, bad
+    assert status(th, m, resolve_step_classes=lambda ref: (_ for _ in ()).throw(RuntimeError())).status == HELD
+    live = ["C0"]; assert status(th, m, resolve_step_classes=lambda ref: live).status == PASS and live == ["C0"]                           # the pinned copy is detached from the port's own object
+def test_a_moving_class_set_is_refused_before_materialization_in_the_pipeline_and_is_non_pass_on_the_row_route():
+    st = __import__("stage_a.storage.object_store", fromlist=["x"]).InMemoryObjectStore(); holder = {}
+    rig = Rig(store=st, typed_certification=lambda ex: holder["port"](ex)); pkg = package(); rig.issue(pkg)
+    mv = Moving(["C1"], ["C0"]); holder["port"], _ = _mapped(st, pkg, resolve_step_classes=mv, classifier_outputs=lambda r: ["C1"]); out = rig.pipe.run(pkg)
+    assert (out.accepted_ok, out.stage, out.materialization) == (False, "CERTIFICATION", None) and out.typed_certification.status == FAIL and mv.calls == 1
+    pkg2 = package(request_id="REQ-2", attempt_id="ATT-2", order_id="ORD-2"); rig.issue(pkg2); holder["port"], _ = _mapped(st, pkg2); assert rig.pipe.run(pkg2).accepted_ok                      # same own inputs, stable: accepted
+    s = store(); row, m, th = _row(s); b = TM.TypedManifestBinding(s, {"ab" * 32: th}.get)
+    assert _verify(row, th, s, TC.typed_certification_port(b, ports(th, resolve_step_classes=Moving(["C1"], ["C0"]), classifier_outputs=lambda r: ["C1"]))).status == VFAIL
+    assert _verify(row, th, s, TC.typed_certification_port(b, ports(th))).status == VPASS
+
 def test_golden_vectors_need_two_distinct_implementations_bound_to_THIS_manifest_and_bit_exact_answers():
     s, m, th = fx(); g = lambda r: vectors()
     assert status(th, m, golden_vectors=None).status == HELD and status(th, m, golden_vectors=lambda r: (_ for _ in ()).throw(RuntimeError())).status == HELD

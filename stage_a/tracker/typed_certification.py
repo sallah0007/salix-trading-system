@@ -1,6 +1,7 @@
 """R56: OPTIONAL SUPPLIED typed CERTIFICATION seam for the EXISTING Tracker intake route (Parent V1.2 s27 'CERTIFICATION' stage and s28 GENERIC PROGRAM CERTIFICATION; native-export anchors, not ordinals). It is NOT a second registration path or lifecycle object: `TrackerPipeline` calls it at its existing CERTIFICATION stage, BEFORE materialization, and a non-PASS result refuses there (no claim consumed beyond the existing reserve, no materialization, no acceptance).
 It is bound to the SAME exact typed manifest the existing `TypedManifestBinding` maps/loads/re-verifies for the accepted expression manifest. Every certification input is a SUPPLIED port: schema/program compatibility, step-class resolution, transition class, classifier and projection outputs, invariant typecheck, supported operator set, refit and Health definitions, golden vectors and the two evaluator implementations.
 No grammar, opcode, code table, step class, classifier, projection, vector, profile or default is defined here. A missing/unanswering port is HELD (INSUFFICIENT_EVIDENCE), a false/mismatching answer FAILs; neither is ever read as PASS. A PASS is a FUNCTION-IDENTITY result over SUPPLIED inputs: it does NOT show independent authorship of the two implementations, that the supplied inputs are the governed source instances, or 'no arbitrary code / no undeclared I/O' (Python callables cannot prove it), and `qualified` is always False. Candidate/SIM; clears no gate."""
+import copy
 from dataclasses import dataclass
 from typing import Tuple
 from ..errors import Refusal
@@ -39,14 +40,17 @@ def certify_typed_manifest(typed_hash, manifest, ports):
     ck = []
     def put(n, st, why=""): ck.append((n, st, why))
     for port, n in BOOL_PORTS: put(n, *_ask(ports, port, manifest))
-    classes = None
-    try:
-        r = ports.get("resolve_step_classes")(manifest.step_class_set_ref) if callable(ports.get("resolve_step_classes")) else None
-        classes = None if r is None else list(r)
-    except Exception: classes = None
-    if callable(ports.get("resolve_step_classes")) and callable(ports.get("transition_class_of")):
-        st, why, _ = certify_step_cover(manifest, resolve_step_classes=ports["resolve_step_classes"], transition_class_of=ports["transition_class_of"]); put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", st, ";".join(why))
-    else: put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", HELD, "PORT_MISSING")
+    # ONE resolution of STEP_CLASS_SET per certification attempt, detached and then used for BOTH coverage and classifier-output membership (a port that answers differently on a second call can never give the two checks different populations).
+    rsc, unresolved = ports.get("resolve_step_classes"), None
+    if not callable(rsc): raw, unresolved = None, "PORT_MISSING"
+    else:
+        try: raw = copy.deepcopy(rsc(manifest.step_class_set_ref))
+        except Exception as e: raw, unresolved = None, "PORT_RAISED:" + type(e).__name__
+    try: classes = None if raw is None else list(raw)
+    except TypeError: classes = None
+    if callable(ports.get("transition_class_of")) and (raw is not None or unresolved is None):
+        st, why, _ = certify_step_cover(manifest, resolve_step_classes=lambda ref: copy.deepcopy(raw), transition_class_of=ports["transition_class_of"]); put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", st, ";".join(why))
+    else: put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", HELD, unresolved or "PORT_MISSING")
     put("STEP_CLASSIFIER_RETURNS_ONLY_DECLARED_CLASSES", *_subset(ports, "classifier_outputs", "CLASSES", classes, manifest.step_classifier_ref))
     proj = ports.get("declared_projections")
     try: declared_p = None if not callable(proj) else proj(manifest.published_projection_set_ref); declared_p = None if declared_p is None else list(declared_p)
