@@ -8,12 +8,26 @@ from . import dataset_manifest as DM, generation_lifecycle as GL
 def _t(x): return tuple(_t(i) for i in x) if isinstance(x, (list, tuple)) else x
 def _enc(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("utf-8")
 class EventLog:
+    """Event log + a coherent owning HEAD record (`<prefix>/HEAD` = {n, last}: committed event count and the self-check of the last event), maintained with the object store's own compare-and-swap (`put_if_absent` first, then `put_if_match` on the HEAD etag).
+    Recovery trusts only a log whose events are exactly 0..n-1 AND whose HEAD says n with the same last event check, read before and after the events (a moving or unreadable basis refuses). A missing tail, a missing HEAD, a whole log omitted,
+    or an event written but never committed to HEAD (Unknown: the caller was never acknowledged) is NEVER certified as the current complete state; an empty log is accepted only when the caller says `allow_empty=True` (a genuinely fresh store)."""
     def __init__(self, store, prefix, hasher):
-        if not (hasattr(store, "get") and hasattr(store, "put_if_absent") and hasattr(store, "list_prefix") and callable(hasher)) or not prefix: raise Refusal("log", code="DURABLE_ML_PORTS_NOT_SUPPLIED_HELD")
-        self._s, self._p, self._h, self._n = store, prefix, hasher, None
+        if not (hasattr(store, "get") and hasattr(store, "put_if_absent") and hasattr(store, "put_if_match") and hasattr(store, "list_prefix") and callable(hasher)) or not prefix: raise Refusal("log", code="DURABLE_ML_PORTS_NOT_SUPPLIED_HELD")
+        self._s, self._p, self._h, self._n, self._he = store, prefix, hasher, None, None
     def _key(self, i): return "%s/%010d" % (self._p, i)
-    def events(self):
-        keys = sorted(self._s.list_prefix(self._p + "/")); out = []
+    def _hkey(self): return self._p + "/HEAD"
+    def _head(self):
+        try: got = self._s.get(self._hkey())
+        except Exception: raise Refusal(self._p, code="DURABLE_ML_LOG_BASIS_UNREADABLE")
+        if got is None: return None
+        try: h = json.loads(got[0].decode("utf-8")); c = h.pop("check")
+        except Exception: raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_CORRUPT")
+        if not (isinstance(h, dict) and type(h.get("n")) is int and h["n"] >= 0 and c == self._h(h)): raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_CORRUPT")
+        return h, got[1]
+    def events(self, allow_empty=False):
+        try: keys = sorted(k for k in self._s.list_prefix(self._p + "/") if not k.endswith("/HEAD"))
+        except Exception: raise Refusal(self._p, code="DURABLE_ML_LOG_BASIS_UNREADABLE")
+        h1 = self._head(); out = []
         for i, k in enumerate(keys):
             if k != self._key(i): raise Refusal(k, code="DURABLE_ML_LOG_SEQUENCE_GAP")
             got = self._s.get(k)
@@ -23,14 +37,29 @@ class EventLog:
             if not isinstance(e, dict) or "check" not in e or "seq" not in e: raise Refusal(k, code="DURABLE_ML_LOG_EVENT_CORRUPT")
             c = e.pop("check")
             if c != self._h(e) or e["seq"] != i: raise Refusal(k, code="DURABLE_ML_LOG_EVENT_CORRUPT")
-            out.append(e)
-        self._n = len(out); return out
+            e["_check"] = c; out.append(e)
+        h2 = self._head()
+        if (h1 is None) != (h2 is None) or (h1 is not None and h1[0] != h2[0]): raise Refusal(self._p, code="DURABLE_ML_LOG_BASIS_MOVED")
+        if h1 is None:
+            if keys or not allow_empty: raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_MISSING")      # events without a HEAD, or a whole log (HEAD included) omitted
+        else:
+            n = h1[0]["n"]
+            if len(out) < n: raise Refusal(self._p, code="DURABLE_ML_LOG_TAIL_MISSING")
+            if len(out) > n: raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_BEHIND_UNKNOWN")      # an event exists that HEAD never committed: Unknown, never adopted
+            if n and out[-1]["_check"] != h1[0].get("last"): raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_MISMATCH")
+        self._n, self._he = len(out), (None if h1 is None else h1[1])
+        for e in out: e.pop("_check")
+        return out
     def append(self, event):
-        if self._n is None: self.events()
+        if self._n is None: self.events(allow_empty=True)
         e = dict(event); e["seq"] = self._n; e["check"] = self._h({k: v for k, v in e.items() if k != "check"}); data = _enc(e); k = self._key(self._n)
         self._s.put_if_absent(k, data); got = self._s.get(k)
         if got is None or got[0] != data: raise Refusal(k, code="DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER")
-        self._n += 1
+        h = {"n": self._n + 1, "last": e["check"]}; h["check"] = self._h({"n": h["n"], "last": h["last"]}); hd = _enc(h)
+        ok = self._s.put_if_absent(self._hkey(), hd) if self._he is None else self._s.put_if_match(self._hkey(), hd, self._he)
+        g = self._s.get(self._hkey())
+        if not ok or g is None or g[0] != hd: raise Refusal(k, code="DURABLE_ML_LOG_HEAD_NOT_COMMITTED")
+        self._he = g[1]; self._n += 1
 class _Poison:
     def _durable(self, ev):
         if getattr(self, "_poisoned", False): raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
@@ -51,9 +80,9 @@ class DurableDatasetRegistry(_Poison, DM.DatasetRegistry):
         self._guard(); old = dict(self._links); super().link_binding(caller, bid, mid)
         if not self._replaying and self._links != old: self._durable({"op": "link", "caller": caller, "bid": bid, "mid": mid})
     @classmethod
-    def recover(cls, log, grants, grant_source_ref):
+    def recover(cls, log, grants, grant_source_ref, allow_empty=False):
         r = cls(grants, grant_source_ref, log); r._replaying = True
-        for e in log.events():
+        for e in log.events(allow_empty):
             try:
                 if e["op"] == "register": r.register(e["caller"], DM.DatasetProvenanceManifest(**{k: _t(v) for k, v in e["m"].items()}))
                 elif e["op"] == "revoke": r.revoke(e["caller"], e["mid"], e["ts"], e["reason"], e["authority"])
@@ -74,9 +103,9 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
         if not self._replaying: self._durable({"op": "lifecycle", "mid": manifest_id, "state": state, "ts": ts, "reason": reason, "authority": authority})
         return e
     @classmethod
-    def recover(cls, log):
+    def recover(cls, log, allow_empty=False):
         r = cls(log); r._replaying = True
-        for e in log.events():
+        for e in log.events(allow_empty):
             try:
                 if e["op"] == "manifest": r.register_manifest(GL.CertifiedGenerationManifest(**{k: _t(v) for k, v in e["m"].items()}))
                 elif e["op"] == "lifecycle": r.append_lifecycle(e["mid"], e["state"], e["ts"], e["reason"], e["authority"])
@@ -97,9 +126,9 @@ class DurableGenerationAuthority(_Poison, WF.GenerationAuthority):
         n = len(self._audit); super().finalize(caller, manifest_id, ts, reason)
         if not self._replaying and len(self._audit) > n: self._durable({"op": "FINALIZE", "caller": caller, "mid": manifest_id, "ts": ts, "reason": reason})
     @classmethod
-    def recover(cls, registry, grants, grant_source_ref, log):
+    def recover(cls, registry, grants, grant_source_ref, log, allow_empty=False):
         r = cls(registry, grants, grant_source_ref, log); r._replaying = True
-        for e in log.events():
+        for e in log.events(allow_empty):
             try:
                 if e["op"] == "WRITE":
                     m = registry.manifest_of(e["mid"])
@@ -123,9 +152,9 @@ class DurableDatasetAuthority(_Poison, DA.DatasetAuthority):
         if not self._replaying and not had: self._durable({"op": "union", "caller": caller, "ds": dataset_id, "members": list(members), "gens": list(generation_ids)})
         return r
     @classmethod
-    def recover(cls, datasets, generations, log):
+    def recover(cls, datasets, generations, log, allow_empty=False):
         r = cls(datasets, generations, log); r._replaying = True
-        for e in log.events():
+        for e in log.events(allow_empty):
             try:
                 if e["op"] != "union": raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
                 r.declare_union(e["caller"], e["ds"], tuple(e["members"]), tuple(e["gens"]))
