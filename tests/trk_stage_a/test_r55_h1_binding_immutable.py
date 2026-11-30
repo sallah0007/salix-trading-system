@@ -108,3 +108,33 @@ def test_a_resolution_that_fails_at_the_commit_point_mints_no_final_binding_and_
     g.final_store.resolve = failing
     assert code(win, g, w, h1, h2) == "FINAL_STORE_DOWN_TEST" and reg_obj._d == {}                                                              # the window never resolved: no final binding minted
     g.final_store.resolve = real; o = win(g, w, h1, h2); assert reg_obj.get(binding_key("B1")) is not None and win(g, w, h1, h2) == o           # retry reconciles
+
+
+# ---- request ALIAS (Root 211/212 regression): a NEW REQUEST_ID for the SAME final identity reuses the original outcome with the original final H1/context
+def alias_of(h1, rid="rq2"): return dict(h1, REQUEST_ID=rid)
+def test_a_new_request_id_for_the_same_final_identity_reuses_the_original_outcome_context_and_final_binding_fresh_and_recovered_and_on_the_consumer_path():
+    r, s, h1, h2, obj, g, w = rig(); g.binding_registry = FBR(InMemoryObjectStore()); o = win(g, w, h1, h2); d = OD.OutcomeSeriesDesk(g); rec = d.register_h1(TypedH1(h1), identity=w); reg = g.binding_registry
+    final_before = reg._s.get(binding_key("B1")); ev = g.final_store.evaluations; a = alias_of(h1); h2a = r.bind(s, a)["h2"]
+    o2 = win(g, w, a, h2a, "rq2"); assert o2 == o and g.final_store.evaluations == ev == 1                                                     # same identity: original outcome, zero new evaluations
+    assert g.final_store.pin_of(w)[-1]["H1"]["PACKAGE_HASH"] == h1["PACKAGE_HASH"] and "REQUEST_ID" not in g.final_store.pin_of(w)[-1]["H1"]      # the original final H1/context pin retained (alias excluded from the canonical payload identity)
+    assert reg._s.get(binding_key("B1")) == final_before and reg.final_payload("B1")["REQUEST_ID"] == "rq1"                                      # the CBID final object is NOT rewritten and still names the original request
+    assert g.context_readback("rq2", w, a, h2a) == () and g.context_readback("rq1", w, h1, h2) == ()
+    assert code(d.request, "rq2", pkg(), ctx(), identity=w, consumer_h1=a, context_h2=h2a) == "OUTCOME_REQUEST_CONSUMER_BINDING_FOR_DIFFERENT_WINDOW"      # the alias request is NOT usable until its H1 is registered against the issued identity
+    rec2 = d.register_h1(TypedH1(a), identity=w); assert rec2 == rec and d._by_req["rq2"] == "B1" and d._cb["B1"].request_id == "rq1"            # alias correlation is separate: same CBID, original record kept
+    assert d.request("rq2", pkg(), ctx(), identity=w, consumer_h1=a, context_h2=h2a).delivered is False                                       # actual consumer path under the alias (delivered False = held H3)
+    assert d.request("rq1", pkg(), ctx(), identity=w, consumer_h1=h1, context_h2=h2).delivered is False
+    g2 = _gw(); g2.final_store = DS(obj); g2.final_store.recover(); g2.binding_registry = reg; d2 = OD.OutcomeSeriesDesk(g2)                    # restart over retained objects
+    assert win(g2, w, h1, h2) == o and win(g2, w, a, h2a, "rq2") == o and g2.final_store.evaluations == 0
+    d2.register_h1(TypedH1(h1), identity=w); d2.register_h1(TypedH1(a), identity=w); assert d2.request("rq2", pkg(), ctx(), identity=w, consumer_h1=a, context_h2=h2a).delivered is False
+    assert code(d2.request, "rq2", pkg(), ctx(), identity=w) == "CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK"                          # both-omitted still denied under the alias
+@pytest.mark.parametrize("field", FIELDS)
+def test_an_alias_with_a_changed_package_field_a_foreign_identity_or_an_unissued_request_is_still_refused(field):
+    r, s, h1, h2, obj, g, w = rig(); g.binding_registry = FBR(InMemoryObjectStore()); win(g, w, h1, h2); d = OD.OutcomeSeriesDesk(g); d.register_h1(TypedH1(h1), identity=w); reg = g.binding_registry; before = dict(reg._s._d); a = alias_of(h1); h2a = r.bind(s, a)["h2"]
+    bad = dict(a, **{field: "DIFFERENT-SELF-DECLARED-PAYLOAD"}); h2b = r.bind(s, bad)["h2"]
+    assert code(win, g, w, bad, h2b, "rq2") == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER" and dict(reg._s._d) == before                              # changed field under the alias: refused, nothing written
+    win(g, w, a, h2a, "rq2"); assert code(d.register_h1, TypedH1(bad), identity=w) in ("CONSUMER_BINDING_H1_CONTENT_IMMUTABLE", "CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE") and dict(reg._s._d) == before
+    assert g.context_readback("rq2", w, bad, h2b) == ("CONTEXT_NOT_THE_RESOLVED_ONES",)
+    w2 = FI("FW", "M1", "XAUUSD", "W2"); a3 = alias_of(h1, "rq3"); assert code(win, g, w2, a3, r.bind(s, a3)["h2"], "rq3") is None and g.final_store.pin_of(w2)[-1]["H1"]["PACKAGE_HASH"] == h1["PACKAGE_HASH"]   # a DIFFERENT identity may carry the same payload under another request (its own resolution); it is not the first identity's alias
+    assert code(d.register_h1, TypedH1(a3), identity=w2) is None and d._by_req["rq3"] == "B1" and code(d.register_h1, TypedH1(alias_of(h1, "rq3")), identity=w) == "CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY"   # wrong identity/request reassociation: rq3 belongs to w2, not w
+    assert code(d.register_h1, TypedH1(alias_of(h1, "rq-unissued")), identity=w) == "CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY" and dict(reg._s._d) == before   # an unissued alias request is not reassociated
+    assert code(d.request, "rq-unissued", pkg(), ctx(), identity=w) is not None
