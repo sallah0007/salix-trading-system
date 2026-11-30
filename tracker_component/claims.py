@@ -199,6 +199,15 @@ class ClaimService:
                 return rec
         return None
 
+    def claim_order_snapshot(self, subject_key: str, request_id: str):
+        """R56 D1: the claim AND its verified order read from ONE pinned HEAD basis (never two separate syncs composed). Raises Refusal when no claim exists for exactly this subject/request or the order does not verify at that HEAD (revoked/expired/unanchored/subject mismatch).
+        Returns detached copies: {head_seq, head_hash, claim, order}. Read-only; confers no authority (`authorizes` remains the only yes/no)."""
+        head = self._basis()
+        cid = self._p.subject_claim.get(subject_key); c = None if cid is None else self._p.claims.get(cid)
+        if c is None or c["request_id"] != request_id: raise Refusal("NO_CLAIM_FOR_SUBJECT_REQUEST", subject_key)
+        order = self._verify_order(c["order_id"], subject_key, head.seq)
+        return {"head_seq": head.seq, "head_hash": head.hash, "claim": copy.deepcopy(c), "order": copy.deepcopy(order.to_body())}
+
     def authorizes(self, subject_key: str, request_id: str) -> bool:
         """True only if, on the freshly synced journal, a BOUND claim for exactly this subject and request
         exists under an order that still verifies. Never raises: any doubt is False (fail-closed)."""
