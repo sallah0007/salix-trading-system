@@ -201,6 +201,15 @@ class Replay(unittest.TestCase):
         j.append(j.head(), T.WITHDRAWN, {"feature_key": NS + "/1", "feature_version": "1", "reason": "x"})
         j.append(j.head(), T.PUBLISHABLE, pub_body((1, r1.record_hash)))
         with self.assertRaises(Refusal): replay(NS, j.read_from(1))
+    def test_publishable_must_bind_the_accepted_seq_and_the_accepted_verification_hash_each_alone(self):
+        """R55 (B17 body read + mutants): the publishable record is bound to the accepted record by seq AND hash AND verification hash; each mismatch alone (the other two correct) is refused with its own code. Mutants that dropped the seq compare or the verification compare survived before this test."""
+        for kw, why in ((dict(seq=2), "PUBLISHABLE_BINDING_MISMATCH"), (dict(vh="w" * 64), "PUBLISHABLE_VERIFICATION_MISMATCH")):
+            s, j = mk(); r1 = j.append(j.head(), T.CANONICAL_ACCEPTED, accepted_body())
+            j.append(j.head(), T.PUBLISHABLE, pub_body((kw.get("seq", 1), r1.record_hash), vh=kw.get("vh", "v" * 64)))
+            with self.assertRaises(Refusal) as c: replay(NS, j.read_from(1))
+            self.assertEqual(c.exception.code, why)
+        s, j = mk(); r1 = j.append(j.head(), T.CANONICAL_ACCEPTED, accepted_body()); j.append(j.head(), T.PUBLISHABLE, pub_body((1, r1.record_hash)))
+        self.assertEqual(replay(NS, j.read_from(1))["1"].status, "PUBLISHABLE")                                                       # genuine control
     def test_duplicate_acceptance_of_same_version_refused(self):
         s, j = mk(); j.append(j.head(), T.CANONICAL_ACCEPTED, accepted_body())
         j.append(j.head(), T.CANONICAL_ACCEPTED, accepted_body())

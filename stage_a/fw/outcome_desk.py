@@ -3,6 +3,7 @@
 Tracker->FW OUTCOME / TARGET series REQUEST -> RETURN caller (H3 owner path; generic, candidate). A request is accepted only for an FW consumer binding for which THIS Gateway already issued an FW window outcome (the consumer binding id comes from the issued identity and must equal the package's CONSUMER_BINDING_ID);
 the return is the H3 structural decision (`gateway.outcome_series.evaluate`), recorded IMMUTABLY per (request id): a retry with the same package returns the STORED return and never re-evaluates (a later context cannot flip it), a different package under the same request id refuses.
 `delivered` is ALWAYS False: H3 authorization inputs (authorized segments, sealed regions, unseal resolver, applicability, boundary convention) are caller-supplied UNADMITTED, and the real per-field instances (SEGMENT_REF, KNOWABLE_AT, ADMISSIBILITY_STATE derivations) are held (`HELD_FIELDS`, the exact descriptor-binding statuses). Nothing here releases data, appoints an owner or is a Gateway delivery."""
+import json
 from dataclasses import dataclass
 from ..errors import Refusal
 from ..gateway import outcome_series as H
@@ -15,7 +16,7 @@ class ConsumerBindingRecord:
 class OutcomeReturn:
     request_id: str; consumer_binding_id: str; series_id: str; outcome_package_hash: str; decision: H.H3Decision; delivered: bool = False; held_fields: tuple = HELD_FIELDS
 class OutcomeSeriesDesk:
-    def __init__(self, gateway): self._g = gateway; self._r = {}; self._cb = {}; self._by_req = {}
+    def __init__(self, gateway): self._g = gateway; self._r = {}; self._cb = {}; self._h1 = {}; self._by_req = {}
     def register_consumer_binding(self, rec, *, identity):
         """Correlate an H1 CONSUMER_BINDING_ID with the identity (and its MANIFEST_OR_DATASET_BINDING_ID) this Gateway's final store issued for an FW window request. Immutable per CBID and per (consumer, request): a foreign CBID, a different request, or a different manifest binding id refuses; an identical retry is idempotent."""
         fs = getattr(self._g, "final_store", None)
@@ -31,7 +32,12 @@ class OutcomeSeriesDesk:
         from ..gateway.h1_record import TypedH1
         if not isinstance(h1, TypedH1): raise Refusal(type(h1).__name__, code="H1_RECORD_NOT_TYPED")
         if h1.fields["CONSUMER_ID"] != "FW": raise Refusal(h1.fields["CONSUMER_ID"], code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
-        return self.register_consumer_binding(h1.correlation(identity), identity=identity)
+        rec = h1.correlation(identity); cbid = h1.fields["CONSUMER_BINDING_ID"]
+        old = self._h1.get(cbid)
+        if old is not None and old != h1: raise Refusal(cbid, code="CONSUMER_BINDING_H1_CONTENT_IMMUTABLE")           # E09-M1: one final immutable binding per CBID in this desk; a second payload is refused unless identical
+        pin = getattr(self._g, "final_store", None) and self._g.final_store.pin_of(identity)
+        if pin and isinstance(pin[-1], dict) and "H1" in pin[-1] and pin[-1]["H1"] != json.loads(json.dumps(h1.thaw(), sort_keys=True)): raise Refusal(cbid, code="CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE")   # and it must be the H1 the window identity was resolved with (durable pin, survives restart)
+        out = self.register_consumer_binding(rec, identity=identity); self._h1[cbid] = h1; return out
     def request(self, request_id, pkg, ctx, *, identity, consumer_h1=None, context_h2=None):
         if not isinstance(pkg, H.OutcomeSeriesPackage) or not isinstance(request_id, str) or not request_id: raise Refusal("request", code="OUTCOME_REQUEST_MALFORMED")
         fs = getattr(self._g, "final_store", None)
