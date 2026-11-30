@@ -392,7 +392,8 @@ class TrackerCore:
         ups = st["ups"].get(up, [])
         return bool(ups) and all(self._reconstructable(st, u, _seen | {up}) for u in ups)
 
-    def reactivate(self, subject: str):
+    LINEAGE_DIMS = ("DEPENDENCY", "SOURCE", "CODE", "ENVIRONMENT", "CONTRACT")      # Registry p283 (CURRENT) names these five lineages for reactivation; they are dictionary KEYS of SUPPLIED evidence, not a wire/hash layout
+    def reactivate(self, subject: str, lineage=None):
         """The closure is the RECORDED dependency closure (the caller supplies no list). Dependency identity recorded != dependency reconstructable: every ancestor must reproduce from persisted
         material. Current source/code/environment/contract/raw reconstruction PROOF has no bound source, so a QUALIFIED core holds reactivation."""
         if not self.simulation: raise Refusal("reconstruction proof binding unbound", code="RECONSTRUCTION_PROOF_BINDING_UNBOUND_HELD")
@@ -401,8 +402,24 @@ class TrackerCore:
             if q is None or q["reasons"]: raise Refusal(subject, code="REASONS_STILL_OPEN")
             bad = [u for u in self._closure(st, subject) if not self._reconstructable(st, u)]
             if bad: raise Refusal(",".join(bad), code="NOT_RECONSTRUCTABLE")
-            return None, ("Q_REACTIVATE", {"subject": subject})
+            return None, ("Q_REACTIVATE", {"subject": subject, "lineage": self._lineage_check(st, subject, lineage)})
         self._commit(decide)
+
+    def _lineage_check(self, st, subject, lineage):
+        """R56 (Registry p283): reactivation needs complete dependency/source/code/environment/contract lineage for the subject and EVERY recorded closure node. `lineage` is a SUPPLIED callable node -> {dim: non-empty ref}; it is read twice (readback
+        agreement) and every node x dimension must be present, else REACTIVATION_LINEAGE_INCOMPLETE (nothing recorded). None => the legacy SIM path is kept and the record says NOT_SUPPLIED_HELD (never a lineage pass). Real build/deploy provenance instances stay held; a supplied ref is never admitted here."""
+        if lineage is None: return "NOT_SUPPLIED_HELD"
+        if not callable(lineage): raise Refusal("lineage", code="REACTIVATION_LINEAGE_PORT_INVALID")
+        nodes = sorted({subject, *self._closure(st, subject)}); a = {n: lineage(n) for n in nodes}; b = {n: lineage(n) for n in nodes}
+        if a != b: raise Refusal("lineage", code="REACTIVATION_LINEAGE_READBACK_DISAGREES")
+        miss = []
+        for n in nodes:
+            e = a[n]
+            if not isinstance(e, dict) or set(e) - set(self.LINEAGE_DIMS): raise Refusal(n, code="REACTIVATION_LINEAGE_MALFORMED")
+            m = [d for d in self.LINEAGE_DIMS if not (isinstance(e.get(d), str) and e[d])]
+            if m: miss.append(n + ":" + "+".join(m))
+        if miss: raise Refusal(";".join(miss), code="REACTIVATION_LINEAGE_INCOMPLETE")
+        return "SUPPLIED_UNADMITTED"
 
     def _blocked(self, st, key) -> list:
         out = []; q = st["q"].get(key)
