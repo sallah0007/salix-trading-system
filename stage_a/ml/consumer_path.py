@@ -58,6 +58,7 @@ class MLConsumerPath:
             held = held + tuple(x for x in row_snapshot_held(snapshot, None) if x not in held)
         if feature_view is not None:                                                                      # R53: the Tracker REGISTRY section 14 thirteen duties over the registered view that this consumption reads
             blockers += self._view_blockers(feature_view, entry, row)
+            held = held + ("VIEW_SOURCE_DEPENDENCY_VINTAGE_READBACK_NOT_BOUND_HELD",)      # p339 source/dependency identities+vintage: no source in hand relates the view's (ref, hash) sources to the delivered entry's source_or_causal_policy_ref, so that readback is NAMED, never inferred or passed
             if "expected_replay_identity" not in feature_view: held = held + ("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD",)      # legacy scope, disclosed: without a caller-pinned identity a re-registered CHANGED manifest under the same id is judged on its own duties
         else: held = held + ("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED",)
         required = getattr(entry, "requirement_class", None) == REQUIRED
@@ -90,6 +91,7 @@ class MLConsumerPath:
             sym = fv["symbol_of"](b.entry.feature_id) if callable(fv["symbol_of"]) else None
             if sym is None: out.append("CONSUMED_FEATURE_SYMBOL_UNMAPPED_HELD"); continue
             if (sym, b.entry.feature_version) not in declared: out.append("CONSUMED_FEATURE_NOT_DECLARED_IN_VIEW"); continue
+            if b.entry.data_vintage_mode != m.data_vintage_mode: out.append("CONSUMED_VINTAGE_DIFFERS_FROM_VIEW"); continue         # R55 (reviewer, Registry p339 data vintage): the vintage actually DELIVERED must be the vintage the view declares; a RESTATED view with a valid new pin does not bless an ORIGINAL_AS_OBSERVED delivery. Exact string equality only: no vocabulary or mapping chosen
             # exact consumed ROW: the delivered entry carries the canonical transition ref of the row the Gateway served (RowPublication's committed origin). The SUPPLIED subject-bound `row_of_transition(ref)` must read that record back and
             # return (row_content_hash, materialization_version, step_index); the row-content hash is NOT compared with the delivered-feature hash (different domains). No bridge / unresolved (e.g. a legacy feature-version row) => explicit HELD, never a pass.
             try: got = None if bridge is None else bridge(b.entry.canonical_transition_ref)

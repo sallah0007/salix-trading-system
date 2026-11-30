@@ -97,3 +97,14 @@ class ViewInPath(R43.MLIntegration):
             self.assertIn("TRACKER_ML_DUTY_p349_FAIL", b, what); self.assertEqual(b.count("TRACKER_ML_VIEW_IDENTITY_PIN_MISMATCH"), 0, what)
         self.assertEqual(go(feature_view=dict(pfv, expected_replay_identity="")).blockers, ("TRACKER_ML_VIEW_PIN_INVALID",)); self.assertEqual(go(feature_view=dict(pfv, expected_replay_identity=None)).blockers, ("TRACKER_ML_VIEW_PIN_INVALID",))
         self.assertEqual(go(feature_view=dict(pfv, resolvers=dict(res, identity_fn=None))).blockers, ("TRACKER_ML_DUTY_p349_HELD",))              # pin without a recompute rule never passes
+
+    def test_the_view_vintage_must_equal_the_vintage_actually_delivered_even_with_a_valid_new_pin_and_recomputed_identity(self):
+        go, fv, m, st, res = self.build(); self.assertEqual(go(feature_view=fv).blockers, ())                                                   # original-vintage positive on the actual path
+        r = dataclasses.replace(m, data_vintage_mode="RESTATED"); r = dataclasses.replace(r, replay_identity=ident(TM._body(r))); st2 = TM.FeatureViewStore({"ml-writer"}); st2.register("ml-writer", r)
+        bad = dict(fv, store=st2, expected_replay_identity=r.replay_identity)                                                                   # fresh store, valid grants, pin equal to the NEW identity: every p337-p349 duty still passes
+        self.assertEqual(go(feature_view=bad).blockers, ("CONSUMED_VINTAGE_DIFFERS_FROM_VIEW",)); self.assertFalse(go(feature_view=bad).usable_for_simulation)
+        self.assertEqual(go(feature_view=dict(bad, store=st2)).blockers, ("CONSUMED_VINTAGE_DIFFERS_FROM_VIEW",))                              # retry / cold re-run: same verdict
+        cold = TM.FeatureViewStore({"ml-writer"}); self.assertEqual(go(feature_view=dict(bad, store=cold)).blockers, ("TRACKER_ML_VIEW_NOT_REGISTERED",))   # cold: not promoted by absence
+        self.assertEqual(go(feature_view=dict(fv, expected_replay_identity=m.replay_identity)).blockers, ())                                    # genuine original pin still recovers
+        self.assertIn("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED", go().held)                                                                        # no legacy no-view promotion
+        self.assertIn("VIEW_SOURCE_DEPENDENCY_VINTAGE_READBACK_NOT_BOUND_HELD", go(feature_view=fv).held)                                         # source/dependency readback is held, not claimed
