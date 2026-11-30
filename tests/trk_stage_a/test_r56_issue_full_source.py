@@ -46,3 +46,13 @@ class FullIssue(unittest.TestCase):
             old = getattr(src, attr); setattr(src, attr, val); self.assertEqual(code(iss.readback, "rq1", "FW", p, CTX), c, attr); setattr(src, attr, old)
         src.pol = {"p": "HASH-P", "rp": "OTHER"}; self.assertEqual(code(iss.readback, "rq1", "FW", p, CTX), "CONSUMER_RESPONSE_RESOLVER_POLICY_HASH_MISMATCH"); src.pol = {"p": "HASH-P", "rp": "HASH-RP"}
         self.assertIs(iss.readback("rq1", "FW", p, CTX), p)
+    def test_full_path_durable_recover_in_a_fresh_issuer_and_registry_same_process(self):
+        """SAME-PROCESS reconstruction (fresh issuer + fresh registry over the same object store); NOT an OS-worker restart (the legacy durable path has the child-process test)."""
+        from stage_a.storage.object_store import InMemoryObjectStore
+        st = InMemoryObjectStore(); g, reg, w, b = self._fw(); src = Src(); iss = issuer(g, reg, full_source=src, durable=st); p = iss.issue("rq1", {K: "rq1"}, query_asof=15)
+        reg2 = registry(); reg2._rsk = KINDS; g.request_manifests = reg2; fresh = issuer(g, reg2, full_source=src, durable=st)
+        self.assertIs(fresh.readback("rq1", "FW", p, CTX).__class__, p.__class__); self.assertEqual(fresh.readback("rq1", "FW", p, CTX), p)           # recovered from the durable record (manifest re-registered)
+        reg3 = registry(); reg3._rsk = KINDS; g.request_manifests = reg3                                                                             # a fresh issuer WITHOUT the source cannot recover the full path
+        self.assertEqual(code(issuer(g, reg3, durable=st).readback, "rq1", "FW", p, CTX), "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD")
+        reg4 = registry(); reg4._rsk = KINDS; g.request_manifests = reg4; src.cur = set()                                                           # non-current watermark at recovery refuses
+        self.assertEqual(code(issuer(g, reg4, full_source=src, durable=st).readback, "rq1", "FW", p, CTX), "CONSUMER_RESPONSE_WATERMARK_NOT_CURRENT")
