@@ -66,4 +66,7 @@ class CoreProof(unittest.TestCase):
         self.assertEqual(c.resolved_manifest(r["resolved_manifest_hash"])["completeness_basis"][pk["P1"]], "SEGMENTATION_PROVEN")
         c2, pk2, ck2 = self.rig([("P1", 10)], [("c1", 8)], [("m1", 7)]); a2 = A(c2, parent_complete=lambda key, f: True, watermark_source=lambda tf: 19)
         r2 = a2.resolve(instrument="XAUUSD", query_asof=20, fence=20, timeframe="H4", held_inputs=HI, segmentation=SEG2); self.assertNotEqual(r2["state"], "RESOLVED"); self.assertIsNone(r2["manifest"])
+    def test_cross_instrument_member_cannot_enter_the_resolved_path_even_as_a_proven_parent(self):      # TR-15 on the owning snapshot path
+        c, pk, ck = self.rig([("P1", 10)], [("c1", 8), ("c2", 9)]); f = facts(instrument="EURUSD", timeframe="H4", bar_identity="E1"); c.admit_observation(f, b"e", 9, "ORIGINAL_AS_OBSERVED"); ek = c.obs_key(f)
+        self.assertEqual(code(c.resolve_sealed_snapshot, "XAUUSD", 20, 20, [pk["P1"], ek], {"H4": [(ek, True)]}, {"H4": 19}, segmentation=SEG), "CROSS_INSTRUMENT_MEMBER")
 if __name__ == "__main__": unittest.main()
