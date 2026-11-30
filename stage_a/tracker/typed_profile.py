@@ -1,0 +1,15 @@
+"""R55: the generic ASSEMBLY of the `typed_manifest_check` port that a row profile supplies to the independent row verifier / re-verification (`verify_row_step(typed_manifest_check=...)`).
+It composes ONLY existing pieces: the persisted typed-manifest store, the SUPPLIED expression<->typed mapping port and a SUPPLIED `expression_hash_of(row)` port (which accepted expression manifest this row belongs to). Nothing is defaulted: a missing port refuses with a HELD code; no
+mapping, program, table or codec instance is provided here. Candidate/SIM; typed hashes PROVISIONAL (see D13 reconciliation)."""
+from ..errors import Refusal
+from .typed_manifest_store import TypedManifestStore, TypedManifestBinding
+def typed_manifest_check_port(*, obj_store, tables, mapping, expression_hash_of):
+    if obj_store is None or tables is None or not callable(expression_hash_of): raise Refusal("ports", code="TYPED_PROFILE_PORT_MISSING_HELD")
+    binding = TypedManifestBinding(TypedManifestStore(obj_store, tables), mapping)
+    def check(row):
+        try: eh = expression_hash_of(row)
+        except Refusal: raise
+        except Exception as e: raise Refusal(type(e).__name__, code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
+        if not isinstance(eh, str) or not eh: raise Refusal("expression hash", code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
+        return binding.check_row(row, eh)
+    return check
