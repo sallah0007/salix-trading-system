@@ -250,7 +250,36 @@ def _check_inputs(m, resolver, fail):
     except Refusal as e: fail("INPUT_RESOLUTION", e.code); return "RESOLVER_LEFT_INPUTS_UNRESOLVED"
     return "SUPPLIED_RESOLVER_RESOLVED_ALL_NOT_TRACKER_ORIGINATED_EVIDENCE"
 
-def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None) -> Admission:
+FITTING_DUTY_KEYS = ("fitting_window", "target_outcome_consulted", "data_vintage", "instrument_set", "holdout_exposure_state", "attempt_identity", "code_formula_hash")      # CANDIDATE labels for the SEVEN Registry p132 duties (outcome-bearing fitting requires a governed manifest with: fitting window, target/outcome consulted, data vintage, instrument set, holdout exposure state, attempt identity, code/formula hash). NOT a governed carrier or codec.
+def _check_fitting_manifests(pkg, m, source, fail, order_access_of=None):
+    """R56 (Registry p132; B07 'fitting-manifest 7-field completeness NOT enforced'): through an OPTIONAL SUPPLIED readback `source(generation, ref_hash) -> dict|None` (the governed fitting manifest of THAT fit generation), every fit reference must resolve to a record that (1) names the SAME generation and ref_hash, (2) carries all seven duties non-empty (missing = HELD), (3) declares `target_outcome_consulted` as an exact bool and does not CONTRADICT the order's OUTCOME_INFORMATION_ACCESS declaration (outcome consulted without PERMITTED_UNDER_DECLARED_FITTING_CONTRACT refuses), (4) lists the manifest's instrument in its instrument_set. Values are OPAQUE (no fitting algorithm, no canonical carrier/codec, no equality between code_formula_hash and any Tracker hash is claimed). The source is read ONCE per reference; only an exact plain `dict` is accepted and it is deep-copied before use. NOTE (B07, Root source read): `check_conformance` still HARD-REFUSES every PERMITTED_UNDER_DECLARED_FITTING_CONTRACT declaration (PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE); this seam does NOT release that hold and a consistent seven-field record is not a verified contract."""
+    import copy
+    access = (pkg.request_record or {}).get("OUTCOME_INFORMATION_ACCESS")
+    if order_access_of is not None:                                                                  # correlate with the ONE order authority's own stored constraint (ClaimService.verified_order), read ONCE; the ORDER's value is authoritative
+        try: oa = order_access_of(pkg.order_id)
+        except Exception: fail("FITTING_MANIFEST", "FITTING_ORDER_READBACK_HELD"); return
+        if oa != access: fail("FITTING_MANIFEST", "FITTING_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER"); return
+        access = oa
+    for f in m.data["fit_refs"]:
+        g, h = f["generation"], f["ref_hash"]
+        try: rec = source(g, h)
+        except Exception: fail("FITTING_MANIFEST", "FITTING_MANIFEST_SOURCE_RAISED"); continue
+        if rec is None: fail("FITTING_MANIFEST", "FITTING_MANIFEST_HELD:NO_RECORD:%s" % (g,)); continue
+        if type(rec) is not dict: fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED"); continue          # exact dict only: a subclass could answer differently per call
+        try: rec = copy.deepcopy(rec)
+        except Exception: fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED"); continue
+        if rec.get("generation") != g or rec.get("ref_hash") != h or type(rec.get("generation")) is not type(g): fail("FITTING_MANIFEST", "FITTING_MANIFEST_FOREIGN_TO_FIT_REF:%s" % (g,)); continue
+        miss = [k for k in FITTING_DUTY_KEYS if rec.get(k) in (None, "", (), [], {})]
+        if miss: fail("FITTING_MANIFEST", "FITTING_MANIFEST_HELD:MISSING:" + ",".join(miss)); continue
+        c = rec["target_outcome_consulted"]
+        if type(c) is not bool: fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:target_outcome_consulted"); continue
+        if c and access != "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT": fail("FITTING_MANIFEST", "FITTING_MANIFEST_CONTRADICTS_OUTCOME_ACCESS_DECLARATION"); continue
+        iset = rec["instrument_set"]
+        if not (isinstance(iset, (list, tuple)) and all(isinstance(x, str) for x in iset)): fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:instrument_set"); continue
+        if m.instrument not in iset: fail("FITTING_MANIFEST", "FITTING_MANIFEST_INSTRUMENT_NOT_IN_FITTING_SET"); continue
+        if not all(isinstance(rec[k], str) for k in ("attempt_identity", "code_formula_hash")): fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:identity"); continue
+
+def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, order_access_of=None) -> Admission:
     """Pure admissibility + identification (no journal effects)."""
     if not pkg.quant_feature_requested:
         # Explicit NO_QUANT_FEATURE only when no quant build was requested AND none was supplied.
@@ -322,6 +351,7 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
         check_fit_refs(m.data["fit_refs"], accepted_fit_generations)
     except Refusal as e:
         fail("FIT_ANCESTRY", e.code)
+    if fitting_source is not None and m.data["fit_refs"]: _check_fitting_manifests(pkg, m, fitting_source, fail, order_access_of)          # R56 OPTIONAL SUPPLIED (opted-in only); legacy admission is byte-for-byte unchanged without it
     missing = [k for k in REQUIRED_IDENTITY_FIELDS if k not in pkg.identity_fields or pkg.identity_fields[k] is None]
     if missing:
         fail("IDENTITY_CONTENT_KEY", "IDENTITY_FIELDS_MISSING:" + ",".join(missing))

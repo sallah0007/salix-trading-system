@@ -78,7 +78,7 @@ class Outcome:
         return self.accepted is not None
 
 class TrackerPipeline:
-    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None):
+    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None):
         self._store, self._claims, self._journals = store, claims, journals
         self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
@@ -88,6 +88,7 @@ class TrackerPipeline:
         self._typed_cert = typed_certification          # OPTIONAL SUPPLIED typed certification (`typed_certification.typed_certification_port`); absent = legacy SIM route, explicitly NOT typed-certified (limits), never a global denial
         if attempt_time_port is not None: AT.port_ok(attempt_time_port)          # R52 E03-F1: SUPPLIED candidate acceptance-time port (None => no time field is written; historical/untimed records stay UNKNOWN). A plain supplied port is NOT an admitted clock: nothing here qualifies.
         self._attempt_time_port = attempt_time_port
+        self._fitting_source = fitting_source                # R56 OPTIONAL SUPPLIED fitting-manifest readback (Registry p132 seven duties); None => legacy, unchanged
         self._input_resolver = input_resolver                # R55: SUPPLIED resolver for s28 'every input must resolve' (None => duty stays unverified, named)
         self._ancestry_resolver = ancestry_resolver          # R54: EXPLICIT owner-supplied ancestry resolver (None => learned-derived builds are held as ancestry UNKNOWN)
         self._producer_authority = producer_authority        # SUPPLIED source-owned seven-field authority (None => the duty is labelled unverified, not invented)
@@ -129,9 +130,13 @@ class TrackerPipeline:
             pass
 
     # -------------------------------------------------------------------- run
+    def _order_access_of(self, order_id):
+        """R56 B07: the ONE order authority's own stored OUTCOME_INFORMATION_ACCESS constraint (ClaimService.verified_order); a missing order/claim authority or an unverifiable order RAISES (HELD in the caller), never defaults."""
+        c = self._claims.verified_order(order_id).constraints
+        return None if c is None else c.get("OUTCOME_INFORMATION_ACCESS")
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
-        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None))
+        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), order_access_of=(None if getattr(self, "_fitting_source", None) is None else self._order_access_of))
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
