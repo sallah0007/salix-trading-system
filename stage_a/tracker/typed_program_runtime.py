@@ -1,0 +1,78 @@
+"""R56: GENERIC mechanisms for Parent V1.2 s27/s28 (read this pass; native-export anchors 'CERTIFICATION: closed-grammar typecheck; all reachable step classes have transition programs ...' and 'GENERIC PROGRAM CERTIFICATION'): step-class cover, golden-vector gate on two independent implementations, and a typed reference step that evaluates the
+typed manifest's OWN classifier/transition programs through a SUPPLIED program resolver. Nothing here defines a program grammar, opcode, numeric code, step-class instance, classifier, golden vector or program body: every one is a SUPPLIED port/instance (REAL instances HELD). Python callables cannot prove 'no arbitrary
+plugin/code execution' or 'no undeclared I/O' (p28): that duty is NOT discharged here and the resolver owner carries it. Candidate/SIM; clears no gate."""
+import copy, struct
+from ..errors import Refusal
+PASS, FAIL, HELD = "PASS", "FAIL", "HELD"
+def _snap(x): return copy.deepcopy(x)
+
+def certify_step_cover(manifest, *, resolve_step_classes, transition_class_of):
+    """STEP_CLASS_SET <-> TRANSITION_PROGRAM_REFS one-to-one for every reachable class. `resolve_step_classes(step_class_set_ref)` -> iterable of class ids (None = unresolved); `transition_class_of(name, ref)` -> the class id that transition serves (None = unresolved). Returns (status, reasons, {class: (name, ref)})."""
+    why = []
+    try: classes = resolve_step_classes(manifest.step_class_set_ref)
+    except Exception as e: classes = None; why.append("resolve_step_classes:%s" % type(e).__name__)
+    if classes is None: return HELD, why + ["STEP_CLASS_SET_UNRESOLVED"], {}
+    try: classes = list(classes)
+    except TypeError: return FAIL, ["STEP_CLASS_SET_NOT_ITERABLE"], {}
+    if not classes or any(type(c) is not str or not c for c in classes) or len(set(classes)) != len(classes): return FAIL, ["STEP_CLASS_SET_MALFORMED"], {}
+    cover, held = {}, False
+    for name, ref in manifest.transition_program_refs:
+        try: c = transition_class_of(name, ref)
+        except Exception as e: c = None; why.append("transition_class_of:%s" % type(e).__name__)
+        if c is None: held = True; why.append("TRANSITION_CLASS_UNRESOLVED:%s" % name); continue
+        if c not in classes: return FAIL, why + ["TRANSITION_FOR_UNDECLARED_CLASS:%s" % name], {}
+        if c in cover: return FAIL, why + ["CLASS_HAS_TWO_TRANSITIONS:%s" % c], {}
+        cover[c] = (name, ref)
+    if held: return HELD, why, {}
+    missing = [c for c in classes if c not in cover]
+    if missing: return FAIL, why + ["CLASS_WITHOUT_TRANSITION:" + ",".join(sorted(missing))], {}
+    return PASS, why, cover
+
+def _program(resolver, ref):
+    """(identity32, callable) for `ref` or a Refusal. Same discipline as the invariant resolver: a 32-byte identity, the echoed ref must be the requested one, a pinned target_hash must equal the resolved identity."""
+    try: got = resolver(ref)
+    except Exception as e: raise Refusal(type(e).__name__, code="PROGRAM_RESOLVER_RAISED")
+    if not (isinstance(got, tuple) and len(got) == 3): raise Refusal("shape", code="PROGRAM_UNRESOLVED_OR_MALFORMED")
+    ph, prog, echo = got
+    if type(ph) is not bytes or len(ph) != 32 or not callable(prog): raise Refusal("identity", code="PROGRAM_IDENTITY_MALFORMED")
+    if (getattr(echo, "ref_type", None), getattr(echo, "target_id", None), getattr(echo, "target_version", None)) != (ref.ref_type, ref.target_id, ref.target_version): raise Refusal("echo", code="PROGRAM_RESOLVED_REF_MISMATCH")
+    if getattr(ref, "target_hash", None) not in (None, ph): raise Refusal("hash", code="PROGRAM_HASH_MISMATCH")
+    return ph, prog
+
+def typed_reference_step(manifest, *, resolve_step_classes, transition_class_of, program_resolver):
+    """-> step(prior, inputs): the manifest's own STEP_CLASSIFIER program picks a DECLARED class, that class's TRANSITION program computes the successor state. Refuses to build unless the step cover is PASS. Plug the result in as `verify_row_step(reference_step=...)`. Returns (step, program_identities {ref-name: hex})."""
+    st, why, cover = certify_step_cover(manifest, resolve_step_classes=resolve_step_classes, transition_class_of=transition_class_of)
+    if st != PASS: raise Refusal(",".join(why), code="STEP_COVER_" + st)
+    cls_hash, classifier = _program(program_resolver, manifest.step_classifier_ref)
+    progs = {c: _program(program_resolver, ref) for c, (name, ref) in cover.items()}
+    ids = {"classifier": cls_hash.hex(), **{c: p[0].hex() for c, p in progs.items()}}
+    def step(prior, inputs):
+        c = classifier(_snap(prior), _snap(inputs))
+        if type(c) is not str or c not in progs: raise Refusal(repr(c), code="STEP_CLASS_UNDECLARED")          # STEP_CLASSIFIER_REF returns only declared step classes
+        return _snap(progs[c][1](_snap(prior), _snap(inputs)))
+    step.program_identities = ids
+    return step
+
+CATEGORIES = ("boundary", "signed_zero", "subnormal", "overflow", "domain_failure")        # Parent GLOBAL BINARY64 RULES: 'golden vectors include boundary, signed-zero, subnormal, overflow and domain-failure cases'
+def golden_vector_gate(vectors, impl_a, impl_b):
+    """vectors: list of {id, category, inputs, expect}; expect = ("OK", bytes) canonical bits, or ("REFUSE", code). Each implementation takes `inputs` and returns bytes or raises Refusal(code). Both must match the expectation BIT-EXACTLY. HELD unless all five categories are present and the two
+    implementations are distinct function objects with distinct code objects (an IDENTITY check only: it cannot prove independent authorship). Returns (status, reasons)."""
+    why = []
+    if not callable(impl_a) or not callable(impl_b): return HELD, ["IMPLEMENTATION_MISSING"]
+    ca, cb = getattr(impl_a, "__code__", None), getattr(impl_b, "__code__", None)
+    if impl_a is impl_b or ca is None or cb is None or ca is cb: return HELD, ["IMPLEMENTATIONS_NOT_DISTINCT"]
+    if not isinstance(vectors, (list, tuple)) or not vectors: return HELD, ["VECTORS_ABSENT"]
+    seen = set()
+    for v in vectors:
+        if not (isinstance(v, dict) and set(v) == {"id", "category", "inputs", "expect"}): return FAIL, ["VECTOR_MALFORMED"]
+        e = v["expect"]
+        if not (isinstance(e, tuple) and len(e) == 2 and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % v.get("id")]
+        seen.add(v["category"])
+    if not set(CATEGORIES) <= seen: return HELD, ["CATEGORIES_MISSING:" + ",".join(c for c in CATEGORIES if c not in seen)]
+    for tag, impl in (("A", impl_a), ("B", impl_b)):
+        for v in vectors:
+            try: got = ("OK", impl(_snap(v["inputs"])))
+            except Refusal as r: got = ("REFUSE", r.code)
+            except Exception as ex: got = ("RAISED", type(ex).__name__)
+            if got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, v["id"]))
+    return (FAIL, why) if why else (PASS, [])

@@ -13,3 +13,21 @@ def test_genuine_widths_and_byte_string_unchanged():
     class Big(bytes):
         def __len__(self): return 1
     assert E.byte_string(Big(b"abc")) == b"\x00\x00\x00\x03abc"                    # the prefix counts the emitted bytes, not the subclass's claim
+class Flip(bytes):
+    """Root finding on #248: __bytes__ returns a valid-width value on the FIRST call and different bytes on later calls (double conversion)."""
+    def __new__(cls, first, later): o = super().__new__(cls, b""); o.f, o.l, o.n = first, later, 0; return o
+    def __bytes__(self): self.n += 1; return self.f if self.n == 1 else self.l
+@pytest.mark.parametrize("f,w", [(E.hash256, 32), (E.id128, 16), (E.binary64_bits, 8)])
+def test_a_changing_dunder_bytes_is_never_validated_on_one_value_and_returned_as_another(f, w):
+    got = f(Flip(b"x" * w, b"ab")); assert got == b"x" * w and type(got) is bytes and len(got) == w          # the emitted value IS the validated snapshot
+    with pytest.raises(Refusal): f(Flip(b"ab", b"x" * w))                                                      # invalid first conversion is refused (second never rescues it)
+def test_byte_string_frames_the_same_snapshot_it_checks_and_max_len_is_exact():
+    assert E.byte_string(Flip(b"abc", b"z")) == b"\x00\x00\x00\x03abc"
+    assert E.byte_string(b"abc", max_len=3) == b"\x00\x00\x00\x03abc"
+    with pytest.raises(Refusal): E.byte_string(b"abcd", max_len=3)
+    with pytest.raises(Refusal): E.byte_string(Flip(b"abcd", b"a"), max_len=3)
+    assert E.byte_string(bytearray(b"hi")) == b"\x00\x00\x00\x02hi"
+    class Boom(bytes):
+        def __bytes__(self): raise RuntimeError("x")
+    with pytest.raises(Refusal): E.byte_string(Boom())
+    with pytest.raises(Refusal): E.hash256(Boom())
