@@ -48,7 +48,13 @@ DESIGN_LOOKUP_NOT_AUTHORIZATION = True
 PROHIBITED_MERGES = (("tracker-acceptor", "tracker-materializer"), ("tracker-acceptor", "composer-builder"),
                      ("tracker-acceptor", "composer-refitter"), ("tracker-acceptor", "tracker-verifier"))
 
+def _exact(x, code):
+    """Principal / capability / scope names are EXACT str (R56 D2): a str subclass (or an unhashable) with its own __eq__/__hash__ must never alias another name in the lookups below."""
+    if type(x) is not str: raise Refusal(type(x).__name__, code=code)
+    return x
+
 def capabilities(principal: str) -> frozenset:
+    _exact(principal, "PRINCIPAL_NOT_AN_EXACT_STR")
     if principal in R7_REPLICA_ONLY:
         raise Refusal(principal, code="REPLICA_ONLY_ROLE_NOT_IN_E06")
     if principal not in E06:
@@ -57,6 +63,7 @@ def capabilities(principal: str) -> frozenset:
 
 def replica_capabilities(principal: str) -> frozenset:
     """R7 s3 isolated-replica DESIGN lookup. tracker-acceptor is refused: the replica splits it, and a rename must not carry HEAD-write rights."""
+    _exact(principal, "PRINCIPAL_NOT_AN_EXACT_STR")
     if principal == "tracker-acceptor":
         raise Refusal(principal, code="REPLICA_ACCEPTOR_SPLIT_REQUIRED")
     if principal not in REPLICA_ROLES:
@@ -69,18 +76,19 @@ REPLICA_PROHIBITED_MERGES = tuple(sorted({
       for o in ("tracker-materializer", "composer-builder", "composer-refitter", "tracker-verifier")]}))
 
 def replica_check_no_prohibited_merge(held: Iterable[str]) -> None:
-    held = set(held)
+    held = [_exact(p, "PRINCIPAL_NOT_AN_EXACT_STR") for p in held]; held = set(held)
     for p in held: replica_capabilities(p)
     for a, b in REPLICA_PROHIBITED_MERGES:
         if a in held and b in held:
             raise Refusal("%s + %s" % (a, b), code="PROHIBITED_PRINCIPAL_MERGE")
 
 def authorize(principal: str, capability: str) -> None:
+    _exact(capability, "CAPABILITY_NOT_AN_EXACT_STR")
     if capability not in capabilities(principal):
         raise Refusal("%s lacks %s" % (principal, capability), code="CAPABILITY_NOT_GRANTED")
 
 def check_no_prohibited_merge(held: Iterable[str]) -> None:
-    held = set(held)
+    held = [_exact(p, "PRINCIPAL_NOT_AN_EXACT_STR") for p in held]; held = set(held)
     for p in held: capabilities(p)                          # unknown / R7 names refuse first
     for a, b in PROHIBITED_MERGES:
         if a in held and b in held:
@@ -102,6 +110,7 @@ def check_grant_evidence_shape(rec: dict, scope: str = "E06") -> dict:
             raise Refusal(f, code="GRANT_EVIDENCE_FIELD_MISSING")
     if set(rec) - set(GRANT_EVIDENCE_FIELDS):
         raise Refusal("extra", code="GRANT_EVIDENCE_UNKNOWN_FIELD")
+    _exact(scope, "GRANT_EVIDENCE_SCOPE_UNKNOWN")
     if scope == "E06": capabilities(rec["role"])               # role must be an E-06 principal (replica-only names refused)
     elif scope == "REPLICA": replica_capabilities(rec["role"]) # role must have an R7 s3 replica design lookup
     else: raise Refusal(str(scope), code="GRANT_EVIDENCE_SCOPE_UNKNOWN")

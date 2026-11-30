@@ -36,7 +36,7 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | D6 | SD | Y Composer s27 (33 groups) and s28 (23 entries) re-read | see TRK-STAGE-A-R54-S27-S28-COMPARISON.md; 3 generic report gaps fixed with tests failing on the unfixed adapter | 46/20 | applicability predicate, keys for 11 keyless groups, closure record consumption, zero admitted bindings | - |
 | D7 | MR | N | no code | 0/0 | certified-ABSENT certifier role/scope/interval | Manager: which function certifies ABSENT lookups and over what interval? |
 | D8 | SD | N | route_from_adapter maps QUANT/NO_QUANT; DIRECT_TRACKER_FEATURE has no producer; FAILED_BUILD_NOT_ROUTABLE refusal verified in code | 0/0 | DIRECT_TRACKER_FEATURE selector | - |
-| D9 | MR | N | dependency-direction test | 3/0 | Manager mapping stage_a -> tracker_component | Manager: record the mapping or confirm the delta stays code-side. |
+| D9 | MR | N | dependency-direction test | 4/0 | Manager mapping stage_a -> tracker_component | Manager: record the mapping or confirm the delta stays code-side. |
 | D10 | OP | N | status emitter and lifecycle apply are parameter-supplied callers; shadow publisher has NO caller (R54 withdrawal) | 30/55 | provider/time primitive; governed shadow caller | - |
 | D11 | SF | N | PACKAGE_CLASS labels | 2/5 | lane-name instances | - |
 | D12 | SF | N | code follows source text | 0/0 | - | - |
