@@ -38,7 +38,10 @@ class Fwd:
     def put_if_match(self, k, d, e): return self.a.put_if_match(k, d, e)
 def test_body_drift_under_the_same_id_version_is_pinned_and_a_genuine_foreign_record_cannot_substitute():
     ra, sta = mk(); d = ra.admit(rec()); k = [k for k in sta._d if k.startswith("health-profile/")][0]; raw, et = sta.get(k)
-    assert sta.put_if_match(k, raw.replace(b"1", b"2", 1), et)                                                                             # ONLY the body element changes; id/version/shape stay valid
+    import json; from stage_a.storage.byte_primitives import canonical_bytes
+    dec = json.loads(raw); drift = json.loads(raw); drift["body"]["x"][1] = 2
+    assert drift[ID] == dec[ID] and drift[VER] == dec[VER] and drift["body"] != dec["body"] and drift["body"]["x"][0] == dec["body"]["x"][0]       # ONLY decoded body["x"][1] changes; id/version unchanged, asserted BEFORE the CAS
+    assert sta.put_if_match(k, canonical_bytes(drift), et)                                                                                  # re-canonicalised with the candidate writer
     assert code(ra.resolve_for_envelope, {ID: "P", VER: "1"}) == "HEALTH_PROFILE_HASH_MISMATCH"                                           # the admitting instance's own pin
     fresh = R(sta, lambda i, v: rec(), "T"); assert code(fresh.resolve_for_envelope, {ID: "P", VER: "1"}) == "HEALTH_PROFILE_PIN_REQUIRED_HELD"      # fresh instance without a pin is HELD, not trusted
     assert code(fresh.resolve, "P", "1", d.record_hash) == "HEALTH_PROFILE_HASH_MISMATCH" and fresh.admit(rec()).reason == "DIFFERENT_RECORD_ALREADY_UNDER_THIS_ID_VERSION"
