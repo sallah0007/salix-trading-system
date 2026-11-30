@@ -37,7 +37,7 @@ E06 = {
 }
 # R7 section 3 replica-only role names. They are NOT E-06 principals, so the E-06 lookup refuses them by name (use replica_capabilities).
 R7_REPLICA_ONLY = frozenset({"acceptance-origin", "replica-commit-service"})
-_REPLICA_CARRIED = frozenset(E06) - {"tracker-acceptor"}      # R7 s3 table maps these eight to the existing E-06 principals unchanged
+_REPLICA_CARRIED = frozenset(E06) - {"tracker-acceptor"}      # R7 s3 table maps these nine to the existing E-06 principals unchanged
 REPLICA_ROLES = {**{k: E06[k] for k in _REPLICA_CARRIED},
                  "acceptance-origin": frozenset({WRITE_ACCEPTANCE_EVIDENCE}),
                  "replica-commit-service": frozenset({WRITE_HEAD_TRANSITION})}
