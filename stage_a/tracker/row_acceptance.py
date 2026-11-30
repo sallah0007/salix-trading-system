@@ -3,13 +3,14 @@ acceptance in tracker/pipeline. Authority stays with the journal: the typed tran
 conditional HEAD CAS succeeds (Build Plan E01-M1; here HEAD installs the journal record hash, and the typed transition hash is carried in the body and recomputed by two encoders).
 SUPPLIED, never defaulted: attempt-time port (coordination/attempt_time; a fresh time per CAS attempt; AVAILABLE_ASOF == CANONICAL_ACCEPTED_AT), commit-point id port (derivation rule is
 not defined by any source read: unbound = HELD), the verification-evidence ref, currentness state and status event symbols (checked against the supplied code tables).
-NOT claimed: qualified clock, normative commit-point id, byte admission (D13), gate/hold clearance. Legacy feature-VERSION journals and probe path are untouched."""
+GATED rows (R56; Parent p236-243, Typed Annex p357-358/p415-416 'GATE_DEPENDENCY_TRANSITION_REF required IFF gated'): a gated row REQUIRES a gate_dependency_transition_ref, an ungated row must not carry one, and a gated acceptance also REQUIRES an OPTIONAL SUPPLIED relation port `gate_dependency_relation(ref, row) -> True` that vouches the ref names an ACCEPTED transition standing in the source-owned relation to the row's GATE_DEPENDENCY_HASH (no source read defines that equality, so no hash/ref-target equality is invented here); missing port = HELD; false/non-True/raising/malformed = refused. All before any time mint or append. NOT claimed: qualified clock, normative commit-point id, byte admission (D13), gate/hold clearance. Legacy feature-VERSION journals and probe path are untouched."""
 import copy, json
 from ..errors import Refusal, UnknownCommit, IntegrityFailure, StaleFence
 from ..coordination import attempt_time as AT
 from tracker_component.journal_port import HeadMismatch
 from tracker_component.canonical import canonical_json
 from ..schema import objects as O, independent as X
+from ..schema.encoding import Ref
 from .materialization.row_store import _xref, _ref_j
 from .verification.verification_result import issued_by_verifier_run, PASS
 from .verification.row_step_verifier import SCOPE_ROW_STEP
@@ -27,11 +28,12 @@ def transition_independent_dict(t, c):
             "currentness_state_at_acceptance": t.enums["CURRENTNESS_STATE"][c.currentness_state_at_acceptance], "status_event": t.enums["TRANSITION_STATUS_EVENT"][c.status_event]}
 
 class RowAcceptor:
-    def __init__(self, journals, rows, tables, time_port, commit_point_port):
+    def __init__(self, journals, rows, tables, time_port, commit_point_port, gate_dependency_relation=None):
         AT.port_ok(time_port)
         if commit_point_port is None: raise Refusal("commit-point id port", code="COMMIT_POINT_RULE_NOT_SUPPLIED_HELD")
         if not callable(getattr(commit_point_port, "derive", None)): raise Refusal("commit-point id port", code="COMMIT_POINT_PORT_INVALID")
-        self._j, self._rows, self._t, self._time, self._cp = journals, rows, copy.deepcopy(tables), time_port, commit_point_port
+        if gate_dependency_relation is not None and not callable(gate_dependency_relation): raise Refusal("gate dependency relation port", code="GATE_DEPENDENCY_RELATION_PORT_INVALID")
+        self._j, self._rows, self._t, self._time, self._cp = journals, rows, copy.deepcopy(tables), time_port, commit_point_port; self._gate_rel = gate_dependency_relation
 
     @staticmethod
     def _accepted_rows(records):
@@ -53,6 +55,20 @@ class RowAcceptor:
         if sub.get("schema_identity") != "REGISTRY_BOUND": raise Refusal(row_hash, code="ROW_SCHEMA_IDENTITY_NOT_REGISTRY_BOUND")
         if sub.get("invariants") not in ("EVALUATED_PASS", "NONE_DECLARED"): raise Refusal(row_hash, code="ROW_INVARIANTS_NOT_EVALUATED")
 
+    def _check_gate(self, row, row_hash, ref):
+        """Typed Annex p415-416: the transition ref is required IFF the row is gated. Runs BEFORE any time mint/append; a supplied relation port decides the (source-owned, unspecified) ref<->GATE_DEPENDENCY_HASH relation."""
+        gated = row.speculation_mode == "GATED_ONE_STEP"
+        if not gated:
+            if ref is not None: raise Refusal(row_hash, code="GATE_DEPENDENCY_TRANSITION_REF_NOT_ALLOWED_FOR_UNGATED_ROW")
+            return
+        if ref is None: raise Refusal(row_hash, code="GATE_DEPENDENCY_TRANSITION_REF_REQUIRED_FOR_GATED_ROW")
+        if type(ref) is not Ref: raise Refusal(row_hash, code="GATE_DEPENDENCY_TRANSITION_REF_MALFORMED")
+        if not isinstance(ref.target_id, bytes) or not ref.target_id or not isinstance(ref.target_hash, bytes) or len(ref.target_hash) != 32: raise Refusal(row_hash, code="GATE_DEPENDENCY_TRANSITION_REF_MALFORMED")
+        if self._gate_rel is None: raise Refusal(row_hash, code="GATE_DEPENDENCY_RELATION_NOT_SUPPLIED_HELD")
+        try: ok = self._gate_rel(ref, row)
+        except Exception: raise Refusal(row_hash, code="GATE_DEPENDENCY_RELATION_PORT_RAISED")
+        if ok is not True: raise Refusal(row_hash, code="GATE_DEPENDENCY_RELATION_NOT_VERIFIED")
+
     def accept(self, row_hash, *, verification_result, verification_evidence_ref, currentness_state, status_event, gate_dependency_transition_ref=None):
         row = self._rows.load(row_hash)                                         # committed, re-verified row only
         self._bind_evidence(row_hash, verification_result, verification_evidence_ref)
@@ -61,6 +77,7 @@ class RowAcceptor:
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance")
             basis = j.head(); acc = self._accepted_rows([r for r in j.read_from(1) if r.seq <= basis.seq])
             if row_hash in acc: return acc[row_hash]                              # idempotent replay: the SAME record, no new time
+            self._check_gate(row, row_hash, gate_dependency_transition_ref)
             if row.predecessor_row_hash is not None and row.predecessor_row_hash.hex() not in acc: raise Refusal(row_hash, code="PREDECESSOR_ROW_NOT_ACCEPTED")
             cp = self._cp.derive(row_hash)
             if type(cp) is not bytes or len(cp) != 16: raise Refusal("commit-point id", code="COMMIT_POINT_ID_INVALID")
