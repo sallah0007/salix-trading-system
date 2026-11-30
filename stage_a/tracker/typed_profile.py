@@ -12,4 +12,6 @@ def typed_manifest_check_port(*, obj_store, tables, mapping, expression_hash_of)
         except Exception as e: raise Refusal(type(e).__name__, code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
         if not isinstance(eh, str) or not eh: raise Refusal("expression hash", code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
         return binding.check_row(row, eh)
+    check.relation = binding.typed_hash_for                                  # (expression hash) -> (typed hash hex, persisted + re-verified typed manifest); refuses UNBOUND/ABSENT/NOT_PERSISTED/corrupt
+    check.expression_of = expression_hash_of                                 # (row) -> the accepted EXPRESSION manifest hash the supplied port says the row belongs to; maintenance compares it to the REQUESTED feature's accepted manifest
     return check

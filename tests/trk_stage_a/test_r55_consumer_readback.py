@@ -65,12 +65,13 @@ class MLReadback(_Caller):
         reg = GL.GenerationRegistry(); wf = WF.GenerationAuthority(reg, {"MANIFEST_WRITER": {"w1"}, "FINALIZER": {"f1"}}, "TEST-LABELS-NOT-PRINCIPALS"); wf.write_manifest("w1", man("G1")); wf.finalize("f1", "G1", 10, "cert")
         dsr = DM.DatasetRegistry({"w"}, "TEST-GRANT-LABEL"); auth = DA.DatasetAuthority(dsr, reg)
         for d in ("D1", "D2"): dsr.register("w", ds(d)); auth.declare_union("w", d, ())
-        gw = cob.gateway; cat = {}                                                                                                   # the separated caller's own Gateway + final store
+        gw = gw_main = cob.gateway; cat = {}                                                                                                   # the separated caller's own Gateway + final store
         def resolve(tag, bind, h1=None, h2=None):
             b = G.HealthBinding(FB, fkb.feature_version, I, I); self.c.associate_subject(fkb.key(), b, "assoc-" + tag); e = __import__("tests.trk_stage_a.test_r41_separated_caller", fromlist=["_entry"])._entry(fid=FB, ver=fkb.feature_version)
             health = self.c.gateway_health(fkb.key(), fkb.feature_version, 12, R("hl-" + tag), 11, binding=b, require_ancestry=True)
             return e, gw.resolve_window("ml-" + tag, FI("ML", bind, "XAUUSD", tag), e, I, I, 3, 20, health, consumer_h1=h1, context_h2=h2)
-        def consume(e, o, tag, dsid, **k):
+        def consume(e, o, tag, dsid, _gw=None, **k):
+            gw = _gw or gw_main
             j = MI.MLIntegration.joins(self, e, "BIND-" + tag, dsid, "G1", reg.manifest_of("G1"), reg); cat[(e.feature_id.hex(), e.feature_version)] = ("d", "f", "g")
             return CP.MLConsumerPath(gateway=gw, final_store=gw.final_store, authority=auth, generations=reg, writer=wf, tables=T).consume("w", ds(dsid), e, o, "ml-" + tag, row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, joins=j, fence=10,
                                                                                                                               eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=HF.ml_supplier(e, dsid), catalog_snapshot=cat or None, **k)
@@ -86,6 +87,15 @@ class MLReadback(_Caller):
         for kw in ({}, {"consumer_h1": None, "context_h2": None}):
             self.assertIn("CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK", consume(e, o, "C1", "D1", **kw).blockers)       # R55 208: BOTH omitted on the actual ML consume of a context-pinned identity is DENIED
         self.assertFalse(consume(e, o, "C1", "D1").usable_for_simulation)
+        # ---- RESTART: a NEW Gateway + a NEW DurableFinalResolutionStore instance over the SAME retained durable objects (one Python process; the dataset/generation/writer registries below are the SAME in-memory objects, not durable, and no OS worker is started)
+        from stage_a.gateway import durable_final_store as DFS
+        import tests.trk_stage_a.test_r38_composition as T38
+        gw2 = T38._g(gw.status, self.c); gw2.final_store = DFS.DurableFinalResolutionStore(gw.final_store._o); gw2.final_store.recover(); ev0 = gw2.final_store.evaluations
+        health2 = self.c.gateway_health(fkb.key(), fkb.feature_version, 12, R("hl-C1r"), 11, binding=G.HealthBinding(FB, fkb.feature_version, I, I), require_ancestry=True)
+        o_r = gw2.resolve_window("ml-C1", FI("ML", "BIND-C1", "XAUUSD", "C1"), e, I, I, 3, 20, health2, consumer_h1=h1, context_h2=h2); self.assertEqual(gw2.final_store.evaluations, ev0)          # the stored outcome is returned, nothing re-evaluated
+        again = consume(e, o_r, "C1", "D1", _gw=gw2, consumer_h1=h1, context_h2=h2); self.assertEqual(again.blockers, ()); self.assertTrue(again.usable_for_simulation)           # original context read back from the RECOVERED pin
+        self.assertIn("CONTEXT_NOT_THE_RESOLVED_ONES", consume(e, o_r, "C1", "D1", _gw=gw2, consumer_h1=h1, context_h2=dict(h2, EVENT_RECORD_REFS=["E9"])).blockers)                      # a later correction cannot rewrite the same window after restart
+        for kw in ({}, {"consumer_h1": h1}): self.assertTrue(consume(e, o_r, "C1", "D1", _gw=gw2, **kw).blockers, kw)                                                                    # missing context is denied on the restarted consume path
         hn = {k: v for k, v in CC.mlh1().items() if not k.startswith(("CONTEXT_", "SOURCE_AVAIL", "COVERAGE_", "EVENT_PRESENCE", "APPLICABILITY_"))}; hn.update(REQUEST_ID="ml-N1", MANIFEST_OR_DATASET_BINDING_ID="BIND-N1")
         en, on = resolve("N1", "BIND-N1", hn, None); self.assertEqual(gw.final_store.pin_of(gw.final_store.identity_of("ML", "ml-N1"))[-1]["CONTEXT"], None)       # genuine NOT_REQUESTED ML window: pin marker with CONTEXT=None
         for kw in ({}, {"consumer_h1": hn}): nr = consume(en, on, "N1", "D2", **kw); self.assertEqual(nr.blockers, ()); self.assertTrue(nr.usable_for_simulation)      # delivered with both omitted and with H1 only; no H2 fabricated

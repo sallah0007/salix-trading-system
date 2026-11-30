@@ -71,6 +71,6 @@ class MaintTypedRoute(MaintTyped):
         for why, mp in (("unbound mapping", None), ("absent mapping", lambda e: None), ("mapped to an unpersisted typed manifest", lambda e: "1" * 64)):
             port = typed_manifest_check_port(obj_store=ts, tables=SA.T, mapping=mp, expression_hash_of=expr)
             b = self.reg(self.prof(self.src, typed_manifest_check=port)); r = RM.verify_stored_rows(b)
-            self.assertEqual(r["overall"], "FAIL", why); self.assertTrue(all(v[0] == "FAIL" and "typed_manifest_bound" in v[1] for k, v in r["rows"].items() if v[0] != "PENDING"), why)             # every accepted row refused by the typed check, never skipped
+            self.assertEqual(r["overall"], "FAIL", why); self.assertTrue(all(v[0] == "FAIL" and ("typed_manifest_bound" in v[1] or v[1].startswith("TYPED_MANIFEST_RELATION_UNAVAILABLE:")) for k, v in r["rows"].items() if v[0] != "PENDING"), (why, r["rows"]))             # every accepted row refused by the typed check, never skipped
             self.assertEqual([x[2] for x in self.maint(13)], ["RECORDED_NOT_PASS"], why); self.denied("B", "t-" + why[:3], 0, 14)                                      # both consumers deny the affected feature
         self.reg(); self.assertEqual([x[2] for x in self.maint(20)], ["VERIFIED"]); self.delivered("B", "back", 0, 21)                                                        # control: the legacy profile returns to PASS
