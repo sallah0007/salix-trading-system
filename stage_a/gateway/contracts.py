@@ -180,7 +180,7 @@ class SimulatedGateway:
         V.check_h1(h1); V.check_binding_matches_identity(h1, identity)
         if h1["REQUEST_ID"] != request_id: raise Refusal("%r!=%r" % (h1["REQUEST_ID"], request_id), code="CONTEXT_H1_REQUEST_ID_DIFFERS")
         V.check_h2_applicability(h1, h2)
-        try: h1c = json.loads(json.dumps(h1, sort_keys=True))                    # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; JSON-friendly copy, no aliasing
+        try: h1c = {k: v for k, v in json.loads(json.dumps(h1, sort_keys=True)).items() if k != "REQUEST_ID"}      # canonical payload identity EXCLUDES the consumer-local REQUEST_ID alias (checked above against THIS call's request id); every other field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID, is pinned                    # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; JSON-friendly copy, no aliasing
         except (TypeError, ValueError): raise Refusal(request_id, code="CONTEXT_H1_CONTENT_NOT_PINNABLE")
         if h2 is None: return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": None, "H1": h1c}
         if h2["AVAILABLE_ASOF"] != fence: raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], fence), code="CONTEXT_CUTOFF_DIFFERS_FROM_RESOLUTION_FENCE")
