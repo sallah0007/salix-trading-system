@@ -257,6 +257,25 @@ def resolve_context(requirement: str, daily_record, event_records, decision_cuto
             "events": used, "withheld": withheld, "multiple_candidates": multi, "selection_rule": governed_revision_rule, "selection_rule_verified": False,
             "admission": ADMISSION_STATE}
 
+def resolve_context_from_store(store, requirement: str, daily_ident, event_idents, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None) -> dict:
+    """R55 (integrated caller): the OWNING route from stored Event/Context facts to the resolver. Every fact is read ONLY through `EventContextStore.get_for_semantic_use` (pinned raw bytes, detached validation, exact-None success): there is NO raw `get` fallback here.
+    Fail-closed: store not an EventContextStore -> CONTEXT_STORE_NOT_SUPPLIED; semantic port unbound -> EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT (checked BEFORE any read, so an unbound port cannot be bypassed by naming no fact); a NAMED fact that is absent/hidden-pending -> CONTEXT_NAMED_FACT_ABSENT (not 'no daily record'); a non-dict decoded fact -> CONTEXT_FACT_NOT_A_RECORD.
+    NOT_REQUESTED touches the store not at all (the independent context route is preserved). Raw/history/forensic reads (`get`, `corrections_of`, `source`) are unchanged. Declared-edge / cutoff / currentness / late-actual / coverage rules are `resolve_context`'s, unchanged.
+    The semantic port is SUPPLIED: the four-token / check_event_record style checker is structural only, not a complete governed factual-semantics validator; its real instance and the store's codec (D13) remain source-owned HELD."""
+    from .event_context_store import EventContextStore
+    if requirement == "NOT_REQUESTED": return resolve_context(requirement, None, [], decision_cutoff, governed_revision_rule, cutoff_kind)
+    if not isinstance(store, EventContextStore): raise Refusal("store", code="CONTEXT_STORE_NOT_SUPPLIED")
+    if not store.semantic_port_bound: raise Refusal("semantic port", code="EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT")
+    if not isinstance(event_idents, (list, tuple)) or any(not (isinstance(i, str) and i) for i in event_idents) or len(set(event_idents)) != len(event_idents) or not (daily_ident is None or (isinstance(daily_ident, str) and daily_ident)): raise Refusal("idents", code="CONTEXT_IDENTS_INVALID")
+    def one(i):
+        f = store.get_for_semantic_use(i)
+        if f is None: raise Refusal(i, code="CONTEXT_NAMED_FACT_ABSENT")
+        if not isinstance(f, dict): raise Refusal(i, code="CONTEXT_FACT_NOT_A_RECORD")
+        return f
+    daily = None if daily_ident is None else one(daily_ident)
+    r = resolve_context(requirement, daily, [one(i) for i in event_idents], decision_cutoff, governed_revision_rule, cutoff_kind)
+    r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}; return r
+
 ADMISSION_STATE = "STRUCTURAL_ONLY_NOT_PROVIDER_OR_SOURCE_ADMITTED"
 
 def consumer_events(result: dict) -> list:
