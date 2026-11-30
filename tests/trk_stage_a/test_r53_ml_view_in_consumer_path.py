@@ -22,15 +22,19 @@ def ident(body): return hashlib.sha256(json.dumps(body, sort_keys=True, default=
 class ViewInPath(R43.MLIntegration):
     test_r53_separated_child_acceptance_then_BOTH_FW_and_ML_deny_the_unknown_ancestry_feature_and_the_unrelated_BASE_delivers_to_both_before_between_after = None
     test_separated_acceptance_to_both_consumers_then_ml_writer_dataset_union_request_reverse_h1_and_six_joins_on_the_same_objects = None
+    def ml_registries(self):                                   # R56: overridable carriers (default in-memory, unchanged)
+        reg = GL.GenerationRegistry(); wf = WF.GenerationAuthority(reg, {"MANIFEST_WRITER": {"w1"}, "FINALIZER": {"f1"}}, "TEST-LABELS-NOT-PRINCIPALS"); dsr = DM.DatasetRegistry({"w"}, "TEST-GRANT-LABEL"); return reg, wf, dsr, DA.DatasetAuthority(dsr, reg)
+    def final_raw(self): return InMemoryObjectStore()
+    def view_store(self): return TM.FeatureViewStore({"ml-writer"})
     def build(self):
         pb, fkb, cob = self._feature("mom4", 2); rb = cob.accept_and_publish(pb, supplied(feature_id=FB), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=AP, accept_fn=self.acc); self.assertEqual(rb.status, "PUBLISHED_SIMULATION"); self.c.declare_ancestry_complete(fkb.key(), "src")
-        reg = GL.GenerationRegistry(); wf = WF.GenerationAuthority(reg, {"MANIFEST_WRITER": {"w1"}, "FINALIZER": {"f1"}}, "TEST-LABELS-NOT-PRINCIPALS"); wf.write_manifest("w1", man("G1")); wf.finalize("f1", "G1", 10, "cert")
-        dsr = DM.DatasetRegistry({"w"}, "TEST-GRANT-LABEL"); auth = DA.DatasetAuthority(dsr, reg); dsr.register("w", ds("D1")); auth.declare_union("w", "D1", ())
+        reg, wf, dsr, auth = self.ml_registries(); wf.write_manifest("w1", man("G1")); wf.finalize("f1", "G1", 10, "cert")
+        dsr.register("w", ds("D1")); auth.declare_union("w", "D1", ())
         rig = self.rig; mh = AM.read_accepted_manifest(rig.journals.journal(fkb.namespace()), rig.store, fkb).manifest_hash; rows = RS.PendingRowStore(rig.store, RT); a = RA.RowAcceptor(rig.journals, rows, RT, Time(20), CPORT()); hs = []
         fixed = dict(FX, feature_id=FB, feature_version=fkb.feature_version, quant_manifest_hash=bytes.fromhex(mh), instrument_id=I, timeframe_id=I, materialization_version="mrow"); ch = RS.CommittedRowChain(StateRowBuilder(SCHEMA, RT, enc, dec, fixed), rows); ph = None
         for i, x in enumerate([1.0, 2.0]):
             row, rc = ch.step(step_fn, ph, {"x": x}, **rkw(i, origin=ph is None)); acc(a, rc.row_hash); hs.append(rc.row_hash); ph = rc.row_hash
-        ns = RA.row_namespace(row); j = rig.journals.journal(ns); cob._gf = lambda proj: _gw(proj, self.c, InMemoryObjectStore())
+        ns = RA.row_namespace(row); j = rig.journals.journal(ns); cob._gf = lambda proj: _gw(proj, self.c, self.final_raw())
         rp = RP.RowPublication(cob._path, rig.journals, rows, RT, rig.store)
         for i, h in enumerate(hs): cob.publish_accepted_row(rb, rp, h, "SIM_CUR", sequence=i + 1, visible_at=50, published_projection_hash=RH, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=R("pol"))
         fixed2 = dict(fixed, materialization_version="mother"); row5, rc5 = RS.CommittedRowChain(StateRowBuilder(SCHEMA, RT, enc, dec, fixed2), rows).step(step_fn, None, {"x": 4.0}, **rkw(2, origin=True)); acc(a, rc5.row_hash)       # SAME feature/version, a DIFFERENT real MV + step, accepted+published, NOT in the view
@@ -55,13 +59,13 @@ class ViewInPath(R43.MLIntegration):
         res = dict(accepted_hash=lambda f, v: mh if (f, v) == (fkb.feature_id, fkb.feature_version) else None, row_availability=avail, row_scope=lambda h: (I.hex(), I.hex()), row_fit_ref=lambda h: None, eligible=lambda *x: True, identity_fn=ident,
                    row_owner=lambda h: (fkb.feature_id, rows.load(h).feature_version, rows.load(h).quant_manifest_hash.hex()) if rows.load(h).feature_id == FB else None, lineage_of=lambda f, v: {"SRC/close"}, target_known=lambda t, h: True, split_policy=lambda sp: True)
         m = TM.FeatureViewManifest("fv-1", ((fkb.feature_id, fkb.feature_version, mh),), (("SRC/close", "ab" * 32),), "ORIGINAL_AS_OBSERVED", "tgt-1", "h-1", ("LBL/outcome",), (("train", 0, 100), ("validation", 100, 150), ("test", 150, 200)), (("w1", 0, 90),), (), (("standard-scaler", "s-1", "w1"),), 10_000, ((I.hex(), I.hex()),), tuple((fkb.feature_id, h) for h in hs), (), "")
-        m = dataclasses.replace(m, replay_identity=ident(TM._body(m))); st = TM.FeatureViewStore({"ml-writer"}); st.register("ml-writer", m)
+        m = dataclasses.replace(m, replay_identity=ident(TM._body(m))); st = self.view_store(); st.register("ml-writer", m)
         fv = dict(store=st, manifest_id="fv-1", resolvers=res, symbol_of=lambda fid: fkb.feature_id if fid == FB else None, row_of_transition=bridge)
         def go(which="exact", **k):
             e_, o_, bind, tag = win[which]; req = k.pop("req", None); e_ = e_ if req is None else dc.replace(e_, requirement_class=req, absence_rule_ref=R("abs")); kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=HF.ml_supplier(e_, "D1"))
             kw.update(k); j = self.joins(e_, bind, "D1", "G1", reg.manifest_of("G1"), reg)
             return CP.MLConsumerPath(gateway=cob.gateway, final_store=cob.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB).consume("w", ds("D1"), e_, o_, "ml-" + tag, joins=j, catalog_snapshot={(e_.feature_id.hex(), e_.feature_version): ("d", "f", "g")}, **kw)
-        return go, fv, m, st, res
+        self.parts = dict(win=win, res=res, fv=fv, m=m, cob=cob, rb=rb, rows=rows, rp=rp, reg=reg, wf=wf, auth=auth, dsr=dsr, fkb=fkb, rig=rig, row=row, bridge=bridge, mh=mh, hs=hs, st=st); return go, fv, m, st, res
     def test_the_view_duties_gate_the_actual_consumption_and_an_unbound_or_failing_duty_blocks_it(self):
         go, fv, m, st, res = self.build(); base = go(); self.assertEqual(base.blockers, ()); self.assertIn("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED", base.held)                      # legacy no-view: not blocked, named HELD (NOT all-13 validated)
         ok = go(feature_view=fv); self.assertEqual(ok.blockers, ()); self.assertTrue(ok.usable_for_simulation); self.assertFalse(ok.qualified); self.assertNotIn("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED", ok.held)   # genuine exact-row delivery

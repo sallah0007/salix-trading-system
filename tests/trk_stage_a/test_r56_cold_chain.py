@@ -1,0 +1,69 @@
+"""R56 ONE-WORKER cold chain (see r56_cold_chain.py): parent seeds ONE shared TEST FileObjectStore; a SEPARATE OS process reconstructs Core/rows/publication/view/ML registries from that directory only and calls the ACTUAL MLConsumerPath.consume(feature_view=...)."""
+import dataclasses, json, os, pathlib, shutil, subprocess, sys, tempfile, unittest
+from stage_a.coordination.object_store_journal import ObjectStoreJournal
+from stage_a.core.tracker_core import TrackerCore
+from stage_a.storage.file_object_store import FileObjectStore
+from . import test_r53_ml_view_in_consumer_path as MV
+from . import r56_cold_chain as CC
+from .r56_consume_world import summ
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+def child(d, mode="positive"):
+    r = subprocess.run([sys.executable, "-B", "-m", "tests.trk_stage_a.r56_cold_chain", str(d), mode], capture_output=True, text=True, cwd=str(ROOT), env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"})
+    try: return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception: raise AssertionError((r.stdout[-400:], r.stderr[-900:]))
+class ColdParent(MV.ViewInPath):
+    def setUp(self):
+        super().setUp(); self.fs = self.rig.raw_store; self.c = CC.core_over(self.rig.store, "wP")
+    def ml_registries(self): return CC.registries(self.fs, True)
+    def final_raw(self): return self.fs
+    def view_store(self): return CC.TM.FeatureViewStore({"ml-writer"}, durable=(self.fs, CC.enc, CC.dec))
+    def seed(self):
+        go, fv, m, st, res = self.build(); self.go = go; self.fv = fv; return go, fv, m, st, res
+    def parent(self):
+        go, fv, m, st, res = self.seed(); sc = CC.snap_core(self.rig.store, "wP")
+        for n, tf, av in (("P4", "H4", 5), ("P1", "H1", 8)): CC.snap_put(sc, tf, n, av, "ORIGINAL_AS_OBSERVED")
+        self.snap, st_ = CC.snap_compose(sc); self.assertEqual(st_, "RESOLVED")
+        return {"exact": summ(go("exact", feature_view=fv)), "legacy_BASE": summ(go("legacy")), "exact_snapshot": summ(go("exact", feature_view=fv, snapshot=self.snap))}
+    def test_a_new_os_worker_reconstructs_from_the_directory_only_and_consumes_with_the_recovered_view_equal_to_the_parent(self):
+        par = self.parent(); self.assertEqual(par["exact"]["blockers"], []); self.assertTrue(par["exact"]["usable"]); self.assertFalse(par["exact"]["qualified"])
+        w = child(self.fs._r); self.assertNotIn("fatal", w, w); self.assertNotIn("fatal_refused", w, w)
+        self.assertEqual(w["exact_window"], "Binding"); self.assertEqual(w["legacy_window"], "Binding"); self.assertEqual(w["recovered"]["view_rows"], 2)
+        self.assertEqual(w["exact"], par["exact"]); self.assertEqual(w["exact_again"], par["exact"]); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"])      # repeat/idempotent; the unrelated legacy BASE equals the parent's
+        self.assertGreater(w["recovered"]["core_head"], 0)
+        self.assertEqual(w["snapshot_state"], "RESOLVED"); self.assertEqual(w["snapshot_hash"], self.snap["resolved_manifest_hash"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"]); self.assertEqual(par["exact_snapshot"]["blockers"], [])      # the same composition re-resolved from the REPLAYED snapshot Core
+    # ---- negatives/restoration: each runs a SEPARATE OS worker over a COPY of the seeded directory, tampered ONLY through the store's public CAS (or file removal for 'missing')
+    def copy_of(self, tag):
+        d2 = pathlib.Path(self.fs._r + "-" + tag); shutil.copytree(self.fs._r, d2); self.addCleanup(shutil.rmtree, d2, True); return d2
+    def tamper(self, d2, key, f):
+        fs2 = FileObjectStore(d2); g = fs2.get(key); self.assertIsNotNone(g, key); self.assertTrue(fs2.put_if_match(key, f(g[0]), g[1])); return g[0]
+    def keys(self, d2, prefix): return [k for k in FileObjectStore(d2).list_prefix(prefix)]
+    def flip(self, b): return b[:-1] + bytes([b[-1] ^ 1])
+    def test_view_row_transition_core_negatives_exact_restoration_and_unrelated_BASE(self):
+        par = self.parent(); hs = self.parts["hs"]; good = child(self.fs._r); self.assertEqual(good["exact"], par["exact"])
+        # 1. corrupt VIEW record
+        d = self.copy_of("view"); k = self.keys(d, "ml/featureview/")[0]; orig = self.tamper(d, k, self.flip); w = child(d)
+        self.assertEqual(w["exact"], {"refused": "FEATURE_VIEW_DURABLE_DECODE_FAILED"}, w); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"])                       # the unrelated legacy BASE still delivers, identical to the parent's
+        self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])                                                                         # exact restoration
+        # 2. MISSING view record (file removed from the copy) -> HELD/denied, not promoted by absence
+        d = self.copy_of("noview"); fsx = FileObjectStore(d); os.remove(fsx._p(k)); w = child(d); self.assertEqual(w["exact"]["blockers"], ["TRACKER_ML_VIEW_NOT_REGISTERED"], w); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"])
+        # 3. FOREIGN same-id view (valid codec bytes of a DIFFERENT body, replay identity NOT recomputed)
+        d = self.copy_of("foreign"); m = CC.dec(FileObjectStore(d).get(k)[0]); alien = dataclasses.replace(m, target_id="tgt-ALIEN"); orig = self.tamper(d, k, lambda b: CC.enc(alien)); w = child(d)
+        self.assertIn("TRACKER_ML_DUTY_p349_FAIL", w["exact"]["blockers"], w); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"]); self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
+        # 4. corrupt stored ROW (the view's first declared row)
+        d = self.copy_of("row"); rk = "SIMULATION/pending-row/" + hs[0]; orig = self.tamper(d, rk, self.flip); w = child(d)
+        self.assertTrue("fatal" in w or "fatal_refused" in w or not (isinstance(w.get("exact"), dict) and w["exact"].get("blockers") == [] and w["exact"].get("usable")), w)                    # never a clean delivery from a corrupt row
+        self.tamper(d, rk, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
+        # 5. corrupt committed ROW_ACCEPTED transition journal record of the view's row namespace
+        d = self.copy_of("trans"); tk = sorted(k2 for k2 in self.keys(d, "SIMULATION/journal/rowtx/") if "/6d726f77/" in k2)[0]; orig = self.tamper(d, tk, self.flip); w = child(d)
+        self.assertTrue("fatal" in w or "fatal_refused" in w or not (isinstance(w.get("exact"), dict) and w["exact"].get("blockers") == [] and w["exact"].get("usable")), w)
+        self.tamper(d, tk, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
+        # 5b. corrupt SNAPSHOT-Core journal record -> the composition does not re-resolve as the same snapshot
+        d = self.copy_of("snap"); sk = self.keys(d, "SIMULATION/journal/snap-core/")[1]; orig = self.tamper(d, sk, lambda b: b.replace(b"e", b"f", 1)); w = child(d); self.assertEqual(w["snapshot_state"]["exc"], "IntegrityFailure", w); self.assertNotIn("exact_snapshot", w)
+        self.assertEqual(w["legacy_BASE"], par["legacy_BASE"]); self.assertEqual(w["exact"], par["exact"]); self.tamper(d, sk, lambda b: orig); self.assertEqual(child(d)["exact_snapshot"], par["exact_snapshot"])
+        # 6. corrupt CORE journal record: the Core must not replay as the same healthy Core
+        d = self.copy_of("core"); ck = self.keys(d, "SIMULATION/journal/core-ml/")[2]; orig = self.tamper(d, ck, lambda b: b.replace(b"e", b"f", 1)); w = child(d); self.assertEqual(w.get("fatal"), "IntegrityFailure", w)                  # valid-JSON content change: the stored hash must refuse the replay
+        d_bad = self.copy_of("core2"); self.tamper(d_bad, self.keys(d_bad, "SIMULATION/journal/core-ml/")[2], self.flip); self.assertIn(child(d_bad).get("fatal"), ("JSONDecodeError", "IntegrityFailure"))      # unparseable record also fails closed, never replays
+        self.tamper(d, ck, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
+for _n in dir(MV.ViewInPath):
+    if _n.startswith("test_") and _n not in ColdParent.__dict__: setattr(ColdParent, _n, None)
+if __name__ == "__main__": unittest.main()
