@@ -3,13 +3,15 @@ Path: owning journal fact read AS FOUND (`adapters.from_*`, SUBJECT-scoped) -> `
 live owning-head check (stale basis refused) -> SUPPLIED profile (every B0 slot is a supplied value/callable; none is defaulted or invented) -> `check_envelope` + producer-side anti-replay -> SUPPLIED idempotent sink commit with readback.
 Nothing here is a Health service, a policy, a reason registry or Master authority: the envelope is labelled B0_CANDIDATE_UNADMITTED, carries NO DERIVED_OPERATIONAL_STATE (Master derives it) and a local fact is never promoted to operational state.
 Real INSTANCES held: profile/policy ids and versions, critical set, reason registry/mapping, thresholds, producer identity and integrity binding, clock/time rules, sink. Fail closed on every missing/unbound/foreign/stale/mismatched fact or receipt."""
-import hashlib, json
+import copy, hashlib, json
 from dataclasses import dataclass
 from ..errors import Refusal
 from . import adapters as AD, envelope as EN
 
 SLOTS = ("health_profile", "health_policy", "critical_set", "producer", "reason_for", "expectation_for", "times_for", "integrity_for", "event_id_for", "authority_state", "instrument_id", "schema_version", "known_schema_versions", "state_policy")
 LABEL = "B0_CANDIDATE_UNADMITTED"
+TIME_SLOTS = ("VALIDITY_EXPIRES_AT", "EFFECTIVE_ASOF", "AVAILABLE_ASOF", "EFFECTIVE_FROM", "EFFECTIVE_TO", "EFFECTIVE_FROM_BASIS", "LAST_VERIFIED_GOOD_AT")      # the ONLY fields the supplied time port may provide
+PRODUCER_OWNED = tuple(EN.REQUIRED) + ("SUBJECT_VERSION_OR_HASH",)                  # the exact envelope key set this producer emits (no Master-only field: DERIVED_OPERATIONAL_STATE, INCIDENT_ROOT_CAUSE_REF, ACTION_CONSEQUENCE_REF)
 
 def _canon(x):
     try: return json.dumps(x, sort_keys=True, allow_nan=False, separators=(",", ":"), default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else (_ for _ in ()).throw(TypeError(type(o).__name__)))
@@ -49,8 +51,10 @@ class B0Producer:
         r1 = receipt_of(reread(), expected_subject=expected_subject); obs = reread(); r2 = receipt_of(obs, expected_subject=expected_subject)
         if r1 != r2: raise Refusal(r1.receipt_id()[:16], code="B0_OWNED_FACT_READBACK_DIFFERS")
         self._live(r2); p = self._p
-        state, label = AD.state_for(obs, p["state_policy"])
-        reason, reason_v = p["reason_for"](obs.facts, state); exp = p["expectation_for"](obs); t = p["times_for"](obs, r2); rid = r2.receipt_id()
+        state, label = AD.state_for(obs, p["state_policy"]); rid = r2.receipt_id()
+        snap = lambda: AD.HealthObservation(obs.kind, copy.deepcopy(obs.facts), obs.source_ref, subject=tuple(obs.subject), scope=obs.scope)      # callbacks get copies: they cannot mutate or detach the receipt-bound fact/subject
+        reason, reason_v = p["reason_for"](copy.deepcopy(obs.facts), state); exp = p["expectation_for"](snap()); t = p["times_for"](snap(), r2)
+        if not isinstance(t, dict) or set(t) != set(TIME_SLOTS): raise Refusal(",".join(sorted(map(str, t))) if isinstance(t, dict) else "times", code="B0_TIME_PORT_OUTPUT_NOT_THE_TIME_SLOTS")
         key = (p["producer"][0], r2.subject)
         if self._done.get(key, (None, None))[0] == rid: return dict(self._done[key][1], committed="ALREADY_PRODUCED_SAME_RECEIPT")      # the same readback-agreed fact is one envelope, never a second sequence
         seq = self._seq.get(key, -1) + 1
@@ -60,6 +64,8 @@ class B0Producer:
                "PRODUCER_SEQUENCE": seq, "HEALTH_ENVELOPE_SCHEMA_VERSION": p["schema_version"]}
         env.update(t)
         env["HEALTH_EVENT_ID"] = p["event_id_for"](rid, seq); env["PRODUCER_SIGNATURE_OR_INTEGRITY_BINDING"] = p["integrity_for"](dict(env))
+        want = {"SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "EVIDENCE_REF": rid, "SUBJECT_VERSION_OR_HASH": rid, "PRODUCER_REPORTED_LOCAL_STATE": state}
+        if set(env) != set(PRODUCER_OWNED) or any(env.get(k) != v for k, v in want.items()) or receipt_of(obs, expected_subject=expected_subject) != r2: raise Refusal(rid[:16], code="B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")      # re-validated BEFORE the sink
         EN.check_envelope(env, p["known_schema_versions"])                                                 # missing/None slot -> HEALTH_ENVELOPE_FIELD_MISSING
         out = self._commit(env); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
         res = {"label": LABEL, "policy_label": label, "envelope": env, "receipt": r2, "committed": out}; self._done[key] = (rid, res); return res

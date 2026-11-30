@@ -35,7 +35,7 @@ class Composition:
         for n, o in (("pipeline", pipeline), ("journals", journals), ("store", store), ("core", core), ("path", path)):
             if o is None: raise Refusal(n, code="COMPOSITION_PART_MISSING")
         if not callable(gateway_factory): raise Refusal("gateway_factory", code="COMPOSITION_PART_MISSING")
-        self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._sv = {}; self._pub = {}; self._published = {}
+        self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._sv = {}; self._pub = {}; self._published = {}; self._b0 = None; self.b0_results = {}
     @staticmethod
     def _report_scope_defect(rep, key, pkg, now, max_age):
         from .registry_integrity import IntegrityReport
@@ -135,7 +135,23 @@ class Composition:
         return ids
     def run_maintenance(self, events=(), *, now, max_age, max_items, subjects=None):
         """One bounded all-segment L2 pass over the registered subjects through the existing `run_stored_value_pass` (Core due-ness UNION supplied (subject, trigger) events; no daemon/cadence here). Results are recorded in the SAME Core the Gateway reads health from, so a failing/unavailable segment makes later delivery NON_DELIVERY."""
-        return SV.run_stored_value_pass(self._core, dict(self._sv), sorted(self._sv) if subjects is None else list(subjects), events, now=now, max_age=max_age, max_items=max_items)
+        out = SV.run_stored_value_pass(self._core, dict(self._sv), sorted(self._sv) if subjects is None else list(subjects), events, now=now, max_age=max_age, max_items=max_items)
+        self._emit_b0(out); return out
+    def register_b0_producer(self, producer):
+        """OPTIONAL SUPPLIED Master Health B0 producer port (`health.b0_producer.B0Producer`). Absent = HELD: maintenance runs exactly as before and emits nothing. Present: after a maintenance pass each processed ROW-bound subject's OWN fact (the same
+        `row_maintenance.verify_stored_rows` over the owning journals, read as found) is offered to the producer as evidence; a refusal is RECORDED in `b0_results` and never changes the maintenance outcome, the Core Health record or any delivery (BLOCK != CONTROL; no second authority)."""
+        if producer is not None and not callable(getattr(producer, "produce", None)): raise Refusal("producer", code="COMPOSITION_B0_PRODUCER_INVALID")
+        self._b0 = producer
+    def _emit_b0(self, out):
+        if self._b0 is None: return
+        from . import row_maintenance as RM
+        from ..health import adapters as AD
+        for x in out:
+            sub, outcome = x[0], x[2]; b = self._sv.get(sub)
+            if not isinstance(b, RM.RowBinding) or outcome not in ("VERIFIED", "RECORDED_NOT_PASS"): continue
+            fk = b.feature_key; reread = lambda b=b, fk=fk: AD.from_row_maintenance(RM.verify_stored_rows(b), fk, "row_maintenance:" + fk.key())
+            try: r = self._b0.produce(reread, expected_subject=AD._subject(fk)); self.b0_results[sub] = ("PRODUCED", r["committed"], r["envelope"]["HEALTH_EVENT_ID"])
+            except Refusal as e: self.b0_results[sub] = ("REFUSED", e.code, None)
     def publish_accepted_row(self, result, row_publication, row_hash, token, **supplied):
         """R53 per-ROW publication through THIS Composition: `result` must be the very object this Composition published/recovered for the subject, `row_publication` must be bound to THIS path, and the row must already be ACCEPTED (RowPublication refuses otherwise). One SIM_STATUS_FACT is
         derived from the accepted row (never from the caller); the projection must remain authoritative, then the Gateway is rebuilt from the committed side journal (its final store is durable) and the SAME result object is refreshed so delivery keeps its identity guard. SIMULATION; no per-row A1 event; clears nothing."""
