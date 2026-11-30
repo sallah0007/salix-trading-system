@@ -6,9 +6,9 @@ from tests.trk_stage_a.test_r54_ancestry import FITS, FR, genuine_resolver, Rig
 PERMIT = "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT"
 def rec(**k):
     d = dict(generation=2, ref_hash="b" * 64, fitting_window=(0, 90), target_outcome_consulted=False, data_vintage="ORIGINAL_AS_OBSERVED", instrument_set=("XAUUSD",), holdout_exposure_state="NONE_RECORDED", attempt_identity="ATT-1", code_formula_hash="c" * 64); d.update(k); return d
-def adm(src, *, access=None, fit_refs=FR, **kw):
+def adm(src, *, access=None, both=False, fit_refs=FR, **kw):
     p = package(momentum_manifest(fit_refs=fit_refs))
-    if access is not None: p = dataclasses.replace(p, request_record=dict(p.request_record or {}, OUTCOME_INFORMATION_ACCESS=access))
+    if access is not None: p = dataclasses.replace(p, request_record=dict(p.request_record or {}, OUTCOME_INFORMATION_ACCESS=access), **({"build_output": dict(p.build_output, OUTCOME_INFORMATION_ACCESS=access)} if both else {}))
     return admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, fitting_source=src, **kw)
 def fm(a): return [x for x in a.failed if x[0] == "FITTING_MANIFEST"]
 class Fitting(unittest.TestCase):
@@ -34,7 +34,7 @@ class Fitting(unittest.TestCase):
         self.assertEqual(fm(adm(outcome, access=PERMIT)), [])                                                                                        # declared permitted: consistent
         self.assertEqual(fm(adm(lambda g, h: rec(), access="FORBIDDEN")), [])                                                                        # FORBIDDEN + not consulted: consistent (restoration)
     def test_the_source_result_is_snapshotted_so_a_later_mutation_cannot_change_the_verdict(self):
-        r = rec(); a = adm(lambda g, h: r); r["target_outcome_consulted"] = True; self.assertEqual(fm(a), [])         # (a later mutation of the source dict cannot change an already-made verdict)
+        r = rec(); a = adm(lambda g, h: r); r["target_outcome_consulted"] = True; self.assertEqual(fm(a), [])         # SCOPE: only proves the RETURNED verdict object is unchanged by a post-return mutation of the source dict; it does not test an in-flight race
     def test_the_actual_pipeline_route_with_a_real_issued_order_correlates_the_order_constraint(self):
         from stage_a.composer import order_authority as OA
         from stage_a.composer.build_gate import accept_build_start as abs_
@@ -51,7 +51,14 @@ class Fitting(unittest.TestCase):
         un = run(lambda g, h: rec(), ordered=False)[0]; self.assertFalse(un.accepted_ok); self.assertIn(("FITTING_MANIFEST", "FITTING_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER"), un.failures)       # an order that stores no such constraint cannot confirm the package's supplied declaration
         self.assertTrue(run(lambda g, h: rec())[0].accepted_ok)                                                                                                                                          # restoration
     def test_PERMITTED_declaration_stays_hard_refused_by_the_existing_conformance_check_even_with_a_consistent_seven_field_record(self):
-        a = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT); self.assertEqual(fm(a), []); self.assertIn(("BUILD_CONFORMANCE", "OUTCOME_ACCESS_DECLARATION_CONFLICT"), a.failed)      # the hold is NOT released by the seam: with this fixture the build output declares FORBIDDEN so the EXISTING check refuses with CONFLICT (when both declare PERMITTED it refuses PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE per Root read of check_conformance; not re-driven here)
+        a = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT); self.assertEqual(fm(a), []); self.assertIn(("BUILD_CONFORMANCE", "OUTCOME_ACCESS_DECLARATION_CONFLICT"), a.failed)      # the hold is NOT released by the seam: with this fixture the build output declares FORBIDDEN so the EXISTING check refuses with CONFLICT (the BOTH-PERMITTED case is driven in the next test)
+    def test_BOTH_declarations_PERMITTED_hits_the_actual_hard_hold_PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE(self):
+        a = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True)
+        self.assertEqual(fm(a), [])                                                                                                                  # seam consistent...
+        self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), a.failed)                                                  # ...and the EXISTING conformance check still hard-holds (not CONFLICT)
+        self.assertNotIn(("BUILD_CONFORMANCE", "OUTCOME_ACCESS_DECLARATION_CONFLICT"), a.failed)
+        b = adm(lambda g, h: rec(), access=PERMIT, both=True); self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), b.failed)   # a not-consulted record does not release it either
+        self.assertNotIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), adm(lambda g, h: rec()).failed)                          # restoration: FORBIDDEN both has no such hold
     def test_a_dict_subclass_record_is_refused_because_it_could_answer_differently_per_call(self):
         class H(dict): pass
         self.assertEqual(fm(adm(lambda g, h: H(rec()))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED")])
