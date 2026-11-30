@@ -4,12 +4,14 @@ from stage_a.core import time_family as TF
 from stage_a.errors import Refusal
 from stage_a.tracker import snapshot_carrier as SC
 from stage_a.tracker.observation_snapshot import ObservationSnapshotAdapter as A
-from .test_r26_snapshot import SealedResolution as SR
+from .test_r26_snapshot import SealedResolution as SR, SimulationStore, InMemoryObjectStore, ObjectStoreJournal, TrackerCore, REG
+from .test_r24_core import facts
 from .test_r44_snapshot_carrier import HI, code
 SEG = {"P0": ["a1", "a2"], "P1": ["c1", "c2"]}; WM = {"H4": 19, "H1": 19}
 class CoreProof(unittest.TestCase):
     def rig(self, parents, kids, leaves=()):
-        h = SR.__new__(SR); c = SR.core(h); put = lambda tf, b, av: SR.put(h, c, tf, b, av, "ORIGINAL_AS_OBSERVED")      # reference registry: H4 -> H1 -> M15 (M15 is the leaf)
+        self.store = SimulationStore(InMemoryObjectStore()); j = ObjectStoreJournal(self.store, "r55", "w"); j.acquire_epoch(); c = TrackerCore(j, simulation=True, timeframes=REG())      # the supplied store + namespace are RETAINED for a genuine restart
+        def put(tf, b, av): f = facts(timeframe=tf, bar_identity=b); c.admit_observation(f, ("p-" + b).encode(), av, "ORIGINAL_AS_OBSERVED"); return c.obs_key(f)      # reference registry: H4 -> H1 -> M15 (M15 is the leaf)
         pk = {b: put("H4", b, av) for b, av in parents}; ck = {b: put("H1", b, av) for b, av in kids}; ck.update({b: put("M15", b, av) for b, av in leaves}); return c, pk, ck
     def res(self, c, pk, ck, cand, seg=SEG, q=20, fence=20, members=None, wm=WM):
         mem = members if members is not None else list(pk.values()) + list(ck.values())
@@ -18,12 +20,12 @@ class CoreProof(unittest.TestCase):
     def test_complete_control_resolves_and_survives_restart_readback(self):
         c, pk, ck = self.rig([("P1", 10)], [("c1", 8), ("c2", 9)]); o = self.res(c, pk, ck, [(pk["P1"], {"children": [ck["c1"], ck["c2"]]})])
         self.assertEqual(self.sel(o), ("RESOLVED", "SELECTED", pk["P1"])); b = c.resolved_manifest(o["resolved_manifest_hash"]); self.assertEqual(b["completeness_basis"], {pk["P1"]: "SEGMENTATION_PROVEN"}); self.assertNotIn("parent_completeness", b["supplied_unadmitted"])
-        from stage_a.core.tracker_core import TrackerCore
-        from .test_r24_core import ObjectStoreJournal
-        j = c._j; j2 = type(j)(j._store, "r31", "w2") if hasattr(j, "_store") else None
-        if j2 is not None:
-            j2.acquire_epoch(); c2 = TrackerCore(j2, simulation=True, timeframes=SR.core(SR.__new__(SR))._timeframes); self.assertEqual(c2.resolved_manifest(o["resolved_manifest_hash"]), b)
-        self.assertEqual(o, self.res(c, pk, ck, [(pk["P1"], {"children": [ck["c1"], ck["c2"]]})]))      # idempotent replay
+        self.assertEqual(o, self.res(c, pk, ck, [(pk["P1"], {"children": [ck["c1"], ck["c2"]]})]))      # same-writer idempotent replay
+        cand = [(pk["P1"], {"children": [ck["c1"], ck["c2"]]})]
+        j2 = ObjectStoreJournal(self.store, "r55", "w"); j2.acquire_epoch(); c2 = TrackerCore(j2, simulation=True, timeframes=REG())      # genuine fresh journal over the SAME store+namespace: unconditional, no if-available skip
+        self.assertEqual(c2.resolved_manifest(o["resolved_manifest_hash"]), b)                                                         # persisted manifest read back after restart
+        o2 = c2.resolve_sealed_snapshot("XAUUSD", 20, 20, list(pk.values()) + list(ck.values()), {"H4": cand}, {"H4": 19}, segmentation=SEG); self.assertEqual((o2["state"], o2["resolved_manifest_hash"]), (o["state"], o["resolved_manifest_hash"]))      # retry is idempotent
+        self.assertEqual(len([x for x in c2._j.read_from(0) if x.kind == "SNAPSHOT_RESOLVED_MANIFEST"]), 1)
     def test_missing_child_is_held_not_selected_and_matches_helper(self):
         c, pk, ck = self.rig([("P1", 10)], [("c1", 8)]); o = self.res(c, pk, ck, [(pk["P1"], {"children": [ck["c1"]]})]); self.assertEqual(self.sel(o)[1:], ("NONE_VISIBLE", None)); self.assertNotEqual(o["state"], "RESOLVED")
         self.assertEqual(TF.parent_completeness(c._timeframes, "H4", "P1", SEG, ["c1"])[0], TF.INCOMPLETE)
