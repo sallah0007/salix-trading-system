@@ -63,7 +63,9 @@ def test_the_same_cbid_cannot_be_re_presented_with_different_package_fields_unde
     assert code(win, g, w_other, other, r.bind(s, other)["h2"]) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL" and g.final_store.pin_of(w_other) is None
     g2 = _gw(); g2.final_store = DS(InMemoryObjectStore()); g2.binding_registry = FBR(reg_obj)                                                 # another gateway/process over the retained registry objects
     assert code(win, g2, w_other, other, r.bind(s, other)["h2"]) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL"
-    assert code(OD.OutcomeSeriesDesk(g2).register_h1, TypedH1(other), identity=w_other) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL"
+    g3 = _gw(); g3.final_store = DS(InMemoryObjectStore()); g3.binding_registry = FBR(InMemoryObjectStore()); win(g3, w_other, other, r.bind(s, other)["h2"])       # this gateway ISSUED w_other with `other` (own empty registry) ...
+    g3.binding_registry = FBR(reg_obj); d3 = OD.OutcomeSeriesDesk(g3)                                                                           # ... then points at the retained registry that already holds the genuine final object
+    assert code(d3.register_h1, TypedH1(other), identity=w_other) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL" and d3._cb == {} and d3._h1 == {}   # conflicting final: refused, the desk is unchanged
     assert FBR(reg_obj).final_payload("B1") == json_round(h1)                                                                                 # the final object is untouched
 def json_round(d):
     import json; return json.loads(json.dumps(d, sort_keys=True))
@@ -75,3 +77,34 @@ def test_the_registry_handles_unknown_commit_landed_dropped_and_never_landing_an
     assert code(FBR(Never()).register, h1) == "CONSUMER_BINDING_WRITE_NOT_LANDED"
     assert code(FBR, None) == "BINDING_REGISTRY_STORE_MISSING" and code(FBR(st).register, {"CONSUMER_BINDING_ID": ""}) == "BINDING_REGISTRY_H1_INVALID"
     assert code(FBR(st).register, dict(h1, PACKAGE_HASH=b"raw-bytes")) == "BINDING_REGISTRY_H1_NOT_SERIALISABLE"
+
+
+# ---- ORDER (Root 212 call-order finding): every issued-window / correlation / conflict check happens BEFORE a registry effect
+def snapshot(reg_obj): return dict(reg_obj._d)
+def test_a_refused_registration_never_occupies_the_final_cbid_slot_and_the_genuine_binding_then_resolves_registers_retries_and_restarts():
+    r = GD.Route(); s = r.store(evs=("E1",)); h1 = CC.fwh1(); h2 = r.bind(s, h1)["h2"]; reg_obj = InMemoryObjectStore(); fin = InMemoryObjectStore()
+    g = _gw(); g.final_store = DS(fin); g.binding_registry = FBR(reg_obj); d = OD.OutcomeSeriesDesk(g); w = FI("FW", "M1", "XAUUSD", "W1"); bad = dict(h1, PACKAGE_HASH="unissued-different-package"); empty = snapshot(reg_obj)
+    assert code(d.register_h1, TypedH1(bad), identity=w) == "CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY"                                  # NO issued window yet
+    assert snapshot(reg_obj) == empty and d._cb == {} and d._h1 == {} and d._by_req == {}                                                       # registry and desk unchanged
+    for why, hh, ww in (("wrong request", dict(h1, REQUEST_ID="rq-other"), w), ("foreign manifest binding", dict(h1, MANIFEST_OR_DATASET_BINDING_ID="M-OTHER"), w), ("foreign consumer identity", h1, FI("ML", "M1", "XAUUSD", "W1"))):
+        assert code(d.register_h1, TypedH1(hh), identity=ww), why; assert snapshot(reg_obj) == empty and d._cb == {}, why
+    o = win(g, w, h1, h2); assert reg_obj.get(binding_key("B1")) is not None                                                                    # the genuine binding resolves AFTER all those refusals (the slot was never poisoned)
+    rec = d.register_h1(TypedH1(h1), identity=w); before = snapshot(reg_obj)
+    assert code(d.register_h1, TypedH1(bad), identity=w) == "CONSUMER_BINDING_H1_CONTENT_IMMUTABLE" and snapshot(reg_obj) == before            # a refused registration after issuance leaves the registry unchanged
+    assert d.register_h1(TypedH1(h1), identity=w) == rec and snapshot(reg_obj) == before                                                        # genuine retry idempotent
+    g2 = _gw(); g2.final_store = DS(fin); g2.final_store.recover(); g2.binding_registry = FBR(reg_obj); assert win(g2, w, h1, h2) == o and OD.OutcomeSeriesDesk(g2).register_h1(TypedH1(h1), identity=w) == rec     # restart
+    assert code(win, g2, w, bad, h2) == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER" and snapshot(reg_obj) == before                                  # conflicting-final control stays
+def test_a_window_request_rejected_before_resolution_mints_no_final_binding():
+    r = GD.Route(); s = r.store(evs=("E1",)); h1 = CC.fwh1(); h2 = r.bind(s, h1)["h2"]; reg_obj = InMemoryObjectStore(); g = _gw(); g.final_store = DS(InMemoryObjectStore()); g.binding_registry = FBR(reg_obj); w = FI("FW", "M1", "XAUUSD", "W1")
+    for why, kw in (("bad H1 request id", dict(rid="not-the-h1-request")), ):
+        assert code(win, g, w, h1, h2, kw["rid"]), why; assert reg_obj._d == {} and g.final_store.pin_of(w) is None
+    assert code(g.resolve_window, "rq1", w, _entry(), I, I, 3, CC.FENCE + 1, _health(), consumer_h1=h1, context_h2=h2) and reg_obj._d == {}        # cutoff differs from the fence: refused before any pin/registry effect
+    win(g, w, h1, h2); assert reg_obj.get(binding_key("B1")) is not None and g.final_store.evaluations == 1                                   # only a resolved window mints the final object
+def test_a_resolution_that_fails_at_the_commit_point_mints_no_final_binding_and_the_retry_reconciles():
+    r = GD.Route(); s = r.store(evs=("E1",)); h1 = CC.fwh1(); h2 = r.bind(s, h1)["h2"]; reg_obj = InMemoryObjectStore(); fin = InMemoryObjectStore(); g = _gw(); g.final_store = DS(fin); g.binding_registry = FBR(reg_obj); w = FI("FW", "M1", "XAUUSD", "W1")
+    class Boom(Exception): pass
+    real = g.final_store.resolve
+    def failing(*a, **k): raise Refusal("store down", code="FINAL_STORE_DOWN_TEST")
+    g.final_store.resolve = failing
+    assert code(win, g, w, h1, h2) == "FINAL_STORE_DOWN_TEST" and reg_obj._d == {}                                                              # the window never resolved: no final binding minted
+    g.final_store.resolve = real; o = win(g, w, h1, h2); assert reg_obj.get(binding_key("B1")) is not None and win(g, w, h1, h2) == o           # retry reconciles
