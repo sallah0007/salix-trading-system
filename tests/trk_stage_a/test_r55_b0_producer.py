@@ -82,6 +82,21 @@ class B0Route(RLM.RowL2):
             sink = Sink(); r = self.producer(sink, **o).produce(rr, expected_subject=sub); self.assertEqual(r["envelope"]["EVIDENCE_REF"], r["receipt"].receipt_id()); self.assertEqual(r["envelope"]["PRODUCER_REPORTED_LOCAL_STATE"], "HEALTHY")      # the bound fact is unchanged
             self.assertEqual(r["receipt"], rr and BP.receipt_of(rr(), expected_subject=sub))
         sink = Sink(); self.assertEqual(self.producer(sink, times_for=lambda o, r: dict(GENUINE_TIMES)).produce(rr, expected_subject=sub)["committed"], "COMMITTED")        # genuine control
+    def test_the_returned_result_is_detached_and_a_duplicate_answer_is_rederived_from_the_sink(self):
+        fk, rr, sub = self.fx(); sink = Sink(); p = self.producer(sink); r = p.produce(rr, expected_subject=sub); eid = r["envelope"]["HEALTH_EVENT_ID"]; orig = copy.deepcopy(sink.s[eid]); rid = r["receipt"].receipt_id()
+        r["envelope"]["EVIDENCE_REF"] = "FOREIGN"; r["envelope"]["SUBJECT_IDENTITY"]["SUBJECT"][0][1] = "FOREIGN"; r["label"] = "X"; r["policy_label"] = "X"                                    # mutate every public returned field, nested values included
+        self.assertEqual(sink.s[eid], orig)                                                                                                                                         # the sink content is not the returned object
+        r2 = p.produce(rr, expected_subject=sub); self.assertEqual((r2["committed"], r2["envelope"], r2["label"], r2["policy_label"]), ("ALREADY_PRODUCED_SAME_RECEIPT", orig, "B0_CANDIDATE_UNADMITTED", "CALLER_POLICY_UNADMITTED")); self.assertEqual(r2["receipt"].receipt_id(), rid)
+        r2["envelope"]["SUBJECT_IDENTITY"]["SUBJECT"][0][1] = "FOREIGN2"; self.assertEqual(p.produce(rr, expected_subject=sub)["envelope"], orig); self.assertEqual(sink.commits, 1)                  # exact retry: still the genuine retained content, one commit
+        sink.s[eid]["EVIDENCE_REF"] = "TAMPERED"; self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")                                    # a duplicate is validated against the sink, not trusted from a cache
+        del sink.s[eid]; self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_DUPLICATE_ENVELOPE_NOT_IN_SINK")
+    def test_a_sink_that_returns_its_own_stored_object_cannot_be_mutated_through_the_returned_result(self):
+        class RefSink(Sink):
+            def commit(self, eid, payload): self.s[eid] = payload; self.commits += 1           # stores the very object it is given
+            def readback(self, eid): return self.s.get(eid)                                       # returns the very object it holds
+        fk, rr, sub = self.fx(); sink = RefSink(); p = self.producer(sink); r = p.produce(rr, expected_subject=sub); eid = r["envelope"]["HEALTH_EVENT_ID"]; orig = copy.deepcopy(sink.s[eid])
+        r["envelope"]["EVIDENCE_REF"] = "FOREIGN"; self.assertEqual(sink.s[eid], orig); r2 = p.produce(rr, expected_subject=sub); r2["envelope"]["SUBJECT_IDENTITY"]["SUBJECT"][0][1] = "FOREIGN"; self.assertEqual(sink.s[eid], orig)
+        self.assertEqual(p.produce(rr, expected_subject=sub)["envelope"], orig)
     def test_envelope_field_schema_and_integrity_failures_refuse_and_a_retry_is_not_a_second_sequence(self):
         fk, rr, sub = self.fx()
         for name, o, c in (("no reason", dict(reason_for=lambda f, s: (None, "0")), "HEALTH_ENVELOPE_FIELD_MISSING"), ("unknown schema", dict(schema_version="NOPE"), "UNKNOWN_ENVELOPE_SCHEMA_VERSION"), ("bad expectation", dict(expectation_for=lambda o_: "MAYBE"), "BAD_EXPECTATION_STATE"),
