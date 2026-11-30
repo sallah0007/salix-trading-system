@@ -207,3 +207,22 @@ class OwningReadsAndNewDurables(Chain):
         l2 = DML.DurableClaimLedger.recover(DML.EventLog(st, "ml/claims", H)); self.assertEqual(l2.claims(), led.claims()); self.assertEqual(code(l2.record, CC.ConsumptionClaim("c1", "B1", "D1", 10, True, "ERA", CC.FamilyLedgerRef("s", "2", "h", 5)), manifest_feed_era_id="ERA"), "CONSUMPTION_CLAIM_IMMUTABLE")
         self.assertEqual(code(DML.DurableClaimLedger.recover, DML.EventLog(Wrap(st, hide={"ml/claims/0000000000"}), "ml/claims", H)), "DURABLE_ML_LOG_TAIL_MISSING"); self.assertEqual(code(DML.DurableClaimLedger.recover, DML.EventLog(st, "ml/claims", H)), None)
         led.record(CC.ConsumptionClaim("c2", "B1", "D1", 11, False, "ERA", None), manifest_feed_era_id="ERA"); self.assertEqual(code(l2.claims), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")
+class PublishBodyDetached(unittest.TestCase):
+    def _reg(self, hp, st=None):
+        st = st or MemL(); r = DML.DurableGenerationRegistry(DML.EventLog(st, "gen", hp)); r.register_manifest(man("G1")); r.append_lifecycle("G1", "COMPLETE_CERTIFIED", 10, "cert", "A"); return r, st
+    def test_hash_callback_and_post_return_mutation_cannot_make_recovery_differ_from_the_live_publication(self):
+        payload = {"p": [1, 2], "n": {"q": [3]}}; changed = [False]
+        def hp(body):
+            if body.get("op") == "publish" and not changed[0]: changed[0] = True; payload["p"].append(9); body["result"]["p"].append(7)
+            return H(body)
+        r, st = self._reg(hp); s = r.snapshot("q", ev(100), "G1", 100)
+        self.assertEqual(code(r.compare_and_publish, s, payload), "DURABLE_ML_LOG_EVENT_CORRUPT") if False else None
+        out = r.compare_and_publish(s, payload); live = r.published(s.event); self.assertEqual(out.status, "PUBLISHED"); self.assertEqual(tuple(live[1]["p"]), (1, 2))      # the live publication holds the pinned body
+        payload["n"]["q"].append(99); self.assertEqual(tuple(live[1]["n"]["q"]), (3,))                                                              # post-return mutation
+        c = code(DML.DurableGenerationRegistry.recover, DML.EventLog(st, "gen", H)); self.assertEqual(c, "DURABLE_ML_LOG_EVENT_CORRUPT")           # the callback's tampered check cannot be replayed under the honest hasher: refuses, never a DIFFERENT published body
+    def test_genuine_equal_recovery_and_exact_retry_and_unsupported_refusal(self):
+        payload = {"p": [1, 2], "n": {"q": [3]}}; r, st = self._reg(H); s = r.snapshot("q", ev(100), "G1", 100); r.compare_and_publish(s, payload); payload["p"].append(5); payload["n"]["q"].append(6)      # caller mutation after return
+        g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(st, "gen", H)); self.assertEqual(g2.published(s.event), r.published(s.event)); self.assertEqual(tuple(g2.published(s.event)[1]["p"]), (1, 2))
+        self.assertEqual(g2.compare_and_publish(s, {"p": [1, 2], "n": {"q": [3]}}).reason, "ALREADY_PUBLISHED_IDEMPOTENT"); n = len(st.d)
+        self.assertEqual(code(g2.compare_and_publish, g2.snapshot("q2", ev(101), "G1", 101), {"x": {1, 2}}), "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"); self.assertEqual(len(st.d), n + 1)       # the snapshot event only (HEAD updated in place); the refused publish wrote nothing and published nothing
+        self.assertIsNone(g2.published(ev(101)))

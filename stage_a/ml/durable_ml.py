@@ -59,7 +59,9 @@ class EventLog:
         if n and h1[0].get("last") != self._last: raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_MISMATCH")
     def append(self, event):
         if self._n is None: self.events(allow_empty=True)
-        e = dict(event); e["seq"] = self._n; e["check"] = self._h({k: v for k, v in e.items() if k != "check"}); data = _enc(e); k = self._key(self._n)
+        # the hasher below gets its OWN copy: a callback cannot alter the body that is persisted
+        event = json.loads(_enc(event))      # detached from every caller/live object BEFORE any callback or effect
+        e = dict(event); e["seq"] = self._n; e["check"] = self._h(json.loads(_enc({k: v for k, v in e.items() if k != "check"}))); data = _enc(e); k = self._key(self._n)
         self._s.put_if_absent(k, data); got = self._s.get(k)
         if got is None or got[0] != data: raise Refusal(k, code="DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER")
         h = {"n": self._n + 1, "last": e["check"]}; h["check"] = self._h({"n": h["n"], "last": h["last"]}); hd = _enc(h)
@@ -120,10 +122,10 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
         return snap
     def compare_and_publish(self, snap, result):
         if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
-        try: _enc(result)
+        try: body = json.loads(_enc(result))      # the supported serialisable body is pinned/detached ONCE, before any callback or effect; the owning publication and the log use exactly this body
         except Exception: raise Refusal("result", code="DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE")      # refused BEFORE any effect: no canonical bytes are invented for a non-JSON payload
-        ev = getattr(snap, "event", None); before = (ev in self._published, self._events.get(ev)); out = super().compare_and_publish(snap, result)
-        if not self._replaying and (ev in self._published, self._events.get(ev)) != before: self._durable({"op": "publish", "rid": snap.request_id, "result": result})
+        ev = getattr(snap, "event", None); before = (ev in self._published, self._events.get(ev)); out = super().compare_and_publish(snap, json.loads(_enc(body)))
+        if not self._replaying and (ev in self._published, self._events.get(ev)) != before: self._durable({"op": "publish", "rid": snap.request_id, "result": body})
         return out
     @classmethod
     def recover(cls, log, allow_empty=False):
