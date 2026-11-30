@@ -58,7 +58,7 @@ def _norm(x):
 _IDENT = ("feature_id", "feature_version", "quant_manifest_hash", "instrument_id", "timeframe_id", "materialization_version", "state_schema_version",
           "logical_encoding_version", "arithmetic_contract_version")
 
-def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None):
+def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None):
     schema = _snap(schema); input_symbols = _snap(input_symbols)      # R53: snapshot what is validated; a supplied port can never change it afterwards
     checks, reasons = [], []
     subject = {"row_content_hash": str(expect_row_hash), "state_tuple_sha256": hashlib.sha256(getattr(row, "state_tuple", b"") if isinstance(getattr(row, "state_tuple", b""), bytes) else b"").hexdigest(),
@@ -98,6 +98,18 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
             if isinstance(got_d, tuple) and len(got_d) == 2 and got_d[0] == th_a and isinstance(got_d[1], tuple): typed_decl = got_d[1]
             else: held.add("typed_invariant_declarations_enumerated"); subject["typed_invariant_declarations"] = "NOT_ENUMERABLE_HELD"
         chk("typed_manifest_bound", tm_ok, tm_why); subject["typed_manifest_binding"] = "BOUND" if tm_ok else "REFUSED_OR_HELD"
+    if typed_certification is not None:                                  # R56: OPTIONAL supplied s27 typed certification of the row's OWN typed manifest (step cover, golden vectors, ...) via the SAME expression->typed relation; absent = legacy route, not typed-certified
+        tcs, tcw = "HELD", "NOT_EVALUATED"
+        eo = getattr(typed_manifest_check, "expression_of", None)
+        if typed_manifest_check is None or not callable(eo): tcw = "NO_TYPED_MANIFEST_BINDING_TO_CERTIFY_AGAINST"
+        else:
+            try: r = typed_certification(eo(row)); tcs, tcw = getattr(r, "status", None), ";".join(getattr(r, "reasons", ()))[:200]
+            except Exception as e: tcs, tcw = "HELD", "typed_certification:%s" % type(e).__name__
+            if tcs not in ("PASS", "FAIL", "HELD"): tcs, tcw = "HELD", "RESULT_NOT_A_CERTIFICATION_STATUS"
+            if tcs == "PASS" and getattr(r, "typed_manifest_hash", None) != th_a: tcs, tcw = "FAIL", "CERTIFICATION_NOT_FOR_THIS_ROWS_TYPED_MANIFEST"
+        if tcs == "HELD": held.add("typed_certification_passed"); subject["typed_certification"] = "HELD"
+        else: subject["typed_certification"] = tcs
+        chk("typed_certification_passed", tcs == "PASS", tcw)
     ok = (predecessor is None) == (row.predecessor_row_hash is None) and (predecessor is None) != (row.state_origin_ref is None)
     prior = None
     if ok and predecessor is not None:
