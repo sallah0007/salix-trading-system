@@ -39,6 +39,18 @@ def parent_completeness(registry: TimeframeRegistry, parent_tf: str, parent_id: 
     missing = sorted(set(want) - set(got))
     return (INCOMPLETE, "MISSING:" + ",".join(map(str, missing))) if missing else (COMPLETE, "")
 
+def parents_from_segmentation(registry: TimeframeRegistry, parent_tf: str, segmentation, observed: dict, availability: dict) -> list:
+    """R55 (Registry p100): build `latest_visible_parent` input from the governed segmentation instead of a caller-asserted completeness flag. `observed`: {parent_id: [child ids seen]}; `availability`: {parent_id: available_asof}.
+    A parent is complete only when `parent_completeness` says COMPLETE against the SUPPLIED segmentation; INCOMPLETE and UNDETERMINED (no segmentation supplied / malformed) are both not complete, so the parent is never exposed. Child count alone is never used.
+    The segmentation itself (DST/session boundaries) is supplied by the governed calendar source; nothing is derived or defaulted here."""
+    if not isinstance(observed, dict) or not isinstance(availability, dict): raise Refusal("observed/availability", code="PARENT_INPUTS_INVALID")
+    out = []
+    for pid in sorted(observed, key=str):
+        if pid not in availability: raise Refusal(str(pid), code="PARENT_AVAILABILITY_NOT_SUPPLIED")
+        state, _ = parent_completeness(registry, parent_tf, pid, segmentation, observed[pid])
+        out.append((pid, availability[pid], state == COMPLETE))
+    return out
+
 def parent_visible_asof(parent_available_asof: int, query_asof: int) -> bool:
     """No back-projection: visible iff available_asof < query_asof (equality excluded)."""
     if not _int(parent_available_asof) or not _int(query_asof) or parent_available_asof < 0 or query_asof < 0: raise Refusal("as-of", code="ASOF_MALFORMED")
