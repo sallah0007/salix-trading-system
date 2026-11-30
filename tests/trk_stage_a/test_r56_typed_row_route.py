@@ -126,3 +126,12 @@ class Passthrough(RLM.RowL2):
             assert seen and all(x == (tc, tp) for x in seen)
             seen.clear(); self.reg(); self.maint(20); assert seen and all(x == (None, None) for x in seen)                         # legacy profile: nothing is added
 for _n in [n for n in dir(RLM.RowL2) if n.startswith("test_")]: setattr(Passthrough, _n, None)
+
+def test_a_profile_with_the_typed_hash_but_a_foreign_feature_version_or_common_identity_is_refused_before_any_commit_and_the_own_profile_restores():
+    w = W(); k0 = w.keys()
+    for field, val, want in (("feature_id", b"Q" * 16, "ROW_FEATURE_IDENTITY_NOT_THE_TYPED_MANIFESTS"), ("feature_version", "f9", "ROW_FEATURE_IDENTITY_NOT_THE_TYPED_MANIFESTS"), ("state_schema_version", "s9", "ROW_STATE_SCHEMA_VERSION_NOT_THE_TYPED_MANIFESTS"),
+                             ("logical_encoding_version", "l9", "ROW_LOGICAL_ENCODING_VERSION_NOT_THE_TYPED_MANIFESTS"), ("arithmetic_contract_version", "a9", "ROW_ARITHMETIC_CONTRACT_VERSION_NOT_THE_TYPED_MANIFESTS")):
+        b = StateRowBuilder(SCHEMA, T, enc, dec, dict(w.fx, **{field: val})); c = RS.CommittedRowChain(b, w.rows)                                 # same typed hash, one foreign identity field
+        assert code(c.step_typed, w.route, None, {"x": 1.0}, **kw(0, origin=True)) == want and w.keys() == k0, field
+    assert len(w.run()) == 3                                                                                                                   # own profile: restoration
+    legacy = StateRowBuilder(SCHEMA, T, enc, dec, dict(w.fx, feature_id=b"Q" * 16)); r, rc = RS.CommittedRowChain(legacy, w.rows).step(step_fn, None, {"x": 1.0}, **kw(0, origin=True)); assert r.feature_id == b"Q" * 16        # the legacy route is not constrained by the typed relation
