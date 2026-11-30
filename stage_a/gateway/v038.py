@@ -216,6 +216,7 @@ def check_h1_h2_agree(h1: dict, h2: dict) -> None:
     """R55 (Registry p294 / Contract H2): the delivery's H2 EVENT_CONTEXT_DELIVERY_BINDING must be the one the H1 consumer binding announces: same CONSUMER_BINDING_ID, and the shared context fields equal (COVERAGE_BASIS only when H1 carries it). Refuses; never reconciles."""
     check_h2(h2)
     if h2["CONSUMER_BINDING_ID"] != h1.get("CONSUMER_BINDING_ID"): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
+    if h2["AVAILABLE_ASOF"] != h1.get("ELIGIBILITY_AS_OF_T"): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
     for k in H1_CONTEXT_GROUP + ("COVERAGE_BASIS",):
         if h1.get(k) is not None and h1[k] != h2[k]: raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
 def check_h2_applicability(h1: dict, h2) -> None:

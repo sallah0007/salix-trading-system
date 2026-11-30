@@ -9,7 +9,7 @@ from stage_a.storage.object_store import InMemoryObjectStore
 from .test_r11_both import lane, ids, refused
 from .test_r13_context_resolver import ev, daily
 from .test_r55_stored_context_route import enc, dec, ident, cols, validator
-CTX = dict(CONTEXT_REQUIREMENT_CLASS="REQUIRED", SOURCE_AVAILABILITY_STATE="AVAILABLE", COVERAGE_STATE="COMPLETE", EVENT_PRESENCE_STATE="EVENTS_PRESENT", COVERAGE_BASIS="basis")
+CTX = dict(ELIGIBILITY_AS_OF_T=20, CONTEXT_REQUIREMENT_CLASS="REQUIRED", SOURCE_AVAILABILITY_STATE="AVAILABLE", COVERAGE_STATE="COMPLETE", EVENT_PRESENCE_STATE="EVENTS_PRESENT", COVERAGE_BASIS="basis")
 K = dict(cutoff_kind="SNAPSHOT_FENCE")
 def code(fn, *a, **k):
     try: fn(*a, **k)
@@ -20,7 +20,7 @@ class Route(unittest.TestCase):
         for e in evs: s.put(ev(e))
         return s
     def bind(self, s, h1=None, **kw):
-        a = dict(requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9, decision_cutoff=20); a.update(kw)
+        a = dict(requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9); a.update(kw)
         return CD.bind_event_context(store_resolver(s), h1 or lane("FW", **CTX), **a)
     def test_genuine_stored_context_builds_a_valid_h2_that_agrees_with_h1_and_resolves_both_lanes(self):
         s = self.store(); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); bf, bm = self.bind(s, fw), self.bind(s, ml)
@@ -38,14 +38,14 @@ class Route(unittest.TestCase):
     def test_the_gateway_fixes_the_half_open_fence_kind_and_an_unbound_or_malformed_resolver_holds(self):
         seen = []
         def spy(*a): seen.append(a[-1]); return store_resolver(self.store())(*a)
-        CD.bind_event_context(spy, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9, decision_cutoff=20); self.assertEqual(seen, ["SNAPSHOT_FENCE"])
-        self.assertEqual(code(CD.bind_event_context, None, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=[], window_start=1, window_end=2, decision_cutoff=3), "H2_CONTEXT_RESOLVER_PORT_UNBOUND_HELD")
-        self.assertEqual(code(CD.bind_event_context, lambda *a: {"verdict": "USABLE"}, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=[], window_start=1, window_end=2, decision_cutoff=3), "H2_CONTEXT_RESOLVER_RESULT_INVALID")
+        CD.bind_event_context(spy, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9); self.assertEqual(seen, ["SNAPSHOT_FENCE"])
+        self.assertEqual(code(CD.bind_event_context, None, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=[], window_start=1, window_end=2), "H2_CONTEXT_RESOLVER_PORT_UNBOUND_HELD")
+        self.assertEqual(code(CD.bind_event_context, lambda *a: {"verdict": "USABLE"}, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=[], window_start=1, window_end=2), "H2_CONTEXT_RESOLVER_RESULT_INVALID")
     def test_h1_h2_disagreement_and_wrong_requirement_are_refused(self):
         s = self.store()
         self.assertEqual(code(self.bind, s, h1=lane("FW", **dict(CTX, COVERAGE_STATE="PARTIAL"))), "H2_DISAGREES_WITH_H1_CONTEXT")
-        self.assertEqual(code(self.bind, s, h1=lane("FW", **dict(CTX, CONTEXT_REQUIREMENT_CLASS="OPTIONAL"))), "H2_DISAGREES_WITH_H1_CONTEXT")
-        self.assertEqual(code(self.bind, s, window_start=9, window_end=1), "H2_WINDOW_INVALID"); self.assertEqual(code(CD.bind_event_context, store_resolver(s), lane("FW", **CTX), requirement="NOT_REQUESTED", daily_ident=None, event_idents=[], window_start=1, window_end=2, decision_cutoff=3), "H2_H1_CONTEXT_REQUESTED_BUT_NONE_BOUND")
+        self.assertEqual(code(self.bind, s, h1=lane("FW", **dict(CTX, CONTEXT_REQUIREMENT_CLASS="OPTIONAL"))), "H2_REQUIREMENT_DIFFERS_FROM_H1")
+        self.assertEqual(code(self.bind, s, window_start=9, window_end=1), "H2_WINDOW_INVALID"); self.assertEqual(code(CD.bind_event_context, store_resolver(s), lane("FW", **CTX), requirement="NOT_REQUESTED", daily_ident=None, event_idents=[], window_start=1, window_end=2), "H2_H1_CONTEXT_REQUESTED_BUT_NONE_BOUND")
     def test_resolve_both_refuses_both_lanes_before_evaluation_on_missing_stray_or_mismatched_h2(self):
         s = self.store(); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"; hf, hm = self.bind(s, fw)["h2"], self.bind(s, ml)["h2"]; a, b = ids(); called = []
         def run(h1f, h1m, *h2):
@@ -59,8 +59,33 @@ class Route(unittest.TestCase):
     def test_no_context_binding_is_unchanged_and_not_requested_never_touches_the_store(self):
         fw, ml = lane("FW"), lane("ML", ml=True); a, b = ids(); r = V.resolve_both(V.FinalResolutionStore(), fw, ml, a, b, lambda: 1, lambda: 2); self.assertEqual((r["FW"][0], r["ML"][0]), ("RESOLVED", "RESOLVED"))
         def boom(*a): raise AssertionError("resolver called")
-        r = CD.bind_event_context(boom, lane("FW"), requirement="NOT_REQUESTED", daily_ident=None, event_idents=[], window_start=1, window_end=2, decision_cutoff=3); self.assertEqual((r["state"], r["h2"]), ("NOT_REQUESTED", None))
-    def test_immutable_final_outcome_survives_a_later_context_change(self):
+        r = CD.bind_event_context(boom, lane("FW"), requirement="NOT_REQUESTED", daily_ident=None, event_idents=[], window_start=1, window_end=2); self.assertEqual((r["state"], r["h2"]), ("NOT_REQUESTED", None))
+    def test_same_window_retry_with_changed_callbacks_keeps_the_first_outcome_only_no_context_change_exercised(self):
         s = self.store(); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"; hf, hm = self.bind(s, fw)["h2"], self.bind(s, ml)["h2"]; a, b = ids(); st = V.FinalResolutionStore()
         V.resolve_both(st, fw, ml, a, b, lambda: "fw-1", lambda: "ml-1", hf, hm); r2 = V.resolve_both(st, fw, ml, a, b, lambda: "CHANGED", lambda: "CHANGED", hf, hm); self.assertEqual((r2["FW"][1], r2["ML"][1]), ("fw-1", "ml-1"))
+    def test_cutoff_is_the_h1_eligibility_as_of_t_not_an_unrelated_caller_cutoff(self):
+        s = self.store(evs=()); s.put(ev("E1", rev_at=30, PUBLICLY_AVAILABLE_AT=30, SALIX_RECEIVED_AT=30, AVAILABLE_ASOF=30)); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"
+        self.assertEqual(code(self.bind, s, fw, decision_cutoff=100), "H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")                    # NEGATIVE: E1 (available 30) must not enter an H1 whose fence is 20
+        self.assertEqual(code(self.bind, s, fw, decision_cutoff=20, event_idents=["E1"]) in (None, "CONTEXT_NAMED_FACT_ABSENT"), True)
+        c20 = self.bind(s, fw, event_idents=[]); self.assertEqual(c20["h2"]["EVENT_RECORD_REFS"], []); self.assertEqual(c20["h2"]["AVAILABLE_ASOF"], 20)   # CONTROL: the H1 fence, same stored event, excludes E1
+        a, b = ids(); st = V.FinalResolutionStore(); hm = self.bind(s, ml, event_idents=[])["h2"]; forged = dict(c20["h2"], AVAILABLE_ASOF=100, EVENT_RECORD_REFS=["E1"]); called = []
+        self.assertEqual(refused(V.resolve_both, st, fw, ml, a, b, lambda: called.append(1), lambda: called.append(2), forged, hm), "H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T"); self.assertEqual(called, [])   # BOTH-path: a hand-built H2 cannot carry another cutoff
+        self.assertEqual(code(self.bind, s, lane("FW", **dict(CTX, ELIGIBILITY_AS_OF_T="x"))), "H2_H1_ELIGIBILITY_AS_OF_T_NOT_A_TIMESTAMP")
+    def test_the_evaluated_requirement_is_the_h1_class_and_cannot_be_weakened_by_a_caller_argument(self):
+        d = daily(COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN", OPTIONAL_DEGRADED_POLICY_REF="P"); u = dict(CTX, COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN")
+        s = self.store(d=d, evs=()); fw, ml = lane("FW", **u), lane("ML", ml=True, **u); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"
+        self.assertEqual(code(self.bind, s, fw, event_idents=[]), "REQUIRED_CONTEXT_FAIL_CLOSED")                                          # REQUIRED + UNKNOWN fails closed
+        self.assertEqual(code(self.bind, s, fw, requirement="OPTIONAL", event_idents=[]), "H2_REQUIREMENT_DIFFERS_FROM_H1")                 # NEGATIVE: the argument cannot downgrade the H1 REQUIRED binding
+        a, b = ids(); called = []; relabel = dict(self.bind(self.store(), lane("FW", **CTX))["h2"], CONSUMER_BINDING_ID="cb-FW", COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN")
+        self.assertEqual(refused(V.resolve_both, V.FinalResolutionStore(), fw, ml, a, b, lambda: called.append(1), lambda: called.append(2), relabel, relabel), "H2_BINDING_ID_DIFFERS_FROM_H1"); self.assertEqual(called, [])
+        def liar(*a_): r = store_resolver(s)(*a_); r["daily_context"] = dict(r["daily_context"], CONTEXT_REQUIREMENT_CLASS="REQUIRED"); return r
+        o = dict(CTX, CONTEXT_REQUIREMENT_CLASS="OPTIONAL", COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN")
+        so = self.store(d=daily(CONTEXT_REQUIREMENT_CLASS="OPTIONAL", COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN", OPTIONAL_DEGRADED_POLICY_REF="P"), evs=())
+        self.assertEqual(code(CD.bind_event_context, liar, lane("FW", **o), requirement="OPTIONAL", daily_ident="D", event_idents=[], window_start=1, window_end=9), "H2_RESOLVER_CLASS_DIFFERS_FROM_REQUIREMENT")   # the output may not advertise another class
+        g = self.bind(so, lane("FW", **o), requirement="OPTIONAL", event_idents=[]); self.assertEqual((g["state"], g["h2"]["CONTEXT_REQUIREMENT_CLASS"], g["h2"]["COVERAGE_STATE"]), ("BOUND", "OPTIONAL", "UNKNOWN"))   # CONTROL: genuine OPTIONAL with supplied policy P
+    def test_a_later_record_changes_a_fresh_window_but_never_the_final_outcome_of_the_same_window(self):
+        s = self.store(); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"; hf, hm = self.bind(s, fw)["h2"], self.bind(s, ml)["h2"]; a, b = ids(); st = V.FinalResolutionStore()
+        V.resolve_both(st, fw, ml, a, b, lambda: "fw-1", lambda: "ml-1", hf, hm); s.put(ev("E2", rev_at=15, PUBLICLY_AVAILABLE_AT=15, SALIX_RECEIVED_AT=15, AVAILABLE_ASOF=15))   # a later fact that is eligible for the same fence
+        r2 = V.resolve_both(st, fw, ml, a, b, lambda: "CHANGED", lambda: "CHANGED", self.bind(s, fw, event_idents=["E1", "E2"])["h2"], self.bind(s, ml, event_idents=["E1", "E2"])["h2"]); self.assertEqual((r2["FW"][1], r2["ML"][1]), ("fw-1", "ml-1"))   # same window identity: the first outcome stands
+        fresh = self.bind(s, fw, event_idents=["E1", "E2"]); self.assertEqual(fresh["h2"]["EVENT_RECORD_REFS"], ["E1", "E2"]); self.assertNotEqual(fresh["h2"]["EVENT_RECORD_REFS"], hf["EVENT_RECORD_REFS"])   # a fresh bind sees the new fact; it does not rewrite the stored outcome
 if __name__ == "__main__": unittest.main()
