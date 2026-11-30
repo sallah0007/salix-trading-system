@@ -23,10 +23,10 @@ def _accepted_record(journals, row):
         yield r, b
 
 class RowPublication:
-    def __init__(self, path, journals, rows, tables, store):
+    def __init__(self, path, journals, rows, tables, store, typed_binding=None):
         for n, o in (("path", path), ("journals", journals), ("rows", rows), ("tables", tables), ("store", store)):
             if o is None: raise Refusal(n, code="ROW_PUBLICATION_PART_MISSING")
-        self._path, self._js, self._rows, self._t, self._st = path, journals, rows, tables, store
+        self._path, self._js, self._rows, self._t, self._st = path, journals, rows, tables, store; self._tb = typed_binding        # R55: optional supplied TypedManifestBinding; None keeps the legacy candidate equality (expression hash == row quant_manifest_hash), which is NOT a typed binding
 
     def _derive(self, feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref):
         row = self._rows.load(row_hash)                                                       # committed + re-verified row only
@@ -34,7 +34,9 @@ class RowPublication:
         if not hit: raise Refusal(row_hash, code="ROW_NOT_ACCEPTED")
         rec, b = hit[-1]
         rb = AM.read_accepted_manifest(self._path.feature_journal, self._st, feature_key)       # the ACTUAL accepted feature version, manifest bytes re-hashed
-        if row.feature_version != feature_key.feature_version or row.quant_manifest_hash != bytes.fromhex(rb.manifest_hash): raise Refusal(row_hash, code="ROW_FEATURE_BINDING_MISMATCH")
+        if row.feature_version != feature_key.feature_version: raise Refusal(row_hash, code="ROW_FEATURE_BINDING_MISMATCH")
+        if self._tb is not None: self._tb.check_row(row, rb.manifest_hash)                      # typed route: mapped + persisted + independently re-verified typed manifest; unbound/absent mapping is HELD, never defaulted
+        elif row.quant_manifest_hash != bytes.fromhex(rb.manifest_hash): raise Refusal(row_hash, code="ROW_FEATURE_BINDING_MISMATCH")      # legacy candidate equality (no typed binding supplied)
         ev = b["verification_evidence_ref"]; evref = Ref(ev[0], bytes.fromhex(ev[1]), bytes.fromhex(ev[2]), None if ev[3] is None else bytes.fromhex(ev[3]))
         gd = b["gate_dependency_transition_ref"]; gref = None if gd is None else Ref(gd[0], bytes.fromhex(gd[1]), bytes.fromhex(gd[2]), None if gd[3] is None else bytes.fromhex(gd[3]))
         c = O.CanonicalTransition(bytes.fromhex(row_hash), evref, b["sifp_fencing_epoch"], bytes.fromhex(b["canonical_commit_point_id"]), b[RA.AT.TIME_KEY], b["available_asof"], gref, b["currentness_state_at_acceptance"], b["status_event"])
