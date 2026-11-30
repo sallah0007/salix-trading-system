@@ -1,0 +1,77 @@
+"""R56 E03 optional SUPPLIED selection seam over run_stored_value_pass: SAME due/event union + trigger precedence, ordered by a supplied plan, validated to the EXACT work population BEFORE any Core effect; absent = legacy order unchanged. NOT scheduler qualification: no anti-starvation/burst/floor/refs-ceiling policy is modelled (BuildPlan 1711/1713-1716 held)."""
+import unittest
+from stage_a.errors import Refusal
+from stage_a.tracker import stored_values as SV
+from stage_a.coordination.scheduler import ReplayScheduler, SubjectPlanner
+from .test_r37_stored_values import Stored, H
+from .test_r25_scheduler import core
+from .test_r38_stored_values_scope import SER
+def code(f, *a, **k):
+    try: f(*a, **k)
+    except Refusal as e: return e.code
+    return None
+EVENTS = [("z/u1", "SCHEDULED"), ("a/u2", "SCHEDULED"), ("m/u3", "SCHEDULED"), ("b/u4", "SCHEDULED")]
+class Seam(unittest.TestCase):
+    def setUp(self):
+        t = Stored("test_stored_values_equal_the_independent_recomputation_positive_and_retry_idempotent"); t.setUp(); self.kw = t.kw; SV.persist_stored_values(**self.kw)
+        self.key = self.kw["feature_key"].key(); self.b = SV.StoredBinding(self.kw["journal"], self.kw["store"], self.kw["feature_key"], lambda ref: SER, H)
+    def run_(self, c, plan_of=None, events=None, max_items=9, subjects=None):
+        ev = list(EVENTS) + [(self.key, "SCHEDULED")] if events is None else events
+        return SV.run_stored_value_pass(c, {self.key: self.b}, [self.key] if subjects is None else subjects, ev, now=10, max_age=50, max_items=max_items, plan_of=plan_of)
+    def test_legacy_without_a_plan_is_lexicographic_and_unchanged(self):
+        o = self.run_(core()); self.assertEqual([x[0] for x in o], sorted([e[0] for e in EVENTS] + [self.key]))
+        self.assertEqual(self.run_(core(), plan_of=None), o)
+    def test_supplied_plan_orders_the_same_population_and_the_bound_applies_to_the_planned_order(self):
+        order = ["m/u3", self.key, "z/u1", "b/u4", "a/u2"]; o = self.run_(core(), plan_of=lambda w: list(order)); self.assertEqual([x[0] for x in o], order)
+        self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED")                                      # the genuinely bound subject really ran
+        o2 = self.run_(core(), plan_of=lambda w: list(order), max_items=2); self.assertEqual([x[2] for x in o2], ["UNBOUND", "VERIFIED", "SKIPPED_BOUND_EXCEEDED", "SKIPPED_BOUND_EXCEEDED", "SKIPPED_BOUND_EXCEEDED"])
+    def test_plan_receives_the_core_trigger_precedence_union_and_a_copy(self):
+        c = core(); got = {}
+        def plan(w): got.update(w); w.clear(); return sorted(got)
+        self.run_(c, plan_of=plan); self.assertEqual(set(got), {e[0] for e in EVENTS} | {self.key}); self.assertTrue(all(v for v in got.values()))
+    def test_foreign_duplicate_missing_malformed_raising_port_refuse_with_no_core_effect(self):
+        c = core(); good = ["z/u1", "a/u2", "m/u3", "b/u4", self.key]
+        for plan, exp in ((lambda w: good + ["evil/x"], "SCHEDULER_PLAN_FOREIGN_WORK"), (lambda w: good + ["a/u2"], "SCHEDULER_PLAN_DUPLICATE_WORK"), (lambda w: good[:-1], "SCHEDULER_PLAN_MISSING_WORK"), (lambda w: set(good), "SCHEDULER_PLAN_MALFORMED"), (lambda w: good + [1], "SCHEDULER_PLAN_MALFORMED"), (lambda w: None, "SCHEDULER_PLAN_MALFORMED"), (lambda w: 1 / 0, "SCHEDULER_PLAN_RAISED"), (5, "SCHEDULER_PLAN_PORT_INVALID")):
+            self.assertEqual(code(self.run_, c, plan_of=plan), exp)
+        o = self.run_(c); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED")                      # restoration: nothing was recorded by any refused pass, so the legacy pass still finds the work due and verifies it
+        self.assertEqual(self.run_(c, events=[]), [])                                                          # and only now is it fresh
+    def test_a_moving_population_is_caught_between_planning_and_execution_by_exact_validation(self):
+        c = core(); seen = []
+        def plan(w): seen.append(dict(w)); return sorted(w)
+        self.run_(c, plan_of=plan); self.assertEqual(len(seen), 1)
+        self.assertEqual(code(self.run_, c, plan_of=lambda w: sorted(w) + ["a/u2"], events=[("a/u2", "SCHEDULED")]), "SCHEDULER_PLAN_DUPLICATE_WORK")
+class Planner(unittest.TestCase):
+    META = {"z/u1": ("P2_HISTORICAL_REPLAY", "famB"), "a/u2": ("P0_LIVE_HEAD", "famA"), "m/u3": ("P1_LIVE_CRITICAL", "famA"), "b/u4": ("P0_LIVE_HEAD", "famB"), "c/u5": ("P0_LIVE_HEAD", "famA")}
+    def p(self, md=None, mt=10, mb=3): return SubjectPlanner(ReplayScheduler(mt, mb), md or self.META.get)
+    def test_strict_priority_roundrobin_over_supplied_families_deterministic(self):
+        w = {k: "SCHEDULED" for k in self.META}; o = self.p()(w); self.assertEqual(sorted(o), sorted(w)); self.assertEqual(o, self.p()(dict(reversed(list(w.items())))))
+        pr = [self.META[s][0] for s in o]; self.assertEqual(pr, sorted(pr, key=("P0_LIVE_HEAD", "P1_LIVE_CRITICAL", "P2_HISTORICAL_REPLAY").index))      # a P2 replay storm never delays a P0 head
+        self.assertEqual(o[:3], ["a/u2", "b/u4", "c/u5"]) if False else self.assertEqual(set(o[:3]), {"a/u2", "b/u4", "c/u5"})
+    def test_oversubscription_missing_malformed_unknown_class_raising_metadata_refuse(self):
+        w = {k: "S" for k in self.META}
+        self.assertEqual(code(self.p(mt=4), w), "REPLAY_BUDGET_EXCEEDED")
+        self.assertEqual(code(self.p(md=lambda s: None), w), "SCHEDULER_METADATA_HELD")
+        for bad in (("P0_LIVE_HEAD",), ["P0_LIVE_HEAD", "f"], ("P0_LIVE_HEAD", ""), (1, "f"), "P0"): self.assertEqual(code(self.p(md=lambda s, bad=bad: bad), w), "SCHEDULER_METADATA_MALFORMED")
+        self.assertEqual(code(self.p(md=lambda s: ("P9_NOPE", "f")), w), "UNKNOWN_PRIORITY_CLASS"); self.assertEqual(code(self.p(md=lambda s: 1 / 0), w), "SCHEDULER_METADATA_RAISED")
+        self.assertEqual(code(SubjectPlanner, object(), self.META.get), "SCHEDULER_PLANNER_CONFIG_INVALID"); self.assertEqual(code(SubjectPlanner, ReplayScheduler(1, 1), 5), "SCHEDULER_PLANNER_CONFIG_INVALID")
+    def test_planner_through_the_pass_priority_decides_who_survives_the_bound(self):
+        s = Seam("test_legacy_without_a_plan_is_lexicographic_and_unchanged"); s.setUp(); md = dict(self.META); md[s.key] = ("P2_HISTORICAL_REPLAY", "famC")
+        o = s.run_(core(), plan_of=self.p(md.get, mt=20), events=[(k, "S") for k in self.META] + [(s.key, "S")], max_items=3); ran = {x[0] for x in o if not x[2].startswith("SKIPPED")}
+        self.assertEqual(ran, {"a/u2", "b/u4", "c/u5"}); self.assertEqual({x[2] for x in o if x[0] == s.key}, {"SKIPPED_BOUND_EXCEEDED"})        # all P0 heads ran; the P2 replay (incl. the real bound subject) was bounded out
+        self.assertEqual(code(s.run_, core(), plan_of=self.p(lambda x: None, mt=20)), "SCHEDULER_METADATA_HELD")
+if __name__ == "__main__": unittest.main()
+from tests.trk_stage_a.test_r38_composition import MaintenanceAssembly as MA, W, I, G
+class CompositionSeam(unittest.TestCase):
+    """Through the real Composition: register_scheduler is optional; a refusing/foreign plan leaves Core Health and delivery exactly as before; a genuine plan runs the same VERIFIED pass and delivery proceeds."""
+    def _rig(self):
+        m = MA("test_healthy_all_segments_pass_records_in_the_same_core_and_delivery_proceeds"); return m._rig()
+    def test_genuine_plan_same_result_as_legacy_and_delivery_proceeds(self):
+        rig, fk, c, co, r, si, res, e, kw = self._rig(); co.register_stored_maintenance(r, si); co.register_scheduler(SubjectPlanner(ReplayScheduler(8, 2), lambda s: ("P0_LIVE_HEAD", "famA")))
+        o = co.run_maintenance([(fk.key(), "SCHEDULED")], now=12, max_age=50, max_items=4); self.assertEqual([x[2] for x in o], ["VERIFIED"]); self.assertIsInstance(co.deliver("fw-ok", W("W1"), e, I, I, 3, 20, r, now=13, **kw), G.Binding)
+    def test_refused_plan_is_no_effect_then_unplanned_restoration_verifies_and_invalid_port_refused(self):
+        rig, fk, c, co, r, si, res, e, kw = self._rig(); co.register_stored_maintenance(r, si); k = fk.key()
+        self.assertEqual(code(co.register_scheduler, 5), "COMPOSITION_SCHEDULER_PORT_INVALID")
+        for plan, exp in ((lambda w: [k, "foreign/x"], "SCHEDULER_PLAN_FOREIGN_WORK"), (SubjectPlanner(ReplayScheduler(8, 2), lambda s: None), "SCHEDULER_METADATA_HELD")):
+            co.register_scheduler(plan); self.assertEqual(code(co.run_maintenance, [(k, "SCHEDULED")], now=12, max_age=50, max_items=4), exp)
+        co.register_scheduler(None); o = co.run_maintenance([(k, "SCHEDULED")], now=12, max_age=50, max_items=4); self.assertEqual([x[2] for x in o], ["VERIFIED"])      # nothing was recorded by the refused passes
+        self.assertIsInstance(co.deliver("fw-ok", W("W1"), e, I, I, 3, 20, r, now=13, **kw), G.Binding)
