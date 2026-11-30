@@ -80,6 +80,9 @@ class MLReadback(_Caller):
         for kw, why in (({"consumer_h1": h1, "context_h2": None}, "CONTEXT_H2_REQUIRED_FOR_REQUESTED_CONTEXT"), ({"consumer_h1": h1, "context_h2": dict(h2, EVENT_RECORD_REFS=["E9"])}, "CONTEXT_NOT_THE_RESOLVED_ONES"),
                         ({"consumer_h1": dict(h1, REQUEST_ID="other"), "context_h2": h2}, "CONTEXT_CONTEXT_H1_REQUEST_ID_DIFFERS"), ({"consumer_h1": None, "context_h2": h2}, "CONTEXT_CONTEXT_H2_WITHOUT_H1_BINDING")):
             self.assertIn(why, consume(e, o, "C1", "D1", **kw).blockers, kw)                                                       # missing / mismatched / unbound context is DENIED on the actual consume path
+        ib = gw.final_store.identity_of("ML", "ml-C1"); ga = gw.resolve_window("ml-C1b", ib, e, I, I, 3, 20, self.c.gateway_health(fkb.key(), fkb.feature_version, 12, R("hl-C1b"), 11, binding=G.HealthBinding(FB, fkb.feature_version, I, I), require_ancestry=True), consumer_h1=h1, context_h2=h2, alias_of_request_id="ml-C1")
+        self.assertIs(ga, o)                                                                                                         # explicit alias: same identity, ORIGINAL unchanged H1/H2, original outcome object
+        self.assertEqual(gw.context_readback("ml-C1b", ib, h1, h2, "ml-C1"), ()); self.assertEqual(gw.context_readback("ml-C1b", ib, h1, h2), ("CONTEXT_CONTEXT_H1_REQUEST_ID_DIFFERS",))
         for kw in ({}, {"consumer_h1": None, "context_h2": None}):
             self.assertIn("CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK", consume(e, o, "C1", "D1", **kw).blockers)       # R55 208: BOTH omitted on the actual ML consume of a context-pinned identity is DENIED
         self.assertFalse(consume(e, o, "C1", "D1").usable_for_simulation)

@@ -171,23 +171,30 @@ class SimulatedGateway:
         return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence))
 
     @staticmethod
-    def _context_pin(request_id, identity, fence, h1, h2):
+    def _context_pin(request_id, identity, fence, h1, h2, alias_of=None):
         """Pair-validate and reduce the Event/Context delivery to its stable governing fields. A caller cannot supply an H2 without its H1, an H1 requesting context without an H2, or a stray H2; the binding, consumer, REQUEST_ID and cutoff must be the ones this window is resolved with. Candidate/unadmitted: nothing here proves the stored facts or any provider."""
         from . import v038 as V
         if h1 is None: raise Refusal(request_id, code="CONTEXT_H2_WITHOUT_H1_BINDING")
         if not isinstance(h1, dict): h1 = h1.thaw() if hasattr(h1, "thaw") else None
         if h1 is None: raise Refusal(request_id, code="CONTEXT_H1_NOT_A_RECORD")
         V.check_h1(h1); V.check_binding_matches_identity(h1, identity)
-        if h1["REQUEST_ID"] != request_id: raise Refusal("%r!=%r" % (h1["REQUEST_ID"], request_id), code="CONTEXT_H1_REQUEST_ID_DIFFERS")
+        if h1["REQUEST_ID"] != (alias_of or request_id): raise Refusal("%r!=%r" % (h1["REQUEST_ID"], alias_of or request_id), code="CONTEXT_H1_REQUEST_ID_DIFFERS")      # a separately correlated alias request presents the ORIGINAL unchanged H1, which names the ORIGINAL request; the H1 itself is never changed
         V.check_h2_applicability(h1, h2)
-        try: h1c = {k: v for k, v in json.loads(json.dumps(h1, sort_keys=True)).items() if k != "REQUEST_ID"}      # canonical payload identity EXCLUDES the consumer-local REQUEST_ID alias (checked above against THIS call's request id); every other field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID, is pinned                    # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; JSON-friendly copy, no aliasing
+        try: h1c = json.loads(json.dumps(h1, sort_keys=True))                    # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; JSON-friendly copy, no aliasing
         except (TypeError, ValueError): raise Refusal(request_id, code="CONTEXT_H1_CONTENT_NOT_PINNABLE")
         if h2 is None: return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": None, "H1": h1c}
         if h2["AVAILABLE_ASOF"] != fence: raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], fence), code="CONTEXT_CUTOFF_DIFFERS_FROM_RESOLUTION_FENCE")
         keys = V.H2_REQUIRED + ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")
         return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "H1": h1c, "CONTEXT": {k: (list(h2[k]) if isinstance(h2.get(k), (list, tuple)) else h2.get(k)) for k in keys}}
 
-    def context_readback(self, request_id, identity, h1, h2):
+    def _alias_refusal(self, request_id, identity, alias_of, pending=False):
+        """explicit request-alias association: `alias_of` (the ORIGINAL request the unchanged H1 names) and `request_id` must be issued to the SAME final identity; `pending` = the alias request is being resolved now (resolve_window associates it)."""
+        fs = self.final_store; cid = getattr(identity, "consumer_id", None)
+        if fs is None or not isinstance(alias_of, str) or not alias_of or alias_of == request_id: return "REQUEST_ALIAS_INVALID"
+        if fs.identity_of(cid, alias_of) != identity: return "REQUEST_ALIAS_ORIGINAL_NOT_ISSUED_TO_THIS_IDENTITY"
+        if not pending and fs.identity_of(cid, request_id) != identity: return "REQUEST_ALIAS_NOT_ISSUED_TO_THIS_IDENTITY"
+        return None
+    def context_readback(self, request_id, identity, h1, h2, alias_of_request_id=None):
         """R55: consumer-side READBACK of the Event/Context pin the Gateway's final store holds for this identity. Returns blockers (empty = the H1+H2 the consumer presents are exactly the ones this identity was resolved with). It reads the pin only: no raw store read, no resolver call, no re-evaluation. A legacy (no-context) identity, an unpinned identity, a missing/stray/mismatched H2 or an H1 that does not belong to this request all block."""
         fs = self.final_store
         if fs is None: return ("CONTEXT_FINAL_STORE_NOT_CONFIGURED",)
@@ -196,12 +203,15 @@ class SimulatedGateway:
         if h1 is None and h2 is None:
             return ("CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK",) if pinned else ()          # no-context identity (legacy / NOT_REQUESTED / unrelated BASE) is NOT blocked
         if not pin: return ("CONTEXT_PIN_ABSENT",)
-        try: exp = self._context_pin(request_id, identity, None if h2 is None else h2.get("AVAILABLE_ASOF"), h1, h2)
+        if alias_of_request_id is not None:
+            bad = self._alias_refusal(request_id, identity, alias_of_request_id)
+            if bad: return ("CONTEXT_" + bad,)
+        try: exp = self._context_pin(request_id, identity, None if h2 is None else h2.get("AVAILABLE_ASOF"), h1, h2, alias_of_request_id)
         except Refusal as e: return ("CONTEXT_" + e.code,)
         return () if pin[-1] == exp else ("CONTEXT_NOT_THE_RESOLVED_ONES",)
     def resolve_window(self, request_id: str, identity, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int, fence: int, health,
                        require_current: bool = True, data_vintage_mode: Optional[str] = None, observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None,
-                       consumer_h1=None, context_h2=None):
+                       consumer_h1=None, context_h2=None, alias_of_request_id=None):
         """Window-level resolution (Contract V0.38 FINAL RESOLUTION IDENTITY, current 52-56): a NEW REQUEST_ID for the SAME final resolution identity reuses the stored outcome and is never re-evaluated. REQUEST_ID alone is not the identity.
         The identity (consumer_id, binding id, scope, window/fence id) is SUPPLIED and its string encoding is not defined by any source read, so it is not derived here; instead the FIRST evaluation pins the exact evaluation parameters to the identity
         and a later call that names the same identity with DIFFERENT parameters (dependency, version, instrument, timeframe, step, fence, vintage mode, observation time) is refused rather than silently answered with another window's outcome.
@@ -211,7 +221,10 @@ class SimulatedGateway:
         cid = getattr(identity, "consumer_id", None)
         gov = [x.hex() if isinstance(x, bytes) else x for x in (entry.feature_id, entry.feature_version, entry.requirement_class, entry.expected_projection, instrument_id, timeframe_id, step_index, fence, require_current, data_vintage_mode, target_instrument)]
         if consumer_h1 is not None or context_h2 is not None:                                    # R55: Event/Context delivery rides THIS final-resolution path (Registry p294 / Contract H1+H2): the validated H1 + H2 are pair-checked BEFORE any pin or evaluation and become part of the identity's GOVERNING parameters
-            gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2)]
+            if alias_of_request_id is not None:                                                  # explicit alias: a NEW request for the SAME final identity presents the ORIGINAL unchanged H1/H2; nothing about the canonical payload changes
+                bad = self._alias_refusal(request_id, identity, alias_of_request_id, pending=True)
+                if bad: raise Refusal(request_id, code=bad)
+            gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2, alias_of_request_id)]
         prior = self.final_store.pin_of(identity)
         if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
