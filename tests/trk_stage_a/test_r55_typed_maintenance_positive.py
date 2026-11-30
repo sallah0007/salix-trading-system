@@ -1,6 +1,7 @@
 """R55: a GENUINE typed row chain through materialization -> independent verification (typed check) -> acceptance -> publication (typed binding) -> row maintenance (typed port, expression<->typed attribution) -> BOTH actual consumers.
 Rows carry the persisted TYPED manifest hash (not the expression hash). Controls: the unrelated BASE delivers while the affected feature stays denied (ancestry UNKNOWN); missing/foreign/corrupt/changed mapping and missing sidecars FAIL closed; restoring returns to PASS.
 Limits: SIM profile; the expression<->typed mapping, typed tables (PROVISIONAL) and expression-hash source are SUPPLIED TEST values (real instances HELD); single-process SIM stores. Clears no gate/hold."""
+from tests.trk_stage_a import row_profile_typed as RPT
 import copy, dataclasses as dc, hashlib
 from stage_a.schema import independent as X
 from stage_a.schema.encoding import Ref
@@ -31,13 +32,16 @@ class Typed(RLM.RowL2):
         self.src = dict(RLM.SRC0)
         for t, i in (("A", 0), ("A", 1), ("B", 0), ("B", 1)): self.publish(t, i)
         self.res = {t: self.o[t][1].recover_publication(self.o[t][0]) for t in "AB"}
+    def prof(self, src, **o):
+        if "typed_manifest_check" in o: o.setdefault("invariant_resolver", RPT.invariant_resolver())            # the typed manifest DECLARES invariant i1; a genuine supplied resolver is part of the typed profile (restoration/controls change it explicitly)
+        return super().prof(src, **o)
     def mapping(self, e): return self.map.get(e)
     def port(self, mapping=None, store=None):
         return typed_manifest_check_port(obj_store=store or self.a.rig.store, tables=SA.T, mapping=self.mapping if mapping is None else mapping, expression_hash_of=lambda row: self.exprof.get(row.feature_id))
     def accept_typed(self, h):
         row = self.rows.load(h); pred = None if row.predecessor_row_hash is None else self.rows.load(row.predecessor_row_hash.hex()); xs = {"in0": 1.0, "in1": 2.0, "in2": 4.0}
         res = VR.verify_row_step(row=row, predecessor=pred, schema=SCHEMA, reference_step=_ref_step, decode=_i_dec, encode=_i_enc, resolve_inputs=lambda d: {"declared": [(r, hh, xs[r.target_id.decode()]) for r, hh in d]}, input_symbols={"x": 0},
-            recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(T, r), T.enums).hex(), expect_row_hash=h, schema_registry=lambda v: copy.deepcopy(SCHEMA), typed_manifest_check=self.port())
+            recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(T, r), T.enums).hex(), expect_row_hash=h, schema_registry=lambda v: copy.deepcopy(SCHEMA), typed_manifest_check=self.port(), invariant_resolver=RPT.invariant_resolver())
         self.assertEqual(res.verdict, "PASS") if hasattr(res, "verdict") else None
         return self.acc.accept(h, verification_result=res, verification_evidence_ref=Ref("VERIFICATION_EVIDENCE_REF", b"row-step", b"v1", bytes.fromhex(res.result_hash)), currentness_state="CURRENT", status_event="PUBLISHABLE")
     def publish(self, tag, i):

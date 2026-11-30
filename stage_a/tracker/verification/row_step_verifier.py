@@ -86,9 +86,17 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     try: rh = recompute_row_hash(row)
     except Exception as e: rh = None; reasons.append("row_hash_port:%s" % type(e).__name__)
     if not chk("row_hash_recomputed", rh == expect_row_hash): pad(); return done(FAIL)
+    typed_decl = None
     if typed_manifest_check is not None:                                  # R55: OPTIONAL supplied typed-manifest binding (mapped + persisted + independently re-verified typed manifest agrees with the row identity). Absent = the legacy SIM route, unchanged and NOT a typed binding; present = an extra check that must pass (never a default mapping)
-        try: typed_manifest_check(row); tm_ok, tm_why = True, ""
+        typed_decl = None
+        try: th_a = typed_manifest_check(row); tm_ok, tm_why = True, ""
         except Exception as e: tm_ok, tm_why = False, getattr(e, "code", type(e).__name__)
+        if tm_ok:                                                          # the typed manifest's own DECLARED invariant refs (Annex p112 INVARIANT_PROGRAM_REFS) must not vanish: enumerate them from the same bound manifest, or HOLD
+            dfn = getattr(typed_manifest_check, "declared_invariants", None)
+            try: got_d = dfn(row) if callable(dfn) else None
+            except Exception as e: got_d = None; reasons.append("typed_declared_invariants:%s" % type(e).__name__)
+            if isinstance(got_d, tuple) and len(got_d) == 2 and got_d[0] == th_a and isinstance(got_d[1], tuple): typed_decl = got_d[1]
+            else: held.add("typed_invariant_declarations_enumerated"); subject["typed_invariant_declarations"] = "NOT_ENUMERABLE_HELD"
         chk("typed_manifest_bound", tm_ok, tm_why); subject["typed_manifest_binding"] = "BOUND" if tm_ok else "REFUSED_OR_HELD"
     ok = (predecessor is None) == (row.predecessor_row_hash is None) and (predecessor is None) != (row.state_origin_ref is None)
     prior = None
@@ -132,6 +140,9 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     for c in schema:
         r = c.get("INVARIANT_REF")
         if r is not None and r not in refs: refs.append(r)
+    for _n, r in (typed_decl or ()):
+        if r not in refs: refs.append(r)                                    # declared by the typed manifest: evaluated through the SAME supplied resolver, never skipped
+    if typed_decl: subject["typed_declared_invariant_count"] = len(typed_decl)
     inv_ok = True
     if not refs: subject["invariants"] = "NONE_DECLARED"
     elif exp is None: inv_ok = False; subject["invariants"] = "NOT_EVALUATED_NO_VERIFIED_STATE"

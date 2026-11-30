@@ -17,6 +17,7 @@ def _past(stamp: int, cutoff: int, cutoff_kind) -> bool:
     if cutoff_kind == "SNAPSHOT_FENCE": return stamp >= cutoff
     raise Refusal(str(cutoff_kind), code="CUTOFF_KIND_UNDECLARED")
 
+from ..timestamps import is_ts
 def actual_available_asof(actual_present: bool, publicly_available_at: Optional[int], salix_received_at: Optional[int],
                           decision_cutoff: int, cutoff_kind=None) -> Optional[int]:
     """ACTUAL_AVAILABLE_ASOF = max(ACTUAL_PUBLICLY_AVAILABLE_AT, ACTUAL_SALIX_RECEIVED_AT) (NewsHub V2 p146). Missing either while ACTUAL is present => fail closed. The source applies the governed TIME_NORMALISATION_ID BEFORE the max: no normalisation
@@ -27,7 +28,7 @@ def actual_available_asof(actual_present: bool, publicly_available_at: Optional[
         return None
     if publicly_available_at is None or salix_received_at is None:
         raise Refusal("ACTUAL present without both availability timestamps", code="ACTUAL_NOT_CAUSALLY_CONSUMABLE")
-    if not all(type(x) is int and x >= 0 for x in (publicly_available_at, salix_received_at, decision_cutoff)): raise Refusal("availability stamps", code="ACTUAL_TIMESTAMP_MALFORMED")      # R56: a NaN stamp or NaN cutoff made `>`/`>=` False, i.e. CONSUMABLE (look-ahead fail-open); bool/float/negative also refused
+    if not all(is_ts(x) for x in (publicly_available_at, salix_received_at, decision_cutoff)): raise Refusal("availability stamps", code="ACTUAL_TIMESTAMP_MALFORMED")      # R56: a NaN stamp or NaN cutoff made `>`/`>=` False, i.e. CONSUMABLE (look-ahead fail-open); bool/float/negative also refused
     asof = max(publicly_available_at, salix_received_at)
     if _past(asof, decision_cutoff, cutoff_kind):
         raise Refusal("ACTUAL not consumable at the cutoff", code="ACTUAL_AFTER_CUTOFF")
@@ -66,7 +67,7 @@ def check_dimensions(req, src, cov, pres, coverage_basis=None, optional_degraded
 
 def daily_record_joinable(issued_at: int, bar_or_decision_time: int) -> bool:
     """NEWS-03: the record's ISSUED_AT-derived availability must be STRICTLY before the fence; a record issued exactly at the fence is excluded (half-open)."""
-    if not all(type(x) is int and x >= 0 for x in (issued_at, bar_or_decision_time)): raise Refusal("daily record times", code="DAILY_RECORD_TIME_MALFORMED")
+    if not all(is_ts(x) for x in (issued_at, bar_or_decision_time)): raise Refusal("daily record times", code="DAILY_RECORD_TIME_MALFORMED")
     return bar_or_decision_time > issued_at
 
 def missing_daily_record() -> str:

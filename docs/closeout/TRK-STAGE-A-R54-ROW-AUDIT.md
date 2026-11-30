@@ -30,7 +30,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | B24 | MR | S10 bounded prefix | n/a (no module cited) | YES | not re-read in R54 |
 | D1 | MR | S6 | tracker/construction_binding: PARAMETER:reached through claims authorizes() callsite, qualified resolver always False | YES | R54: construction_binding is consulted at the claims callsite; qualified resolver is always False. |
 | D2 | MR | - | n/a (no module cited) | YES | not re-read in R54 |
-| D3 | SD | S2 s6.2/6.3; S5 SQE_OPSET_V1_1; Annex I | schema/candidate_code_tables: TEST_ONLY | YES | R54 + R56: candidate tables have no production importer by design. R56 read Parent V1.2 p455-481 and p587-603 (Drive 1i5P8zx..., sha256 4d6f0d6b..., 813 paragraphs): typed-manifest HASH/identity binding is exercised (test_r56_typed_separated_delivery); typed QuantManifest PROGRAM evaluation, golden-vector validation and step-class membership are NOT built (grammar/opcodes/tables held); p587 no-dispatch on MODEL_PROFILE_ID is statically enforced (test_r56_no_model_dispatch). |
+| D3 | SD | S2 s6.2/6.3; S5 SQE_OPSET_V1_1; Annex I | schema/candidate_code_tables: TEST_ONLY | YES | R54 + R56: candidate tables have no production importer by design. R56 read Parent V1.2 p455-481 and p587-603 (Drive 1i5P8zx..., sha256 4d6f0d6b..., 1257 non-empty lines in the downloaded text export): typed-manifest HASH/identity binding is exercised (test_r56_typed_separated_delivery); typed QuantManifest PROGRAM evaluation, golden-vector validation and step-class membership are NOT built (grammar/opcodes/tables held); a CURATED STATIC NAMING CHECK (test_r56_no_model_dispatch) bans model-family names and model_profile_id reads outside the three encoder files; the encoder files are EXEMPT from model_profile_id inspection (a branch inside one would pass) and it is not a semantic no-dispatch proof of p587. The REAL grammar/program/table instances are held; a generic resolver/evaluator/readback path is NOT held by that and remains authorable. |
 | D4 | MR | - | n/a (no module cited) | YES | not re-read in R54 |
 | D5 | OP | S6 | n/a (no module cited) | YES | not re-read in R54 |
 | D6 | SD | S7 s27 (33 groups), s28 (23-entry report) re-read from the live document in R54 | stage_a/tracker/build_output_check: importers=quant_intake_adapter | YES | not re-read in R54 |
@@ -54,7 +54,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | TR-01 | SD | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-02 | MR | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-03 | SD | S2 s27 | composer/expression/canonical_encoding: importers=artifacts,hashing,pipeline,reverification+1 | YES | not re-read in R54 |
-| TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+22 | YES | not re-read in R54 |
+| TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+24 | YES | not re-read in R54 |
 | TR-05 | MR | S2 s27; S7 | composer/request_record: importers=intake,quant_intake_adapter | YES | not re-read in R54 |
 | TR-06 | SF | S2 s27; Manager input | n/a (no module cited) | YES | not re-read in R54 |
 | TR-07 | IA | S2 s27; S6 | fw/receiver: importers=augmented_desk,composition,consumer_path,lanes+1; ml/receiver: importers=augmented_desk,composition,consumer_path,lanes+1 | YES | not re-read in R54 |
