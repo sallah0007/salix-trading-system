@@ -1,6 +1,6 @@
 """R56 ONE-WORKER COLD CHAIN (NOT a test module). `Parent` seeds ONE shared TEST FileObjectStore directory: the separated-child accepted feature, committed SIM status + row publications, accepted/published rows, a journal-backed Tracker Core (health/ancestry/association), the durable final-resolution store, durable ML registries/claims and the durable FeatureViewStore. `worker(d, mode)` runs in a SEPARATE OS process
 that receives ONLY the directory (plus labelled static code/SUPPLIED profile below): it replays the Core from its journal, rebuilds the owning stores/journals/publication path over the directory, cold-recovers the publication (`Composition.recover_publication`), reads the view back from its durable record, recovers the ML registries/claims, re-reads the stored windows through the durable final store and calls the ACTUAL
-`MLConsumerPath.consume(feature_view=...)`. NO world_obj/_feature, no retained parent object, no manual view re-registration. SUPPLIED/static (not durable, unqualified): the test code profile (table/schema/spec constants), grants labels, the test codec for the view, resolver lambdas that read the RECOVERED stores, the instrument/timeframe labels. NOT covered here: the issuer/H1/H2 request path and the row snapshot."""
+`MLConsumerPath.consume(feature_view=...)`. NO world_obj/_feature, no retained parent object, no manual view re-registration. SUPPLIED/static (not durable, unqualified): the test code profile (table/schema/spec constants), grants labels, the test codec for the view, resolver lambdas that read the RECOVERED stores, the instrument/timeframe labels. The snapshot composition IS replayed (snap-core journal -> real snapshot_carrier -> `snapshot=`), but its manifest/held relation is the SUPPLIED test one. The six-join evidence is only PARTLY recovered: J4/J5 come from the recovered generation state and the dataset manifest is read from the recovered registry (`dsr.manifest`); J1/J2/J3/J6 (hash/ds-f-g/event/family literals), `catalog_snapshot` and `HF.ml_supplier` health are re-SUPPLIED fixture literals, NOT recovered facts. The view pin (`expected_replay_identity`) is persisted as labelled TEST request evidence under TESTREQ/ and read back. `legacy_same_feature_no_view` is the SAME feature FB/mom4/D1/G1 consumed WITHOUT a view; it is not an independent unrelated feature. NOT covered here: the issuer/H1/H2 request path, deleted (missing) row/transition negatives."""
 import dataclasses as dc, json, sys
 from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G
@@ -32,6 +32,7 @@ from .test_r56_feature_view_durable import enc, dec
 from .r56_consume_world import GRANTS, summ
 from .test_r53_ml_view_in_consumer_path import ident
 approve_test_adapter(FileObjectStore)
+PIN_KEY = "TESTREQ/view-pin/fv-1"        # labelled TEST request evidence, not a canonical wire/principal
 FK = FeatureKey(Scope("XAUUSD", "H4"), "mom4", "1")        # SUPPLIED label (the test feature); version re-checked against the recovered accepted manifest
 L = lambda fs, p: DML.EventLog(fs, p, H)
 def registries(fs, fresh):
@@ -78,7 +79,8 @@ def worker(d, mode):
         return None
     res = dict(accepted_hash=lambda f, v: mh if (f, v) == (FK.feature_id, FK.feature_version) else None, row_availability=avail, row_scope=lambda h: (I.hex(), I.hex()), row_fit_ref=lambda h: None, eligible=lambda *x: True, identity_fn=ident,
                row_owner=lambda h: (FK.feature_id, rows.load(h).feature_version, rows.load(h).quant_manifest_hash.hex()) if rows.load(h).feature_id == FB else None, lineage_of=lambda f, v: {"SRC/close"}, target_known=lambda t, h: True, split_policy=lambda sp: True)
-    fv = dict(store=st, manifest_id="fv-1", resolvers=res, symbol_of=lambda f: FK.feature_id if f == FB else None, row_of_transition=bridge)
+    pin_g = fs.get(PIN_KEY); pin = None if pin_g is None else pin_g[0].decode()                                   # the ORIGINALLY requested identity, persisted by the parent as labelled TEST request evidence
+    fv = dict(store=st, manifest_id="fv-1", resolvers=res, symbol_of=lambda f: FK.feature_id if f == FB else None, row_of_transition=bridge, **({} if pin is None else {"expected_replay_identity": pin}))
     out = {"recovered": {"core_head": core._j.head().seq, "accepted_manifest_hash": mh}}
     try: mv = st.get("fv-1"); out["recovered"]["view_rows"] = None if mv is None else len(mv.rows)
     except Refusal as e: mv = None; out["recovered"]["view_error"] = e.code
@@ -92,8 +94,8 @@ def worker(d, mode):
         j = MI_.joins(None, e, bind, "D1", "G1", reg.manifest_of("G1"), reg)
         kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=HF.ml_supplier(e, "D1"), catalog_snapshot={(e.feature_id.hex(), e.feature_version): ("d", "f", "g")})
         kw.update(k)
-        from .test_r35_dataset_manifest import ds
-        return pth.consume("w", ds("D1"), e, o, "ml-" + tag, joins=j, **kw)
+        assert dsr.manifest("D1") is not None, "recovered dataset registry holds no D1"
+        return pth.consume("w", dsr.manifest("D1"), e, o, "ml-" + tag, joins=j, **kw)
     def run(name, f):
         try: out[name] = summ(f())
         except Refusal as e: out[name] = {"refused": e.code}
@@ -117,7 +119,7 @@ def worker(d, mode):
     except Exception as e: snap = None; out["snapshot_state"] = {"exc": type(e).__name__, "msg": str(e)[:160]}
     if o_ex is not None and snap is not None: run("exact_snapshot", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv, snapshot=snap))
     if o_ex is not None: run("exact", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv)); run("exact_again", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv))
-    if o_lg is not None: run("legacy_BASE", lambda: consume("B1", "BIND-B1", e_lg, o_lg))
+    if o_lg is not None: run("legacy_same_feature_no_view", lambda: consume("B1", "BIND-B1", e_lg, o_lg))
     print(json.dumps(out))
 def main(d, mode):
     try: worker(d, mode)

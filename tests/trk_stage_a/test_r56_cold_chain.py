@@ -18,18 +18,21 @@ class ColdParent(MV.ViewInPath):
     def final_raw(self): return self.fs
     def view_store(self): return CC.TM.FeatureViewStore({"ml-writer"}, durable=(self.fs, CC.enc, CC.dec))
     def seed(self):
-        go, fv, m, st, res = self.build(); self.go = go; self.fv = fv; return go, fv, m, st, res
+        go, fv, m, st, res = self.build(); self.go = go; self.pin = m.replay_identity; self.m = m
+        self.assertTrue(self.fs.put_if_absent(CC.PIN_KEY, self.pin.encode()))                                                  # the ORIGINAL requested identity, persisted as labelled TEST request evidence (separately from the view)
+        self.fv = fv = dict(fv, expected_replay_identity=self.pin); return go, fv, m, st, res
     def parent(self):
         go, fv, m, st, res = self.seed(); sc = CC.snap_core(self.rig.store, "wP")
         for n, tf, av in (("P4", "H4", 5), ("P1", "H1", 8)): CC.snap_put(sc, tf, n, av, "ORIGINAL_AS_OBSERVED")
         self.snap, st_ = CC.snap_compose(sc); self.assertEqual(st_, "RESOLVED")
-        return {"exact": summ(go("exact", feature_view=fv)), "legacy_BASE": summ(go("legacy")), "exact_snapshot": summ(go("exact", feature_view=fv, snapshot=self.snap))}
+        return {"exact": summ(go("exact", feature_view=fv)), "legacy_same_feature_no_view": summ(go("legacy")), "exact_snapshot": summ(go("exact", feature_view=fv, snapshot=self.snap))}
     def test_a_new_os_worker_reconstructs_from_the_directory_only_and_consumes_with_the_recovered_view_equal_to_the_parent(self):
         par = self.parent(); self.assertEqual(par["exact"]["blockers"], []); self.assertTrue(par["exact"]["usable"]); self.assertFalse(par["exact"]["qualified"])
         w = child(self.fs._r); self.assertNotIn("fatal", w, w); self.assertNotIn("fatal_refused", w, w)
         self.assertEqual(w["exact_window"], "Binding"); self.assertEqual(w["legacy_window"], "Binding"); self.assertEqual(w["recovered"]["view_rows"], 2)
-        self.assertEqual(w["exact"], par["exact"]); self.assertEqual(w["exact_again"], par["exact"]); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"])      # repeat/idempotent; the unrelated legacy BASE equals the parent's
+        self.assertEqual(w["exact"], par["exact"]); self.assertEqual(w["exact_again"], par["exact"]); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])      # repeat/idempotent; the same-feature no-view legacy window equals the parent's (NOT an independent feature)
         self.assertGreater(w["recovered"]["core_head"], 0)
+        for n_ in ("exact", "exact_again", "exact_snapshot"): self.assertNotIn("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD", w[n_]["held"], n_)                  # the ORIGINAL requested identity was read back from the store and fed to the existing expected_replay_identity
         self.assertEqual(w["snapshot_state"], "RESOLVED"); self.assertEqual(w["snapshot_hash"], self.snap["resolved_manifest_hash"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"]); self.assertEqual(par["exact_snapshot"]["blockers"], [])      # the same composition re-resolved from the REPLAYED snapshot Core
     # ---- negatives/restoration: each runs a SEPARATE OS worker over a COPY of the seeded directory, tampered ONLY through the store's public CAS (or file removal for 'missing')
     def copy_of(self, tag):
@@ -38,28 +41,34 @@ class ColdParent(MV.ViewInPath):
         fs2 = FileObjectStore(d2); g = fs2.get(key); self.assertIsNotNone(g, key); self.assertTrue(fs2.put_if_match(key, f(g[0]), g[1])); return g[0]
     def keys(self, d2, prefix): return [k for k in FileObjectStore(d2).list_prefix(prefix)]
     def flip(self, b): return b[:-1] + bytes([b[-1] ^ 1])
-    def test_view_row_transition_core_negatives_exact_restoration_and_unrelated_BASE(self):
+    def test_view_row_transition_core_negatives_exact_restoration_and_same_feature_no_view_control(self):
         par = self.parent(); hs = self.parts["hs"]; good = child(self.fs._r); self.assertEqual(good["exact"], par["exact"])
         # 1. corrupt VIEW record
         d = self.copy_of("view"); k = self.keys(d, "ml/featureview/")[0]; orig = self.tamper(d, k, self.flip); w = child(d)
-        self.assertEqual(w["exact"], {"refused": "FEATURE_VIEW_DURABLE_DECODE_FAILED"}, w); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"])                       # the unrelated legacy BASE still delivers, identical to the parent's
+        self.assertEqual(w["exact"], {"refused": "FEATURE_VIEW_DURABLE_DECODE_FAILED"}, w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])                       # the unrelated legacy BASE still delivers, identical to the parent's
         self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])                                                                         # exact restoration
         # 2. MISSING view record (file removed from the copy) -> HELD/denied, not promoted by absence
-        d = self.copy_of("noview"); fsx = FileObjectStore(d); os.remove(fsx._p(k)); w = child(d); self.assertEqual(w["exact"]["blockers"], ["TRACKER_ML_VIEW_NOT_REGISTERED"], w); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"])
-        # 3. FOREIGN same-id view (valid codec bytes of a DIFFERENT body, replay identity NOT recomputed)
+        d = self.copy_of("noview"); fsx = FileObjectStore(d); os.remove(fsx._p(k)); w = child(d); self.assertEqual(w["exact"]["blockers"], ["TRACKER_ML_VIEW_NOT_REGISTERED"], w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])
+        # 3a. GENUINE foreign same-id view: different body AND a RECOMPUTED valid replay identity (internally consistent) -> only the persisted ORIGINAL pin can refuse it
+        d = self.copy_of("foreign-genuine"); m = CC.dec(FileObjectStore(d).get(k)[0]); alien = dataclasses.replace(m, target_id="tgt-ALIEN"); alien = dataclasses.replace(alien, replay_identity=CC.ident(CC.TM._body(alien))); self.assertNotEqual(alien.replay_identity, m.replay_identity)
+        orig = self.tamper(d, k, lambda b: CC.enc(alien)); w = child(d)
+        self.assertIn("TRACKER_ML_VIEW_IDENTITY_PIN_MISMATCH", w["exact"]["blockers"], w); self.assertNotIn("TRACKER_ML_DUTY_p349_FAIL", w["exact"]["blockers"], w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])
+        self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
+        # 3b. (p349 corruption detection only) valid codec bytes of a DIFFERENT body, replay identity NOT recomputed
         d = self.copy_of("foreign"); m = CC.dec(FileObjectStore(d).get(k)[0]); alien = dataclasses.replace(m, target_id="tgt-ALIEN"); orig = self.tamper(d, k, lambda b: CC.enc(alien)); w = child(d)
-        self.assertIn("TRACKER_ML_DUTY_p349_FAIL", w["exact"]["blockers"], w); self.assertEqual(w["legacy_BASE"], par["legacy_BASE"]); self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
+        self.assertIn("TRACKER_ML_DUTY_p349_FAIL", w["exact"]["blockers"], w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"]); self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
         # 4. corrupt stored ROW (the view's first declared row)
         d = self.copy_of("row"); rk = "SIMULATION/pending-row/" + hs[0]; orig = self.tamper(d, rk, self.flip); w = child(d)
-        self.assertTrue("fatal" in w or "fatal_refused" in w or not (isinstance(w.get("exact"), dict) and w["exact"].get("blockers") == [] and w["exact"].get("usable")), w)                    # never a clean delivery from a corrupt row
+        self.assertEqual(w["exact_window"]["exc"], "IntegrityFailure", w); self.assertIn("stored row bytes do not hash", w["exact_window"]["msg"]); self.assertNotIn("exact", w)                    # the OWNING row-store integrity check refuses; no consume happened
         self.tamper(d, rk, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
         # 5. corrupt committed ROW_ACCEPTED transition journal record of the view's row namespace
         d = self.copy_of("trans"); tk = sorted(k2 for k2 in self.keys(d, "SIMULATION/journal/rowtx/") if "/6d726f77/" in k2)[0]; orig = self.tamper(d, tk, self.flip); w = child(d)
-        self.assertTrue("fatal" in w or "fatal_refused" in w or not (isinstance(w.get("exact"), dict) and w["exact"].get("blockers") == [] and w["exact"].get("usable")), w)
+        self.assertEqual(w["exact_window"], "Binding"); self.assertEqual(w["exact"]["exc"], "JSONDecodeError", w)                                                                  # unparseable committed ROW_ACCEPTED record: the bridge read fails closed (no delivery)
+        d2 = self.copy_of("trans2"); self.tamper(d2, tk, lambda b: b.replace(b"e", b"f", 1)); w2 = child(d2); self.assertEqual(w2["exact"]["exc"], "IntegrityFailure", w2); self.assertIn("record hash mismatch", w2["exact"]["msg"])   # content-preserving change: the OWNING journal hash check refuses
         self.tamper(d, tk, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
         # 5b. corrupt SNAPSHOT-Core journal record -> the composition does not re-resolve as the same snapshot
         d = self.copy_of("snap"); sk = self.keys(d, "SIMULATION/journal/snap-core/")[1]; orig = self.tamper(d, sk, lambda b: b.replace(b"e", b"f", 1)); w = child(d); self.assertEqual(w["snapshot_state"]["exc"], "IntegrityFailure", w); self.assertNotIn("exact_snapshot", w)
-        self.assertEqual(w["legacy_BASE"], par["legacy_BASE"]); self.assertEqual(w["exact"], par["exact"]); self.tamper(d, sk, lambda b: orig); self.assertEqual(child(d)["exact_snapshot"], par["exact_snapshot"])
+        self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"]); self.assertEqual(w["exact"], par["exact"]); self.tamper(d, sk, lambda b: orig); self.assertEqual(child(d)["exact_snapshot"], par["exact_snapshot"])
         # 6. corrupt CORE journal record: the Core must not replay as the same healthy Core
         d = self.copy_of("core"); ck = self.keys(d, "SIMULATION/journal/core-ml/")[2]; orig = self.tamper(d, ck, lambda b: b.replace(b"e", b"f", 1)); w = child(d); self.assertEqual(w.get("fatal"), "IntegrityFailure", w)                  # valid-JSON content change: the stored hash must refuse the replay
         d_bad = self.copy_of("core2"); self.tamper(d_bad, self.keys(d_bad, "SIMULATION/journal/core-ml/")[2], self.flip); self.assertIn(child(d_bad).get("fatal"), ("JSONDecodeError", "IntegrityFailure"))      # unparseable record also fails closed, never replays
