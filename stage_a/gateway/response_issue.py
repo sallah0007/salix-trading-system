@@ -79,7 +79,7 @@ class ResponseIssuer:
             subs = {(a, b): c for a, b, c in rec["sub_ids"]}; dhs = {(a, b): c for a, b, c in rec["delivered"]}
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        self._r.register(request_id, m); CR.check_response(m, pkg, **self._kw())
+        m.validate(label_access_classes=self._la, missingness_behaviors=self._mb); CR.check_response(m, pkg, **self._kw())      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         pins = {}
         for k, sub in subs.items():
             o = self._outcome(sub, m.consumer)
@@ -90,6 +90,7 @@ class ResponseIssuer:
             elif not (isinstance(o, G.NonDeliveryResolution) and any(e[:2] == k and e[2] == o.reason for e in pkg.omissions)): raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
         self._issued[request_id] = (pkg, m, pins, subs, dhs); return pkg
     def readback(self, request_id, consumer_id, package, context, outcome=None):
         st = self._issued.get(request_id)

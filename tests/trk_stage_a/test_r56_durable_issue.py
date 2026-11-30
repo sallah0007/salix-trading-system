@@ -10,7 +10,7 @@ class Durable(unittest.TestCase):
     def _issue(self):
         a = child("issue", self.d); self.assertTrue(a["ok"], a); pf = pathlib.Path(self.t.name) / "pkg.json"; pf.write_text(json.dumps(a["pkg"])); return a, pf
     def test_cold_child_recovers_readback_without_any_retained_object_and_retry_is_identical(self):
-        a, pf = self._issue(); b = child("recover", self.d, pf); self.assertEqual(b, {"ok": True, "same": True, "registered_from_durable": True})      # new process: manifest was NOT registered by the child, it came from the durable record
+        a, pf = self._issue(); b = child("recover", self.d, pf); self.assertEqual(b, {"ok": True, "same": True, "absent_before": True, "registered_from_durable": True})      # new process: a NEW EMPTY registry held no manifest before recovery; it was registered only from the durable record
         r = child("retry", self.d); self.assertEqual((r["ok"], r["pkg"]), (True, a["pkg"]))                                                       # exact retry in another process: the stored package
         self.assertEqual(child("changed_retry", self.d), {"ok": False, "code": "RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY"})              # changed request under the same identity
     def test_changed_original_evidence_missing_outcome_and_unknown_request_refuse(self):
@@ -69,3 +69,27 @@ class InProcess(unittest.TestCase):
     def test_cold_issue_after_a_durable_record_exists_does_not_rederive(self):
         st = Mem(); g, reg, iss = route(st); p = iss.issue("q", {K: "q"}, query_asof=15); i2, r2 = cold(st, g)
         self.assertEqual(code(i2.issue, "q", {K: "q"}, query_asof=16), "RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY"); self.assertEqual(i2.issue("q", {K: "q"}, query_asof=15), p)
+
+class Poison(unittest.TestCase):
+    """Root executed: a rejected foreign durable record must not poison the owning request slot."""
+    def _two(self):
+        sa, sb = Mem(), Mem(); out = []
+        for st, step, run in ((sa, 3, "r"), (sb, 4, "foreign")):
+            g = TB._gw(); g.publish(TB._row(step=step)); reg = registry(); g.request_manifests = reg; reg.register("q", manifest(run=run)); g.resolve("q", TB._entry(), TB.I, TB.I, step, 50, TB._health(), True, consumer_id="FW"); i = issuer(g, reg, durable=st); out.append((g, reg, i, i.issue("q", {K: "q"}, query_asof=15), st))
+        return out
+    def test_foreign_genuine_record_read_then_restoration_leaves_registry_and_issued_untouched(self):
+        (gA, rA, iA, pA, sA), (gB, rB, iB, pB, sB) = self._two(); origA = sA.d["issue/package/q"]
+        class Swap:
+            def __init__(s): s.on = True
+            def get(s, k): return sB.d.get(k) if s.on else sA.get(k)
+            def put_if_absent(s, k, v): return sA.put_if_absent(k, v)
+        sw = Swap(); reg = registry(); gA.request_manifests = reg; i = issuer(gA, reg, durable=sw)
+        self.assertEqual(code(i.recover, "q"), "CONSUMER_RESPONSE_DELIVERED_HASH_CHANGED"); self.assertNotIn("q", reg._m); self.assertNotIn("q", i._issued)      # nothing registered / issued by a rejected record
+        sw.on = False; self.assertEqual(i.readback("q", "FW", pA, CTX), pA); self.assertEqual(sA.d["issue/package/q"], origA)                               # exact original restoration on the SAME issuer
+        self.assertEqual(reg._m["q"].run, "r")
+    def test_a_genuinely_conflicting_registered_manifest_is_kept_and_the_record_refused(self):
+        (gA, rA, iA, pA, sA), _ = self._two(); reg = registry(); gA.request_manifests = reg; reg.register("q", manifest(run="already")); i = issuer(gA, reg, durable=sA)
+        self.assertEqual(code(i.recover, "q"), "CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST"); self.assertEqual(reg._m["q"].run, "already"); self.assertNotIn("q", i._issued)      # the valid original is never overwritten
+    def test_missing_and_corrupt_records_leave_no_effect(self):
+        (gA, rA, iA, pA, sA), _ = self._two(); reg = registry(); gA.request_manifests = reg; e = Mem(); i = issuer(gA, reg, durable=e)
+        self.assertEqual(code(i.recover, "q"), "CONSUMER_RESPONSE_NOT_ISSUED"); e.d["issue/package/q"] = (b"{", 1); self.assertEqual(code(i.recover, "q"), "DURABLE_ISSUE_RECORD_CORRUPT"); self.assertEqual((dict(reg._m), dict(i._issued)), ({}, {}))
