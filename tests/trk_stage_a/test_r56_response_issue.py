@@ -16,17 +16,18 @@ def registry(require=False):
     return CR.ManifestRegistry(label_access_classes=LA, missingness_behaviors=MB, feature_key_of=lambda e: (e.feature_id.hex(), int(e.feature_version[1:])), instrument_of=lambda b: {TB.I: "XAUUSD", TB.J: "EURUSD"}.get(b, "?"), timeframe_of=lambda b: {TB.I: "H4"}.get(b, "?"), require=require)
 def manifest(**k): return req(features=((TB.I.hex(), 1, "REQUIRED"),), timeframes=("H4",), **k)
 def issuer(g, reg, **k):
-    kw = dict(gateway=g, registry=reg, hasher=H, content_of=content, successor_of=lambda f, v: None, resolver_policy="rp", label_access_classes=LA, missingness_behaviors=MB); kw.update(k); return RI.ResponseIssuer(**kw)
+    kw = dict(gateway=g, registry=reg, hasher=H, content_of=content, successor_of=lambda f, v: None, formula_identity_of=lambda e: OWNING_FORMULAS.get((e.feature_id.hex(), e.feature_version)), resolver_policy="rp", label_access_classes=LA, missingness_behaviors=MB); kw.update(k); return RI.ResponseIssuer(**kw)
 K = (TB.I.hex(), 1)
+OWNING_FORMULAS = {(TB.I.hex(), "f1"): "FORMULA-ID-OF-OWNING-ARTIFACT-F1"}      # SUPPLIED test relationship keyed to feature/version (not a governed identity)
 class Issue(unittest.TestCase):
     def _fw(self):
         g = TB._gw(); g.final_store = FinalResolutionStore(); reg = registry(); g.request_manifests = reg; reg.register("rq1", manifest()); w = FI("FW", "M1", "XAUUSD", "W1")
         b = g.resolve_window("rq1", w, TB._entry(), TB.I, TB.I, 3, 10, TB._health()); self.assertIsInstance(b, G.Binding); return g, reg, w, b
     def test_gateway_issue_is_from_stored_outcomes_once_and_retry_is_identical(self):
         g, reg, w, b = self._fw(); iss = issuer(g, reg); p = iss.issue("rq1", {K: "rq1"}, query_asof=15)
-        self.assertEqual((p.features[0][:2], p.features[0][2], p.instrument, p.timeframes), (K, b.delivered_feature_hash.hex(), "XAUUSD", ("H4",))); self.assertIs(iss.issue("rq1", {K: "rq1"}, query_asof=15), p)
+        self.assertEqual((p.features[0][:2], p.features[0][2], p.instrument, p.timeframes), (K, "FORMULA-ID-OF-OWNING-ARTIFACT-F1", "XAUUSD", ("H4",))); self.assertNotEqual(p.features[0][2], b.delivered_feature_hash.hex()); self.assertIs(iss.issue("rq1", {K: "rq1"}, query_asof=15), p)
         self.assertEqual(code(iss.issue, "rq1", {K: "rq1"}, query_asof=16), "RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY"); self.assertEqual(code(iss.issue, "rq1", {K: "other"}, query_asof=15), "RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
-        self.assertEqual(code(iss.issue, "rq1", {("zz", 1): "rq1"}, query_asof=15), "RESPONSE_ISSUE_SUB_REQUESTS_NOT_THE_MANIFEST_FEATURES"); self.assertEqual(code(iss.issue, "nope", {K: "x"}, query_asof=15), "CONSUMER_REQUEST_MANIFEST_MISSING")
+        self.assertEqual(code(iss.issue, "rq1", {("zz", 1): "rq1"}, query_asof=15), "RESPONSE_ISSUE_SUB_REQUEST_MAP_NOT_THE_MANIFEST_FEATURES"); self.assertEqual(code(iss.issue, "nope", {K: "x"}, query_asof=15), "CONSUMER_REQUEST_MANIFEST_MISSING")
         self.assertEqual(code(iss.issue, "rq1", {K: "rq1"}, query_asof=99), "RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
         fresh = issuer(g, reg); self.assertEqual(code(fresh.readback, "rq1", "FW", p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED")         # restart level: a fresh issuer holds nothing; it never re-derives
     def test_issue_refuses_unresolved_and_non_delivered_required_and_out_of_window_asof(self):
@@ -73,7 +74,8 @@ class MLIssue(_Cur):
         env = self._env(); cob, eb, ob = env[0], env[1], env[2]; gw = cob.gateway; reg = registry(); fkey = (ob.entry.feature_id.hex(), int(ob.entry.feature_version))
         reg._fk = lambda e: (e.feature_id.hex(), int(e.feature_version))
         m = req(consumer="ML", features=((fkey[0], fkey[1], "REQUIRED"),), timeframes=("H4",)); reg.register(ob.request_id, m)
-        iss = issuer(gw, reg); p = iss.issue(ob.request_id, {fkey: ob.request_id}, query_asof=15)
+        MLF = lambda e: "FORMULA-ML-" + e.feature_id.hex() + "-" + e.feature_version      # SUPPLIED relationship stub
+        iss = issuer(gw, reg, formula_identity_of=MLF); p = iss.issue(ob.request_id, {fkey: ob.request_id}, query_asof=15)
         def run(path, **k):
             kw = dict(row_id="row-i", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, catalog_snapshot={(eb.feature_id.hex(), eb.feature_version): ("d", "f", "g")}, health=HF.ml_supplier(eb, "D1"))
             kw.update(k); j = self.joins(eb, "BIND-B1", "D1", "G1", env[3].manifest_of("G1"), env[3]); return path.consume("w", ds("D1"), eb, ob, ob.request_id, joins=j, **kw)
@@ -83,4 +85,21 @@ class MLIssue(_Cur):
         self.assertEqual(code(iss.readback, ob.request_id, "FW", p, CTX), "CONSUMER_RESPONSE_FOREIGN_CONSUMER")                      # the manifest consumer is ML
         x = run(path, response_package=p, response_context=CTX); self.assertEqual(x.blockers, ()); self.assertTrue(x.usable_for_simulation); self.assertFalse(x.qualified)
         self.assertEqual(run(self._route(env, None)).blockers, ())                                                                  # unrelated BASE: a route without an issuer is unchanged
-        fresh = self._route(env, issuer(gw, reg)); self.assertEqual(code(run, fresh, response_package=p, response_context=CTX), "CONSUMER_RESPONSE_NOT_ISSUED")       # restart level: a fresh issuer holds nothing
+        fresh = self._route(env, issuer(gw, reg, formula_identity_of=MLF)); self.assertEqual(code(run, fresh, response_package=p, response_context=CTX), "CONSUMER_RESPONSE_NOT_ISSUED")       # restart level: a fresh issuer holds nothing
+
+class Formula(unittest.TestCase):
+    def test_formula_identity_is_the_supplied_relationship_not_the_delivered_entry_hash_and_survives_different_rows(self):
+        gws = []
+        for step in (3, 4):
+            g = TB._gw(); g.publish(TB._row(step=step)); reg = registry(); g.request_manifests = reg; reg.register("q", manifest()); b = g.resolve("q", TB._entry(), TB.I, TB.I, step, 50, TB._health(), True, consumer_id="FW"); self.assertIsInstance(b, G.Binding); gws.append((g, reg, b))
+        (g1, r1, b1), (g2, r2, b2) = gws; self.assertNotEqual(b1.delivered_feature_hash, b2.delivered_feature_hash)                      # different genuine rows/materializations
+        p1 = issuer(g1, r1).issue("q", {K: "q"}, query_asof=15); p2 = issuer(g2, r2).issue("q", {K: "q"}, query_asof=15)
+        self.assertEqual(p1.features[0][2], p2.features[0][2]); self.assertEqual(p1.features[0][2], "FORMULA-ID-OF-OWNING-ARTIFACT-F1"); self.assertNotIn(p1.features[0][2], (b1.delivered_feature_hash.hex(), b2.delivered_feature_hash.hex()))
+    def test_missing_foreign_blank_or_drifting_formula_identity_refuses_and_a_later_change_is_detected(self):
+        g = TB._gw(); reg = registry(); g.request_manifests = reg; reg.register("q", manifest()); g.resolve("q", TB._entry(), TB.I, TB.I, 3, 50, TB._health(), True, consumer_id="FW")
+        for bad in (None, "", 5, ["x"]): self.assertEqual(code(issuer(g, reg, formula_identity_of=lambda e, bad=bad: bad).issue, "q", {K: "q"}, query_asof=15), "RESPONSE_ISSUE_FORMULA_IDENTITY_HELD")
+        self.assertEqual(code(issuer(g, reg, formula_identity_of=lambda e: OWNING_FORMULAS.get((e.feature_id.hex(), "zz"))).issue, "q", {K: "q"}, query_asof=15), "RESPONSE_ISSUE_FORMULA_IDENTITY_HELD")      # foreign/unknown feature key
+        import itertools; n = itertools.count(); self.assertEqual(code(issuer(g, reg, formula_identity_of=lambda e: "F%d" % next(n)).issue, "q", {K: "q"}, query_asof=15), "RESPONSE_ISSUE_FORMULA_IDENTITY_DRIFTS")
+        self.assertEqual(code(RI.ResponseIssuer, gateway=g, registry=reg, hasher=H, content_of=content, successor_of=lambda f, v: None, formula_identity_of=None, resolver_policy="rp", label_access_classes=LA, missingness_behaviors=MB), "RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
+        state = {"f": "FORMULA-A"}; iss = issuer(g, reg, formula_identity_of=lambda e: state["f"]); p = iss.issue("q", {K: "q"}, query_asof=15); self.assertIs(iss.readback("q", "FW", p, CTX), p)
+        state["f"] = "FORMULA-B"; self.assertEqual(code(iss.readback, "q", "FW", p, CTX), "CONSUMER_RESPONSE_FORMULA_IDENTITY_CHANGED")      # the owning relationship moved after issue
