@@ -88,8 +88,17 @@ class B0Route(RLM.RowL2):
         self.assertEqual(sink.s[eid], orig)                                                                                                                                         # the sink content is not the returned object
         r2 = p.produce(rr, expected_subject=sub); self.assertEqual((r2["committed"], r2["envelope"], r2["label"], r2["policy_label"]), ("ALREADY_PRODUCED_SAME_RECEIPT", orig, "B0_CANDIDATE_UNADMITTED", "CALLER_POLICY_UNADMITTED")); self.assertEqual(r2["receipt"].receipt_id(), rid)
         r2["envelope"]["SUBJECT_IDENTITY"]["SUBJECT"][0][1] = "FOREIGN2"; self.assertEqual(p.produce(rr, expected_subject=sub)["envelope"], orig); self.assertEqual(sink.commits, 1)                  # exact retry: still the genuine retained content, one commit
-        sink.s[eid]["EVIDENCE_REF"] = "TAMPERED"; self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")                                    # a duplicate is validated against the sink, not trusted from a cache
+        sink.s[eid]["EVIDENCE_REF"] = "TAMPERED"; self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_DUPLICATE_ENVELOPE_NOT_THE_COMMITTED_ENVELOPE")                                    # a duplicate is validated against the sink, not trusted from a cache
         del sink.s[eid]; self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_DUPLICATE_ENVELOPE_NOT_IN_SINK")
+    def test_a_duplicate_is_compared_with_the_WHOLE_retained_original_envelope_and_profile_drift_never_rewrites_it(self):
+        fk, rr, sub = self.fx()
+        for name, mut in (("subject", lambda e: e.update(SUBJECT_IDENTITY={"AUTHORITY_STATE": "OTHER", "INSTRUMENT_ID": "EURUSD", "SUBJECT": [["expect_scope_key", "FOREIGN"]]})), ("local state", lambda e: e.update(PRODUCER_REPORTED_LOCAL_STATE="NOT_HEALTHY")),
+                          ("master-only state", lambda e: e.update(DERIVED_OPERATIONAL_STATE="HEALTHY")), ("reason", lambda e: e.update(REASON_CODE="X")), ("expiry", lambda e: e.update(VALIDITY_EXPIRES_AT=1)), ("extra field", lambda e: e.update(EXTRA=1)), ("removed field", lambda e: e.pop("CRITICAL_SET_ID"))):
+            sink = Sink(); p = self.producer(sink); r = p.produce(rr, expected_subject=sub); eid = r["envelope"]["HEALTH_EVENT_ID"]; orig = copy.deepcopy(sink.s[eid])
+            self.assertEqual(p.produce(rr, expected_subject=sub)["committed"], "ALREADY_PRODUCED_SAME_RECEIPT")                                                       # genuine control
+            mut(sink.s[eid]); self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_DUPLICATE_ENVELOPE_NOT_THE_COMMITTED_ENVELOPE", name); sink.s[eid] = copy.deepcopy(orig); self.assertEqual(p.produce(rr, expected_subject=sub)["envelope"], orig, name)   # restoring the genuine content passes again
+        sink = Sink(); drift = {"v": 1000}; p = self.producer(sink, times_for=lambda o, r: dict(GENUINE_TIMES, VALIDITY_EXPIRES_AT=drift["v"])); r = p.produce(rr, expected_subject=sub); drift["v"] = 5000
+        r2 = p.produce(rr, expected_subject=sub); self.assertEqual((r2["committed"], r2["envelope"]["VALIDITY_EXPIRES_AT"], sink.commits), ("ALREADY_PRODUCED_SAME_RECEIPT", 1000, 1))                                  # the old envelope is retained, not silently rewritten by the drifted callback
     def test_a_sink_that_returns_its_own_stored_object_cannot_be_mutated_through_the_returned_result(self):
         class RefSink(Sink):
             def commit(self, eid, payload): self.s[eid] = payload; self.commits += 1           # stores the very object it is given
