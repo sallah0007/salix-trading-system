@@ -209,6 +209,24 @@ def check_h2(fields: dict) -> None:
         if (fields.get(a) is None) != (fields.get(b) is None): raise Refusal(a + "/" + b, code="H2_CONDITIONAL_GROUP_INCOMPLETE")
     if fields["COVERAGE_STATE"] not in ("COMPLETE", "PARTIAL", "DELAYED", "UNKNOWN", "NOT_EVALUATED"): raise Refusal(str(fields["COVERAGE_STATE"]), code="H2_COVERAGE_STATE_VOCABULARY")
 
+<<<<<<< Updated upstream
+=======
+def h1_has_context_request(h1: dict) -> bool:
+    """H1 says Event/Context is requested/evaluated iff its CONTEXT group is present with a class other than NOT_REQUESTED (group completeness is `check_h1`'s)."""
+    c = h1.get("CONTEXT_REQUIREMENT_CLASS"); return c is not None and c != "NOT_REQUESTED"
+def check_h1_h2_agree(h1: dict, h2: dict) -> None:
+    """R55 (Registry p294 / Contract H2): the delivery's H2 EVENT_CONTEXT_DELIVERY_BINDING must be the one the H1 consumer binding announces: same CONSUMER_BINDING_ID, and the shared context fields equal (COVERAGE_BASIS only when H1 carries it). Refuses; never reconciles."""
+    check_h2(h2)
+    if h2["CONSUMER_BINDING_ID"] != h1.get("CONSUMER_BINDING_ID"): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
+    if h2["AVAILABLE_ASOF"] != h1.get("ELIGIBILITY_AS_OF_T"): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
+    for k in H1_CONTEXT_GROUP + ("COVERAGE_BASIS",):
+        if h1.get(k) is not None and h1[k] != h2[k]: raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
+def check_h2_applicability(h1: dict, h2) -> None:
+    if h1_has_context_request(h1):
+        if h2 is None: raise Refusal(str(h1.get("CONSUMER_ID")), code="H2_REQUIRED_FOR_REQUESTED_CONTEXT")           # source: H2 REQUIRED WHEN EVENT/CONTEXT IS PART OF THE DELIVERY
+        check_h1_h2_agree(h1, h2)
+    elif h2 is not None: raise Refusal(str(h1.get("CONSUMER_ID")), code="H2_SUPPLIED_FOR_UNREQUESTED_CONTEXT")             # no context delivery the binding did not announce
+>>>>>>> Stashed changes
 def check_h1_ml_binding(fields: dict, bound_manifest_class, bound_generation_authority_class) -> None:
     """The source-owned part: the classes carried in H1 must equal those of the ACTUAL bound ML manifest / generation, supplied by their owner. Without that owner input the H1 classes are only vocabulary-valid, not verified
     (an exact held slot; nothing is inferred)."""
