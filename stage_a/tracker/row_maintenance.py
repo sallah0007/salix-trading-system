@@ -67,7 +67,16 @@ def verify_stored_rows(b: RowBinding) -> dict:
     got, why = _expected(b.journals, b.store)
     if got is None: return non("UNAVAILABLE", why)
     heads, exp = got; fields, bad = _attribute(b.store); out, p = {}, b.profile; evid = {}
-    mine = {h for h, r in fields.items() if r.feature_version == fk.feature_version and r.quant_manifest_hash.hex() == mh}
+    rel = getattr(p.get("typed_manifest_check"), "relation", None); typed_hex = typed_m = None; typed_why = None          # R55: the SOURCE-BOUND expression -> persisted typed manifest relation (supplied mapping port + persisted, re-verified typed manifest) used ONLY for attribution; never a guessed equality or a caller boolean
+    if rel is not None:
+        try: typed_hex, typed_m = rel(mh)
+        except Refusal as e: typed_why = e.code
+        except (IntegrityFailure, KeyError, ValueError, TypeError) as e: typed_why = type(e).__name__
+        if typed_hex is not None and typed_m.feature_version != fk.feature_version: typed_hex, typed_why = None, "TYPED_MANIFEST_FEATURE_VERSION_NOT_THE_FEATURES"
+    mine = {h for h, r in fields.items() if r.feature_version == fk.feature_version and (r.quant_manifest_hash.hex() == mh or (typed_hex is not None and r.quant_manifest_hash.hex() == typed_hex and r.feature_id == typed_m.feature_id))}
+    if typed_why is not None:                                                                  # the typed port is supplied but the relation is unavailable: a stored row of THIS feature version that is not attributable by the expression hash is NOT silently another feature's
+        for h, r in fields.items():
+            if h not in mine and h in exp and r.feature_version == fk.feature_version: out[h] = ("FAIL", "TYPED_MANIFEST_RELATION_UNAVAILABLE:" + typed_why)
     my_fids = {_fid(RA.row_namespace(fields[h])) for h in mine}; unattributable = []
     todo = {}                                                                                  # hashes this feature must account for
     for h in mine: todo[h] = "STORED"
