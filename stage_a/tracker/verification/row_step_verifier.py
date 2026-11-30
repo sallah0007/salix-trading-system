@@ -58,7 +58,7 @@ def _norm(x):
 _IDENT = ("feature_id", "feature_version", "quant_manifest_hash", "instrument_id", "timeframe_id", "materialization_version", "state_schema_version",
           "logical_encoding_version", "arithmetic_contract_version")
 
-def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None):
+def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None, typed_projection=None):
     schema = _snap(schema); input_symbols = _snap(input_symbols)      # R53: snapshot what is validated; a supplied port can never change it afterwards
     checks, reasons = [], []
     subject = {"row_content_hash": str(expect_row_hash), "state_tuple_sha256": hashlib.sha256(getattr(row, "state_tuple", b"") if isinstance(getattr(row, "state_tuple", b""), bytes) else b"").hexdigest(),
@@ -150,6 +150,16 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
             ok_state = encode(_ordered(schema, exp)) == row.state_tuple
             pub = [c for c in schema if c["PUBLISHED"]]
             ok_proj = len(pub) == 1 and pub[0]["COMPONENT_TYPE"] == "BINARY64_SCALAR" and row.published_projection_name == pub[0]["COMPONENT_NAME"] and row.published_projection_bits == struct.pack(">d", exp[pub[0]["COMPONENT_NAME"]])
+            if typed_projection is not None:                                  # R56: OPTIONAL supplied typed PROJECTION evaluator (an independent implementation of the manifest's declared projection program, bound to the row's typed manifest). It must reproduce the row's EXISTING single name/bits (and replaces the schema single-scalar name rule, since PROJECTION_NAME is manifest-declared). Absent = legacy rule only.
+                mhp = getattr(typed_projection, "manifest_hash", None)
+                if not isinstance(mhp, str): held.update(("typed_projection_bound_to_row_manifest", "projection_equals_reference")); chk("typed_projection_bound_to_row_manifest", False, "evaluator declares no manifest hash"); ok_proj = False
+                else:
+                    chk("typed_projection_bound_to_row_manifest", mhp == row.quant_manifest_hash.hex() and (typed_manifest_check is None or mhp == th_a), "projection manifest %s" % mhp[:16])
+                    try: got = typed_projection(_snap(exp))
+                    except Exception as e: got = None; reasons.append("typed_projection:%s" % type(e).__name__)
+                    if got is None: held.update(("typed_projection_equals_row", "projection_equals_reference")); tp_ok = False
+                    else: tp_ok = isinstance(got, tuple) and len(got) == 2 and type(got[0]) is str and type(got[1]) is bytes and got[0] == row.published_projection_name and got[1] == row.published_projection_bits
+                    chk("typed_projection_equals_row", tp_ok); ok_proj = tp_ok and ("typed_projection_bound_to_row_manifest", True) in checks            # the typed route replaces the schema-name rule: PROJECTION_NAME (Annex p111) is a manifest-declared name, not the state component name
         except Exception as e: reasons.append("reference_step:%s" % type(e).__name__)
     chk("successor_state_equals_reference", ok_state); chk("projection_equals_reference", ok_proj)
     # declared INVARIANT checks (Parent generic runtime: after independent verification, before canonical acceptance). An applicable declared rule that cannot be resolved is HELD, never satisfied.

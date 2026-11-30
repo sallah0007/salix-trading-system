@@ -104,3 +104,9 @@ class CommittedRowChain:
         pred = None if predecessor_hash is None else self._rows.load(predecessor_hash)
         row = self._b.step(step_fn, pred, inputs, **row_kw)
         return row, self._rows.commit(row)
+    def step_typed(self, route, predecessor_hash, inputs, **row_kw):
+        """R56 OPTIONAL typed route: `route.prepare` certifies and binds BEFORE the predecessor is stepped or anything is committed; the transition is the typed manifest's own program set from the exact LOADED prior tuple; the projection is the declared supplied program. Legacy `step` is unchanged."""
+        step_fn, b = route.prepare(self._b)
+        pred = None if predecessor_hash is None else self._rows.load(predecessor_hash)
+        row = b.step(step_fn, pred, inputs, **row_kw)
+        return row, self._rows.commit(row)
