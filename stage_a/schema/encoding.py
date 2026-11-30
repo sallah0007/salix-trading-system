@@ -41,10 +41,18 @@ def boolean(x):
     return b"\x01" if x else b"\x00"
 timestamp_utc = i64
 
+def _snap_bytes(b):
+    """R56: pin the emitted plain bytes ONCE; every later check, frame and return uses that same snapshot (a subclass whose __bytes__/__len__ changes between calls is measured on what is actually emitted)."""
+    if not isinstance(b, (bytes, bytearray)): return None
+    try: v = bytes(b)
+    except Exception: return None
+    try: return bytes(memoryview(v))           # `bytes(b)` may itself return a bytes SUBCLASS (a `__bytes__` returning self): the raw buffer copy is a REAL plain immutable bytes object whose content is what is validated, framed and returned
+    except Exception: return None
 def byte_string(b, max_len=2**32 - 1):
-    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) > max_len:           # R56: measure the COPY that is emitted, never a subclass's own __len__
+    v = _snap_bytes(b)
+    if v is None or len(v) > max_len:
         raise Refusal("byte string", code="BAD_BYTE_STRING")
-    b = bytes(b); return u32(len(b)) + b
+    return u32(len(v)) + v
 
 def version_id(s):
     if not isinstance(s, str):
@@ -55,19 +63,22 @@ def version_id(s):
     return u32(len(b)) + b
 
 def id128(b):
-    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) != 16:
+    v = _snap_bytes(b)
+    if v is None or len(v) != 16:
         raise Refusal("ID128 must be 16 raw bytes", code="BAD_ID128")
-    return bytes(b)
+    return v
 
 def hash256(b):
-    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) != 32:
+    v = _snap_bytes(b)
+    if v is None or len(v) != 32:
         raise Refusal("HASH256 must be 32 raw bytes", code="BAD_HASH256")
-    return bytes(b)
+    return v
 
 def binary64_bits(b):
-    if not isinstance(b, (bytes, bytearray)) or len(bytes(b)) != 8:
+    v = _snap_bytes(b)
+    if v is None or len(v) != 8:
         raise Refusal("BINARY64_BITS must be 8 raw bytes", code="BAD_BINARY64_BITS")
-    return bytes(b)
+    return v
 
 def enum(tables: CodeTables, name, symbol):
     try:
