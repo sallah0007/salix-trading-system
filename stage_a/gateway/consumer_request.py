@@ -95,15 +95,20 @@ class ManifestRegistry:
     a new registry (restart) holds nothing; with require=True an unregistered request then refuses (fail closed) until the manifest is registered again; with require=False it is the legacy unmanifested path (named, not a pass)."""
     def __init__(self, *, label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require=False):
         if not (callable(feature_key_of) and callable(instrument_of) and callable(timeframe_of)) or type(require) is not bool: raise Refusal("ports", code="CONSUMER_REQUEST_REGISTRY_PORTS_NOT_SUPPLIED_HELD")
-        self._la, self._mb, self._fk, self._ic, self._tc, self._req, self._m = label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require, {}
+        self._la, self._mb, self._fk, self._ic, self._tc, self._req, self._m, self._parent = label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require, {}, {}
     def register(self, request_id, manifest):
         if not _s(request_id) or not isinstance(manifest, ConsumerRequestManifest): raise Refusal("register", code="CONSUMER_REQUEST_REGISTRATION_MALFORMED")
         manifest.validate(label_access_classes=self._la, missingness_behaviors=self._mb)
         old = self._m.get(request_id)
         if old is not None and old != manifest: raise Refusal(request_id, code="CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST")
         self._m[request_id] = manifest
+    def bind_sub(self, sub_id, request_id):
+        """One consumer request resolves several features through several Gateway request ids (one stored outcome per id): a sub id is bound ONCE to the issued parent request and is then checked against the parent's manifest."""
+        if not (_s(sub_id) and request_id in self._m) or sub_id in self._m: raise Refusal(repr(sub_id), code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
+        if self._parent.get(sub_id, request_id) != request_id: raise Refusal(sub_id, code="CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT")
+        self._parent[sub_id] = request_id
     def check(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument=None):
-        m = self._m.get(request_id)
+        m = self._m.get(self._parent.get(request_id, request_id))
         if m is None:
             if self._req: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_MISSING")
             return None
