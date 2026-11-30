@@ -78,9 +78,16 @@ def verify_stored_rows(b: RowBinding) -> dict:
             except Exception: pub = None
             if not pub or typed_m.feature_id.hex() not in {x.hex() if isinstance(x, (bytes, bytearray)) else str(x) for x in pub}: typed_hex, typed_why = None, "TYPED_MANIFEST_FEATURE_IDENTITY_NOT_PUBLISHED_BY_THIS_FEATURE"
     mine = {h for h, r in fields.items() if r.feature_version == fk.feature_version and (r.quant_manifest_hash.hex() == mh or (typed_hex is not None and r.quant_manifest_hash.hex() == typed_hex and r.feature_id == typed_m.feature_id))}
-    if typed_why is not None:                                                                  # the typed port is supplied but the relation is unavailable: a stored row of THIS feature version that is not attributable by the expression hash is NOT silently another feature's
+    try: pubset = None if b.published_feature_ids is None else {bytes(x) for x in b.published_feature_ids()}
+    except Exception: pubset = None
+    if typed_hex is not None:                                                                  # REQUIRED population: EVERY accepted row of this feature (feature_id published by this feature's path, this feature version), across ALL its materialization versions, must satisfy the governing binding; none is silently discarded
         for h, r in fields.items():
-            if h not in mine and h in exp and r.feature_version == fk.feature_version: out[h] = ("FAIL", "TYPED_MANIFEST_RELATION_UNAVAILABLE:" + typed_why)
+            if h not in mine and h in exp and r.feature_version == fk.feature_version and r.feature_id == typed_m.feature_id: out[h] = ("FAIL", "ACCEPTED_ROW_OF_THIS_FEATURE_NOT_UNDER_THE_GOVERNING_TYPED_BINDING")
+    elif typed_why is not None:                                                                # the typed port is supplied but the relation is unavailable: only rows PROVABLY of this feature (feature_id published by its own path) are failed here; others are not this feature's evidence
+        for h, r in fields.items():
+            if h in mine or h not in exp or r.feature_version != fk.feature_version: continue
+            if pubset and r.feature_id in pubset: out[h] = ("FAIL", "TYPED_MANIFEST_RELATION_UNAVAILABLE:" + typed_why)
+            elif not pubset: out[h] = ("UNAVAILABLE", "TYPED_MANIFEST_RELATION_UNAVAILABLE_ROW_ATTRIBUTION_UNPROVEN:" + typed_why)
     expf = getattr(p.get("typed_manifest_check"), "expression_of", None)
     if typed_hex is not None and expf is not None:                                              # re-verification is bound to the SAME requested accepted expression identity as attribution
         for h in sorted(mine):
