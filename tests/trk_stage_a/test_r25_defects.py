@@ -132,7 +132,7 @@ class B5AntiReplaySubject(unittest.TestCase):
         a.admit(env(PRODUCER_SEQUENCE=1), True)
     def test_callpath_absence_is_explicit(self):
         import pathlib; hits = [p for p in pathlib.Path("stage_a").rglob("*.py") if "AntiReplay" in p.read_text() and p.name != "envelope.py"]
-        self.assertEqual(hits, [])          # no Health boundary in this repository consumes packets: AntiReplay is a pure validator (REFERENCE_ONLY)
+        self.assertEqual(sorted(str(h) for h in hits), ["stage_a/health/b0_producer.py"])          # R55: the ONLY use is the PRODUCER-side sequence check in the generic B0 producer (candidate/UNADMITTED); still no Health boundary in this repository CONSUMES packets (consumer-side anti-replay remains REFERENCE_ONLY)
 if __name__ == "__main__": unittest.main()
 
 class B22ReviewerCarrier(unittest.TestCase):

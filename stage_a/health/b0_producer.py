@@ -1,0 +1,79 @@
+"""Generic Master Health V3 B0 PRODUCER over an OWNED FACT (candidate/SIM; Drive 1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk, B0 union, C anti-replay, D expectation, E local!=operational, H block!=control).
+Path: owning journal fact read AS FOUND (`adapters.from_*`, SUBJECT-scoped) -> `OwnedFactReceipt` (exact subject + version + owning-journal basis + fact digest) -> readback of the SAME fact again (receipt must be reproduced) ->
+live owning-head check (stale basis refused) -> SUPPLIED profile (every B0 slot is a supplied value/callable; none is defaulted or invented) -> `check_envelope` + producer-side anti-replay -> SUPPLIED idempotent sink commit with readback.
+Nothing here is a Health service, a policy, a reason registry or Master authority: the envelope is labelled B0_CANDIDATE_UNADMITTED, carries NO DERIVED_OPERATIONAL_STATE (Master derives it) and a local fact is never promoted to operational state.
+Real INSTANCES held: profile/policy ids and versions, critical set, reason registry/mapping, thresholds, producer identity and integrity binding, clock/time rules, sink. Fail closed on every missing/unbound/foreign/stale/mismatched fact or receipt."""
+import hashlib, json
+from dataclasses import dataclass
+from ..errors import Refusal
+from . import adapters as AD, envelope as EN
+
+SLOTS = ("health_profile", "health_policy", "critical_set", "producer", "reason_for", "expectation_for", "times_for", "integrity_for", "event_id_for", "authority_state", "instrument_id", "schema_version", "known_schema_versions", "state_policy")
+LABEL = "B0_CANDIDATE_UNADMITTED"
+
+def _canon(x):
+    try: return json.dumps(x, sort_keys=True, allow_nan=False, separators=(",", ":"), default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else (_ for _ in ()).throw(TypeError(type(o).__name__)))
+    except (TypeError, ValueError): raise Refusal("fact", code="B0_FACT_NOT_SERIALIZABLE")
+
+@dataclass(frozen=True)
+class OwnedFactReceipt:
+    kind: str; subject: tuple; source_ref: str; basis: tuple; fact_digest: str
+    def receipt_id(self): return hashlib.sha256(_canon([self.kind, list(self.subject), self.source_ref, [list(b) for b in self.basis], self.fact_digest]).encode()).hexdigest()
+
+def receipt_of(obs, *, expected_subject) -> OwnedFactReceipt:
+    """The receipt of ONE observation read from an owning record. Refuses an unreadable fact (facts None), an unscoped/global fact, and a subject that is not exactly the requested one (foreign)."""
+    if not isinstance(obs, AD.HealthObservation): raise Refusal("obs", code="B0_NOT_AN_OWNED_FACT")
+    if obs.facts is None: raise Refusal(obs.source_ref, code="B0_OWNED_FACT_UNREADABLE_HELD")
+    if obs.scope != "SUBJECT" or not obs.subject: raise Refusal(obs.scope, code="B0_FACT_NOT_SUBJECT_SCOPED")
+    if tuple(obs.subject) != tuple(expected_subject): raise Refusal(str(obs.subject), code="B0_FACT_SUBJECT_NOT_THE_REQUESTED")
+    basis = tuple(obs.facts.get("pinned_heads", ()))
+    if not basis: raise Refusal(obs.source_ref, code="B0_OWNED_FACT_BASIS_ABSENT_HELD")        # no owning-journal basis -> the fact cannot be shown current
+    return OwnedFactReceipt(obs.kind, tuple(obs.subject), obs.source_ref, basis, hashlib.sha256(_canon(obs.facts).encode()).hexdigest())
+
+class B0Producer:
+    def __init__(self, profile, sink, *, journals):
+        if not callable(getattr(sink, "commit", None)) or not callable(getattr(sink, "readback", None)): raise Refusal("sink", code="B0_SINK_NOT_IDEMPOTENT_INTERFACE")
+        if journals is None or not callable(getattr(journals, "journal", None)): raise Refusal("journals", code="B0_JOURNALS_PORT_MISSING")
+        self._p, self._sink, self._js = dict(profile or {}), sink, journals; self._ar = EN.AntiReplay(); self._seq = {}; self._done = {}
+    def _held(self):
+        missing = [s for s in SLOTS if self._p.get(s) is None]
+        if missing: raise Refusal(",".join(missing), code="B0_PROFILE_SLOT_HELD")
+    def _live(self, receipt):
+        for ns, seq, hh in receipt.basis:
+            try: h = self._js.journal(ns).head()
+            except Exception: raise Refusal(ns, code="B0_OWNING_JOURNAL_UNREADABLE_HELD")
+            if (h.seq, h.hash) != (seq, hh): raise Refusal(ns, code="B0_OWNED_FACT_BASIS_STALE")
+    def produce(self, reread, *, expected_subject):
+        """`reread()` -> a fresh HealthObservation of the owning record (called TWICE: the receipt is the readback-agreed fact, not a single read)."""
+        self._held()
+        r1 = receipt_of(reread(), expected_subject=expected_subject); obs = reread(); r2 = receipt_of(obs, expected_subject=expected_subject)
+        if r1 != r2: raise Refusal(r1.receipt_id()[:16], code="B0_OWNED_FACT_READBACK_DIFFERS")
+        self._live(r2); p = self._p
+        state, label = AD.state_for(obs, p["state_policy"])
+        reason, reason_v = p["reason_for"](obs.facts, state); exp = p["expectation_for"](obs); t = p["times_for"](obs, r2); rid = r2.receipt_id()
+        key = (p["producer"][0], r2.subject)
+        if self._done.get(key, (None, None))[0] == rid: return dict(self._done[key][1], committed="ALREADY_PRODUCED_SAME_RECEIPT")      # the same readback-agreed fact is one envelope, never a second sequence
+        seq = self._seq.get(key, -1) + 1
+        env = {"SOURCE_AUTHORITY_REF": obs.source_ref, "SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "SUBJECT_VERSION_OR_HASH": rid,
+               "PRODUCER_ID": p["producer"][0], "PRODUCER_VERSION": p["producer"][1], "HEALTH_PROFILE_ID": p["health_profile"][0], "HEALTH_PROFILE_VERSION": p["health_profile"][1], "HEALTH_POLICY_ID": p["health_policy"][0], "HEALTH_POLICY_VERSION": p["health_policy"][1],
+               "PRODUCER_REPORTED_LOCAL_STATE": state, "EVIDENCE_REF": rid, "REASON_CODE": reason, "REASON_CODE_VERSION": reason_v, "EXPECTATION_STATE": exp, "CRITICAL_SET_ID": p["critical_set"][0], "CRITICAL_SET_VERSION": p["critical_set"][1],
+               "PRODUCER_SEQUENCE": seq, "HEALTH_ENVELOPE_SCHEMA_VERSION": p["schema_version"]}
+        env.update(t)
+        env["HEALTH_EVENT_ID"] = p["event_id_for"](rid, seq); env["PRODUCER_SIGNATURE_OR_INTEGRITY_BINDING"] = p["integrity_for"](dict(env))
+        EN.check_envelope(env, p["known_schema_versions"])                                                 # missing/None slot -> HEALTH_ENVELOPE_FIELD_MISSING
+        out = self._commit(env); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
+        res = {"label": LABEL, "policy_label": label, "envelope": env, "receipt": r2, "committed": out}; self._done[key] = (rid, res); return res
+    def _commit(self, env):
+        eid = env["HEALTH_EVENT_ID"]; pre = self._sink.readback(eid)
+        if pre is not None:
+            if pre != env: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
+            return "ALREADY_COMMITTED"
+        try: self._sink.commit(eid, env)
+        except Exception:
+            got = self._sink.readback(eid)
+            if got is None: raise Refusal(eid, code="B0_SINK_OUTCOME_UNKNOWN")
+            if got != env: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
+            return "COMMITTED_AFTER_UNKNOWN"
+        got = self._sink.readback(eid)
+        if got != env: raise Refusal(eid, code="B0_SINK_READBACK_NOT_THE_ENVELOPE")
+        return "COMMITTED"
