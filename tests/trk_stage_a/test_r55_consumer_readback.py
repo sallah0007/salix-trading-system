@@ -44,6 +44,17 @@ class FWRestart(unittest.TestCase):
         self.assertEqual(g.context_readback("rq1", w, h1, h2), ("CONTEXT_PIN_ABSENT",)); g.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health())
         self.assertEqual(g.context_readback("rq1", w, h1, h2), ("CONTEXT_NOT_THE_RESOLVED_ONES",))                                  # a no-context window cannot be presented with context
         self.assertEqual(g.context_readback("rq1", w, None, None), ())                                                           # a genuinely no-context identity is NOT globally blocked when no context is presented
+class NotRequested(unittest.TestCase):
+    def test_a_genuine_not_requested_window_is_delivered_with_both_context_args_omitted_fresh_and_recovered_and_still_denies_stray_h2(self):
+        from tests.trk_stage_a.test_r50_h1_augmented import h1 as H1
+        plain = H1(ELIGIBILITY_AS_OF_T=CC.FENCE); w = FI("FW", "M1", "XAUUSD", "WN"); obj = InMemoryObjectStore(); g = _gw(); g.final_store = DS(obj)
+        g.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=plain, context_h2=None); self.assertEqual(g.final_store.pin_of(w)[-1], {"CONSUMER_BINDING_ID": "B1", "CONTEXT": None})
+        g2 = _gw(); g2.final_store = DS(obj); g2.final_store.recover(); g2.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=plain, context_h2=None); self.assertEqual(g2.final_store.evaluations, 0)
+        for gg in (g, g2):
+            self.assertEqual(gg.context_readback("rq1", w, None, None), ()); self.assertEqual(gg.context_readback("rq1", w, plain, None), ())          # NOT_REQUESTED is not blocked; no H2 fabricated
+            d = OD.OutcomeSeriesDesk(gg); d.register_h1(TypedH1(plain), identity=w)
+            for kw in ({}, {"consumer_h1": plain, "context_h2": None}): self.assertEqual(d.request("rq1", pkg(), ctx(), identity=w, **kw).delivered, False)   # delivered False is the held H3 authorization, unchanged
+            self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=w, consumer_h1=plain, context_h2={"X": 1}), "CONTEXT_H2_SUPPLIED_FOR_UNREQUESTED_CONTEXT")      # a stray H2 on an unrequested window is still refused
 class MLReadback(_Caller):
     test_separated_child_acceptance_then_committed_status_core_gateway_with_unknown_ancestry_denied_and_the_unrelated_baseline_delivered = None
     test_a_failed_child_job_never_yields_an_acceptance_or_publication = None
@@ -72,6 +83,9 @@ class MLReadback(_Caller):
         for kw in ({}, {"consumer_h1": None, "context_h2": None}):
             self.assertIn("CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK", consume(e, o, "C1", "D1", **kw).blockers)       # R55 208: BOTH omitted on the actual ML consume of a context-pinned identity is DENIED
         self.assertFalse(consume(e, o, "C1", "D1").usable_for_simulation)
+        hn = {k: v for k, v in CC.mlh1().items() if not k.startswith(("CONTEXT_", "SOURCE_AVAIL", "COVERAGE_", "EVENT_PRESENCE", "APPLICABILITY_"))}; hn.update(REQUEST_ID="ml-N1", MANIFEST_OR_DATASET_BINDING_ID="BIND-N1")
+        en, on = resolve("N1", "BIND-N1", hn, None); self.assertEqual(gw.final_store.pin_of(gw.final_store.identity_of("ML", "ml-N1"))[-1]["CONTEXT"], None)       # genuine NOT_REQUESTED ML window: pin marker with CONTEXT=None
+        for kw in ({}, {"consumer_h1": hn}): nr = consume(en, on, "N1", "D2", **kw); self.assertEqual(nr.blockers, ()); self.assertTrue(nr.usable_for_simulation)      # delivered with both omitted and with H1 only; no H2 fabricated
         eb, ob = resolve("B1", "BIND-B1"); base = consume(eb, ob, "B1", "D2"); self.assertEqual(base.blockers, ()); self.assertTrue(base.usable_for_simulation)   # unrelated BASE (no context args) stays delivered
         self.assertTrue(any(b.startswith("CONTEXT_") for b in consume(eb, ob, "B1", "D2", consumer_h1=dict(h1, REQUEST_ID="ml-B1", MANIFEST_OR_DATASET_BINDING_ID="BIND-B1"), context_h2=h2).blockers))   # a no-context window cannot be dressed with context
 if __name__ == "__main__": unittest.main()

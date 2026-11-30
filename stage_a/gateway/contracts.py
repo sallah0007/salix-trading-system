@@ -188,7 +188,7 @@ class SimulatedGateway:
         fs = self.final_store
         if fs is None: return ("CONTEXT_FINAL_STORE_NOT_CONFIGURED",)
         pin = fs.pin_of(identity)
-        pinned = bool(pin) and isinstance(pin[-1], dict) and "CONTEXT" in pin[-1] and "CONSUMER_BINDING_ID" in pin[-1]      # R55: whether context is REQUIRED comes from the AUTHORITATIVE issued identity's pin, never from the caller's optional arguments
+        pinned = bool(pin) and isinstance(pin[-1], dict) and pin[-1].get("CONTEXT") is not None and "CONSUMER_BINDING_ID" in pin[-1]      # R55: whether context is REQUIRED comes from the AUTHORITATIVE issued identity's pin, never from the caller's optional arguments
         if h1 is None and h2 is None:
             return ("CONTEXT_PINNED_IDENTITY_REQUIRES_H1_AND_H2_READBACK",) if pinned else ()          # no-context identity (legacy / NOT_REQUESTED / unrelated BASE) is NOT blocked
         if not pin: return ("CONTEXT_PIN_ABSENT",)
