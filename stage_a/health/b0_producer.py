@@ -33,9 +33,11 @@ def receipt_of(obs, *, expected_subject) -> OwnedFactReceipt:
     return OwnedFactReceipt(obs.kind, tuple(obs.subject), obs.source_ref, basis, hashlib.sha256(_canon(obs.facts).encode()).hexdigest())
 
 class B0Producer:
-    def __init__(self, profile, sink, *, journals):
+    def __init__(self, profile, sink, *, journals, profile_resolver=None):
         if not callable(getattr(sink, "commit", None)) or not callable(getattr(sink, "readback", None)): raise Refusal("sink", code="B0_SINK_NOT_IDEMPOTENT_INTERFACE")
         if journals is None or not callable(getattr(journals, "journal", None)): raise Refusal("journals", code="B0_JOURNALS_PORT_MISSING")
+        if profile_resolver is not None and not callable(profile_resolver): raise Refusal("profile_resolver", code="B0_PROFILE_RESOLVER_INVALID")
+        self._pr = profile_resolver                                          # OPTIONAL SUPPLIED pinned-profile readback (e.g. HealthProfileRegistry.resolve_for_envelope); absent = the envelope's profile stays an explicitly UNADMITTED legacy candidate
         self._p, self._sink, self._js = dict(profile or {}), sink, journals; self._ar = EN.AntiReplay(); self._seq = {}; self._done = {}
     def _held(self):
         missing = [s for s in SLOTS if self._p.get(s) is None]
@@ -60,7 +62,7 @@ class B0Producer:
             _, eid0, plabel, whole = self._done[key]; got = self._sink.readback(eid0)
             if got is None: raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_IN_SINK")
             if _canon(got) != whole: raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_THE_COMMITTED_ENVELOPE")       # the WHOLE retained original envelope (detached canonical serialization), not a field whitelist; later profile/clock drift never rewrites it
-            return {"label": LABEL, "policy_label": plabel, "envelope": copy.deepcopy(got), "receipt": r2, "committed": "ALREADY_PRODUCED_SAME_RECEIPT"}
+            return {"label": LABEL, "policy_label": plabel, "envelope": copy.deepcopy(got), "receipt": r2, "committed": "ALREADY_PRODUCED_SAME_RECEIPT", "profile_check": "NOT_RECHECKED_ORIGINAL_ENVELOPE_RETAINED"}
         seq = self._seq.get(key, -1) + 1
         env = {"SOURCE_AUTHORITY_REF": obs.source_ref, "SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "SUBJECT_VERSION_OR_HASH": rid,
                "PRODUCER_ID": p["producer"][0], "PRODUCER_VERSION": p["producer"][1], "HEALTH_PROFILE_ID": p["health_profile"][0], "HEALTH_PROFILE_VERSION": p["health_profile"][1], "HEALTH_POLICY_ID": p["health_policy"][0], "HEALTH_POLICY_VERSION": p["health_policy"][1],
@@ -71,9 +73,20 @@ class B0Producer:
         want = {"SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "EVIDENCE_REF": rid, "SUBJECT_VERSION_OR_HASH": rid, "PRODUCER_REPORTED_LOCAL_STATE": state}
         if set(env) != set(PRODUCER_OWNED) or any(env.get(k) != v for k, v in want.items()) or receipt_of(obs, expected_subject=expected_subject) != r2: raise Refusal(rid[:16], code="B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")      # re-validated BEFORE the sink
         EN.check_envelope(env, p["known_schema_versions"])                                                 # missing/None slot -> HEALTH_ENVELOPE_FIELD_MISSING
+        pc = self._profile_check(env)                                                                          # BEFORE any sink effect
         out = self._commit(copy.deepcopy(env)); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
         self._done[key] = (rid, env["HEALTH_EVENT_ID"], label, _canon(env))
-        return {"label": LABEL, "policy_label": label, "envelope": copy.deepcopy(env), "receipt": r2, "committed": out}          # detached: the caller's copy is not the object that was committed or retained
+        return {"label": LABEL, "policy_label": label, "envelope": copy.deepcopy(env), "receipt": r2, "committed": out, "profile_check": pc}          # detached: the caller's copy is not the object that was committed or retained
+    def _profile_check(self, env):
+        """The envelope's OWN HEALTH_PROFILE_ID/VERSION must resolve, through the SUPPLIED pinned readback, to a record for exactly that id/version. Missing / foreign / same-id body drift / malformed answer -> refusal BEFORE the sink. No resolver supplied -> labelled unadmitted legacy candidate (never 'qualified')."""
+        if self._pr is None: return "PROFILE_UNADMITTED_LEGACY_CANDIDATE"
+        i, v = env["HEALTH_PROFILE_ID"], env["HEALTH_PROFILE_VERSION"]
+        try: ans = self._pr(copy.deepcopy(env))
+        except Refusal as e: raise Refusal(i, code="B0_PROFILE_NOT_PINNED_ADMITTED:" + str(e.code))
+        except Exception: raise Refusal(i, code="B0_PROFILE_RESOLVER_RAISED")
+        ok = isinstance(ans, tuple) and len(ans) == 2 and isinstance(ans[0], dict) and isinstance(ans[1], str) and len(ans[1]) == 64
+        if not ok or ans[0].get("HEALTH_PROFILE_ID") != i or ans[0].get("HEALTH_PROFILE_VERSION") != v: raise Refusal(i, code="B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
+        return "PROFILE_PINNED_BODY_VERIFIED"
     def _commit(self, env):
         eid = env["HEALTH_EVENT_ID"]; pre = self._sink.readback(eid)
         if pre is not None:
