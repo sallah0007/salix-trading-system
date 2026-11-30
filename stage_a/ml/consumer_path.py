@@ -28,10 +28,10 @@ class MLConsumption:
     def usable_for_simulation(self): return not self.blockers
 HELD = ("ML_PRINCIPAL_GRANTS_ARE_CALLER_SUPPLIED_NOT_APPOINTED", "J2_CATALOG_SNAPSHOT_INSTANCE_IF_NOT_SUPPLIED", "J3_BIND_TIME_HEALTH_SERVICE_INSTANCE", "J6_EXPOSURE_LEDGER_INSTANCE", "DATASET_TO_GENERATION_KEY_NOT_SOURCE_DEFINED", "NATIVE_ML_FORWARD_CONSUMER_BINDING_FIELD_NOT_YET_NATIVE")
 class MLConsumerPath:
-    def __init__(self, *, gateway, final_store, authority, generations, writer, tables):
+    def __init__(self, *, gateway, final_store, authority, generations, writer, tables, currentness=None):
         if any(x is None for x in (gateway, final_store, authority, generations, writer, tables)): raise Refusal("ports", code="ML_CONSUMER_PATH_PORT_MISSING")
-        self._g, self._f, self._a, self._gr, self._w, self._t = gateway, final_store, authority, generations, writer, tables
-    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None, alias_of_request_id=None):
+        self._g, self._f, self._a, self._gr, self._w, self._t = gateway, final_store, authority, generations, writer, tables; self._cur = currentness     # R56: optional SUPPLIED RevocationCurrentnessGate
+    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, currentness_observation=None, currentness_use=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None, alias_of_request_id=None):
         bh = self._a.request_binding(caller, dataset_manifest, outcome, gateway=self._g, final_store=self._f, request_id=request_id)           # refuses foreign / forged / unissued / re-linked
         row = MLR.build_row(row_id, generation_ref, [entry], [outcome], self._g, vintage_mode, eligibility_reason, exclusion_reason_for_missing, tables=self._t, expected_request_ids={(entry.feature_id, entry.feature_version): getattr(outcome, "request_id", None)})
         if not row.included: return MLConsumption(row, bh, None, None, None, None, ("ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED",), HELD)
@@ -52,6 +52,9 @@ class MLConsumerPath:
             jr = SJ.check_six_joins(joins, self._gr, fence=fence, consumed_features=consumed, catalog_snapshot=catalog_snapshot, request_snapshot=snap, dataset_manifests=self._a._d.manifest_index(), binding_to_manifest=self._a._d.binding_index(), consumer_binding_id=bh["binding_id"], family_map=family_map, hypothesis_family_id=hypothesis_family_id)
             blockers += ["JOINS_" + c + "_" + s for c, s, _ in jr.correlation if s in (SJ.MISMATCH, SJ.MISSING)] + ["JOIN_" + j + "_" + s for j, s, _ in jr.statuses if s in (SJ.MISMATCH, SJ.MISSING)]
         held = HELD
+        if self._cur is None: held = held + ("REVOCATION_CURRENTNESS_GATE_NOT_SUPPLIED_HELD",)
+        else:
+            cb, ch = self._cur.check(currentness_observation, caller, currentness_use, dataset_manifest.dataset_manifest_id, generation_manifest_id); blockers += list(cb); held = held + ch
         if snapshot is not None:                                                                          # R53: each consumed ROW against the Core's resolved composition and the bound TRACKER_SNAPSHOT_MANIFEST (row_snapshot)
             from ..tracker.row_snapshot import row_snapshot_blockers, row_snapshot_held
             for b in row.bindings: blockers += list(row_snapshot_blockers(snapshot, b.entry))
