@@ -20,6 +20,7 @@ class HealthProfileRegistry:
     def __init__(self, store, authority, authority_source_ref):
         if store is None or not callable(authority) or not (isinstance(authority_source_ref, str) and authority_source_ref.strip()): raise Refusal("ports", code="HEALTH_PROFILE_REGISTRY_PORT_MISSING")
         self._st, self._auth, self._ref = store, authority, authority_source_ref
+        self._pin = {}                                                           # (id, version) -> hash THIS instance admitted against the supplied authority
     def admit(self, rec) -> ProfileAdmission:
         try: raw = _shape(rec)
         except Refusal as e: return ProfileAdmission("UNSATISFIED", e.code, authority_source_ref=self._ref)
@@ -36,16 +37,25 @@ class HealthProfileRegistry:
             if got is None or got[0] != raw: return ProfileAdmission("UNSATISFIED", "DIFFERENT_RECORD_ALREADY_UNDER_THIS_ID_VERSION", authority_source_ref=self._ref)
         got = self._st.get(k)
         if got is None or got[0] != raw: return ProfileAdmission("UNSATISFIED", "READBACK_DIFFERS", authority_source_ref=self._ref)
+        self._pin[(orig[ID], orig[VER])] = h
         return ProfileAdmission("ADMITTED_AGAINST_SUPPLIED_AUTHORITY", "", h, self._ref)
     def resolve(self, profile_id, profile_version, expected_hash=None):
+        """Readback is PINNED: `expected_hash` (SUPPLIED) or the hash this instance admitted for exactly this (id, version) must exist, else HELD (a version identity must never become a different unadmitted body merely because a hash is recomputed from whatever bytes are read). A supplied pin that differs from this instance's own admitted hash is refused."""
         if not (isinstance(profile_id, str) and profile_id and isinstance(profile_version, str) and profile_version): raise Refusal("key", code="HEALTH_PROFILE_KEY_MALFORMED")
+        own = self._pin.get((profile_id, profile_version))
+        if expected_hash is not None and not (isinstance(expected_hash, str) and len(expected_hash) == 64): raise Refusal("pin", code="HEALTH_PROFILE_PIN_MALFORMED")
+        if expected_hash is not None and own is not None and expected_hash != own: raise Refusal(profile_id, code="HEALTH_PROFILE_HASH_MISMATCH")
+        pin = expected_hash if expected_hash is not None else own
+        if pin is None: raise Refusal(profile_id, code="HEALTH_PROFILE_PIN_REQUIRED_HELD")
         got = self._st.get(_key(profile_id, profile_version))
         if got is None: raise Refusal(profile_id, code="HEALTH_PROFILE_NOT_ADMITTED_HELD")
-        h = domain_hash(DOMAIN, got[0])
-        if expected_hash is not None and expected_hash != h: raise Refusal(profile_id, code="HEALTH_PROFILE_HASH_MISMATCH")
+        raw = bytes(got[0])
+        if domain_hash(DOMAIN, raw) != pin: raise Refusal(profile_id, code="HEALTH_PROFILE_HASH_MISMATCH")
         import json
-        try: rec = json.loads(got[0])
+        try: rec = json.loads(raw)
         except ValueError: raise Refusal(profile_id, code="HEALTH_PROFILE_STORED_RECORD_CORRUPT")
-        if rec.get(ID) != profile_id or rec.get(VER) != profile_version: raise Refusal(profile_id, code="HEALTH_PROFILE_STORED_RECORD_CORRUPT")
-        return rec, h
+        try: again = _shape(rec)                                                    # revalidate the stored shape and that it is the canonical form of exactly these bytes
+        except Refusal: raise Refusal(profile_id, code="HEALTH_PROFILE_STORED_RECORD_CORRUPT")
+        if again != raw or rec.get(ID) != profile_id or rec.get(VER) != profile_version: raise Refusal(profile_id, code="HEALTH_PROFILE_STORED_RECORD_CORRUPT")
+        return rec, pin
     def resolve_for_envelope(self, e, expected_hash=None): return self.resolve(e.get(ID), e.get(VER), expected_hash)
