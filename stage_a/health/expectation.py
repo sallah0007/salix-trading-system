@@ -2,12 +2,13 @@
 This module defines no producer, profile, threshold or admission. An assertion is usable only if (a) it names exactly this subject, (b) the instant lies inside its validity window (half-open [valid_from, valid_until)), (c) its `admitted_ref` RESOLVES through the SUPPLIED resolver. Anything else, a conflict between two usable assertions, or no assertion => EXPECTATION_UNKNOWN (never NOT_EXPECTED, never EXPECTED). Facts only; no Health verdict."""
 from dataclasses import dataclass
 from ..errors import Refusal
+from ..timestamps import is_ts
 from .envelope import EXPECTATION, derive_silence
 @dataclass(frozen=True)
 class ExpectationAssertion:
     subject: str; state: str; valid_from: int; valid_until: int; admitted_ref: str
     def __post_init__(self):
-        if not (isinstance(self.subject, str) and self.subject and self.state in EXPECTATION and all(type(x) is int and x >= 0 for x in (self.valid_from, self.valid_until)) and self.valid_from < self.valid_until and isinstance(self.admitted_ref, str) and self.admitted_ref): raise Refusal("assertion", code="EXPECTATION_ASSERTION_INVALID")
+        if not (isinstance(self.subject, str) and self.subject and self.state in EXPECTATION and is_ts(self.valid_from) and is_ts(self.valid_until) and self.valid_from < self.valid_until and isinstance(self.admitted_ref, str) and self.admitted_ref): raise Refusal("assertion", code="EXPECTATION_ASSERTION_INVALID")
 @dataclass(frozen=True)
 class ResolvedExpectation:
     """What the admitted-instance owner's resolver returns for an `admitted_ref`: the instance's OWN payload plus its admission/currentness/revocation state. (R42) The supplied assertion is accepted only if it equals this payload field for field; a known ref is not authority."""
@@ -16,7 +17,7 @@ def _matches(a, r):
     return (isinstance(r, ResolvedExpectation) and (r.admitted_ref, r.subject, r.state, r.valid_from, r.valid_until) == (a.admitted_ref, a.subject, a.state, a.valid_from, a.valid_until) and r.admitted is True and r.current is True and r.revoked is False)
 def expectation_for(assertions, subject, at, resolver):
     """-> (state, reason). `resolver(admitted_ref) -> ResolvedExpectation | None` (R42: the instance itself; a bool or any other value is never usable)."""
-    if type(at) is not int or not isinstance(subject, str) or not subject: raise Refusal("input", code="EXPECTATION_INPUT_INVALID")
+    if not is_ts(at) or not isinstance(subject, str) or not subject: raise Refusal("input", code="EXPECTATION_INPUT_INVALID")
     usable = []
     for a in assertions or ():
         if not isinstance(a, ExpectationAssertion) or a.subject != subject or not (a.valid_from <= at < a.valid_until): continue
