@@ -16,20 +16,29 @@ class ConsumerBindingRecord:
 class OutcomeReturn:
     request_id: str; consumer_binding_id: str; series_id: str; outcome_package_hash: str; decision: H.H3Decision; delivered: bool = False; held_fields: tuple = HELD_FIELDS
 class OutcomeSeriesDesk:
-    def __init__(self, gateway): self._g = gateway; self._r = {}; self._cb = {}; self._h1 = {}; self._by_req = {}
+    def __init__(self, gateway): self._g = gateway; self._r = {}; self._cb = {}; self._h1 = {}; self._alias = {}; self._by_req = {}
     def _check_binding(self, rec, identity):
         """every validation of register_consumer_binding with NO effect: malformed record, the issued FW window identity, CBID immutability, one CBID per request. Returns None."""
         fs = getattr(self._g, "final_store", None)
         if not (isinstance(rec, ConsumerBindingRecord) and all(isinstance(x, str) and x for x in (rec.consumer_binding_id, rec.consumer_id, rec.request_id, rec.manifest_or_dataset_binding_id))): raise Refusal("record", code="CONSUMER_BINDING_RECORD_MALFORMED")
         if fs is None or rec.consumer_id != "FW" or fs.identity_of("FW", rec.request_id) != identity or getattr(identity, "consumer_id", None) != "FW" or identity.manifest_or_dataset_binding_id != rec.manifest_or_dataset_binding_id: raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
         old = self._cb.get(rec.consumer_binding_id)
-        if old is not None and old != rec and not (old.consumer_id, old.manifest_or_dataset_binding_id) == (rec.consumer_id, rec.manifest_or_dataset_binding_id): raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_IMMUTABLE")      # only the consumer-local request alias may differ (same CBID, consumer, manifest binding; the request must be issued to THIS identity, checked above)
+        if old is not None and old != rec: raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_IMMUTABLE")
         other = self._by_req.get(rec.request_id)
         if other is not None and other != rec.consumer_binding_id: raise Refusal(rec.request_id, code="CONSUMER_BINDING_REQUEST_ALREADY_CORRELATED")
     def register_consumer_binding(self, rec, *, identity):
         """Correlate an H1 CONSUMER_BINDING_ID with the identity (and its MANIFEST_OR_DATASET_BINDING_ID) this Gateway's final store issued for an FW window request. Immutable per CBID and per (consumer, request): a foreign CBID, a different request, or a different manifest binding id refuses; an identical retry is idempotent."""
         self._check_binding(rec, identity)
         self._cb[rec.consumer_binding_id] = rec; self._by_req[rec.request_id] = rec.consumer_binding_id; return rec
+    def register_request_alias(self, alias_request_id, of_request_id, *, identity):
+        """EXPLICIT alias association: a new request id issued to the SAME final window identity is correlated to the CBID registered under the ORIGINAL request. The H1 / final binding object / pin are not touched (the original unchanged H1 keeps naming the original request); a request the identity was not issued, another identity's request, or an unregistered original refuse."""
+        fs = getattr(self._g, "final_store", None)
+        if fs is None or not all(isinstance(x, str) and x for x in (alias_request_id, of_request_id)) or alias_request_id == of_request_id: raise Refusal(str(alias_request_id), code="REQUEST_ALIAS_INVALID")
+        if fs.identity_of("FW", of_request_id) != identity or fs.identity_of("FW", alias_request_id) != identity: raise Refusal(alias_request_id, code="REQUEST_ALIAS_NOT_THE_SAME_ISSUED_IDENTITY")
+        cbid = self._by_req.get(of_request_id)
+        if cbid is None or self._cb[cbid].request_id != of_request_id: raise Refusal(of_request_id, code="REQUEST_ALIAS_ORIGINAL_NOT_REGISTERED")
+        if self._by_req.get(alias_request_id) not in (None, cbid) or self._alias.get(alias_request_id) not in (None, (cbid, of_request_id)): raise Refusal(alias_request_id, code="REQUEST_ALIAS_ALREADY_CORRELATED")
+        self._alias[alias_request_id] = (cbid, of_request_id); return self._cb[cbid]
     def register_h1(self, h1, *, identity):
         """R50: the typed H1 CONSUMER_BINDING record is the source of the CBID relation (never a loose string triple): the record must be a TypedH1 for the FW consumer; its own MANIFEST_OR_DATASET_BINDING_ID must equal the issued identity's. Same immutability rules as register_consumer_binding."""
         from ..gateway.h1_record import TypedH1
@@ -37,14 +46,13 @@ class OutcomeSeriesDesk:
         if h1.fields["CONSUMER_ID"] != "FW": raise Refusal(h1.fields["CONSUMER_ID"], code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
         rec = h1.correlation(identity); cbid = h1.fields["CONSUMER_BINDING_ID"]
         self._check_binding(rec, identity)                                                                          # E09-M1 ORDER: every validation (issued window identity, correlation, CBID/request immutability, desk H1 immutability, pin readback) happens BEFORE any final-registry effect
-        strip = lambda t: {k: v for k, v in t.thaw().items() if k != "REQUEST_ID"}
         old = self._h1.get(cbid)
-        if old is not None and strip(old) != strip(h1): raise Refusal(cbid, code="CONSUMER_BINDING_H1_CONTENT_IMMUTABLE")           # one final immutable binding per CBID in this desk; a second payload is refused unless identical
+        if old is not None and old != h1: raise Refusal(cbid, code="CONSUMER_BINDING_H1_CONTENT_IMMUTABLE")           # one final immutable binding per CBID in this desk; a second payload is refused unless identical
         pin = getattr(self._g, "final_store", None) and self._g.final_store.pin_of(identity)
-        if pin and isinstance(pin[-1], dict) and "H1" in pin[-1] and pin[-1]["H1"] != json.loads(json.dumps(strip(h1), sort_keys=True)): raise Refusal(cbid, code="CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE")   # and it must be the H1 the window identity was resolved with (durable pin, survives restart)
+        if pin and isinstance(pin[-1], dict) and "H1" in pin[-1] and pin[-1]["H1"] != json.loads(json.dumps(h1.thaw(), sort_keys=True)): raise Refusal(cbid, code="CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE")   # and it must be the H1 the window identity was resolved with (durable pin, survives restart)
         reg = getattr(self._g, "binding_registry", None)
         if reg is not None: reg.register(h1)                                                                      # the ONLY registry effect, after all validation; a conflicting final refuses here and leaves the desk unchanged
-        self._cb.setdefault(rec.consumer_binding_id, rec); self._by_req[rec.request_id] = rec.consumer_binding_id; self._h1.setdefault(cbid, h1); return self._cb[rec.consumer_binding_id]
+        self._cb[rec.consumer_binding_id] = rec; self._by_req[rec.request_id] = rec.consumer_binding_id; self._h1[cbid] = h1; return rec
     def request(self, request_id, pkg, ctx, *, identity, consumer_h1=None, context_h2=None):
         if not isinstance(pkg, H.OutcomeSeriesPackage) or not isinstance(request_id, str) or not request_id: raise Refusal("request", code="OUTCOME_REQUEST_MALFORMED")
         fs = getattr(self._g, "final_store", None)
@@ -52,10 +60,11 @@ class OutcomeSeriesDesk:
         if fs.identity_of("FW", request_id) != identity or getattr(identity, "consumer_id", None) != "FW": raise Refusal(request_id, code="OUTCOME_REQUEST_NOT_ISSUED_TO_FW_WINDOW")
         rec = self._cb.get(pkg.consumer_binding_id)
         if rec is None: raise Refusal(str(pkg.consumer_binding_id), code="OUTCOME_REQUEST_CONSUMER_BINDING_NOT_CORRELATED")           # HELD: no H1 CBID relation supplied (never derived from the manifest binding id)
-        if (rec.request_id != request_id and self._by_req.get(request_id) != pkg.consumer_binding_id) or rec.consumer_id != "FW" or rec.manifest_or_dataset_binding_id != identity.manifest_or_dataset_binding_id: raise Refusal(request_id, code="OUTCOME_REQUEST_CONSUMER_BINDING_FOR_DIFFERENT_WINDOW")
+        al = self._alias.get(request_id)                                                                            # explicit alias association only (never inferred)
+        if (rec.request_id != request_id and al != (pkg.consumer_binding_id, rec.request_id)) or rec.consumer_id != "FW" or rec.manifest_or_dataset_binding_id != identity.manifest_or_dataset_binding_id: raise Refusal(request_id, code="OUTCOME_REQUEST_CONSUMER_BINDING_FOR_DIFFERENT_WINDOW")
         issued = self._g.outcome(request_id, "FW")
         if not isinstance(issued, Binding): raise Refusal(request_id, code="OUTCOME_REQUEST_WINDOW_OUTCOME_NOT_A_BINDING")        # a non-delivery window outcome can never carry an outcome series
-        cb = self._g.context_readback(request_id, identity, consumer_h1, context_h2)                          # R55: ALWAYS read back; whether context is required is decided by the issued identity's pin, not by the caller supplying arguments
+        cb = self._g.context_readback(request_id, identity, consumer_h1, context_h2, None if al is None else al[1])                          # R55: ALWAYS read back; whether context is required is decided by the issued identity's pin, not by the caller supplying arguments
         if cb: raise Refusal(request_id, code=cb[0])
         old = self._r.get(request_id)
         if old is not None:
