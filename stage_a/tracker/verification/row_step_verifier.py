@@ -86,7 +86,7 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     try: rh = recompute_row_hash(row)
     except Exception as e: rh = None; reasons.append("row_hash_port:%s" % type(e).__name__)
     if not chk("row_hash_recomputed", rh == expect_row_hash): pad(); return done(FAIL)
-    typed_decl = None
+    typed_decl = None; th_a = None
     if typed_manifest_check is not None:                                  # R55: OPTIONAL supplied typed-manifest binding (mapped + persisted + independently re-verified typed manifest agrees with the row identity). Absent = the legacy SIM route, unchanged and NOT a typed binding; present = an extra check that must pass (never a default mapping)
         typed_decl = None
         try: th_a = typed_manifest_check(row); tm_ok, tm_why = True, ""
@@ -126,6 +126,11 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     if input_symbols is None and res is not None:
         chk("inputs_reread_and_bound", False, "symbol mapping held"); pad(); return done(INSUFFICIENT_EVIDENCE)
     chk("inputs_reread_and_bound", bound and vals is not None)
+    mh = getattr(reference_step, "manifest_hash", None)                    # R56: a reference step built from a typed manifest's OWN programs declares that manifest's hash; it must be the manifest this row is bound to (Parent p622 exact QUANT_MANIFEST_HASH). A plain callable declares nothing: the legacy SIM route is unchanged.
+    if mh is not None:
+        pid = getattr(reference_step, "program_identities", None)
+        chk("reference_programs_bound_to_row_manifest", isinstance(mh, str) and mh == row.quant_manifest_hash.hex() and (typed_manifest_check is None or mh == th_a), "program manifest %s" % (mh if isinstance(mh, str) else "?")[:16])
+        subject["reference_program_manifest_hash"] = str(mh); subject["reference_program_identities"] = ",".join("%s=%s" % kv for kv in sorted(pid.items())) if isinstance(pid, dict) else "NOT_DECLARED"
     exp, ok_state, ok_proj = None, False, False
     if bound and vals is not None and pc and ok:
         try:

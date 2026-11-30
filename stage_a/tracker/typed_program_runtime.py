@@ -39,18 +39,25 @@ def _program(resolver, ref):
     if getattr(ref, "target_hash", None) not in (None, ph): raise Refusal("hash", code="PROGRAM_HASH_MISMATCH")
     return ph, prog
 
-def typed_reference_step(manifest, *, resolve_step_classes, transition_class_of, program_resolver):
+def typed_reference_step(manifest, *, tables, resolve_step_classes, transition_class_of, program_resolver):
     """-> step(prior, inputs): the manifest's own STEP_CLASSIFIER program picks a DECLARED class, that class's TRANSITION program computes the successor state. Refuses to build unless the step cover is PASS. Plug the result in as `verify_row_step(reference_step=...)`. Returns (step, program_identities {ref-name: hex})."""
     st, why, cover = certify_step_cover(manifest, resolve_step_classes=resolve_step_classes, transition_class_of=transition_class_of)
     if st != PASS: raise Refusal(",".join(why), code="STEP_COVER_" + st)
     cls_hash, classifier = _program(program_resolver, manifest.step_classifier_ref)
     progs = {c: _program(program_resolver, ref) for c, (name, ref) in cover.items()}
+    from ..schema import objects as O
+    mh = O.manifest_hash(tables, manifest).hex()                                       # the program set belongs to THIS typed manifest; the verifier compares it with the manifest the row is bound to
     ids = {"classifier": cls_hash.hex(), **{c: p[0].hex() for c, p in progs.items()}}
+    def _same(ref, want):                                                                # currentness: a resolver that now answers differently is refused, never silently followed
+        got = _program(program_resolver, ref)[0]
+        if got != want: raise Refusal(ref.target_id.hex(), code="PROGRAM_IDENTITY_CHANGED")
     def step(prior, inputs):
+        _same(manifest.step_classifier_ref, cls_hash)
         c = classifier(_snap(prior), _snap(inputs))
         if type(c) is not str or c not in progs: raise Refusal(repr(c), code="STEP_CLASS_UNDECLARED")          # STEP_CLASSIFIER_REF returns only declared step classes
+        _same(cover[c][1], progs[c][0])
         return _snap(progs[c][1](_snap(prior), _snap(inputs)))
-    step.program_identities = ids
+    step.program_identities = ids; step.manifest_hash = mh
     return step
 
 CATEGORIES = ("boundary", "signed_zero", "subnormal", "overflow", "domain_failure")        # Parent GLOBAL BINARY64 RULES: 'golden vectors include boundary, signed-zero, subnormal, overflow and domain-failure cases'

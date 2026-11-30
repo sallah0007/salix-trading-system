@@ -31,3 +31,16 @@ def test_byte_string_frames_the_same_snapshot_it_checks_and_max_len_is_exact():
         def __bytes__(self): raise RuntimeError("x")
     with pytest.raises(Refusal): E.byte_string(Boom())
     with pytest.raises(Refusal): E.hash256(Boom())
+
+class Echo(bytes):
+    """Root finding on #250: __bytes__ returns self (a bytes SUBCLASS) and __len__ lies; the raw buffer is b"ab"."""
+    def __bytes__(self): return self
+    def __len__(self): return 32
+@pytest.mark.parametrize("f", [E.hash256, E.id128, E.binary64_bits])
+def test_a_bytes_conversion_that_returns_a_subclass_is_pinned_to_real_plain_bytes(f):
+    with pytest.raises(Refusal): f(Echo(b"ab"))
+def test_echo_subclass_is_framed_by_its_real_content_and_returns_plain_bytes():
+    got = E.byte_string(Echo(b"abc")); assert got == b"\x00\x00\x00\x03abc" and type(got) is bytes
+    class Good(bytes):
+        def __bytes__(self): return self
+    r = E.hash256(Good(b"y" * 32)); assert r == b"y" * 32 and type(r) is bytes and memoryview(r).nbytes == 32

@@ -44,7 +44,9 @@ timestamp_utc = i64
 def _snap_bytes(b):
     """R56: pin the emitted plain bytes ONCE; every later check, frame and return uses that same snapshot (a subclass whose __bytes__/__len__ changes between calls is measured on what is actually emitted)."""
     if not isinstance(b, (bytes, bytearray)): return None
-    try: return bytes(b)
+    try: v = bytes(b)
+    except Exception: return None
+    try: return bytes(memoryview(v))           # `bytes(b)` may itself return a bytes SUBCLASS (a `__bytes__` returning self): the raw buffer copy is a REAL plain immutable bytes object whose content is what is validated, framed and returned
     except Exception: return None
 def byte_string(b, max_len=2**32 - 1):
     v = _snap_bytes(b)

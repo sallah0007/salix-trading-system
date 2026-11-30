@@ -21,7 +21,7 @@ def good_resolver(prog=None, cls=lambda prior, inputs: "C0"):
         return None
     return r
 def step_for(m, **kw):
-    d = dict(resolve_step_classes=classes, transition_class_of=tclass, program_resolver=good_resolver()); d.update(kw); return P.typed_reference_step(m, **d)
+    d = dict(tables=SA.T, resolve_step_classes=classes, transition_class_of=tclass, program_resolver=good_resolver()); d.update(kw); return P.typed_reference_step(m, **d)
 def test_step_cover_is_one_to_one_and_unresolved_is_held():
     m = manifest(); assert P.certify_step_cover(m, resolve_step_classes=classes, transition_class_of=tclass)[0] == P.PASS
     assert P.certify_step_cover(m, resolve_step_classes=lambda r: None, transition_class_of=tclass)[0] == P.HELD
@@ -84,3 +84,30 @@ def test_classifier_returning_an_undeclared_or_non_string_class_is_refused_with_
         with pytest.raises(Refusal) as e: step(None, {"x": 1.0})
         assert e.value.code == "STEP_CLASS_UNDECLARED", bad
     assert step_for(m)(None, {"x": 1.0}) == RV.ref_step(None, {"x": 1.0})
+
+def test_a_step_built_from_a_foreign_manifests_programs_is_not_bound_to_this_row_even_with_the_same_output():
+    """Root finding on #250: a SECOND genuine persisted manifest (same feature/version, transition ref RULE/FOREIGN) produced a step computing the same correct successor; it passed the verifier bound to the row's OWN manifest. The step now declares its manifest hash and the verifier compares it with the manifest the row is bound to."""
+    row = RV.chain()[0]; s = store(); own = manifest(feature_id=row.feature_id, feature_version=row.feature_version); th = s.put(own).manifest_hash
+    foreign = manifest(feature_id=row.feature_id, feature_version=row.feature_version, transition_program_refs=(("t1", SA.R("FOREIGN")),)); fh = s.put(foreign).manifest_hash; assert fh != th
+    row = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(th))
+    def res(ref):
+        if ref.target_id == b"cl": return (H, lambda prior, inputs: "C0", ref)
+        if ref.target_id in (b"t", b"FOREIGN"): return (H, RV.ref_step, ref)                               # same correct successor either way
+    r = _verify(row, step_for(own, program_resolver=res), th, s); assert r.status == VPASS and ("reference_programs_bound_to_row_manifest", True) in r.checks and dict(r.subject)["reference_program_manifest_hash"] == th
+    assert "classifier=" in dict(r.subject)["reference_program_identities"]
+    f = _verify(row, step_for(foreign, program_resolver=res), th, s); assert f.status == VFAIL and ("reference_programs_bound_to_row_manifest", False) in f.checks and dict(f.subject)["reference_program_manifest_hash"] == fh
+    assert _verify(row, RV.ref_step, th, s).status == VPASS                                                                          # a plain callable (legacy SIM route) declares nothing and is not rejected
+def test_a_resolver_that_changes_after_the_step_is_built_is_refused_and_restoration_passes():
+    row = RV.chain()[0]; s = store(); m = manifest(feature_id=row.feature_id, feature_version=row.feature_version); th = s.put(m).manifest_hash; row = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(th))
+    state = {"h": H}
+    def res(ref):
+        if ref.target_id == b"cl": return (state["h"], lambda prior, inputs: "C0", ref)
+        return (state["h"], RV.ref_step, ref)
+    step = step_for(m, program_resolver=res); assert _verify(row, step, th, s).status == VPASS
+    state["h"] = b"\x44" * 32
+    with pytest.raises(Refusal) as e: step(None, {"x": 1.0})
+    assert e.value.code == "PROGRAM_IDENTITY_CHANGED"; assert _verify(row, step, th, s).status == VFAIL
+    state["h"] = H; assert _verify(row, step, th, s).status == VPASS
+    class Gone: pass
+    state["h"] = None
+    with pytest.raises(Refusal): step(None, {"x": 1.0})
