@@ -49,6 +49,13 @@ class ColdParent(MV.ViewInPath):
         self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])                                                                         # exact restoration
         # 2. MISSING view record (file removed from the copy) -> HELD/denied, not promoted by absence
         d = self.copy_of("noview"); fsx = FileObjectStore(d); os.remove(fsx._p(k)); w = child(d); self.assertEqual(w["exact"]["blockers"], ["TRACKER_ML_VIEW_NOT_REGISTERED"], w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])
+        # 2b. REQUIRED pin record (labelled TEST request evidence): missing / undecodable / empty / foreign pin on the EXACT route; legacy no-view path unchanged; exact restoration
+        d = self.copy_of("pin"); self.assertEqual(w_ok := child(d)["exact_pin_state"], "OK"); pk = CC.PIN_KEY; fsp = FileObjectStore(d); os.remove(fsp._p(pk)); w = child(d)
+        self.assertEqual(w["exact_pin_state"], "MISSING", w); self.assertNotIn("exact", w); self.assertNotIn("exact_snapshot", w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])   # NOT silently legacy-unpinned-usable
+        self.assertTrue(fsp.put_if_absent(pk, b"\xff\xfe")); w = child(d); self.assertEqual(w["exact_pin_state"], "MALFORMED", w); self.assertNotIn("exact", w)
+        self.tamper(d, pk, lambda b: b""); self.assertEqual(child(d)["exact"]["blockers"], ["TRACKER_ML_VIEW_PIN_INVALID"])
+        self.tamper(d, pk, lambda b: b"0" * 64); w = child(d); self.assertEqual(w["exact"]["blockers"], ["TRACKER_ML_VIEW_IDENTITY_PIN_MISMATCH"], w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])
+        self.tamper(d, pk, lambda b: self.pin.encode()); w = child(d); self.assertEqual(w["exact"], par["exact"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"])                                  # exact restoration
         # 3a. GENUINE foreign same-id view: different body AND a RECOMPUTED valid replay identity (internally consistent) -> only the persisted ORIGINAL pin can refuse it
         d = self.copy_of("foreign-genuine"); m = CC.dec(FileObjectStore(d).get(k)[0]); alien = dataclasses.replace(m, target_id="tgt-ALIEN"); alien = dataclasses.replace(alien, replay_identity=CC.ident(CC.TM._body(alien))); self.assertNotEqual(alien.replay_identity, m.replay_identity)
         orig = self.tamper(d, k, lambda b: CC.enc(alien)); w = child(d)
