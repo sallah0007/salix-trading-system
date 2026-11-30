@@ -194,3 +194,26 @@ def test_invariant_resolver_identity_must_be_present_well_formed_pinned_matching
     for wrong in (Ref("INVARIANT_REF", b"other", b"v1"), Ref("INVARIANT_REF", b"acc-nonneg", b"v2"), Ref("OTHER", b"acc-nonneg", b"v1"), None):
         w = run(lambda r, wrong=wrong: (PH, prog, wrong)); assert w.status == FAIL and dict(w.subject)["invariants"] == "INVARIANT_RESOLVED_REF_MISMATCH"
     assert run(lambda r: (PH, lambda st, p, i: False)).status == FAIL                                                                                   # genuine false-rule control
+
+
+def _reg(mut):
+    def f(v):
+        s = copy.deepcopy(SCHEMA); mut(s); return s
+    return f
+def test_malformed_registry_readback_is_never_a_binding_even_when_it_equals_the_schema_under_python_equality():
+    """Annex p304 SHAPE_RANK UINT8, p305 SHAPE_DIMENSIONS UINT32[], p307 PUBLISHED BOOL: the registry readback must itself be a well-formed schema; True==1, 1.0==1, 1==True, [2.0]==[2] must not grant a binding."""
+    rows = chain(); r = rows[0]; assert verify(r, None).status == PASS                                                              # genuine control (same row, hashes, schema, inputs)
+    def rank_true(s): s[1]["SHAPE_RANK"] = True
+    def rank_float(s): s[1]["SHAPE_RANK"] = 1.0
+    def pub_int(s): s[0]["PUBLISHED"] = 1
+    def dim_float(s): s[1]["SHAPE_DIMENSIONS"] = [2.0]
+    for m in (rank_true, rank_float, pub_int, dim_float):
+        assert V._schema_ok(_reg(m)(None)) is False                                                                                  # the existing predicate already rejects each readback
+        res = verify(r, None, schema_registry=_reg(m)); assert res.status != PASS and dict(res.subject)["schema_identity"] == "REGISTRY_READBACK_MALFORMED" and dict(res.checks)["schema_identity_registry_bound"] is False, m.__name__
+        with pytest.raises(Exception): res.require_pass(V.SCOPE_ROW_STEP)
+    assert verify(r, None, schema_registry=lambda v: None).status == INSUFFICIENT_EVIDENCE                                           # missing readback stays HELD, not malformed
+    def dim3(s): s[1]["SHAPE_DIMENSIONS"] = [3]
+    res = verify(r, None, schema_registry=_reg(dim3)); assert res.status == FAIL and dict(res.subject)["schema_identity"] == "REGISTRY_MISMATCH"        # well-formed but different: mismatch
+    def tup(s): s[1]["SHAPE_DIMENSIONS"] = (2,)
+    assert verify(r, None, schema_registry=_reg(tup)).status == PASS                                                                 # list/tuple normalization preserved
+    assert verify(r, None).status == PASS                                                                                            # exact restoration
