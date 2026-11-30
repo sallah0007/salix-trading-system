@@ -75,4 +75,20 @@ class Seam(T.B0Wired):
         k = [k for k in st._d if k.startswith("health-profile/")][0]; raw, et = st.get(k); st.put_if_match(k, raw.replace(b'"a"', b'"b"'), et)
         r2 = p.produce(rr, expected_subject=sub)      # later drift; duplicate ORIGINAL receipt: not rechecked, original envelope unchanged
         self.assertEqual((r2["committed"], r2["envelope"]), ("ALREADY_PRODUCED_SAME_RECEIPT", r["envelope"])); self.assertEqual(len(self.sink.s), 1)
+
+    def test_composition_custom_resolver_refusals_are_recorded_for_both_routes_without_changing_core_health_or_either_consumer_then_restore(self):
+        reg, st = registry(); adm = reg.admit(body()); orig = adm.record_hash
+        from stage_a.storage.byte_primitives import canonical_bytes, domain_hash
+        from stage_a.health.profile_registry import DOMAIN
+        drifted = copy.deepcopy(body()); drifted["body"]["x"][0] = "CHANGED"; own = domain_hash(DOMAIN, canonical_bytes(drifted))
+        mk = lambda res, pin=None: BP.B0Producer(prof(), self.sink, journals=self.a.rig.journals, profile_resolver=res, profile_pin_of=pin)
+        kB, kA = self.o["B"][0].key(), self.o["A"][0].key(); self.delivered("B", "s0", 0, 12); self.denied("A", "sa0", 0, 12); heads = self.heads()
+        for n_, (res, pin, c) in enumerate(((lambda e: (drifted, orig), lambda i, v: orig, "B0_PROFILE_BODY_DIGEST_MISMATCH"), (lambda e: (drifted, own), lambda i, v: orig, "B0_PROFILE_NOT_THE_ADMITTED_PIN"), (lambda e: (body(), orig), None, "B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD"))):
+            self.wire(mk(res, pin)); now = 13 + 2 * n_
+            self.assertEqual([x[2] for x in self.maint(now)], ["VERIFIED"]); self.assertEqual([x[2] for x in self.maint(now, "A")], ["VERIFIED"])      # Core maintenance verdict is the Core's own, unchanged by the B0 refusal
+            self.assertEqual((self.o["B"][1].b0_results[kB][:2], self.o["A"][1].b0_results[kA][:2]), (("REFUSED", c), ("REFUSED", c))); self.assertEqual(self.sink.s, {}); self.assertEqual(self.heads(), heads)
+            self.delivered("B", "x%d" % now, 0, now + 1); self.denied("A", "y%d" % now, 0, now + 1)                                                   # BASE feature delivered on FW AND ML; affected feature still denied for its OWN ancestry (not by the refusal)
+        self.wire(mk(lambda e: reg.resolve_for_envelope(e), lambda i, v: orig)); self.assertEqual([x[2] for x in self.maint(20)], ["VERIFIED"]); self.assertEqual(self.o["B"][1].b0_results[kB][:2], ("PRODUCED", "COMMITTED")); self.assertEqual(len(self.sink.s), 1)
+        self.delivered("B", "z", 0, 21); self.denied("A", "w", 0, 21)                                                                                      # exact restoration
+
 for _n in [n for n in dir(T.B0Wired) if n.startswith("test_") and n not in Seam.__dict__]: setattr(Seam, _n, None)      # inherited route tests are not re-run here

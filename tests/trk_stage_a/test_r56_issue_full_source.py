@@ -56,3 +56,35 @@ class FullIssue(unittest.TestCase):
         self.assertEqual(code(issuer(g, reg3, durable=st).readback, "rq1", "FW", p, CTX), "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD")
         reg4 = registry(); reg4._rsk = KINDS; g.request_manifests = reg4; src.cur = set()                                                           # non-current watermark at recovery refuses
         self.assertEqual(code(issuer(g, reg4, full_source=src, durable=st).readback, "rq1", "FW", p, CTX), "CONSUMER_RESPONSE_WATERMARK_NOT_CURRENT")
+
+from .test_r56_response_issue import MLIssue
+from .test_r56_consumer_request import LA, MB
+class MLFull(MLIssue):
+    """The SAME p320/p321 full-source package through the ACTUAL MLConsumerPath.consume (existing issuer/registry/Gateway; no helper route)."""
+    def test_ml_consume_full_source_package_genuine_missing_foreign_drift_restore_and_legacy_base(self):
+        from .test_r41_separated_caller import R
+        from .test_r29_generation_lifecycle import ev
+        from .test_r35_dataset_manifest import ds
+        from .test_r43_ml_integration import NONE_, EXCL
+        from . import health_fixtures as HF
+        env = self._env(); cob, eb, ob = env[0], env[1], env[2]; gw = cob.gateway; fkey = (ob.entry.feature_id.hex(), int(ob.entry.feature_version))
+        mkreg = lambda: (lambda r: (setattr(r, "_rsk", KINDS), setattr(r, "_fk", lambda e: (e.feature_id.hex(), int(e.feature_version))), r)[2])(registry())
+        reg = mkreg(); gw.request_manifests = reg
+        m = req(consumer="ML", features=((fkey[0], fkey[1], "REQUIRED"),), timeframes=("H4",), raw_semantic_requirements=((fkey[0], fkey[1], "RAW"),)); reg.register(ob.request_id, m)
+        MLF = lambda e: "FORMULA-ML-" + e.feature_id.hex() + "-" + e.feature_version
+        from stage_a.storage.object_store import InMemoryObjectStore
+        st = InMemoryObjectStore(); src = Src(); src.cur = {"W-%d" % gw.watermark}; iss = issuer(gw, reg, formula_identity_of=MLF, full_source=src, durable=st); p = iss.issue(ob.request_id, {fkey: ob.request_id}, query_asof=15)
+        def run(path, **k):
+            kw = dict(row_id="row-i", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, catalog_snapshot={(eb.feature_id.hex(), eb.feature_version): ("d", "f", "g")}, health=HF.ml_supplier(eb, "D1"))
+            kw.update(k); j = self.joins(eb, "BIND-B1", "D1", "G1", env[3].manifest_of("G1"), env[3]); return path.consume("w", ds("D1"), eb, ob, ob.request_id, joins=j, **kw)
+        path = self._route(env, iss)
+        x = run(path, response_package=p, response_context=CTX); self.assertEqual(x.blockers, ()); self.assertTrue(x.usable_for_simulation); self.assertFalse(x.qualified)               # genuine own full package
+        self.assertEqual(code(issuer(gw, reg, formula_identity_of=MLF, durable=st).issue, ob.request_id, {fkey: ob.request_id}, query_asof=15), "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD"); self.assertEqual(code(run, self._route(env, issuer(gw, reg, formula_identity_of=MLF, durable=st)), response_package=p, response_context=CTX), "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD")      # missing full source, issue side and consume side
+        foreign = Src(); foreign.cur = set(src.cur); foreign.lin = "OTHER-LINEAGE"                                                                                                      # a different source readback
+        self.assertEqual(code(run, self._route(env, issuer(gw, reg, formula_identity_of=MLF, full_source=foreign, durable=st)), response_package=p, response_context=CTX), "CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:LINEAGE")
+        for attr, val, c in (("snap", ("H4", "BAR-9"), "CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:SNAPSHOTS"), ("cur", set(), "CONSUMER_RESPONSE_WATERMARK_NOT_CURRENT"), ("ec", (("E",), "COVERED"), "CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:EVENT_CONTEXT")):
+            old = getattr(src, attr); setattr(src, attr, val); self.assertEqual(code(run, path, response_package=p, response_context=CTX), c, attr); setattr(src, attr, old)                # drift / currentness
+        self.assertEqual(run(path, response_package=p, response_context=CTX).blockers, ())                                                                                           # restoration
+        reg2 = mkreg(); gw.request_manifests = reg2; leg = req(consumer="ML", features=((fkey[0], fkey[1], "REQUIRED"),), timeframes=("H4",)); reg2.register(ob.request_id, leg)    # unrelated legacy BASE on the same gateway: no source needed
+        p2 = issuer(gw, reg2, formula_identity_of=MLF).issue(ob.request_id, {fkey: ob.request_id}, query_asof=15); self.assertIsNone(p2.watermarks); i2 = issuer(gw, reg2, formula_identity_of=MLF); i2.issue(ob.request_id, {fkey: ob.request_id}, query_asof=15); self.assertEqual(run(self._route(env, i2), response_package=p2, response_context=CTX).blockers, ())
+for _n in [n for n in dir(MLIssue) if n.startswith("test_") and n != "test_ml_consume_full_source_package_genuine_missing_foreign_drift_restore_and_legacy_base"]: setattr(MLFull, _n, None)
