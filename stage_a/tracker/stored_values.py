@@ -104,15 +104,26 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class StoredBinding:
     journal: object; store: object; feature_key: object; fetch: object; series_hash: object
-def run_stored_value_pass(core, bindings: dict, subjects, events=(), *, now: int, max_age: int, max_items: int):
+def run_stored_value_pass(core, bindings: dict, subjects, events=(), *, now: int, max_age: int, max_items: int, plan_of=None):
     """R38 due/trigger wiring (one bounded pass, NOT a daemon/cadence): work = Core-due subjects UNION supplied (subject, trigger) events, one item per subject (Core's own trigger wins), at most `max_items` (the rest reported SKIPPED_BOUND_EXCEEDED); a subject without a StoredBinding is UNBOUND. Each run records `request_reverification` then the all-segment maintenance outcome in the SAME Core. Unrelated healthy subjects are untouched."""
     if type(max_items) is not int or max_items < 1: raise Refusal("max_items", code="SCHEDULER_BOUND_INVALID")
     from .row_maintenance import RowBinding, record_row_maintenance
     vers = {k: b.feature_key.feature_version for k, b in bindings.items() if isinstance(b, (StoredBinding, RowBinding))}; work = {}
     for sub, trig in core.due_for_reverification(list(subjects), now, vers): work[sub] = trig
     for sub, trig in sorted(events): work.setdefault(sub, trig)
+    order = sorted(work)
+    if plan_of is not None:                                    # OPTIONAL SUPPLIED owning-path selection seam (R56): the SAME due/event union and trigger precedence, ordered by the supplied plan; validated for the exact population BEFORE any Core/B0 effect; absent = unchanged legacy lexicographic order
+        if not callable(plan_of): raise Refusal("plan_of", code="SCHEDULER_PLAN_PORT_INVALID")
+        try: order = plan_of(dict(work))
+        except Refusal: raise
+        except Exception: raise Refusal("plan_of", code="SCHEDULER_PLAN_RAISED")
+        if not (isinstance(order, (list, tuple)) and all(isinstance(x, str) for x in order)): raise Refusal("plan", code="SCHEDULER_PLAN_MALFORMED")
+        if len(set(order)) != len(order): raise Refusal("plan", code="SCHEDULER_PLAN_DUPLICATE_WORK")
+        if set(order) - set(work): raise Refusal("plan", code="SCHEDULER_PLAN_FOREIGN_WORK")
+        if set(work) - set(order): raise Refusal("plan", code="SCHEDULER_PLAN_MISSING_WORK")
+        order = list(order)
     out = []
-    for n, sub in enumerate(sorted(work)):
+    for n, sub in enumerate(order):
         b = bindings.get(sub)
         if n >= max_items: out.append((sub, work[sub], "SKIPPED_BOUND_EXCEEDED", "")); continue
         if not isinstance(b, (StoredBinding, RowBinding)) or b.feature_key.key() != sub: out.append((sub, work[sub], "UNBOUND", "")); continue

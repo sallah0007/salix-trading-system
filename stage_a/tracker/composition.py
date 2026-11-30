@@ -35,7 +35,7 @@ class Composition:
         for n, o in (("pipeline", pipeline), ("journals", journals), ("store", store), ("core", core), ("path", path)):
             if o is None: raise Refusal(n, code="COMPOSITION_PART_MISSING")
         if not callable(gateway_factory): raise Refusal("gateway_factory", code="COMPOSITION_PART_MISSING")
-        self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._sv = {}; self._pub = {}; self._published = {}; self._b0 = None; self.b0_results = {}
+        self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._sv = {}; self._pub = {}; self._published = {}; self._b0 = None; self._plan = None; self.b0_results = {}
     @staticmethod
     def _report_scope_defect(rep, key, pkg, now, max_age):
         from .registry_integrity import IntegrityReport
@@ -135,8 +135,12 @@ class Composition:
         return ids
     def run_maintenance(self, events=(), *, now, max_age, max_items, subjects=None):
         """One bounded all-segment L2 pass over the registered subjects through the existing `run_stored_value_pass` (Core due-ness UNION supplied (subject, trigger) events; no daemon/cadence here). Results are recorded in the SAME Core the Gateway reads health from, so a failing/unavailable segment makes later delivery NON_DELIVERY."""
-        out = SV.run_stored_value_pass(self._core, dict(self._sv), sorted(self._sv) if subjects is None else list(subjects), events, now=now, max_age=max_age, max_items=max_items)
+        out = SV.run_stored_value_pass(self._core, dict(self._sv), sorted(self._sv) if subjects is None else list(subjects), events, now=now, max_age=max_age, max_items=max_items, plan_of=self._plan)
         self._emit_b0(out); return out
+    def register_scheduler(self, plan_of):
+        """OPTIONAL SUPPLIED selection port (`coordination.scheduler.SubjectPlanner` or any callable work-dict -> ordered subject list). Absent = legacy lexicographic order unchanged. Present: the SAME due/event union, validated to the exact population before any Core/B0 effect; a refusal leaves Core and B0 untouched. Not scheduler qualification."""
+        if plan_of is not None and not callable(plan_of): raise Refusal("plan_of", code="COMPOSITION_SCHEDULER_PORT_INVALID")
+        self._plan = plan_of
     def register_b0_producer(self, producer):
         """OPTIONAL SUPPLIED Master Health B0 producer port (`health.b0_producer.B0Producer`). Absent = HELD: maintenance runs exactly as before and emits nothing. Present: after a maintenance pass each processed ROW-bound subject's OWN fact (the same
         `row_maintenance.verify_stored_rows` over the owning journals, read as found) is offered to the producer as evidence; a refusal is RECORDED in `b0_results` and never changes the maintenance outcome, the Core Health record or any delivery (BLOCK != CONTROL; no second authority)."""
