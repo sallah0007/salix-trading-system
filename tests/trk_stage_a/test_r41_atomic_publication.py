@@ -14,13 +14,33 @@ class Atomic(unittest.TestCase):
         self.assertIsNone(self.a.read("k1")); self.assertEqual(len(self.s.list_prefix("atomic/body/")), 1)          # orphan body, unreachable
         self.a.publish("k1", R); self.assertEqual(self.a.read("k1"), R)
     def test_a_concurrent_reader_sees_absent_or_complete_never_partial(self):
-        seen = set(); stop = threading.Event()
-        def reader():
-            while not stop.is_set():
-                r = self.a.read("k1"); seen.add(None if r is None else tuple(sorted(r)))
-        ts = [threading.Thread(target=reader) for _ in range(4)]; [t.start() for t in ts]
-        for i in range(50): self.a.publish("k1", R) if i == 25 else None
-        stop.set(); [t.join() for t in ts]; self.assertTrue(seen <= {None, tuple(sorted(R))}); self.assertIn(tuple(sorted(R)), seen)
+        """Deterministic coordination (R56 fix of MAIN CI flake MAIN46509868494: the old body published then set `stop` at once, so no reader was guaranteed to run AFTER the pointer commit and `seen` could be {None}). Now `phase` becomes 'body' ONLY inside the `_after_body` hook (body already written and read back, pointer NOT yet written), `phase` is sampled BEFORE each read starts, and only reads that started in phase 'body' count toward the window: every reader must complete >=1 such read (ABSENT) before the pointer write is allowed, and after publish returns >=1 read that STARTED
+        after it returned (phase 'post'). Reads from thread startup (phase 'pre') are NOT counted as window evidence. Waits are bounded Condition waits (no sleep-as-synchronization); `stop` is always set and readers always joined. Assertions keep full strength: only absent/complete observed, AND both absent and complete observed."""
+        done = tuple(sorted(R)); seen = set(); errs = []; stop = threading.Event(); cv = threading.Condition(); phase = ["pre"]; body = [0] * 4; post = [0] * 4; N = len(body)
+        def reader(i):
+            try:
+                while not stop.is_set():
+                    with cv: ph = phase[0]                                   # sampled BEFORE the read starts
+                    r = self.a.read("k1"); v = None if r is None else tuple(sorted(r))
+                    with cv:
+                        seen.add(v)
+                        if ph == "body" and v is None: body[i] += 1
+                        elif ph == "post": post[i] += 1
+                        cv.notify_all()
+            except BaseException as e:
+                with cv: errs.append(e); cv.notify_all()
+        ts = [threading.Thread(target=reader, args=(i,), daemon=True) for i in range(N)]
+        try:
+            [t.start() for t in ts]
+            def window():                                                      # runs after the body write, before the pointer write: open the 'body' phase, then require a fresh read per reader that STARTED in it and saw ABSENT
+                with cv: phase[0] = "body"; cv.notify_all(); ok = cv.wait_for(lambda: errs or all(c >= 1 for c in body), timeout=10)
+                if not ok or errs: raise AssertionError("readers did not run in the body-written/pointer-absent window: %r %r" % (body, errs))
+            self.a.publish("k1", R, _after_body=window)
+            with cv: phase[0] = "post"; ok = cv.wait_for(lambda: errs or all(c >= 1 for c in post), timeout=10)
+            self.assertEqual(errs, []); self.assertTrue(ok, "a reader never completed a read after the pointer commit: %r" % (post,))
+        finally:
+            stop.set(); [t.join(10) for t in ts]
+        self.assertFalse([t for t in ts if t.is_alive()]); self.assertTrue(seen <= {None, done}); self.assertIn(None, seen); self.assertIn(done, seen)
     def test_same_key_different_payload_is_an_integrity_failure_and_the_first_record_stands(self):
         self.a.publish("k1", R)
         with self.assertRaises(IntegrityFailure): self.a.publish("k1", dict(R, pred=2))
