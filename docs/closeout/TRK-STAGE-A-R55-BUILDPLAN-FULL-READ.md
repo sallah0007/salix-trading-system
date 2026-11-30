@@ -1,0 +1,27 @@
+# R55 Build Plan lines 140-2230: full reading record (item 11)
+
+DERIVATION_CLASS = INDEPENDENTLY_DERIVED for what each block says (every non-blank, non-link line of lines 140-2230 of the Build Plan text 1CVUUPJ4GSOqQiDxZgsFjzu6_R0dKZU9Tn_nEnaBHyRo was opened and read in this session, in seven reads; lines 2221-2230 are trailing material of the R3 block read with the final chunk). MANAGER_CLAIM for every count/hash/status the blocks assert (not recomputed). No governing text is copied; blocks are cited by version label. REPRODUCIBLE_BY_MANAGER = YES (same line ranges).
+
+Correction of earlier record: TRK-STAGE-A-R55-BUILDPLAN-REREAD-BATCH7.md was a keyword-filtered read only and is superseded for lines 140-2230 by this record; its row-11 PARTIAL stands only for the remaining Drive-source reads named at the end here.
+
+## Structure read
+
+| Lines | Content | Class | Effect on the Tracker (Coder reading) |
+|---|---|---|---|
+| 140-1397 | Dated progress records V237 down to V207 (28 Oct 2026 back to 21 Oct 2026): Manager/Owner/Reviewer reconciliation, P12 R01-R03, N2 approval, D19/D22 selections, A07 R03-R05, A01 evidence, supplement limits | Governance history/pickup; each states its own standing holds | No Tracker code requirement is created by any block. Each repeats the same holds: A07 OPEN, P12 UNSATISFIED, Stage A HOLD, QC34 ALERT(HOLD), Class B/environment/R14 HOLD, READY_TO_CODE NO, HANDOVER_SAFE NO. These match the CLAUDE.md-level holds this repo carries. |
+| 1398-1418 | V206 Owner delivery scope: Stage A includes Tracker/Composer variable, engine-building and quant construction capability, universal FW/ML, contracts/data-context, Health; Stage B actual engines/TL/Risk/Execution | Scope statement | Confirms full Tracker is a Stage A component; does not authorise code. |
+| 1418-1800 | Retained pre-V206 overlays: G3A/D1 evidence-resolution (HORIZON_CLOCK, H4_DECISION_TIME, TARGET_PRICE_BASIS OPEN; BF1-BF8 active; F1-F8 only frozen science items), H-X1 closure, S7-3/S7-4/S7-5 currentness, Step 4-6 closures, post-V5 pointers | Governance currentness overlays | Open items HORIZON_CLOCK / H4_DECISION_TIME / TARGET_PRICE_BASIS are source-owned; the Tracker must not invent them (consistent with D14/D16). No science value selected. |
+| 1800-2000 | External-data and ML-profile no-rework pointers; FW spec owner-frozen pointer (V1.2 internal/profile spec; Tracker->FW consumer and FW->ML evidence/ancestry surfaces remain versioned/OPEN until separate real-consumer gates) | Implementation constraint pointers | (a) no implicit LATEST in external-series resolution; (b) no multi-source resolution without CROSS_SOURCE_ALIGNMENT_REF; (c) no direct provider->FW/ML; (d) no hidden cross-source join in FW/ML. Repo check: CROSS_SOURCE_ALIGNMENT_REF is not present anywhere under stage_a/ or tracker_component/, consistent with multi-source/external execution being NOT implemented (blocked by the plan). Implicit-latest: the only 'LATEST' hits in stage_a are invalidation-ordering comments in core/tracker_core.py, not an external-series resolver; absence of a resolver is not a proof of safety, only that none is implemented. |
+| 2000-2230 | R5 pre-code closure, R4 module-map hygiene (E-03 additions: tracker/verification independent_encoding/hashing/traversal, storage/byte_primitives non-semantic only), R3 reconciliation | Engineering closure overlays | Verified in tree: stage_a/tracker/verification/{independent_encoding,independent_hashing,independent_traversal,stateful_verifier,verification_result}.py and stage_a/storage/byte_primitives.py exist; none of the independent_* or byte_primitives modules imports composer/expression/materializer modules (grep of their import lines: no match); tests/trk_stage_a/test_verifier_independence.py has 17 tests. R5 states ML_STANDALONE free of FW ancestry, instrument/timeframe-qualified status/fit namespaces, rollback advancing coordination epoch, provider conformance against the actual provider mandatory: the first three are covered by existing R24/R38/R41 rows; provider conformance remains HELD (D5/PROVIDER_ACCEPTED=NO). |
+
+## Exact clause/effect results
+
+1. Nothing in lines 140-2230 relaxes a hold or authorises a step; every block repeats NO_STEP_AUTO_AUTHORIZES_THE_NEXT.
+2. Nothing in lines 140-2230 changes an already-implemented Tracker row; the rows it touches (verifier independence, byte_primitives limits, one canonical authority, no second Gateway/Health) are consistent with the current tree by the checks above.
+3. Open source-owned inputs named in the blocks that the Tracker must NOT invent: HORIZON_CLOCK, H4_DECISION_TIME, TARGET_PRICE_BASIS, CROSS_SOURCE_ALIGNMENT_REF content, EXTERNAL_SERIES_VINTAGE_POLICY content, D19-D26/Q03 dispositions, P12/N2 effectiveness, A01 promotion evidence.
+4. Counts asserted by the blocks (e.g. 339 units, 41 flagged, 100 qualifiers, 1,665 requirement IDs, 69 tasks, 666 cases, 331 nodes/1,012 edges, 54 captures) are MANAGER_CLAIM here; only the 100-qualifier population was independently re-read this stretch (A07 ALL100 R55 record).
+5. Dated blocks are history unless the block itself says it controls; the topmost block (V238 informational pickup, lines 1-139, read in earlier batches) controls current pickup.
+
+## Not closed
+
+Row 11 stays PARTIAL: the Drive-side sources the blocks cite (Governance, Roadmap, actual returns) were not opened here; their contents are known only through these Manager statements. No gate cleared; merge/test PASS are code events only.
