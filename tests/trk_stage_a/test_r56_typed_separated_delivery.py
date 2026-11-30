@@ -43,14 +43,14 @@ class TypedSeparatedDelivery(TypedDelivery):
         outcomes = {}
         for why, bd in (("no typed binding", None), ("foreign", TM.TypedManifestBinding(self.ts, lambda x: self.foreign)), ("other feature", TM.TypedManifestBinding(self.ts, lambda x: self.wrongfeat)), ("unpersisted", TM.TypedManifestBinding(self.ts, lambda x: "1" * 64)), ("unbound", TM.TypedManifestBinding(self.ts, None))):
             c = code(self._publish, 0, bd, 1); self.assertIsNotNone(c, why); outcomes[why] = c
-        self.assertEqual(code(self.co.deliver, "fw-pre", FI("FW", "M-pre", "XAUUSD", "Wpre"), RC._entry(fid=RC.supplied().feature_id, ver=self.fk.feature_version), I, I, 0, 60, res, binding=None, now=12, ref=R("h"), resolved_at=11, tables=GTAB) is not None, True)      # nothing published: no delivery
+        self.assertEqual(code(self._deliver, 0, "pre"), "NON_DELIVERY")      # control with the SAME genuine binding/entry as the later delivery: every publication above refused, so nothing is published for row 0
         self._publish(0, good, 1); self._publish(1, good, 2)                                                                                     # genuine typed publication
         fw, ml = self._deliver(0, "g"); self.assertIsInstance(fw, G.Binding); self.assertTrue(ml.included)
         with self.assertRaises(Refusal) as ex: self.co.deliver("fw-u", FI("FW", "M-u", "XAUUSD", "Wu"), RC._entry(fid=RC.supplied().feature_id, ver=self.fk.feature_version), I, I, 2, 60, res, binding=G.HealthBinding(RC.supplied().feature_id, self.fk.feature_version, I, I), now=12, ref=R("hu"), resolved_at=11, tables=GTAB)
         self.assertEqual(ex.exception.code, "NON_DELIVERY")                                                                                         # row 2 was never verified/accepted by a child
         self.assertEqual(outcomes, {"no typed binding": "ROW_FEATURE_BINDING_MISMATCH", "foreign": "ROW_QUANT_MANIFEST_HASH_NOT_THE_MAPPED_TYPED_MANIFEST", "other feature": "ROW_QUANT_MANIFEST_HASH_NOT_THE_MAPPED_TYPED_MANIFEST", "unpersisted": "TYPED_MANIFEST_NOT_PERSISTED", "unbound": "TYPED_MANIFEST_MAPPING_PORT_UNBOUND_HELD"})
         key = TM.key(self.good); raw, et = self.base.rig.store.get(key); self.base.rig.store.put_if_match(key, bytes([raw[0] ^ 0xFF]) + raw[1:], et)          # the persisted typed manifest is corrupted AFTER acceptance
-        self.assertEqual(code(self._publish, 1, good, 2), "TYPED_MANIFEST_BYTES_HASH_MISMATCH"); self.assertEqual(code(self._deliver, 0, "c"), "TYPED_MANIFEST_BYTES_HASH_MISMATCH") if False else None
+        self.assertEqual(code(self._publish, 1, good, 2), "TYPED_MANIFEST_BYTES_HASH_MISMATCH")
         raw2, et2 = self.base.rig.store.get(key); self.base.rig.store.put_if_match(key, raw, et2)                                                          # restored
         fw2, ml2 = self._deliver(1, "r"); self.assertIsInstance(fw2, G.Binding); self.assertTrue(ml2.included)                                              # a NEW own delivery of the second accepted row after restoration
 del _TR, _M

@@ -80,13 +80,18 @@ def test_row_step_verifier_requires_the_typed_binding_when_supplied_and_the_lega
     rows = RV.chain(); row = rows[0]; s = store(); typed = SA.manifest(feature_id=row.feature_id, feature_version=row.feature_version); th = s.put(typed).manifest_hash; expr = "ab" * 32
     legacy = RV.verify(row, None); assert legacy.status == PASS and "typed_manifest_bound" not in {n for n, _ in legacy.checks}             # legacy SIM route: unchanged, explicitly not typed-bound
     row_t = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(th))
-    def v(r, binding): return RV.V.verify_row_step(**dict(row=r, predecessor=None, schema=RV.SCHEMA, reference_step=RV.ref_step, decode=RV.i_dec, encode=RV.i_enc, resolve_inputs=RV.resolver, input_symbols={"x": 0}, recompute_row_hash=lambda x: RV.X.row_hash(RV.RS.independent_dict(RT, x), RT.enums).hex(), expect_row_hash=RV.O.row_content_hash(RT, r).hex(), schema_registry=lambda ver: __import__("copy").deepcopy(RV.SCHEMA), typed_manifest_check=binding))
-    ok = v(row_t, lambda r: TM.TypedManifestBinding(s, {expr: th}.get).check_row(r, expr)); assert ok.status == PASS and ("typed_manifest_bound", True) in ok.checks      # genuine mapped + persisted + re-verified
+    def v(r, binding): return RV.V.verify_row_step(**dict(row=r, predecessor=None, schema=RV.SCHEMA, reference_step=RV.ref_step, decode=RV.i_dec, encode=RV.i_enc, resolve_inputs=RV.resolver, input_symbols={"x": 0}, recompute_row_hash=lambda x: RV.X.row_hash(RV.RS.independent_dict(RT, x), RT.enums).hex(), expect_row_hash=RV.O.row_content_hash(RT, r).hex(), schema_registry=lambda ver: __import__("copy").deepcopy(RV.SCHEMA), typed_manifest_check=binding, invariant_resolver=_inv))
+    ok = v(row_t, _chk(TM.TypedManifestBinding(s, {expr: th}.get), expr)); assert ok.status == PASS and ("typed_manifest_bound", True) in ok.checks      # genuine mapped + persisted + re-verified
     for why, r, b in (("unbound", row_t, TM.TypedManifestBinding(s)), ("absent", row_t, TM.TypedManifestBinding(s, lambda e: None)), ("wrong hash", row, TM.TypedManifestBinding(s, {expr: th}.get)),
                       ("not persisted", row_t, TM.TypedManifestBinding(s, {expr: "1" * 64}.get))):
-        res = v(r, lambda x, b=b: b.check_row(x, expr)); assert res.status == FAIL and ("typed_manifest_bound", False) in res.checks, why
+        res = v(r, _chk(b, expr)); assert res.status == FAIL and ("typed_manifest_bound", False) in res.checks, why
     st = s._st; raw, et = st._d[TM.key(th)]; st._d[TM.key(th)] = (bytes([raw[0] ^ 0xFF]) + raw[1:], et)                                      # changed artifact after mapping
-    assert v(row_t, lambda x: TM.TypedManifestBinding(s, {expr: th}.get).check_row(x, expr)).status == FAIL
+    assert v(row_t, _chk(TM.TypedManifestBinding(s, {expr: th}.get), expr)).status == FAIL
+
+
+def _chk(b, expr):
+    f = lambda x: b.check_row(x, expr); f.declared_invariants = lambda x: b.check_row_declared(x, expr); return f
+def _inv(ref): return (b"\x11" * 32, (lambda st, prior, inputs: True), ref)
 
 
 @pytest.mark.parametrize("field", ["state_schema_version", "logical_encoding_version", "arithmetic_contract_version"])
@@ -102,7 +107,7 @@ def test_a_genuinely_persisted_typed_manifest_with_a_foreign_common_version_fiel
     def v(r, th):
         b = TM.TypedManifestBinding(s, {expr: th}.get)
         return RV.V.verify_row_step(**dict(row=r, predecessor=None, schema=RV.SCHEMA, reference_step=RV.ref_step, decode=RV.i_dec, encode=RV.i_enc, resolve_inputs=RV.resolver, input_symbols={"x": 0}, recompute_row_hash=lambda x: RV.X.row_hash(RV.RS.independent_dict(RT, x), RT.enums).hex(),
-                                           expect_row_hash=RV.O.row_content_hash(RT, r).hex(), schema_registry=lambda ver: __import__("copy").deepcopy(RV.SCHEMA), typed_manifest_check=lambda x: b.check_row(x, expr)))
+                                           expect_row_hash=RV.O.row_content_hash(RT, r).hex(), schema_registry=lambda ver: __import__("copy").deepcopy(RV.SCHEMA), typed_manifest_check=_chk(b, expr), invariant_resolver=_inv))
     assert getattr(row, field) != "FOREIGN-VERSION"
     r_good = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(good)); r_bad = dataclasses.replace(row, quant_manifest_hash=bytes.fromhex(bad))
     ok = v(r_good, good); assert ok.status == PASS and ("typed_manifest_bound", True) in ok.checks                                                 # genuine control through the actual verifier

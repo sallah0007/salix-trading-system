@@ -86,11 +86,12 @@ class TypedManifestBinding:
         th = self._m(expression_manifest_hash)
         if th is None: raise Refusal(str(expression_manifest_hash), code="TYPED_MANIFEST_MAPPING_ABSENT_HELD")
         return _hex(th), self._s.load(th)
-    def check_row(self, row, expression_manifest_hash):
-        """The row's typed identity fields against the mapped, persisted, re-verified typed manifest: quant_manifest_hash, feature_id and feature_version must all agree."""
+    def check_row(self, row, expression_manifest_hash): return self.check_row_declared(row, expression_manifest_hash)[0]
+    def check_row_declared(self, row, expression_manifest_hash):
+        """(typed hash, the manifest's own DECLARED invariant refs) from ONE load. Declared refs are carried as the manifest states them (INVARIANT_ID, Ref); no equality with any schema-component ref namespace is assumed. The row's typed identity fields against the mapped, persisted, re-verified typed manifest: quant_manifest_hash, feature_id and feature_version must all agree."""
         th, m = self.typed_hash_for(expression_manifest_hash)
         if row.quant_manifest_hash != bytes.fromhex(th): raise Refusal(th, code="ROW_QUANT_MANIFEST_HASH_NOT_THE_MAPPED_TYPED_MANIFEST")
         if row.feature_id != m.feature_id or row.feature_version != m.feature_version: raise Refusal(th, code="ROW_FEATURE_IDENTITY_NOT_THE_TYPED_MANIFESTS")
         for f in ("state_schema_version", "logical_encoding_version", "arithmetic_contract_version"):       # source-named common identity fields (Parent p455-475): the row's state/encoding/arithmetic contract must be the typed manifest's own
             if getattr(row, f, None) != getattr(m, f): raise Refusal(f, code="ROW_" + f.upper() + "_NOT_THE_TYPED_MANIFESTS")
-        return th
+        return th, tuple(m.invariant_program_refs)

@@ -19,6 +19,7 @@ GENUINE_LATE, SETTLEMENT_BREACH, RESOLVER_FAULT = "GENUINE_LATE", "SETTLEMENT_BR
 # authority reason applies"). Unknown reasons map to REJECTED_FAIL_CLOSED (fail closed on the unread).
 _NOT_READY_REASONS = {"REQUIRED_DEPENDENCY_ABSENT", "NOT_AVAILABLE_BEFORE_FENCE", "LATE_VISIBILITY"}
 def status_for_reason(reason: str) -> str:
+    if not isinstance(reason, str) or not reason: return REJECTED                    # R56: a non-string/blank reason is the unread: fail closed, never an AttributeError/TypeError
     if reason in _NOT_READY_REASONS or reason.startswith("CHAIN_STATUS_NOT_CURRENT:"):
         return NOT_READY
     return REJECTED
@@ -46,10 +47,14 @@ class StructuredOmission:
         if self.expected_key.feature_version != self.feature_version:
             raise Refusal("key/feature version mismatch", code="OMISSION_KEY_MISMATCH")
 
+from ..timestamps import is_ts, is_nonneg
+
 @dataclass(frozen=True)
 class VisibilityWatermark:
     """Tracker status-log position + resolver-observed time. Resolver observation only; never widens the causal set."""
     status_log_position: int; observed_time: int
+    def __post_init__(self):
+        if not (is_nonneg(self.status_log_position) and is_ts(self.observed_time)): raise Refusal("watermark", code="VISIBILITY_WATERMARK_MALFORMED")      # R56: a NaN/float/bool/negative position made every later `>` comparison False (silently RESOLVER_FAULT)
 
 @dataclass(frozen=True)
 class FinalResolutionIdentity:
@@ -77,8 +82,10 @@ def check_settlement(fence: int, settlement_delay: int, certified_max_visibility
     Returns the resolver observation time. Eligibility is still AVAILABLE_ASOF < fence only (the delay never widens it)."""
     if certified_max_visibility_lag is None:
         raise Refusal("certified visibility bound unavailable", code="SETTLEMENT_BOUND_UNAVAILABLE")
+    if not (is_ts(fence) and is_ts(resolution_time) and is_nonneg(settlement_delay) and is_nonneg(certified_max_visibility_lag)): raise Refusal("settlement inputs", code="SETTLEMENT_INPUT_MALFORMED")      # R56: NaN/bool/float/negative/str passed or crashed the comparisons (NaN compared False => no refusal)
     if settlement_delay < certified_max_visibility_lag:
         raise Refusal("SETTLEMENT_DELAY below certified lag", code="SETTLEMENT_DELAY_TOO_SMALL")
+    if not is_ts(fence + settlement_delay): raise Refusal("due time", code="SETTLEMENT_DUE_TIME_OUT_OF_RANGE")      # the due time is itself a TIMESTAMP_UTC: beyond INT64 it is not representable
     if resolution_time < fence + settlement_delay:
         raise Refusal("resolution before settlement point", code="RESOLUTION_BEFORE_SETTLEMENT")
     return fence + settlement_delay
@@ -86,6 +93,7 @@ def check_settlement(fence: int, settlement_delay: int, certified_max_visibility
 def classify_late(available_asof: int, fence: int, publish_log_position: int, watermark: VisibilityWatermark,
                   omitted_by_resolver: bool = True) -> str:
     """V0.38 FORENSIC CLASSIFICATION."""
+    if not (isinstance(watermark, VisibilityWatermark) and is_ts(available_asof) and is_ts(fence) and is_nonneg(publish_log_position)) or type(omitted_by_resolver) is not bool: raise Refusal("late classification inputs", code="LATE_CLASSIFICATION_INPUT_MALFORMED")      # R56: typed before any comparison
     if available_asof >= fence:
         return GENUINE_LATE
     if publish_log_position > watermark.status_log_position:
