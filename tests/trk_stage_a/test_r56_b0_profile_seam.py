@@ -34,9 +34,9 @@ class Seam(T.B0Wired):
             p = BP.B0Producer(prof(), self.sink, journals=self.a.rig.journals, profile_resolver=lambda e, a=ans: a); self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE", ans)
         p = BP.B0Producer(prof(), self.sink, journals=self.a.rig.journals, profile_resolver=lambda e: (_ for _ in ()).throw(RuntimeError())); self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_PROFILE_RESOLVER_RAISED"); self.assertEqual(self.sink.s, {})
     def test_the_resolver_receives_a_detached_envelope_and_the_original_envelope_is_unchanged(self):
-        fk, rr, sub = self.fx(); reg, st = registry(); reg.admit(body()); seen = []
+        fk, rr, sub = self.fx(); reg, st = registry(); adm = reg.admit(body()); seen = []
         def res(e): seen.append(copy.deepcopy(e)); e["HEALTH_PROFILE_ID"] = "TAMPERED"; e["PRODUCER_SEQUENCE"] = 99; return reg.resolve_for_envelope(seen[-1])
-        r = BP.B0Producer(prof(), self.sink, journals=self.a.rig.journals, profile_resolver=res).produce(rr, expected_subject=sub)
+        r = BP.B0Producer(prof(), self.sink, journals=self.a.rig.journals, profile_resolver=res, profile_pin_of=lambda i, v: adm.record_hash).produce(rr, expected_subject=sub)
         self.assertEqual((r["envelope"]["HEALTH_PROFILE_ID"], r["envelope"]["PRODUCER_SEQUENCE"]), ("TEST-HP", 0)); self.assertEqual(self.sink.readback(r["envelope"]["HEALTH_EVENT_ID"]), r["envelope"])
     def test_a_duplicate_returns_the_original_retained_envelope_and_later_profile_drift_never_rewrites_it(self):
         fk, rr, sub = self.fx(); reg, st = registry(); reg.admit(body()); p = self.pproducer(reg); r0 = p.produce(rr, expected_subject=sub)
@@ -49,4 +49,30 @@ class Seam(T.B0Wired):
         self.delivered("B", "s1", 0, 14); self.denied("A", "sa1", 0, 14)                                                                                                 # BLOCK != CONTROL: no delivery moved
         reg.admit(body()); self.assertEqual([x[2] for x in self.maint(20)], ["VERIFIED"]); self.assertEqual(self.o["B"][1].b0_results[k][:2], ("PRODUCED", "COMMITTED")); self.delivered("B", "s2", 0, 21); self.denied("A", "sa2", 0, 21)
         self.assertEqual([x[2] for x in self.maint(22, "A")], ["VERIFIED"]); self.assertEqual(self.o["A"][1].b0_results[ka][:2], ("PRODUCED", "COMMITTED"))                  # the unrelated subject's own envelope, same healthy admitted profile
+    def test_custom_resolver_body_digest_and_admitted_pin_are_all_bound_before_the_sink(self):
+        fk, rr, sub = self.fx(); reg, st = registry(); adm = reg.admit(body()); orig = adm.record_hash
+        drifted = copy.deepcopy(body()); drifted["body"]["x"][0] = "CHANGED"
+        from stage_a.storage.byte_primitives import canonical_bytes, domain_hash
+        from stage_a.health.profile_registry import DOMAIN
+        self_hash = domain_hash(DOMAIN, canonical_bytes(drifted))
+        mk = lambda res, pin=None: BP.B0Producer(prof(), self.sink, journals=self.a.rig.journals, profile_resolver=res, profile_pin_of=pin)
+        # drifted body with the ORIGINAL admitted pin (Root's counterexample) -> digest mismatch
+        self.assertEqual(code(mk(lambda e: (drifted, orig), lambda i, v: orig).produce, rr, expected_subject=sub), "B0_PROFILE_BODY_DIGEST_MISMATCH")
+        # self-consistent replacement body+digest, but not the admitted pin
+        self.assertEqual(code(mk(lambda e: (drifted, self_hash), lambda i, v: orig).produce, rr, expected_subject=sub), "B0_PROFILE_NOT_THE_ADMITTED_PIN")
+        # same id, 'z'*64 (not hex), malformed uppercase
+        for bad in ("z" * 64, orig.upper()): self.assertEqual(code(mk(lambda e, b=bad: (body(), b), lambda i, v: orig).produce, rr, expected_subject=sub), "B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
+        # arbitrary resolver with NO pin authority cannot be VERIFIED
+        self.assertEqual(code(mk(lambda e: (drifted, self_hash)).produce, rr, expected_subject=sub), "B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD")
+        self.assertEqual(code(mk(lambda e: (body(), orig)).produce, rr, expected_subject=sub), "B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD")      # even the genuine body through a custom wrapper w/o a pin port
+        # malformed / raising pin authority
+        self.assertEqual(code(mk(lambda e: (body(), orig), lambda i, v: "short").produce, rr, expected_subject=sub), "B0_PROFILE_PIN_AUTHORITY_ANSWER_MALFORMED")
+        self.assertEqual(code(mk(lambda e: (body(), orig), lambda i, v: 1 / 0).produce, rr, expected_subject=sub), "B0_PROFILE_PIN_AUTHORITY_RAISED")
+        self.assertEqual(code(BP.B0Producer, prof(), self.sink, journals=self.a.rig.journals, profile_resolver=lambda e: 0, profile_pin_of="x"), "B0_PROFILE_PIN_PORT_INVALID")
+        self.assertEqual((self.sink.s, ), ({},))                                                                    # every refusal before the sink, no sequence consumed
+        # restoration: genuine checked registry and a checked custom wrapper both commit as the FIRST sequence
+        p = mk(lambda e: reg.resolve_for_envelope(e), lambda i, v: orig); r = p.produce(rr, expected_subject=sub); self.assertEqual((r["committed"], r["profile_check"], r["envelope"]["PRODUCER_SEQUENCE"]), ("COMMITTED", "PROFILE_PINNED_BODY_VERIFIED", 0))
+        k = [k for k in st._d if k.startswith("health-profile/")][0]; raw, et = st.get(k); st.put_if_match(k, raw.replace(b'"a"', b'"b"'), et)
+        r2 = p.produce(rr, expected_subject=sub)      # later drift; duplicate ORIGINAL receipt: not rechecked, original envelope unchanged
+        self.assertEqual((r2["committed"], r2["envelope"]), ("ALREADY_PRODUCED_SAME_RECEIPT", r["envelope"])); self.assertEqual(len(self.sink.s), 1)
 for _n in [n for n in dir(T.B0Wired) if n.startswith("test_") and n not in Seam.__dict__]: setattr(Seam, _n, None)      # inherited route tests are not re-run here
