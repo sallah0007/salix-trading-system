@@ -117,11 +117,13 @@ def run_stored_value_pass(core, bindings: dict, subjects, events=(), *, now: int
         try: order = plan_of(dict(work))
         except Refusal: raise
         except Exception: raise Refusal("plan_of", code="SCHEDULER_PLAN_RAISED")
-        if not (isinstance(order, (list, tuple)) and all(isinstance(x, str) for x in order)): raise Refusal("plan", code="SCHEDULER_PLAN_MALFORMED")
+        if not isinstance(order, (list, tuple)): raise Refusal("plan", code="SCHEDULER_PLAN_MALFORMED")
+        try: order = tuple(order)                              # ONE plain immutable snapshot, detached BEFORE validation; the SAME snapshot is validated and executed (a list subclass / hostile iterator cannot answer differently on a later iteration)
+        except Exception: raise Refusal("plan", code="SCHEDULER_PLAN_MALFORMED")
+        if not all(type(x) is str for x in order): raise Refusal("plan", code="SCHEDULER_PLAN_MALFORMED")
         if len(set(order)) != len(order): raise Refusal("plan", code="SCHEDULER_PLAN_DUPLICATE_WORK")
         if set(order) - set(work): raise Refusal("plan", code="SCHEDULER_PLAN_FOREIGN_WORK")
         if set(work) - set(order): raise Refusal("plan", code="SCHEDULER_PLAN_MISSING_WORK")
-        order = list(order)
     out = []
     for n, sub in enumerate(order):
         b = bindings.get(sub)

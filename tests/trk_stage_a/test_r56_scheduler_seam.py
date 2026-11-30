@@ -35,11 +35,38 @@ class Seam(unittest.TestCase):
             self.assertEqual(code(self.run_, c, plan_of=plan), exp)
         o = self.run_(c); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED")                      # restoration: nothing was recorded by any refused pass, so the legacy pass still finds the work due and verifies it
         self.assertEqual(self.run_(c, events=[]), [])                                                          # and only now is it fresh
-    def test_a_moving_population_is_caught_between_planning_and_execution_by_exact_validation(self):
-        c = core(); seen = []
-        def plan(w): seen.append(dict(w)); return sorted(w)
-        self.run_(c, plan_of=plan); self.assertEqual(len(seen), 1)
-        self.assertEqual(code(self.run_, c, plan_of=lambda w: sorted(w) + ["a/u2"], events=[("a/u2", "SCHEDULED")]), "SCHEDULER_PLAN_DUPLICATE_WORK")
+    def test_hostile_list_subclass_that_answers_differently_per_iteration_cannot_swap_the_executed_work(self):
+        """Manager finding on #271: validation used to iterate the plan repeatedly before list(order); a list subclass answering sorted(work) for iterations 1-4 and [bound]*n afterwards executed the bound subject FIVE times and dropped the 4 event subjects. The plan is now detached ONCE and the same snapshot is validated and executed."""
+        class Hostile(list):
+            def __init__(s, good, evil): super().__init__(good); s.good, s.evil, s.n = list(good), list(evil), 0
+            def __iter__(s):
+                s.n += 1; return iter(s.good if s.n <= 4 else s.evil)
+        c = core(); good = sorted([e[0] for e in EVENTS] + [self.key]); o = self.run_(c, plan_of=lambda w: Hostile(good, [self.key] * len(good)))
+        self.assertEqual([x[0] for x in o], good); self.assertEqual([x[2] for x in o].count("VERIFIED"), 1)           # five DISTINCT controls, the bound subject ran exactly once
+        class Late(list):                                                                                              # first (and only) iteration is the INVALID snapshot -> refused with no effect; later iterations would be valid
+            def __init__(s, bad, good): super().__init__(bad); s.bad, s.good, s.n = list(bad), list(good), 0
+            def __iter__(s):
+                s.n += 1; return iter(s.bad if s.n == 1 else s.good)
+        c = core(); self.assertEqual(code(self.run_, c, plan_of=lambda w: Late(good + [good[0]], good)), "SCHEDULER_PLAN_DUPLICATE_WORK")
+        o = self.run_(c); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED")                              # restoration: the refused pass recorded nothing
+        class Boom(list):
+            def __iter__(s): raise RuntimeError("x")
+        c = core(); self.assertEqual(code(self.run_, c, plan_of=lambda w: Boom(good)), "SCHEDULER_PLAN_MALFORMED"); self.assertEqual({x[0]: x[2] for x in self.run_(c)}[self.key], "VERIFIED")
+        self.assertEqual([x[0] for x in self.run_(core(), plan_of=lambda w: good)], good)                               # plain own plan: unchanged
+        self.assertEqual(code(self.run_, core(), plan_of=lambda w: [good[0], 7]), "SCHEDULER_PLAN_MALFORMED")
+    def test_str_subclass_elements_are_refused_so_equality_and_hash_cannot_be_hostile(self):
+        class S(str):
+            def __hash__(s): return 1
+        good = sorted([e[0] for e in EVENTS] + [self.key]); c = core()
+        self.assertEqual(code(self.run_, c, plan_of=lambda w: [S(good[0])] + good[1:]), "SCHEDULER_PLAN_MALFORMED"); self.assertEqual({x[0]: x[2] for x in self.run_(c)}[self.key], "VERIFIED")
+    def test_a_second_call_plan_with_a_duplicate_appended_is_refused_NOT_a_within_call_population_change(self):
+        """Scope disclosure: this exercises only a duplicate on a SECOND call; a population changing inside one call is covered by the detached-snapshot test above."""
+        c = core(); self.run_(c, plan_of=lambda w: sorted(w)); self.assertEqual(code(self.run_, c, plan_of=lambda w: sorted(w) + ["a/u2"], events=[("a/u2", "SCHEDULED")]), "SCHEDULER_PLAN_DUPLICATE_WORK")
+    def test_conflicting_core_vs_event_trigger_core_wins_and_the_plan_sees_it(self):
+        c = core(); got = {}
+        def plan(w): got.update(w); return sorted(w)
+        o = self.run_(c, plan_of=plan, events=[(self.key, "EVENT_TRIGGER"), ("z/u1", "EVENT_TRIGGER")])
+        self.assertEqual(got[self.key], "ABSENT"); self.assertEqual(got["z/u1"], "EVENT_TRIGGER"); self.assertEqual({x[0]: x[1] for x in o}, {self.key: "ABSENT", "z/u1": "EVENT_TRIGGER"})   # Core's own trigger wins for the due subject; the event trigger stands for the non-Core subject
 class Planner(unittest.TestCase):
     META = {"z/u1": ("P2_HISTORICAL_REPLAY", "famB"), "a/u2": ("P0_LIVE_HEAD", "famA"), "m/u3": ("P1_LIVE_CRITICAL", "famA"), "b/u4": ("P0_LIVE_HEAD", "famB"), "c/u5": ("P0_LIVE_HEAD", "famA")}
     def p(self, md=None, mt=10, mb=3): return SubjectPlanner(ReplayScheduler(mt, mb), md or self.META.get)
