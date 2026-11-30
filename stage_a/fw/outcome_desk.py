@@ -18,6 +18,7 @@ class OutcomeReturn:
 class OutcomeSeriesDesk:
     def __init__(self, gateway, *, currentness=None, ledgers=None, issuer=None):
         if (currentness is None) != (ledgers is None) or (currentness is not None and not (isinstance(ledgers, tuple) and len(ledgers) == 2 and currentness.bound_to(*ledgers))): raise Refusal("currentness", code="FW_CURRENTNESS_GATE_NOT_BOUND_TO_SUPPLIED_LEDGERS")      # R56: gate and the SUPPLIED owning (datasets, generations) ledgers travel together; which FW-owned ledger instances these are is HELD
+        if issuer is not None and not issuer.bound_to(gateway): raise Refusal("issuer", code="FW_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY")
         self._iss = issuer                                      # R56: optional gateway.response_issue.ResponseIssuer; request() then requires the issued package + correlation context
         self._cur = currentness; self.last_currentness_held = (); self._g = gateway; self._r = {}; self._cb = {}; self._h1 = {}; self._alias = {}; self._by_req = {}
     def _check_binding(self, rec, identity):
@@ -67,9 +68,9 @@ class OutcomeSeriesDesk:
         if (rec.request_id != request_id and al != (pkg.consumer_binding_id, rec.request_id)) or rec.consumer_id != "FW" or rec.manifest_or_dataset_binding_id != identity.manifest_or_dataset_binding_id: raise Refusal(request_id, code="OUTCOME_REQUEST_CONSUMER_BINDING_FOR_DIFFERENT_WINDOW")
         issued = self._g.outcome(request_id, "FW")
         if not isinstance(issued, Binding): raise Refusal(request_id, code="OUTCOME_REQUEST_WINDOW_OUTCOME_NOT_A_BINDING")        # a non-delivery window outcome can never carry an outcome series
+        if self._iss is not None: self._iss.readback(request_id, "FW", response_package, response_context, issued)      # R56: issued-package readback incl. membership of THIS route's window outcome, BEFORE any effect (replays included)
         cb = self._g.context_readback(request_id, identity, consumer_h1, context_h2, None if al is None else al[1])                          # R55: ALWAYS read back; whether context is required is decided by the issued identity's pin, not by the caller supplying arguments
         if cb: raise Refusal(request_id, code=cb[0])
-        if self._iss is not None: self._iss.readback(request_id, "FW", response_package, response_context)      # R56: issued-package readback BEFORE any effect (replays included)
         if self._cur is not None:                                                                            # R56 (Blueprint p818-819): read-serving (including an idempotent replay) needs a current revocation observation for THIS consumer/use/binding
             cbk, _ch = self._cur.check(currentness_observation, "FW", currentness_use, identity.manifest_or_dataset_binding_id, None)
             if cbk: raise Refusal(request_id, code=cbk[0])

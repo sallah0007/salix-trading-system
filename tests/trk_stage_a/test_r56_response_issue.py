@@ -1,4 +1,4 @@
-"""R56: B21 integration: consumer request -> real Gateway resolution -> ISSUED ResponsePackage -> real FW desk / ML consumer readback before effects. SUPPLIED hasher/content/successor ports; formula identity = delivered_feature_hash hex.
+"""R56: B21 integration (formula identity comes only from a SUPPLIED relationship port; the delivered-entry hash is a separate correlation, never the formula identity): consumer request -> real Gateway resolution -> ISSUED ResponsePackage -> real FW desk / ML consumer readback before effects. SUPPLIED hasher/content/successor ports; 
 Restart level honest: in-memory, one process; a fresh issuer holds nothing (not durable cold recovery). Registry p320/p321 not mapped."""
 import dataclasses, unittest
 from stage_a.errors import Refusal
@@ -73,7 +73,7 @@ class MLIssue(_Cur):
         from . import health_fixtures as HF
         env = self._env(); cob, eb, ob = env[0], env[1], env[2]; gw = cob.gateway; reg = registry(); fkey = (ob.entry.feature_id.hex(), int(ob.entry.feature_version))
         reg._fk = lambda e: (e.feature_id.hex(), int(e.feature_version))
-        m = req(consumer="ML", features=((fkey[0], fkey[1], "REQUIRED"),), timeframes=("H4",)); reg.register(ob.request_id, m)
+        gw.request_manifests = reg; m = req(consumer="ML", features=((fkey[0], fkey[1], "REQUIRED"),), timeframes=("H4",)); reg.register(ob.request_id, m)
         MLF = lambda e: "FORMULA-ML-" + e.feature_id.hex() + "-" + e.feature_version      # SUPPLIED relationship stub
         iss = issuer(gw, reg, formula_identity_of=MLF); p = iss.issue(ob.request_id, {fkey: ob.request_id}, query_asof=15)
         def run(path, **k):
@@ -85,6 +85,7 @@ class MLIssue(_Cur):
         self.assertEqual(code(iss.readback, ob.request_id, "FW", p, CTX), "CONSUMER_RESPONSE_FOREIGN_CONSUMER")                      # the manifest consumer is ML
         x = run(path, response_package=p, response_context=CTX); self.assertEqual(x.blockers, ()); self.assertTrue(x.usable_for_simulation); self.assertFalse(x.qualified)
         self.assertEqual(run(self._route(env, None)).blockers, ())                                                                  # unrelated BASE: a route without an issuer is unchanged
+        g2 = TB._gw(); r2 = registry(); g2.request_manifests = r2; self.assertEqual(code(self._route, env, issuer(g2, r2, formula_identity_of=MLF)), "ML_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY"); self.assertEqual(code(self._route, env, issuer(gw, r2, formula_identity_of=MLF)), "ML_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY")      # foreign issuer / half replacement
         fresh = self._route(env, issuer(gw, reg, formula_identity_of=MLF)); self.assertEqual(code(run, fresh, response_package=p, response_context=CTX), "CONSUMER_RESPONSE_NOT_ISSUED")       # restart level: a fresh issuer holds nothing
 
 class Formula(unittest.TestCase):
@@ -103,3 +104,29 @@ class Formula(unittest.TestCase):
         self.assertEqual(code(RI.ResponseIssuer, gateway=g, registry=reg, hasher=H, content_of=content, successor_of=lambda f, v: None, formula_identity_of=None, resolver_policy="rp", label_access_classes=LA, missingness_behaviors=MB), "RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
         state = {"f": "FORMULA-A"}; iss = issuer(g, reg, formula_identity_of=lambda e: state["f"]); p = iss.issue("q", {K: "q"}, query_asof=15); self.assertIs(iss.readback("q", "FW", p, CTX), p)
         state["f"] = "FORMULA-B"; self.assertEqual(code(iss.readback, "q", "FW", p, CTX), "CONSUMER_RESPONSE_FORMULA_IDENTITY_CHANGED")      # the owning relationship moved after issue
+
+class Foreign(unittest.TestCase):
+    def _route(self, step):
+        g = TB._gw(); g.publish(TB._row(step=step)); g.final_store = FinalResolutionStore(); reg = registry(); g.request_manifests = reg; reg.register("rq1", manifest()); w = FI("FW", "M1", "XAUUSD", "W1")
+        b = g.resolve_window("rq1", w, TB._entry(), TB.I, TB.I, step, 50, TB._health()); iss = issuer(g, reg); p = iss.issue("rq1", {K: "rq1"}, query_asof=15); return g, reg, w, b, iss, p
+    def _desk(self, g, w, iss):
+        d = OD.OutcomeSeriesDesk(g, issuer=iss); d.register_consumer_binding(OD.ConsumerBindingRecord("B1", "FW", "rq1", "M1"), identity=w); return d
+    def test_foreign_issuer_with_its_own_valid_package_cannot_certify_this_route_and_own_issuer_still_works(self):
+        A, B = self._route(3), self._route(4); (gA, rA, wA, bA, iA, pA), (gB, rB, wB, bB, iB, pB) = A, B
+        self.assertNotEqual(bA.delivered_feature_hash, bB.delivered_feature_hash); self.assertEqual(wA, wB)
+        self.assertEqual(code(OD.OutcomeSeriesDesk, gA, issuer=iB), "FW_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY")                       # foreign issuer + its own package: refused at construction
+        half = issuer(gB, rA); self.assertEqual(code(OD.OutcomeSeriesDesk, gA, issuer=half), "FW_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY"); half2 = issuer(gA, rB); self.assertEqual(code(OD.OutcomeSeriesDesk, gA, issuer=half2), "FW_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY")     # half replacements
+        d = self._desk(gA, wA, iA); self.assertEqual(pA, pB)      # LIMIT (p321 open): the package carries no row/snapshot identity, so equal-content packages are equal; correlation to THIS route comes from the bound issuer + pinned outcome membership, not from package bytes
+        self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=wA, response_package=dataclasses.replace(pB, query_asof=16), response_context=CTX), "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE"); self.assertIsNone(d.return_for("rq1"))
+        r = d.request("rq1", pkg(), ctx(), identity=wA, response_package=pA, response_context=CTX); self.assertFalse(r.delivered); self.assertIs(d.return_for("rq1"), r); self.assertIs(d.request("rq1", pkg(), ctx(), identity=wA, response_package=pA, response_context=CTX), r)
+        self.assertEqual(code(OD.OutcomeSeriesDesk, gA, issuer=iA.__class__(gateway=gA, registry=rA, hasher=H, content_of=content, successor_of=lambda f, v: None, formula_identity_of=lambda e: "F", resolver_policy="rp", label_access_classes=LA, missingness_behaviors=MB)), None)      # a fresh, correctly bound issuer constructs (it holds nothing issued)
+    def test_the_route_outcome_must_be_a_member_of_the_issued_package(self):
+        g, reg, w, b, iss, p = self._route(3); d = self._desk(g, w, iss)
+        g._window_issued[("FW", "rq1")] = G.Binding("rq1", b.entry, b"\x02" * 32, b.fence)          # the owning route's window outcome is no longer the pinned one
+        self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=w, response_package=p, response_context=CTX), "CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
+        self.assertIsNone(d.return_for("rq1"))
+    def test_ml_route_also_refuses_a_foreign_issuer_and_the_ungated_desk_is_unchanged(self):
+        from .test_r56_revocation_currentness import Currentness as C
+        g, reg, w, b, iss, p = self._route(3); g2, reg2, *_ = self._route(4)
+        self.assertIsNotNone(OD.OutcomeSeriesDesk(g).register_consumer_binding(OD.ConsumerBindingRecord("B1", "FW", "rq1", "M1"), identity=w))
+        self.assertTrue(iss.bound_to(g)); self.assertFalse(iss.bound_to(g2)); self.assertFalse(iss.bound_to(None))

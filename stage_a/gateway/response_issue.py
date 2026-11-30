@@ -1,7 +1,7 @@
 """R56: Gateway-owned ISSUED ResponsePackage + FW/ML readback (Registry s12-13, CURRENT; Coder read of the connector text export; cited by section, no copy).
 Producer: `ResponseIssuer.issue(request_id, sub_ids)` builds the package FROM the real Gateway's stored outcomes for the issued request manifest's features (`ManifestRegistry`), checks it with `check_response`, stores it ONCE and pins the exact outcome objects.
 Readback: `readback(request_id, consumer_id, package, context, outcome=None)` is called by the real FW desk / ML consumer route BEFORE their effects: issued-ness, consumer, build/run/attempt/policy correlation, identical package, re-check, pinned outcome identity and delivered hash, presented outcome membership.
-SUPPLIED ports only: `hasher`, `content_of`, `successor_of` (no wire/hash layout), `reason_of` is the outcome's own reason string; the FORMULA identity of a delivered feature comes ONLY from the SUPPLIED `formula_identity_of(entry)` relationship port keyed to the actual delivered feature/version (the owning formula / accepted-manifest identity readback); it is NEVER derived from `delivered_feature_hash` (a hash of the FULL delivered entry: materialization, step/event time, projection, vintage, health, transition refs) and never silently from quant_manifest_hash. A missing/None/blank answer refuses HELD. The delivered hash is kept as its OWN correlation in the issuer record, not as the formula identity.
+SUPPLIED ports only: `hasher`, `content_of`, `successor_of` (no wire/hash layout), `reason_of` is the outcome's own reason string; the FORMULA identity of a delivered feature comes ONLY from the SUPPLIED `formula_identity_of(entry)` relationship port keyed to the actual delivered feature/version (the owning formula / accepted-manifest identity readback); it is NEVER derived from `delivered_feature_hash` (a hash of the FULL delivered entry) and never silently from quant_manifest_hash. A missing/None/blank answer refuses HELD. The delivered hash is kept as its OWN correlation in the issuer record, not as the formula identity.
 Restart level: in-memory in one process. A fresh issuer holds NOTHING (it never re-derives an issued package); not durable cold recovery. A pass is never a gate clearance. Registry p320 (raw/semantic requirements) and p321 (full response fields) are NOT mapped: the package carries only the fields of `ResponsePackage`."""
 from ..errors import Refusal
 from . import consumer_request as CR
@@ -12,6 +12,9 @@ class ResponseIssuer:
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
         self._g, self._r, self._h, self._c, self._s, self._rp, self._la, self._mb, self._deg = gateway, registry, hasher, content_of, successor_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted
         self._fid = formula_identity_of; self._issued = {}
+    def bound_to(self, gateway):
+        """True only for the Gateway this issuer reads AND whose registered manifests are this issuer's registry: a foreign issuer (own gateway/registry, own valid package) cannot certify a route it does not own."""
+        return self._g is gateway and getattr(gateway, "request_manifests", None) is self._r
     def _formula(self, entry):
         f = self._fid(entry)
         if not (isinstance(f, str) and f): raise Refusal(repr((entry.feature_id.hex(), entry.feature_version)), code="RESPONSE_ISSUE_FORMULA_IDENTITY_HELD")
