@@ -197,7 +197,7 @@ class OwningReadsAndNewDurables(Chain):
         d2.register("w", ds("D9")); a2.declare_union("w", "D9", ()); self.assertEqual(code(env[6].union_of, "D1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED"); self.assertEqual(code(env[6].gate, "D1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")      # the union log advanced under the original authority
     def test_request_snapshot_issue_and_publish_survive_cold_recovery_and_changed_reuse_refuses(self):
         env = self._env(); reg = env[3]; s1 = reg.snapshot("rq1", ev(100), "G1", 100); self.assertEqual(reg.snapshot("rq1", ev(100), "G1", 100), s1); n = len([k for k in self.st.d if k.startswith("ml/gen/") and not k.endswith("HEAD")])
-        self.assertEqual(code(reg.compare_and_publish, s1, {"x": object()}), "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"); out = reg.compare_and_publish(s1, {"p": [1, 2]}); self.assertEqual(out.status, "PUBLISHED")
+        self.assertEqual(code(reg.compare_and_publish, s1, {"x": object()}), "ML_RESULT_PAYLOAD_TYPE_HELD"); out = reg.compare_and_publish(s1, {"p": [1, 2]}); self.assertEqual(out.status, "PUBLISHED")
         g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(self.st, "ml/gen", H)); self.assertEqual(g2.issued_snapshot("rq1"), s1); self.assertEqual(g2.published(s1.event), reg.published(s1.event)); self.assertEqual(g2.compare_and_publish(s1, {"p": [1, 2]}).reason, "ALREADY_PUBLISHED_IDEMPOTENT")
         self.assertEqual(code(g2.snapshot, "rq1", ev(100), "G2", 100), "ML_REQUEST_ID_REUSED_WITH_DIFFERENT_BINDING"); self.assertEqual(len([k for k in self.st.d if k.startswith("ml/gen/") and not k.endswith("HEAD")]), n + 1)
         k = sorted(k for k in self.st.d if k.startswith("ml/gen/") and not k.endswith("HEAD"))[-1]; saved = self.st.d.pop(k); self.assertEqual(code(DML.DurableGenerationRegistry.recover, DML.EventLog(self.st, "ml/gen", H)), "DURABLE_ML_LOG_TAIL_MISSING"); self.st.d[k] = saved
@@ -226,3 +226,14 @@ class PublishBodyDetached(unittest.TestCase):
         self.assertEqual(g2.compare_and_publish(s, {"p": [1, 2], "n": {"q": [3]}}).reason, "ALREADY_PUBLISHED_IDEMPOTENT"); n = len(st.d)
         self.assertEqual(code(g2.compare_and_publish, g2.snapshot("q2", ev(101), "G1", 101), {"x": {1, 2}}), "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"); self.assertEqual(len(st.d), n + 1)       # the snapshot event only (HEAD updated in place); the refused publish wrote nothing and published nothing
         self.assertIsNone(g2.published(ev(101)))
+class PublishTypeBoundary(unittest.TestCase):
+    def test_unsupported_original_shapes_refuse_with_the_parents_code_before_normalisation_and_string_key_nesting_stays_equal(self):
+        d, st = PublishBodyDetached()._reg(H); sn = d.snapshot("x", ev(101), "G1", 100); plain = GL.GenerationRegistry(); plain.register_manifest(man("G1")); plain.append_lifecycle("G1", "COMPLETE_CERTIFIED", 10, "cert", "A"); ps = plain.snapshot("x", ev(101), "G1", 100); n = len(st.d)
+        for bad in ({1: "integer-key"}, {"nested": {1: "integer-key"}}, {False: "boolean-key"}, {"s": {2, 3}}, {"b": b"raw"}):
+            self.assertEqual(code(plain.compare_and_publish, ps, bad), "ML_RESULT_PAYLOAD_TYPE_HELD") if not isinstance(bad.get("s", bad.get("b")), (set, bytes)) else None
+            c = code(d.compare_and_publish, sn, bad); self.assertIn(c, ("ML_RESULT_PAYLOAD_TYPE_HELD", "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"), bad)
+            if any(isinstance(k, (int, bool)) for k in bad) or "nested" in bad: self.assertEqual(c, "ML_RESULT_PAYLOAD_TYPE_HELD")      # same code as the plain registry
+        self.assertEqual(len(st.d), n); self.assertIsNone(d.published(sn.event))                                                          # nothing written or published
+        ok = {"a": {"b": [1, {"c": "d"}]}}; self.assertEqual(d.compare_and_publish(sn, ok).status, "PUBLISHED"); self.assertEqual(plain.compare_and_publish(ps, ok).status, "PUBLISHED")
+        self.assertEqual(d.published(sn.event)[1], plain.published(ps.event)[1])
+from stage_a.ml import generation_lifecycle as GL
