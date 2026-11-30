@@ -7,6 +7,7 @@ from ..errors import Refusal
 from . import consumer_request as CR
 from . import contracts as G
 import dataclasses, json
+FULL_PORTS = ("snapshot_of", "lineage_of", "tie_break_of", "event_context_of", "policy_hash_of", "watermark_ref_of", "watermarks_current")
 def _t(x): return tuple(_t(i) for i in x) if isinstance(x, (list, tuple)) else x
 def _enc(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("utf-8")
 def _dec(b, code):
@@ -16,9 +17,11 @@ def _dec(b, code):
     return o
 def _hex(h): return h.hex() if isinstance(h, (bytes, bytearray)) else None
 class ResponseIssuer:
-    def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None):
+    def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
         self._g, self._r, self._h, self._c, self._s, self._rp, self._la, self._mb, self._deg = gateway, registry, hasher, content_of, successor_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted
+        if full_source is not None and not all(callable(getattr(full_source, n, None)) for n in FULL_PORTS) or full_source is not None and not (isinstance(getattr(full_source, "raw_semantic_kinds", None), frozenset) and full_source.raw_semantic_kinds): raise Refusal("full_source", code="RESPONSE_ISSUER_FULL_SOURCE_INVALID")
+        self._fs = full_source                      # OPTIONAL SUPPLIED p321 source readback (snapshot/lineage/tie-break/Event-Context/policy-hash/watermark ports). Used ONLY for a request whose manifest carries raw_semantic_requirements (the requested full path); the legacy path is untouched.
         self._fid = formula_identity_of; self._issued = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
     def bound_to(self, gateway):
         """True only for the Gateway this issuer reads AND whose registered manifests are this issuer's registry: a foreign issuer (own gateway/registry, own valid package) cannot certify a route it does not own."""
@@ -28,7 +31,40 @@ class ResponseIssuer:
         if not (isinstance(f, str) and f): raise Refusal(repr((entry.feature_id.hex(), entry.feature_version)), code="RESPONSE_ISSUE_FORMULA_IDENTITY_HELD")
         if self._fid(entry) != f: raise Refusal("formula", code="RESPONSE_ISSUE_FORMULA_IDENTITY_DRIFTS")
         return f
-    def _kw(self): return dict(hasher=self._h, content_of=self._c, successor_of=self._s, optional_degradation_permitted=self._deg, label_access_classes=self._la, missingness_behaviors=self._mb)
+    def _full(self, m): return m.raw_semantic_requirements is not None
+    def _need_full(self, m, request_id):
+        if self._full(m) and self._fs is None: raise Refusal(request_id, code="RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD")      # requested full path only; a legacy request never needs it
+    def _fields(self, m, pins_entries):
+        """The p321 fields derived from the REAL Gateway outcomes (entries) and the SUPPLIED source ports. Every port answer is read twice (drift refuses) and must be a non-blank str."""
+        fs = self._fs
+        def once(f, *a):
+            v = f(*a)
+            if f(*a) != v: raise Refusal(f.__name__, code="RESPONSE_ISSUE_FULL_SOURCE_DRIFTS")
+            return v
+        def sref(v, name):
+            if not (type(v) is str and v): raise Refusal(name, code="RESPONSE_ISSUE_FULL_SOURCE_HELD:" + name)
+            return v
+        w = self._g.watermark
+        if type(w) is not int or isinstance(w, bool): raise Refusal("watermark", code="RESPONSE_ISSUE_GATEWAY_WATERMARK_NOT_AN_INTEGER")
+        snaps, lin, tie = set(), [], []
+        for k, e in pins_entries:
+            sn = once(fs.snapshot_of, e)
+            if not (type(sn) is tuple and len(sn) == 2 and all(type(x) is str and x for x in sn)): raise Refusal("snapshot_of", code="RESPONSE_ISSUE_FULL_SOURCE_HELD:snapshot_of")      # (requested timeframe NAME, snapshot/bar ref): the name<->entry relation is the source's, not ours
+            snaps.add(sn)
+            lin.append((k[0], k[1], sref(once(fs.lineage_of, e), "lineage_of")))
+            t = once(fs.tie_break_of, e)
+            if t is not None: tie.append((k[0], k[1], sref(t, "tie_break_of")))
+        return dict(request_policy_hash=sref(once(fs.policy_hash_of, m.policy), "policy_hash_of"), resolver_policy_hash=sref(once(fs.policy_hash_of, self._rp), "policy_hash_of"), watermarks=(sref(once(fs.watermark_ref_of, w), "watermark_ref_of"),), lineage=tuple(sorted(lin)), tie_break=tuple(sorted(tie)), snapshots=tuple(sorted(snaps)))
+    def _kw(self, m=None):
+        kw = self._kw0()
+        if m is not None and self._full(m) and self._fs is not None: kw.update(require_full=True, raw_semantic_kinds=self._fs.raw_semantic_kinds, policy_hash_of=self._fs.policy_hash_of, watermarks_current=self._fs.watermarks_current)
+        return kw
+    def _event_context(self, m):
+        r = self._fs.event_context_of(m)
+        if self._fs.event_context_of(m) != r: raise Refusal("event_context_of", code="RESPONSE_ISSUE_FULL_SOURCE_DRIFTS")
+        if not (type(r) is tuple and len(r) == 2 and type(r[0]) is tuple and type(r[1]) is str and r[1]): raise Refusal("event_context_of", code="RESPONSE_ISSUE_FULL_SOURCE_HELD:event_context_of")
+        return r
+    def _kw0(self): return dict(hasher=self._h, content_of=self._c, successor_of=self._s, optional_degradation_permitted=self._deg, label_access_classes=self._la, missingness_behaviors=self._mb)
     def _outcome(self, sub, consumer):
         o = self._g.outcome(sub, consumer)
         return o if o is not None else self._g.outcome(sub)
@@ -36,13 +72,13 @@ class ResponseIssuer:
         if request_id not in self._issued and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id)      # a durable record exists: never re-derive; rebuild and compare
         m = self._r._m.get(request_id)
         if m is None: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_MISSING")
-        keys = {e[:2] for e in m.features}
+        self._need_full(m, request_id); keys = {e[:2] for e in m.features}
         if not isinstance(sub_ids, dict) or set(sub_ids) != keys: raise Refusal(request_id, code="RESPONSE_ISSUE_SUB_REQUEST_MAP_NOT_THE_MANIFEST_FEATURES")
         done = self._issued.get(request_id)
         if done is not None:
             if done[1] != m or done[3] != dict(sub_ids) or done[0].query_asof != query_asof: raise Refusal(request_id, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
             return done[0]                                      # genuine retry: the identical stored package
-        feats, oms, pins, dhs = [], [], {}, {}
+        feats, oms, pins, dhs, ents = [], [], {}, {}, []
         for k in sorted(keys):
             o = self._outcome(sub_ids[k], m.consumer)
             if o is None: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_NOT_RESOLVED")
@@ -50,14 +86,17 @@ class ResponseIssuer:
                 dh = _hex(o.delivered_feature_hash)
                 if not dh: raise Refusal(repr(k), code="RESPONSE_ISSUE_DELIVERED_HASH_MISSING")
                 if self._r._fk(o.entry) != k: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_IS_NOT_THE_REQUESTED_FEATURE")
-                feats.append((k[0], k[1], self._formula(o.entry), self._s(k[0], k[1]))); pins[k] = o; dhs[k] = dh
+                feats.append((k[0], k[1], self._formula(o.entry), self._s(k[0], k[1]))); pins[k] = o; dhs[k] = dh; ents.append((k, o.entry))
             elif isinstance(o, G.NonDeliveryResolution):
                 if not o.reason: raise Refusal(repr(k), code="RESPONSE_ISSUE_OMISSION_REASON_MISSING")
                 oms.append((k[0], k[1], o.reason)); pins[k] = o
             else: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_KIND_UNSUPPORTED")
-        pkg = CR.ResponsePackage(m.policy, self._rp, m.instrument, tuple(sorted(m.timeframes)), query_asof, tuple(feats), tuple(oms), "x")
+        ex = {}
+        if self._full(m):
+            ex = self._fields(m, ents); ex["event_context"], ex["coverage_state"] = self._event_context(m)
+        pkg = CR.ResponsePackage(m.policy, self._rp, m.instrument, tuple(sorted(m.timeframes)), query_asof, tuple(feats), tuple(oms), "x", **ex)
         import dataclasses; pkg = dataclasses.replace(pkg, package_hash=self._h(self._c(pkg)))
-        CR.check_response(m, pkg, **self._kw())                 # required unavailable / silent omission / successor reference refuse BEFORE storing
+        CR.check_response(m, pkg, **self._kw(m))                 # required unavailable / silent omission / successor reference refuse BEFORE storing
         if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs)
         self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); return pkg
     def _persist(self, request_id, m, pkg, sub_ids, dhs):
@@ -79,7 +118,7 @@ class ResponseIssuer:
             subs = {(a, b): c for a, b, c in rec["sub_ids"]}; dhs = {(a, b): c for a, b, c in rec["delivered"]}
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        m.validate(label_access_classes=self._la, missingness_behaviors=self._mb); CR.check_response(m, pkg, **self._kw())      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
+        self._need_full(m, request_id); m.validate(label_access_classes=self._la, missingness_behaviors=self._mb, require_full=self._full(m), raw_semantic_kinds=self._fs.raw_semantic_kinds if self._full(m) else None); CR.check_response(m, pkg, **self._kw(m))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         pins = {}
         for k, sub in subs.items():
             o = self._outcome(sub, m.consumer)
@@ -102,7 +141,12 @@ class ResponseIssuer:
         for f in ("build", "run", "attempt", "policy"):
             if context[f] != getattr(m, f): raise Refusal(f, code="CONSUMER_RESPONSE_CONTEXT_MISMATCH:" + f.upper())
         if package != pkg: raise Refusal(request_id, code="CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")
-        CR.check_response(m, pkg, **self._kw())
+        CR.check_response(m, pkg, **self._kw(m))
+        if self._full(m):                                         # re-derive every p321 field from the PINNED outcomes + the CURRENT gateway watermark and compare to the issued package
+            now = self._fields(m, [(k, o.entry) for k, o in pins.items() if isinstance(o, G.Binding)]); ec = self._event_context(m)
+            for f, v in now.items():
+                if f != "watermarks" and getattr(pkg, f) != v: raise Refusal(f, code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:" + f.upper())
+            if (pkg.event_context, pkg.coverage_state) != ec: raise Refusal("event_context", code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:EVENT_CONTEXT")
         for k, o in pins.items():
             now = self._outcome(subs[k], m.consumer)
             if now is not o: raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
