@@ -49,11 +49,12 @@ class SubjectPlanner:
     """R56 OPTIONAL SUPPLIED selection port for a maintenance pass: orders the due/event work by `ReplayScheduler.plan_prioritized` (strict P0->P1->P2, per-call round-robin over supplied FAMILY groups, aggregate ceiling = the scheduler's `max_total`).
     `metadata_of(subject) -> (priority_class, family)` is SUPPLIED from admitted manifest/resource metadata / policy readback; nothing is invented here: a missing/malformed/raising answer is HELD (Refusal, before any effect), an unknown class is refused by `plan_prioritized`.
     NOT claimed: anti-starvation across calls (BuildPlan 1711), per-family bursts/floors (1714-1715), refs-bound ceilings (1716), materializer/verifier/pending/commit ceilings (1713) or the QUANT_EXECUTION_SCHEDULING_POLICY_REF binding (1704/1706): those need the frozen policy values and stay HELD. This is NOT scheduler qualification."""
-    def __init__(self, scheduler, metadata_of):
-        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
-        self._s, self._m = scheduler, metadata_of
+    def __init__(self, scheduler, metadata_of, *, policy=None):
+        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of) or not (policy is None or isinstance(policy, PolicyBinding)): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
+        self._s, self._m, self._pol = scheduler, metadata_of, policy
 
     def __call__(self, work: dict):
+        if self._pol is not None: self._pol.check(sorted(work))            # OPTIONAL opted-in policy/ref binding, BEFORE any planning output and so before any Core/B0 effect
         pending = {}
         for sub in sorted(work):
             try: md = self._m(sub)
@@ -65,3 +66,31 @@ class SubjectPlanner:
             if pending[fam + "\x00" + cls][0] != cls: raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
             pending[fam + "\x00" + cls][1].append(sub)
         return [sub for batch in self._s.plan_prioritized(pending) for _ns, sub in batch]
+
+
+def _opaque_ref(v, who, held, bad):
+    if v is None: raise Refusal(who, code=held)
+    if type(v) is not str or not v: raise Refusal(who, code=bad)
+    return v
+
+class PolicyBinding:
+    """R56 OPTIONAL SUPPLIED binding of a planner to the frozen scheduling-policy REF (BuildPlan 1704/1706). EVERYTHING is supplied: `expected_policy_ref` (the admitted QUANT_EXECUTION_SCHEDULING_POLICY_REF identity), `policy_readback()` (the owning registry's readback of the CURRENT policy ref), and per subject `admitted_ceiling_ref_of(sub)` (the admitted
+    manifest's resource_ceiling_ref) and `readback_ceiling_ref_of(sub)` (the stored/typed-manifest readback of the same ref). Refs are OPAQUE strings compared by exact equality only; nothing is parsed, defaulted or invented (no thresholds, no new norm fields, no codec, no addition to feature identity). Each port is read ONCE per plan call (no re-read between check and use).
+    Missing (None) = HELD; non-str/empty = MALFORMED; raising = RAISED; policy readback != expected = POLICY_DRIFT; a subject's readback ceiling ref != its admitted one = CEILING_REF_DRIFT. NOT claimed: enforcement of any ceiling VALUE, anti-starvation, bursts/floors (values stay source-owned)."""
+    def __init__(self, *, expected_policy_ref, policy_readback, admitted_ceiling_ref_of, readback_ceiling_ref_of):
+        if not (type(expected_policy_ref) is str and expected_policy_ref and callable(policy_readback) and callable(admitted_ceiling_ref_of) and callable(readback_ceiling_ref_of)): raise Refusal("policy", code="SCHEDULER_POLICY_CONFIG_INVALID")
+        self._e, self._pr, self._a, self._r = expected_policy_ref, policy_readback, admitted_ceiling_ref_of, readback_ceiling_ref_of
+
+    @staticmethod
+    def _call(f, *a):
+        try: return f(*a)
+        except Refusal: raise
+        except Exception: raise Refusal("policy port", code="SCHEDULER_POLICY_PORT_RAISED")
+
+    def check(self, subjects):
+        got = _opaque_ref(self._call(self._pr), "policy", "SCHEDULER_POLICY_HELD", "SCHEDULER_POLICY_MALFORMED")
+        if got != self._e: raise Refusal("policy", code="SCHEDULER_POLICY_DRIFT")
+        for sub in subjects:
+            a = _opaque_ref(self._call(self._a, sub), str(sub), "SCHEDULER_CEILING_REF_HELD", "SCHEDULER_CEILING_REF_MALFORMED")
+            r = _opaque_ref(self._call(self._r, sub), str(sub), "SCHEDULER_CEILING_REF_HELD", "SCHEDULER_CEILING_REF_MALFORMED")
+            if a != r: raise Refusal(str(sub), code="SCHEDULER_CEILING_REF_DRIFT")

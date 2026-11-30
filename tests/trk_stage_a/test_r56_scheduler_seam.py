@@ -102,3 +102,37 @@ class CompositionSeam(unittest.TestCase):
             co.register_scheduler(plan); self.assertEqual(code(co.run_maintenance, [(k, "SCHEDULED")], now=12, max_age=50, max_items=4), exp)
         co.register_scheduler(None); o = co.run_maintenance([(k, "SCHEDULED")], now=12, max_age=50, max_items=4); self.assertEqual([x[2] for x in o], ["VERIFIED"])      # nothing was recorded by the refused passes
         self.assertIsInstance(co.deliver("fw-ok", W("W1"), e, I, I, 3, 20, r, now=13, **kw), G.Binding)
+from stage_a.coordination.scheduler import PolicyBinding
+POL = "POLICY/qesp-1"
+class PolicyBound(unittest.TestCase):
+    """OPTIONAL supplied policy/ceiling-ref binding on SubjectPlanner (BuildPlan 1704/1706): opaque refs, exact equality, read once per call, refusal BEFORE any Core effect; opt-out = unchanged."""
+    def setUp(self):
+        s = Seam("test_legacy_without_a_plan_is_lexicographic_and_unchanged"); s.setUp(); self.s = s; self.key = s.key; self.calls = {"pol": 0}
+        self.pol = lambda: (self.calls.__setitem__("pol", self.calls["pol"] + 1), self.cur)[1]; self.cur = POL; self.adm = {}; self.rb = {}
+        self.subs = [e[0] for e in EVENTS] + [self.key]
+        for x in self.subs: self.adm[x] = "CEIL/" + x; self.rb[x] = "CEIL/" + x
+    def planner(self, **kw):
+        b = PolicyBinding(expected_policy_ref=kw.pop("expected", POL), policy_readback=kw.pop("pol", self.pol), admitted_ceiling_ref_of=kw.pop("adm", lambda x: self.adm.get(x)), readback_ceiling_ref_of=kw.pop("rb", lambda x: self.rb.get(x)))
+        return SubjectPlanner(ReplayScheduler(20, 3), lambda x: ("P0_LIVE_HEAD", "famA"), policy=b)
+    def test_genuine_binding_runs_the_same_pass_read_once_and_unbound_planner_is_unchanged(self):
+        o = self.s.run_(core(), plan_of=self.planner()); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED"); self.assertEqual(self.calls["pol"], 1)
+        self.assertEqual([x[0] for x in self.s.run_(core(), plan_of=SubjectPlanner(ReplayScheduler(20, 3), lambda x: ("P0_LIVE_HEAD", "famA")))], sorted(self.subs))
+    def test_held_foreign_drift_malformed_raising_refuse_with_no_effect_then_restoration_verifies(self):
+        c = core()
+        def with_(**kw): return code(self.s.run_, c, plan_of=self.planner(**kw))
+        self.assertEqual(with_(pol=lambda: None), "SCHEDULER_POLICY_HELD"); self.assertEqual(with_(pol=lambda: "POLICY/other"), "SCHEDULER_POLICY_DRIFT")
+        for bad in ("", 7, b"x"): self.assertEqual(with_(pol=lambda bad=bad: bad), "SCHEDULER_POLICY_MALFORMED")
+        self.assertEqual(with_(pol=lambda: 1 / 0), "SCHEDULER_POLICY_PORT_RAISED"); self.assertEqual(with_(adm=lambda x: None), "SCHEDULER_CEILING_REF_HELD"); self.assertEqual(with_(rb=lambda x: None), "SCHEDULER_CEILING_REF_HELD")
+        self.assertEqual(with_(rb=lambda x: "CEIL/foreign" if x == self.key else self.rb[x]), "SCHEDULER_CEILING_REF_DRIFT"); self.assertEqual(with_(adm=lambda x: 5), "SCHEDULER_CEILING_REF_MALFORMED"); self.assertEqual(with_(rb=lambda x: 1 / 0), "SCHEDULER_POLICY_PORT_RAISED")
+        self.assertEqual(code(PolicyBinding, expected_policy_ref="", policy_readback=self.pol, admitted_ceiling_ref_of=len, readback_ceiling_ref_of=len), "SCHEDULER_POLICY_CONFIG_INVALID"); self.assertEqual(code(SubjectPlanner, ReplayScheduler(1, 1), len, policy=object()), "SCHEDULER_PLANNER_CONFIG_INVALID")
+        o = self.s.run_(c); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED")           # none of the refused passes recorded anything
+        self.cur = "POLICY/other"; self.assertEqual(with_(), "SCHEDULER_POLICY_DRIFT"); self.cur = POL; self.assertEqual({x[0]: x[2] for x in self.s.run_(core(), plan_of=self.planner())}[self.key], "VERIFIED")   # own restoration
+    def test_a_policy_that_moves_between_calls_is_re_read_each_call(self):
+        pl = self.planner(); self.s.run_(core(), plan_of=pl); self.cur = "POLICY/moved"; self.assertEqual(code(self.s.run_, core(), plan_of=pl), "SCHEDULER_POLICY_DRIFT")
+class CompositionPolicy(unittest.TestCase):
+    def test_policy_drift_through_run_maintenance_is_no_effect_and_restoration_verifies_and_delivers(self):
+        rig, fk, c, co, r, si, res, e, kw = CompositionSeam._rig(self); co.register_stored_maintenance(r, si); k = fk.key(); cur = [POL]
+        pb = PolicyBinding(expected_policy_ref=POL, policy_readback=lambda: cur[0], admitted_ceiling_ref_of=lambda s: "C/" + s, readback_ceiling_ref_of=lambda s: "C/" + s)
+        co.register_scheduler(SubjectPlanner(ReplayScheduler(8, 2), lambda s: ("P0_LIVE_HEAD", "famA"), policy=pb)); cur[0] = "POLICY/drift"
+        self.assertEqual(code(co.run_maintenance, [(k, "SCHEDULED")], now=12, max_age=50, max_items=4), "SCHEDULER_POLICY_DRIFT"); cur[0] = POL
+        self.assertEqual([x[2] for x in co.run_maintenance([(k, "SCHEDULED")], now=12, max_age=50, max_items=4)], ["VERIFIED"]); self.assertIsInstance(co.deliver("fw-ok", W("W1"), e, I, I, 3, 20, r, now=13, **kw), G.Binding)
