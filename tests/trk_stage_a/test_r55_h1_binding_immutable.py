@@ -47,3 +47,31 @@ def test_the_same_holds_for_a_genuine_not_requested_window_without_h2(field):
     assert code(win, g, w, other, None) == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER" and g.context_readback("rq1", w, other, None) == ("CONTEXT_NOT_THE_RESOLVED_ONES",)
     assert g.context_readback("rq1", w, plain, None) == () and g.context_readback("rq1", w, None, None) == () and win(g, w, plain, None) is not None       # genuine retry + both-omitted stay delivered
     assert code(OD.OutcomeSeriesDesk(g).register_h1, TypedH1(other), identity=w) == "CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE"
+
+
+# ---- E09-M1 CBID-keyed final object (independent of window identity / desk / process)
+from stage_a.gateway.binding_registry import FinalBindingRegistry as FBR
+from stage_a.ops.keys_v1 import binding_key
+from stage_a.errors import UnknownCommit
+@pytest.mark.parametrize("field", FIELDS)
+def test_the_same_cbid_cannot_be_re_presented_with_different_package_fields_under_another_identity_gateway_or_restart(field):
+    r = GD.Route(); s = r.store(evs=("E1",)); h1 = CC.fwh1(); h2 = r.bind(s, h1)["h2"]; reg_obj = InMemoryObjectStore(); fin = InMemoryObjectStore()
+    g = _gw(); g.final_store = DS(fin); g.binding_registry = FBR(reg_obj); w = FI("FW", "M1", "XAUUSD", "W1"); win(g, w, h1, h2)
+    assert g.binding_registry.final_payload("B1")[field] == h1[field] and reg_obj.get(binding_key("B1")) is not None                          # the final object exists at the candidate key, FINAL_PACKAGE_HASH inside it
+    win(g, w, h1, h2); assert g.binding_registry.register(TypedH1(h1)) == "B1"                                                                  # exact retry idempotent
+    other = dict(h1, **{field: "DIFFERENT-SELF-DECLARED-PAYLOAD"}); w_other = FI("FW", "M1", "XAUUSD", "W-OTHER")                              # SAME CBID, a DIFFERENT window identity: its own pin is empty, only the CBID object can refuse
+    assert code(win, g, w_other, other, r.bind(s, other)["h2"]) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL" and g.final_store.pin_of(w_other) is None
+    g2 = _gw(); g2.final_store = DS(InMemoryObjectStore()); g2.binding_registry = FBR(reg_obj)                                                 # another gateway/process over the retained registry objects
+    assert code(win, g2, w_other, other, r.bind(s, other)["h2"]) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL"
+    assert code(OD.OutcomeSeriesDesk(g2).register_h1, TypedH1(other), identity=w_other) == "CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL"
+    assert FBR(reg_obj).final_payload("B1") == json_round(h1)                                                                                 # the final object is untouched
+def json_round(d):
+    import json; return json.loads(json.dumps(d, sort_keys=True))
+def test_the_registry_handles_unknown_commit_landed_dropped_and_never_landing_and_never_overwrites():
+    h1 = CC.fwh1(); st = InMemoryObjectStore(); reg = FBR(st)
+    st.drop_next_write = True; assert reg.register(h1) == "B1" and reg.final_payload("B1") == json_round(h1)                                    # write dropped (UnknownCommit): re-attempted, read back
+    class Never(InMemoryObjectStore):
+        def put_if_absent(self, k, d): raise UnknownCommit("never")
+    assert code(FBR(Never()).register, h1) == "CONSUMER_BINDING_WRITE_NOT_LANDED"
+    assert code(FBR, None) == "BINDING_REGISTRY_STORE_MISSING" and code(FBR(st).register, {"CONSUMER_BINDING_ID": ""}) == "BINDING_REGISTRY_H1_INVALID"
+    assert code(FBR(st).register, dict(h1, PACKAGE_HASH=b"raw-bytes")) == "BINDING_REGISTRY_H1_NOT_SERIALISABLE"
