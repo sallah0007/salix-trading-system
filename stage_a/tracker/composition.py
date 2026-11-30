@@ -7,6 +7,7 @@
   6 `deliver(...)`: Core `gateway_health(... require_ancestry=True)` -> Gateway `resolve_window` (durable store) -> `fw.receiver.receive_verified`.
 Health scope: `gateway_health` is asked for exactly (subject key, feature_version) with an explicit HealthBinding; an UNKNOWN required ancestry stays NOT acceptable (NonDelivery HEALTH_UNACCEPTABLE) until `declare_ancestry_complete` was called with a SUPPLIED source ref; this caller never declares ancestry on its own.
 Nothing here mints a gate, a status mapping (the caller's `status_token` goes through the caller's `status_map`), a principal or a provider claim. Same ClaimService/Core/Gateway objects as the rest of the Tracker, no parallel copies."""
+import json
 from dataclasses import dataclass, field
 from typing import Optional
 from ..errors import Refusal
@@ -121,7 +122,17 @@ class Composition:
         j = self._js.journal(fk.namespace()); SV._require_same_class(self._core, j, self._st)
         rows = RS.PendingRowStore(self._st, tables) if tables is not None else None
         prev = self._sv.get(fk.key()); seg = prev.segments if isinstance(prev, RM.RowBinding) else prev
-        b = RM.RowBinding(self._js, rows, self._st, fk, profile if (rows is not None and RM._profile_ok(profile)) else None, seg); self._sv[fk.key()] = b; return b
+        b = RM.RowBinding(self._js, rows, self._st, fk, profile if (rows is not None and RM._profile_ok(profile)) else None, seg, self._published_feature_ids(fk)); self._sv[fk.key()] = b; return b
+    def _published_feature_ids(self, fk):
+        """Source-bound identity: the byte feature_ids this feature's OWN publication path has published rows under (read from its side journal at call time, for this feature version)."""
+        path = self._path; spec = path._spec; fidn, vern = spec["mv"][0], spec["mv"][1]
+        def ids():
+            h = path._sj.head(); out = set()
+            for r in (path._sj.read_from(1) if h.seq else []):
+                bd = json.loads(r.body_json)
+                if bd.get(vern) == fk.feature_version and isinstance(bd.get(fidn), str): out.add(bytes.fromhex(bd[fidn]))
+            return out
+        return ids
     def run_maintenance(self, events=(), *, now, max_age, max_items, subjects=None):
         """One bounded all-segment L2 pass over the registered subjects through the existing `run_stored_value_pass` (Core due-ness UNION supplied (subject, trigger) events; no daemon/cadence here). Results are recorded in the SAME Core the Gateway reads health from, so a failing/unavailable segment makes later delivery NON_DELIVERY."""
         return SV.run_stored_value_pass(self._core, dict(self._sv), sorted(self._sv) if subjects is None else list(subjects), events, now=now, max_age=max_age, max_items=max_items)

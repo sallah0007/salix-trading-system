@@ -79,11 +79,29 @@ class Typed(RLM.RowL2):
         fv = self.o["B"][0].feature_version; fixed = dict(FX, feature_id=FA, feature_version=fv, quant_manifest_hash=bytes.fromhex(self.typed["B"]), instrument_id=I, timeframe_id=I, materialization_version="mx")
         ch = RS.CommittedRowChain(StateRowBuilder(SCHEMA, T, enc, dec, fixed), self.rows); row, rc = ch.step(step_fn, None, {"x": 1.0}, **dict(rkw(0, origin=True), event_time=90))
         b = self.preg(); r = RM.verify_stored_rows(b); self.assertEqual(r["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED", r); self.assertNotIn(rc.row_hash[:16], r["rows"], r)           # same typed hash, other feature_id: not B's row (exact feature identity check)
+    def rowset(self, r): return {h: v for h, v in r["rows"].items()}
+    def test_a_foreign_mapping_to_another_EXISTING_genuine_feature_cannot_let_that_feature_witness_this_one_and_restoring_returns_to_pass(self):
+        b = self.preg(); r0 = RM.verify_stored_rows(b); hb = {self.chain["B"][i][1].row_hash[:16] for i in range(3)}; ha = {self.chain["A"][i][1].row_hash[:16] for i in range(3)}
+        self.assertEqual(set(r0["rows"]), hb); self.assertEqual(r0["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED"); evid0 = r0["evidence"]; self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); self.delivered("B", "g", 0, 14)         # genuine B row set
+        self.map[self.exprs["B"]] = self.typed["A"]                                                                          # the SUPPLIED mapping now points B's expression at A's persisted, valid typed manifest (A chain accepted+published, untouched)
+        r = RM.verify_stored_rows(b); self.assertEqual(r["overall"], "FAIL", r); self.assertFalse(set(r["rows"]) & hb and any(v[0] == "VERIFIED" for v in r["rows"].values()), r)       # no VERIFIED row of any feature: A cannot witness B
+        self.assertTrue(all(v[0] != "VERIFIED" for v in r["rows"].values()), r); self.assertTrue(any("FEATURE_IDENTITY_NOT_PUBLISHED_BY_THIS_FEATURE" in v[1] for v in r["rows"].values()), r)
+        self.assertEqual([x[2] for x in self.maint(15)], ["RECORDED_NOT_PASS"]); self.denied("B", "fm0", 0, 16); self.denied("B", "fm1", 1, 16)
+        ra = RM.verify_stored_rows(self.reg(self.prof(self.src, typed_manifest_check=self.port()), tag="A")); self.assertEqual(ra["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED"); self.assertEqual(set(ra["rows"]), ha)       # A's OWN verification remains valid and separately scoped
+        self.map[self.exprs["B"]] = self.typed["B"]; b = self.preg(); r1 = RM.verify_stored_rows(b); self.assertEqual((set(r1["rows"]), r1["overall"], r1["evidence"]), (hb, "VERIFIED_ROWS_EQUAL_RECOMPUTED", evid0)); self.assertEqual([x[2] for x in self.maint(17)], ["VERIFIED"]); self.delivered("B", "rest", 0, 18)
+    def test_hiding_every_B_sidecar_under_the_foreign_map_leaves_no_nonempty_A_survivor_that_proves_B_complete(self):
+        b = self.preg(); self.map[self.exprs["B"]] = self.typed["A"]; st = self.a.rig.store._i
+        for i in range(3): st._d.pop(AC._PREFIX + "pending-row-fields/" + self.chain["B"][i][1].row_hash)
+        r = RM.verify_stored_rows(b); self.assertNotEqual(r["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED", r); self.assertTrue(all(v[0] != "VERIFIED" for v in r["rows"].values()), r)
+        self.assertEqual([x[2] for x in self.maint(13)], ["RECORDED_NOT_PASS"]); self.denied("B", "hid", 0, 14)
+    def test_a_port_naming_another_features_expression_for_B_rows_fails_closed(self):
+        pt = typed_manifest_check_port(obj_store=self.a.rig.store, tables=SA.T, mapping=self.mapping, expression_hash_of=lambda row: self.exprs["A"])        # B rows claimed to belong to A's accepted expression
+        r = RM.verify_stored_rows(self.reg(self.prof(self.src, typed_manifest_check=pt))); self.assertEqual(r["overall"], "FAIL", r); self.assertTrue(all(v[0] != "VERIFIED" for v in r["rows"].values()), r)
     def test_a_changed_source_input_still_fails_the_typed_recomputation_and_restoring_it_passes(self):
         self.preg(); self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); self.src["in1"] = 99.0
         r = RM.verify_stored_rows(self.bindingB()); self.assertEqual(r["overall"], "FAIL"); self.assertEqual([x[2] for x in self.maint(15)], ["RECORDED_NOT_PASS"]); self.denied("B", "n", 0, 16)
         self.src["in1"] = 2.0; self.assertEqual([x[2] for x in self.maint(17)], ["VERIFIED"]); self.delivered("B", "back", 0, 18)
-    def test_restart_new_instances_over_the_retained_store_recover_publication_and_maintenance_verifies_again(self):
+    def test_same_instance_recover_publication_then_maintenance_verifies_again_NOT_a_fresh_Composition_or_OS_restart(self):
         self.preg(); self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); res = self.o["B"][1].recover_publication(self.o["B"][0]); self.assertEqual(res.__class__, self.res["B"].__class__)
         self.res["B"] = res; b = self.preg(); self.assertEqual(RM.verify_stored_rows(b)["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED"); self.delivered("B", "r", 0, 14)
 

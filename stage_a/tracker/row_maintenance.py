@@ -19,7 +19,7 @@ NEED = ("tables", "schema", "schema_registry", "reference_step", "decode", "enco
 
 @dataclass(frozen=True)
 class RowBinding:
-    journals: Any; rows: Any; store: Any; feature_key: Any; profile: Optional[dict]; segments: Any = None      # segments: the feature-version StoredBinding, if the feature also has one
+    journals: Any; rows: Any; store: Any; feature_key: Any; profile: Optional[dict]; segments: Any = None; published_feature_ids: Any = None      # published_feature_ids: () -> the byte feature_ids of the rows THIS feature's publication path actually published (source-bound identity link for typed rows); # segments: the feature-version StoredBinding, if the feature also has one
     @property
     def journal(self): return self.journals
 
@@ -73,10 +73,20 @@ def verify_stored_rows(b: RowBinding) -> dict:
         except Refusal as e: typed_why = e.code
         except (IntegrityFailure, KeyError, ValueError, TypeError) as e: typed_why = type(e).__name__
         if typed_hex is not None and typed_m.feature_version != fk.feature_version: typed_hex, typed_why = None, "TYPED_MANIFEST_FEATURE_VERSION_NOT_THE_FEATURES"
+        if typed_hex is not None:                                                              # exact identity: the typed manifest's feature_id must be one this feature's OWN publication path published rows under; a valid typed manifest of ANOTHER genuine feature never witnesses this feature
+            try: pub = None if b.published_feature_ids is None else set(b.published_feature_ids())
+            except Exception: pub = None
+            if not pub or typed_m.feature_id.hex() not in {x.hex() if isinstance(x, (bytes, bytearray)) else str(x) for x in pub}: typed_hex, typed_why = None, "TYPED_MANIFEST_FEATURE_IDENTITY_NOT_PUBLISHED_BY_THIS_FEATURE"
     mine = {h for h, r in fields.items() if r.feature_version == fk.feature_version and (r.quant_manifest_hash.hex() == mh or (typed_hex is not None and r.quant_manifest_hash.hex() == typed_hex and r.feature_id == typed_m.feature_id))}
     if typed_why is not None:                                                                  # the typed port is supplied but the relation is unavailable: a stored row of THIS feature version that is not attributable by the expression hash is NOT silently another feature's
         for h, r in fields.items():
             if h not in mine and h in exp and r.feature_version == fk.feature_version: out[h] = ("FAIL", "TYPED_MANIFEST_RELATION_UNAVAILABLE:" + typed_why)
+    expf = getattr(p.get("typed_manifest_check"), "expression_of", None)
+    if typed_hex is not None and expf is not None:                                              # re-verification is bound to the SAME requested accepted expression identity as attribution
+        for h in sorted(mine):
+            try: ok = expf(fields[h]) == mh or fields[h].quant_manifest_hash.hex() == mh
+            except Exception: ok = False
+            if not ok: out[h] = ("FAIL", "TYPED_ROW_EXPRESSION_NOT_THE_REQUESTED_ACCEPTED_MANIFEST")
     my_fids = {_fid(RA.row_namespace(fields[h])) for h in mine}; unattributable = []
     todo = {}                                                                                  # hashes this feature must account for
     for h in mine: todo[h] = "STORED"
@@ -87,6 +97,7 @@ def verify_stored_rows(b: RowBinding) -> dict:
         if my_fids: todo[h] = "SIDECAR_ABSENT_OR_UNREADABLE"                                   # same feature_id, expected accepted row with no usable sidecar: cannot be excluded
         else: unattributable.append(h)                                                         # no attributed row at all: no basis to attribute or to exclude
     for h in sorted(todo):
+        if h in out and out[h][0] == "FAIL": continue                                          # already refused by the identity binding
         acc = exp.get(h, (None, None))[1]
         if acc is None: out[h] = ("PENDING", "NO_ROW_ACCEPTED_RECORD"); continue
         if todo[h] != "STORED": out[h] = ("FAIL", "ACCEPTED_ROW_" + todo[h]); continue
