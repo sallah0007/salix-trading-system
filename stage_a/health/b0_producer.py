@@ -57,9 +57,9 @@ class B0Producer:
         if not isinstance(t, dict) or set(t) != set(TIME_SLOTS): raise Refusal(",".join(sorted(map(str, t))) if isinstance(t, dict) else "times", code="B0_TIME_PORT_OUTPUT_NOT_THE_TIME_SLOTS")
         key = (p["producer"][0], r2.subject)
         if self._done.get(key, (None,))[0] == rid:                                                          # the same readback-agreed fact is ONE envelope, never a second sequence; the duplicate answer is re-derived from the SINK, not from a cache
-            _, eid0, plabel = self._done[key]; got = self._sink.readback(eid0)
+            _, eid0, plabel, whole = self._done[key]; got = self._sink.readback(eid0)
             if got is None: raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_IN_SINK")
-            if got.get("EVIDENCE_REF") != rid or got.get("SUBJECT_VERSION_OR_HASH") != rid or got.get("HEALTH_EVENT_ID") != eid0: raise Refusal(eid0, code="B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")
+            if _canon(got) != whole: raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_THE_COMMITTED_ENVELOPE")       # the WHOLE retained original envelope (detached canonical serialization), not a field whitelist; later profile/clock drift never rewrites it
             return {"label": LABEL, "policy_label": plabel, "envelope": copy.deepcopy(got), "receipt": r2, "committed": "ALREADY_PRODUCED_SAME_RECEIPT"}
         seq = self._seq.get(key, -1) + 1
         env = {"SOURCE_AUTHORITY_REF": obs.source_ref, "SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "SUBJECT_VERSION_OR_HASH": rid,
@@ -72,7 +72,7 @@ class B0Producer:
         if set(env) != set(PRODUCER_OWNED) or any(env.get(k) != v for k, v in want.items()) or receipt_of(obs, expected_subject=expected_subject) != r2: raise Refusal(rid[:16], code="B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")      # re-validated BEFORE the sink
         EN.check_envelope(env, p["known_schema_versions"])                                                 # missing/None slot -> HEALTH_ENVELOPE_FIELD_MISSING
         out = self._commit(copy.deepcopy(env)); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
-        self._done[key] = (rid, env["HEALTH_EVENT_ID"], label)
+        self._done[key] = (rid, env["HEALTH_EVENT_ID"], label, _canon(env))
         return {"label": LABEL, "policy_label": label, "envelope": copy.deepcopy(env), "receipt": r2, "committed": out}          # detached: the caller's copy is not the object that was committed or retained
     def _commit(self, env):
         eid = env["HEALTH_EVENT_ID"]; pre = self._sink.readback(eid)
