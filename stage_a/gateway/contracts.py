@@ -80,6 +80,7 @@ class SimulatedGateway:
         self.health_source = health_source                    # object with confirm_snapshot(snapshot)->bool (the Core that issued the snapshot); no source => Core snapshots are NOT confirmable and are denied
         self.allow_shape_only_health = allow_shape_only_health  # LEGACY shape-only harness switch: a plain HealthSnapshot proves nothing about any subject. Default False: denied.
         self.cross_instrument = None                            # R36: optional gateway.cross_instrument.CrossInstrumentPolicy; with `target_instrument` given and no policy/grant the dependency is DENIED (default cross-instrument deny)
+        self.request_manifests = None                           # R56: optional gateway.consumer_request.ManifestRegistry (issued-request correlation checked before any resolve effect)
         self.final_store = None                                 # R35: optional v038.FinalResolutionStore; `resolve_window` is the ONLY path that uses it
         self.binding_registry = None                           # R55 E09-M1: optional gateway.binding_registry.FinalBindingRegistry (one final immutable H1 object per CBID)
         self._window_outcome: Dict[object, object] = {}       # identity -> the durably CONFIRMED outcome object
@@ -107,6 +108,7 @@ class SimulatedGateway:
     def resolve(self, request_id: str, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int,
                 fence: int, health: HealthSnapshot, require_current: bool = True, data_vintage_mode: Optional[str] = None,
                 observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None, consumer_id: Optional[str] = None):
+        if self.request_manifests is not None: self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
         done = self._outcomes.get(request_id)
         if done is not None:                                         # G4: retry returns the identical stored outcome
             return done
@@ -218,6 +220,7 @@ class SimulatedGateway:
         Candidate/simulation only: the store is the single-process FinalResolutionStore (D10); `resolve` (request-id keyed) is unchanged and does NOT use the final store."""
         if self.final_store is None: raise Refusal("no final store", code="GATEWAY_FINAL_RESOLUTION_STORE_NOT_CONFIGURED")
         if not isinstance(request_id, str) or not request_id: raise Refusal("request_id", code="GATEWAY_REQUEST_ID_INVALID")
+        if self.request_manifests is not None: self.request_manifests.check(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument)
         cid = getattr(identity, "consumer_id", None)
         gov = [x.hex() if isinstance(x, bytes) else x for x in (entry.feature_id, entry.feature_version, entry.requirement_class, entry.expected_projection, instrument_id, timeframe_id, step_index, fence, require_current, data_vintage_mode, target_instrument)]
         if consumer_h1 is not None or context_h2 is not None:                                    # R55: Event/Context delivery rides THIS final-resolution path (Registry p294 / Contract H1+H2): the validated H1 + H2 are pair-checked BEFORE any pin or evaluation and become part of the identity's GOVERNING parameters
