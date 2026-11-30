@@ -13,7 +13,7 @@ class EventLog:
     or an event written but never committed to HEAD (Unknown: the caller was never acknowledged) is NEVER certified as the current complete state; an empty log is accepted only when the caller says `allow_empty=True` (a genuinely fresh store)."""
     def __init__(self, store, prefix, hasher):
         if not (hasattr(store, "get") and hasattr(store, "put_if_absent") and hasattr(store, "put_if_match") and hasattr(store, "list_prefix") and callable(hasher)) or not prefix: raise Refusal("log", code="DURABLE_ML_PORTS_NOT_SUPPLIED_HELD")
-        self._s, self._p, self._h, self._n, self._he = store, prefix, hasher, None, None
+        self._s, self._p, self._h, self._n, self._he, self._last = store, prefix, hasher, None, None, None
     def _key(self, i): return "%s/%010d" % (self._p, i)
     def _hkey(self): return self._p + "/HEAD"
     def _head(self):
@@ -47,9 +47,16 @@ class EventLog:
             if len(out) < n: raise Refusal(self._p, code="DURABLE_ML_LOG_TAIL_MISSING")
             if len(out) > n: raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_BEHIND_UNKNOWN")      # an event exists that HEAD never committed: Unknown, never adopted
             if n and out[-1]["_check"] != h1[0].get("last"): raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_MISMATCH")
-        self._n, self._he = len(out), (None if h1 is None else h1[1])
+        self._n, self._he, self._last = len(out), (None if h1 is None else h1[1]), (None if h1 is None else h1[0].get("last"))
         for e in out: e.pop("_check")
         return out
+    def current(self):
+        """READ-side binding to the owning committed basis: the HEAD the store holds NOW (read twice) must be exactly the (n, last) THIS instance applied. A HEAD that advanced (another genuine writer), is unreadable/corrupt/moving, or disagrees on the last event refuses with a named STALE/UNKNOWN code; nothing is silently served from the cached in-memory state."""
+        h1 = self._head(); h2 = self._head()
+        if (h1 is None) != (h2 is None) or (h1 is not None and h1[0] != h2[0]): raise Refusal(self._p, code="DURABLE_ML_LOG_BASIS_MOVED")
+        n = 0 if h1 is None else h1[0]["n"]; mine = 0 if self._n is None else self._n
+        if n != mine: raise Refusal(self._p, code="DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED" if n > mine else "DURABLE_ML_LOG_TAIL_MISSING")
+        if n and h1[0].get("last") != self._last: raise Refusal(self._p, code="DURABLE_ML_LOG_HEAD_MISMATCH")
     def append(self, event):
         if self._n is None: self.events(allow_empty=True)
         e = dict(event); e["seq"] = self._n; e["check"] = self._h({k: v for k, v in e.items() if k != "check"}); data = _enc(e); k = self._key(self._n)
@@ -59,8 +66,12 @@ class EventLog:
         ok = self._s.put_if_absent(self._hkey(), hd) if self._he is None else self._s.put_if_match(self._hkey(), hd, self._he)
         g = self._s.get(self._hkey())
         if not ok or g is None or g[0] != hd: raise Refusal(k, code="DURABLE_ML_LOG_HEAD_NOT_COMMITTED")
-        self._he = g[1]; self._n += 1
+        self._he = g[1]; self._n += 1; self._last = e["check"]
 class _Poison:
+    def _cur(self):
+        if getattr(self, "_replaying", False): return
+        if getattr(self, "_poisoned", False): raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
+        self._log.current()
     def _durable(self, ev):
         if getattr(self, "_poisoned", False): raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
         try: self._log.append(ev)
@@ -102,6 +113,18 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
         e = super().append_lifecycle(manifest_id, state, ts, reason, authority)
         if not self._replaying: self._durable({"op": "lifecycle", "mid": manifest_id, "state": state, "ts": ts, "reason": reason, "authority": authority})
         return e
+    def snapshot(self, request_id, event, manifest_id, request_start_ts=None):
+        if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
+        had = self._issued.get(request_id) if isinstance(request_id, str) else None; snap = super().snapshot(request_id, event, manifest_id, request_start_ts)
+        if not self._replaying and had is None: self._durable({"op": "snapshot", "rid": request_id, "ev": dict(event.__dict__), "mid": manifest_id, "start": request_start_ts})      # the ISSUE of a request snapshot survives a cold start
+        return snap
+    def compare_and_publish(self, snap, result):
+        if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
+        try: _enc(result)
+        except Exception: raise Refusal("result", code="DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE")      # refused BEFORE any effect: no canonical bytes are invented for a non-JSON payload
+        ev = getattr(snap, "event", None); before = (ev in self._published, self._events.get(ev)); out = super().compare_and_publish(snap, result)
+        if not self._replaying and (ev in self._published, self._events.get(ev)) != before: self._durable({"op": "publish", "rid": snap.request_id, "result": result})
+        return out
     @classmethod
     def recover(cls, log, allow_empty=False):
         r = cls(log); r._replaying = True
@@ -109,6 +132,11 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
             try:
                 if e["op"] == "manifest": r.register_manifest(GL.CertifiedGenerationManifest(**{k: _t(v) for k, v in e["m"].items()}))
                 elif e["op"] == "lifecycle": r.append_lifecycle(e["mid"], e["state"], e["ts"], e["reason"], e["authority"])
+                elif e["op"] == "snapshot": r.snapshot(e["rid"], GL.EventIdentity(**e["ev"]), e["mid"], e["start"])
+                elif e["op"] == "publish":
+                    sn = r.issued_snapshot(e["rid"])
+                    if sn is None: raise Refusal(e["rid"], code="DURABLE_ML_REPLAY_REFUSED:PUBLISH_WITHOUT_ISSUED_SNAPSHOT")
+                    r.compare_and_publish(sn, e["result"])
                 else: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
             except Refusal as x: raise Refusal(x.code, code="DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
@@ -144,16 +172,16 @@ class DurableGenerationAuthority(_Poison, WF.GenerationAuthority):
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
         r._replaying = False; return r
 class DurableDatasetAuthority(_Poison, DA.DatasetAuthority):
-    """Union declarations survive a cold start. NOT persisted: the ConsumptionClaim ledger (`record_claim`)."""
-    def __init__(self, datasets, generations, log): super().__init__(datasets, generations); self._log = log; self._poisoned = False; self._replaying = False
+    """Union declarations survive a cold start. The ConsumptionClaim ledger is persisted separately (DurableClaimLedger, passed as `claims`)."""
+    def __init__(self, datasets, generations, log, claims=None): super().__init__(datasets, generations, claims); self._log = log; self._poisoned = False; self._replaying = False
     def declare_union(self, caller, dataset_id, members=(), generation_ids=()):
         if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
         had = dataset_id in self._union; r = super().declare_union(caller, dataset_id, members, generation_ids)
         if not self._replaying and not had: self._durable({"op": "union", "caller": caller, "ds": dataset_id, "members": list(members), "gens": list(generation_ids)})
         return r
     @classmethod
-    def recover(cls, datasets, generations, log, allow_empty=False):
-        r = cls(datasets, generations, log); r._replaying = True
+    def recover(cls, datasets, generations, log, allow_empty=False, claims=None):
+        r = cls(datasets, generations, log, claims); r._replaying = True
         for e in log.events(allow_empty):
             try:
                 if e["op"] != "union": raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
@@ -161,3 +189,42 @@ class DurableDatasetAuthority(_Poison, DA.DatasetAuthority):
             except Refusal as x: raise Refusal(x.code, code=x.code if x.code.startswith("DURABLE_ML_") else "DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
         r._replaying = False; return r
+
+from . import consumption_claim as CC
+class DurableClaimLedger(_Poison, CC.ClaimLedger):
+    """Consumption claims (immutable, family-ledger-bound) survive a cold start; replay goes through `record`, so every claim is re-validated (era, ledger availability, immutability)."""
+    def __init__(self, log): super().__init__(); self._log = log; self._poisoned = False; self._replaying = False
+    def record(self, claim, *, manifest_feed_era_id=None):
+        if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
+        n = len(self._c); r = super().record(claim, manifest_feed_era_id=manifest_feed_era_id)
+        if not self._replaying and len(self._c) > n:
+            fl = None if claim.family_ledger is None else dict(claim.family_ledger.__dict__)
+            self._durable({"op": "claim", "id": claim.claim_id, "cb": claim.consumer_binding_id, "mid": claim.manifest_id, "ts": claim.claim_ts, "ab": claim.authority_bearing, "era": claim.feed_era_id, "fl": fl, "mera": manifest_feed_era_id})
+        return r
+    @classmethod
+    def recover(cls, log, allow_empty=False):
+        r = cls(log); r._replaying = True
+        for e in log.events(allow_empty):
+            try:
+                if e["op"] != "claim": raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+                fl = None if e["fl"] is None else CC.FamilyLedgerRef(**e["fl"])
+                r.record(CC.ConsumptionClaim(e["id"], e["cb"], e["mid"], e["ts"], e["ab"], e["era"], fl), manifest_feed_era_id=e["mera"])
+            except Refusal as x: raise Refusal(x.code, code=x.code if x.code.startswith("DURABLE_ML_") else "DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
+            except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+        r._replaying = False; return r
+
+def _bound(cls, names):
+    import functools
+    for n in names:
+        f = getattr(cls, n)
+        def mk(f):
+            @functools.wraps(f)
+            def w(self, *a, **k): self._cur(); return f(self, *a, **k)
+            return w
+        setattr(cls, n, mk(f))
+_bound(DurableDatasetRegistry, ("register", "revoke", "link_binding", "manifest", "writer_of", "ledger", "is_revoked", "binding_index", "manifest_index"))
+_bound(DurableGenerationRegistry, ("register_manifest", "append_lifecycle", "eligible", "manifest_of", "read_class", "ledger", "snapshot", "issued_snapshot", "compare_and_publish", "retry_publish", "published", "reconstruct_for_event", "annotated"))
+_bound(DurableGenerationAuthority, ("write_manifest", "finalize", "correlate"))
+_bound(DurableDatasetAuthority, ("declare_union", "union_of", "gate", "request_binding", "derived_from"))
+_bound(DurableClaimLedger, ("record", "bound_ledger", "claims"))
+DurableGenerationRegistry.epoch = property(lambda self: (self._cur(), len(self._ledger))[1])

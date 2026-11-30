@@ -46,7 +46,7 @@ class Logs(unittest.TestCase):
     def test_unacknowledged_append_poisons_the_instance_and_other_winner_refuses(self):
         st = MemL(); d, g, ld, lg = fresh(st); d.register("w", ds("D1")); st.drop = True
         self.assertEqual(code(d.register, "w", ds("D2")), "DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER"); st.drop = False; self.assertEqual(code(d.register, "w", ds("D3")), "DURABLE_ML_INSTANCE_POISONED"); self.assertEqual(code(d.revoke, "w", "D1", 1, "r", "a"), "DURABLE_ML_INSTANCE_POISONED")
-        st2 = MemL(); a = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b._log.events(allow_empty=True); a.register("w", ds("D1")); self.assertEqual(code(b.register, "w", ds("D9")), "DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER")      # a concurrent writer already took sequence 0
+        st2 = MemL(); a = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b = DML.DurableDatasetRegistry({"w"}, "L", DML.EventLog(st2, "ml/ds", H)); b._log.events(allow_empty=True); a.register("w", ds("D1")); self.assertEqual(code(b.register, "w", ds("D9")), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED"); self.assertEqual(code(b._log.append, {"op": "x"}), "DURABLE_ML_LOG_APPEND_NOT_ACKNOWLEDGED_OR_OTHER_WINNER")      # the read/guard check refuses first; a true check-then-act race is still caught by the append CAS      # a concurrent writer already took sequence 0
 class Child(unittest.TestCase):
     def test_separate_os_process_rebuilds_both_registries_only_from_files(self):
         with tempfile.TemporaryDirectory() as t:
@@ -88,7 +88,7 @@ class Chain(_Cur):
         env = self._env(); cob, eb, ob = env[0], env[1], env[2]
         d2, g2, wf2, a2 = self._recover(wf=False); self.assertTrue(any(b.startswith("GENERATION_MISMATCH") for b in self._go((cob, eb, ob, g2, wf2, d2, a2), None).blockers))          # no recovered writer/finalizer audit
         d2, g2, wf2, a2 = self._recover(union=False); self.assertTrue(self._go((cob, eb, ob, g2, wf2, d2, a2), None).blockers)                                                            # no recovered union declarations
-        d2, g2, wf2, a2 = self._recover(); env2 = (cob, eb, ob, g2, wf2, d2, a2); d2.revoke("w", "D1", 100, "bad", "ROGUE"); self.assertIn("DATASET_REVOKED", self._go(env2, None).blockers); self.assertEqual(code(self._go, env, None), "DURABLE_ML_LOG_HEAD_NOT_COMMITTED")      # the ORIGINAL instance is now a stale writer (another writer advanced HEAD): it refuses rather than overwrite
+        d2, g2, wf2, a2 = self._recover(); env2 = (cob, eb, ob, g2, wf2, d2, a2); d2.revoke("w", "D1", 100, "bad", "ROGUE"); self.assertIn("DATASET_REVOKED", self._go(env2, None).blockers); self.assertEqual(code(self._go, env, None), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")      # the ORIGINAL instance is now stale (another writer advanced HEAD): it refuses rather than serve or overwrite
     def test_facade_and_union_recovery_refuses_unfaithful_logs(self):
         env = self._env(); d2 = DML.DurableDatasetRegistry.recover(DML.EventLog(self.st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL"); g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(self.st, "ml/gen", H))
         self.assertTrue(code(DML.DurableGenerationAuthority.recover, g2, {"MANIFEST_WRITER": {"other"}, "FINALIZER": {"f1"}}, "L", DML.EventLog(self.st, "ml/wf", H)).startswith("DURABLE_ML_REPLAY_REFUSED:ML_CALLER_NOT_GRANTED"))
@@ -155,3 +155,55 @@ class HeadCoherence(Chain):
         d2 = DML.DurableDatasetRegistry.recover(DML.EventLog(self.st, "ml/ds", H), {"w"}, "TEST-GRANT-LABEL"); self.assertEqual(code(DML.DurableDatasetAuthority.recover, d2, g2, DML.EventLog(Wrap(self.st, hide={self._last("ml/union")}), "ml/union", H)), "DURABLE_ML_LOG_TAIL_MISSING")
         self.assertEqual(self._rec_ds(Wrap(self.st, hide={self._last("ml/ds")})), "DURABLE_ML_LOG_TAIL_MISSING")              # affected ancestry unknown
         self.assertEqual(self._go(env, None).blockers, ())                                                                    # an UNRELATED actual BASE consume on the intact route still runs (the refused recovery changed nothing)
+
+class ReadBoundToOwningBasis(Chain):
+    test_each_missing_durable_piece_fails_closed_with_named_blockers_and_the_recovered_ledger_keeps_governing = None
+    test_facade_and_union_recovery_refuses_unfaithful_logs = None
+    test_consume_over_fully_recovered_registries_authority_and_facade_matches_the_original = None
+    def test_pre_linked_original_cannot_serve_current_after_another_genuine_instance_revokes_dataset_or_generation(self):
+        env = self._env(); self.assertEqual(self._go(env, None).blockers, ())                                             # FIRST consume pre-links BIND-B1 on the original
+        d2, g2, w2, a2 = self._recover(); d2.revoke("w", "D1", 100, "bad", "AUTH")
+        self.assertIn("DATASET_REVOKED", self._go((env[0], env[1], env[2], g2, w2, d2, a2), None).blockers)               # genuine fresh control
+        self.assertEqual(code(env[5].is_revoked, "D1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")                          # the original no longer answers False from its cache
+        self.assertEqual(code(self._go, env, None), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")                              # already-linked retry: named stale refusal, not usable
+        clk = RC_Clock(100); pol = RC.CurrentnessPolicy(10, frozenset({"TRAIN"}), frozenset(), "TEST"); gate = RC.RevocationCurrentnessGate(datasets=env[5], generations=env[3], clock=clk, policy=pol)
+        self.assertEqual(code(gate.observe, "w", "TRAIN", "D1", "G1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")           # a NEW own required-use observation over the stale ledgers also refuses
+    def test_generation_advance_genuine_current_restoration_and_unreadable_or_moving_head(self):
+        env = self._env(); self.assertEqual(self._go(env, None).blockers, ())
+        clk = RC_Clock(100); pol = RC.CurrentnessPolicy(10, frozenset({"TRAIN"}), frozenset(), "TEST"); gate = RC.RevocationCurrentnessGate(datasets=env[5], generations=env[3], clock=clk, policy=pol)
+        o = gate.observe("w", "TRAIN", "D1", "G1"); self.assertEqual(self._go(env, gate, currentness_observation=o, currentness_use="TRAIN").blockers, ())          # genuine current
+        d2, g2, w2, a2 = self._recover(); g2.append_lifecycle("G1", "REVOKED", 50, "bad", "A")                             # another genuine instance revokes the GENERATION
+        self.assertEqual(code(self._go, env, gate, currentness_observation=o, currentness_use="TRAIN"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")
+        self.assertEqual(code(env[3].eligible, "G1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")
+        d3, g3, w3, a3 = self._recover(); self.assertFalse(g3.eligible("G1"))                                              # refresh = recover: now sees the revocation
+        hk = "ml/gen/HEAD"; good = self.st.d[hk]; self.st.d[hk] = (b"{", 3); self.assertEqual(code(g3.eligible, "G1"), "DURABLE_ML_LOG_HEAD_CORRUPT"); del self.st.d[hk]; self.assertEqual(code(g3.eligible, "G1"), "DURABLE_ML_LOG_TAIL_MISSING"); self.st.d[hk] = good; self.assertFalse(g3.eligible("G1"))      # unknown/unreadable HEAD, then restoration
+        class Boom(MemL):
+            def get(s, k): raise OSError("x")
+        b = Boom(); b.d = self.st.d; g3._log._s = b; self.assertEqual(code(g3.eligible, "G1"), "DURABLE_ML_LOG_BASIS_UNREADABLE")
+        g3._log._s = self.st; g3._log._s = Wrap(self.st, moving="ml/gen/HEAD"); self.assertEqual(code(g3.eligible, "G1"), "DURABLE_ML_LOG_BASIS_MOVED")
+    def test_unrelated_actual_consume_on_a_fresh_current_route_is_unaffected(self):
+        env = self._env(); self.assertEqual(self._go(env, None).blockers, ()); self.assertEqual(self._go(env, None).blockers, ())      # nobody else advanced: the original stays current and usable (idempotent retry logs nothing)
+        d2, g2, w2, a2 = self._recover(); self.assertEqual(self._go((env[0], env[1], env[2], g2, w2, d2, a2), None).blockers, ())            # a recovered route over the unchanged store is current and usable
+        d2.register("w", ds("D3")); self.assertEqual(code(self._go, env, None), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")      # an UNRELATED genuine write on the recovered route advanced the shared log: the ORIGINAL must refresh (named), never serve cached state
+from .test_r56_revocation_currentness import Clock as RC_Clock
+class OwningReadsAndNewDurables(Chain):
+    test_each_missing_durable_piece_fails_closed_with_named_blockers_and_the_recovered_ledger_keeps_governing = None
+    test_facade_and_union_recovery_refuses_unfaithful_logs = None
+    test_consume_over_fully_recovered_registries_authority_and_facade_matches_the_original = None
+    def test_same_n_different_last_and_union_log_advance_refuse_on_read(self):
+        env = self._env(); d = env[5]; self.assertIs(d.is_revoked("D1"), False)
+        hd = json.loads(self.st.d["ml/ds/HEAD"][0]); hd["last"] = "other"; hd.pop("check"); hd["check"] = H({"n": hd["n"], "last": hd["last"]}); good = self.st.d["ml/ds/HEAD"]; self.st.d["ml/ds/HEAD"] = (DML._enc(hd), good[1]); self.assertEqual(code(d.is_revoked, "D1"), "DURABLE_ML_LOG_HEAD_MISMATCH"); self.st.d["ml/ds/HEAD"] = good; self.assertIs(d.is_revoked("D1"), False)
+        d2, g2, w2, a2 = self._recover(); a2.declare_union("w", "D9x", ()) if False else None
+        d2.register("w", ds("D9")); a2.declare_union("w", "D9", ()); self.assertEqual(code(env[6].union_of, "D1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED"); self.assertEqual(code(env[6].gate, "D1"), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")      # the union log advanced under the original authority
+    def test_request_snapshot_issue_and_publish_survive_cold_recovery_and_changed_reuse_refuses(self):
+        env = self._env(); reg = env[3]; s1 = reg.snapshot("rq1", ev(100), "G1", 100); self.assertEqual(reg.snapshot("rq1", ev(100), "G1", 100), s1); n = len([k for k in self.st.d if k.startswith("ml/gen/") and not k.endswith("HEAD")])
+        self.assertEqual(code(reg.compare_and_publish, s1, {"x": object()}), "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"); out = reg.compare_and_publish(s1, {"p": [1, 2]}); self.assertEqual(out.status, "PUBLISHED")
+        g2 = DML.DurableGenerationRegistry.recover(DML.EventLog(self.st, "ml/gen", H)); self.assertEqual(g2.issued_snapshot("rq1"), s1); self.assertEqual(g2.published(s1.event), reg.published(s1.event)); self.assertEqual(g2.compare_and_publish(s1, {"p": [1, 2]}).reason, "ALREADY_PUBLISHED_IDEMPOTENT")
+        self.assertEqual(code(g2.snapshot, "rq1", ev(100), "G2", 100), "ML_REQUEST_ID_REUSED_WITH_DIFFERENT_BINDING"); self.assertEqual(len([k for k in self.st.d if k.startswith("ml/gen/") and not k.endswith("HEAD")]), n + 1)
+        k = sorted(k for k in self.st.d if k.startswith("ml/gen/") and not k.endswith("HEAD"))[-1]; saved = self.st.d.pop(k); self.assertEqual(code(DML.DurableGenerationRegistry.recover, DML.EventLog(self.st, "ml/gen", H)), "DURABLE_ML_LOG_TAIL_MISSING"); self.st.d[k] = saved
+    def test_claims_survive_cold_recovery_stay_immutable_and_omission_refuses(self):
+        from stage_a.ml import consumption_claim as CC
+        st = MemL(); led = DML.DurableClaimLedger(DML.EventLog(st, "ml/claims", H)); fl = CC.FamilyLedgerRef("s", "1", "h", 5); c = CC.ConsumptionClaim("c1", "B1", "D1", 10, True, "ERA", fl); led.record(c, manifest_feed_era_id="ERA"); led.record(c, manifest_feed_era_id="ERA")
+        l2 = DML.DurableClaimLedger.recover(DML.EventLog(st, "ml/claims", H)); self.assertEqual(l2.claims(), led.claims()); self.assertEqual(code(l2.record, CC.ConsumptionClaim("c1", "B1", "D1", 10, True, "ERA", CC.FamilyLedgerRef("s", "2", "h", 5)), manifest_feed_era_id="ERA"), "CONSUMPTION_CLAIM_IMMUTABLE")
+        self.assertEqual(code(DML.DurableClaimLedger.recover, DML.EventLog(Wrap(st, hide={"ml/claims/0000000000"}), "ml/claims", H)), "DURABLE_ML_LOG_TAIL_MISSING"); self.assertEqual(code(DML.DurableClaimLedger.recover, DML.EventLog(st, "ml/claims", H)), None)
+        led.record(CC.ConsumptionClaim("c2", "B1", "D1", 11, False, "ERA", None), manifest_feed_era_id="ERA"); self.assertEqual(code(l2.claims), "DURABLE_ML_INSTANCE_STALE_LOG_ADVANCED")
