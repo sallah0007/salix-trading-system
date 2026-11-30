@@ -34,6 +34,7 @@ from .test_r53_ml_view_in_consumer_path import ident
 approve_test_adapter(FileObjectStore)
 from .test_r37_sim_publication_path import supplied as _supplied
 FA_ID = _supplied().feature_id
+FKC = FeatureKey(Scope("XAUUSD", "H4"), "mom5", "1"); FC_ID = b"C" * 16        # a third, USABLE separate feature (no required upstream)
 PIN_KEY = "TESTREQ/view-pin/fv-1"        # labelled TEST request evidence, not a canonical wire/principal
 FACTS_KEY = "TESTREQ/consume-facts/v1"; FKA = FeatureKey(Scope("XAUUSD", "H4"), "mom3", "1")   # facts are stored per consumed feature under FACTS_KEY + "/" + feature_id.hex(); FKA = the DISTINCT second feature (mom3)     # labelled SUPPLIED TEST request evidence (the join/catalog/health FACT INPUTS); persisting an assertion does not qualify it
 def facts_record(fid=None, ver=None):
@@ -156,14 +157,16 @@ def worker(d, mode):
     if exact_ok and o_ex is not None and snap is not None: run("exact_snapshot", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv, snapshot=snap))
     if exact_ok and o_ex is not None: run("exact", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv)); run("exact_again", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv))
     if o_lg is not None: run("legacy_same_feature_no_view", lambda: consume("B1", "BIND-B1", e_lg, o_lg))
-    # ---- DISTINCT feature control (mom3, FA): its own publication path recovered from the SAME directory, its own window and its own persisted facts, through the ACTUAL consume
-    try:
-        FA = FA_ID; sja = ObjectStoreJournal(rig.store, "SIMPUB-XAUUSD-mom3", "wW"); sja.acquire_epoch(); ja = rig.journals.journal(FKA.namespace())
-        coa = CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=core, path=SP.SimulationPublicationPath(rig.store, ja, sja, SPEC), gateway_factory=lambda proj: _gw(proj, core, fs), l2_scope_resolver=RES); coa.recover_publication(FKA)
-        ea = _entry(fid=FA, ver=FKA.feature_version); ha = core.gateway_health(FKA.key(), FKA.feature_version, 12, R("hl-A1"), 11, binding=G.HealthBinding(FA, FKA.feature_version, I, I), require_ancestry=True)
-        oa = coa.gateway.resolve_window("ml-A1", FI("ML", "BIND-A1", "XAUUSD", "A1"), ea, I, I, 3, 20, ha); out["distinct_window"] = type(oa).__name__
-        run("distinct_feature", lambda: consume("A1", "BIND-A1", ea, oa, co_=coa))
-    except Exception as e_: out["distinct_feature"] = {"exc": type(e_).__name__, "msg": str(e_)[:200]}
+    # ---- DISTINCT features through the ACTUAL consume (each: own composition/publication path recovered from the SAME directory, own window, own persisted facts). mom3 (FA) = EXCLUDED/required-upstream-not-delivered non-interference control; mom5 (FC) = a genuinely USABLE separate feature
+    for tag, FKX, FX_, key, bind in (("A1", FKA, FA_ID, "distinct_feature", "BIND-A1"), ("C1", FKC, FC_ID, "usable_separate_feature", "BIND-C1")):
+        try:
+            sjx = ObjectStoreJournal(rig.store, "SIMPUB-XAUUSD-" + FKX.feature_id, "wW"); sjx.acquire_epoch(); jx = rig.journals.journal(FKX.namespace())
+            cox = CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=core, path=SP.SimulationPublicationPath(rig.store, jx, sjx, SPEC), gateway_factory=lambda proj: _gw(proj, core, fs), l2_scope_resolver=RES); cox.recover_publication(FKX)
+            ex = _entry(fid=FX_, ver=FKX.feature_version); hx = core.gateway_health(FKX.key(), FKX.feature_version, 12, R("hl-" + tag), 11, binding=G.HealthBinding(FX_, FKX.feature_version, I, I), require_ancestry=True)
+            ox = cox.gateway.resolve_window("ml-" + tag, FI("ML", bind, "XAUUSD", tag), ex, I, I, 3, 20, hx); out[key + "_window"] = type(ox).__name__
+            run(key, lambda: consume(tag, bind, ex, ox, co_=cox))
+        except Exception as e_: out[key] = {"exc": type(e_).__name__, "msg": str(e_)[:200]}
+    out["distinct_window"] = out.get("distinct_feature_window")
     print(json.dumps(out))
 def main(d, mode):
     try: worker(d, mode)

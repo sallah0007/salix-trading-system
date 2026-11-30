@@ -33,11 +33,21 @@ class ColdParent(MV.ViewInPath):
         from .test_r29_generation_lifecycle import ev
         x = CP.MLConsumerPath(gateway=coa.gateway, final_store=coa.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB).consume("w", dsr.manifest("D1"), ea, oa, "ml-A1", joins=j, row_id="row-A1", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=CC.health_from(fr, ea), catalog_snapshot={(ea.feature_id.hex(), ea.feature_version): tuple(fr["catalog"])})
         self.distinct = summ(x)
+        # a genuinely USABLE separate feature (mom5): no required upstream, accepted+published, own window, own facts; delivered through the ACTUAL consume
+        pc, fkc, coc = self._C; self.assertEqual((fkc.feature_id, fkc.feature_version), (CC.FKC.feature_id, CC.FKC.feature_version))
+        coc._gf = lambda proj: _gw(proj, self.c, self.final_raw())                                                              # BEFORE accept: the gateway must be built over the GTAB tables and the durable final store
+        rc = coc.accept_and_publish(pc, supplied(feature_id=CC.FC_ID), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=AP, accept_fn=self.acc); self.assertEqual(rc.status, "PUBLISHED_SIMULATION")
+        self.c.declare_ancestry_complete(fkc.key(), "src"); bc = CC.G.HealthBinding(CC.FC_ID, fkc.feature_version, I, I); self.c.associate_subject(fkc.key(), bc, "assoc")
+        ec = _entry(fid=CC.FC_ID, ver=fkc.feature_version); hc = self.c.gateway_health(fkc.key(), fkc.feature_version, 12, R("hl-C1"), 11, binding=bc, require_ancestry=True)
+        oc = coc.gateway.resolve_window("ml-C1", CC.FI("ML", "BIND-C1", "XAUUSD", "C1"), ec, I, I, 3, 20, hc); self.assertEqual(type(oc).__name__, "Binding")
+        frc = CC.facts_record(CC.FC_ID, "1")
+        x = CP.MLConsumerPath(gateway=coc.gateway, final_store=coc.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB).consume("w", dsr.manifest("D1"), ec, oc, "ml-C1", joins=CC.joins_from(frc, ec, "BIND-C1", "G1", reg.manifest_of("G1"), reg), row_id="row-C1", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=CC.health_from(frc, ec), catalog_snapshot={(ec.feature_id.hex(), ec.feature_version): tuple(frc["catalog"])})
+        self.usable_sep = summ(x); self.assertEqual(self.usable_sep["blockers"], []); self.assertTrue(self.usable_sep["usable"]); self.assertFalse(self.usable_sep["qualified"])
     def seed(self):
-        self._A = self._feature("mom3", 1)                                                                                  # created BEFORE build(): a later _feature() would fence this one's claims writer
+        self._C = self._feature("mom5", 3); self._A = self._feature("mom3", 1)                                                                                  # created BEFORE build(): a later _feature() would fence this one's claims writer
         go, fv, m, st, res = self.build(); self.go = go; self.seed_distinct(); self.pin = m.replay_identity; self.m = m
         self.assertTrue(self.fs.put_if_absent(CC.PIN_KEY, self.pin.encode()))                                                  # the ORIGINAL requested identity, persisted as labelled TEST request evidence (separately from the view)
-        for fid_ in (CC.FB, CC.FA_ID): self.assertTrue(self.fs.put_if_absent(CC.FACTS_KEY + "/" + fid_.hex(), json.dumps(CC.facts_record(fid_, "1"), sort_keys=True).encode()))                                       # labelled SUPPLIED fact inputs (joins/catalog/health), persisted
+        for fid_ in (CC.FB, CC.FA_ID, CC.FC_ID): self.assertTrue(self.fs.put_if_absent(CC.FACTS_KEY + "/" + fid_.hex(), json.dumps(CC.facts_record(fid_, "1"), sort_keys=True).encode()))                                       # labelled SUPPLIED fact inputs (joins/catalog/health), persisted
         self.fv = fv = dict(fv, expected_replay_identity=self.pin); return go, fv, m, st, res
     def parent(self):
         go, fv, m, st, res = self.seed(); sc = CC.snap_core(self.rig.store, "wP")
@@ -52,6 +62,7 @@ class ColdParent(MV.ViewInPath):
         self.assertGreater(w["recovered"]["core_head"], 0)
         for n_ in ("exact", "exact_again", "exact_snapshot"): self.assertNotIn("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD", w[n_]["held"], n_)                  # the ORIGINAL requested identity was read back from the store and fed to the existing expected_replay_identity
         self.assertEqual(w["distinct_window"], "NonDeliveryResolution"); self.assertEqual(w["distinct_feature"], self.distinct); self.assertEqual(self.distinct["blockers"], ["ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED"]); self.assertFalse(self.distinct["usable"])   # a genuinely DISTINCT feature (mom3) through the actual consume: same outcome as the parent
+        self.assertEqual(w["usable_separate_feature_window"], "Binding"); self.assertEqual(w["usable_separate_feature"], self.usable_sep)       # a USABLE separate feature delivered through the actual consume in the NEW worker (BEFORE any tampering)
         self.assertEqual(w["snapshot_state"], "RESOLVED"); self.assertEqual(w["snapshot_hash"], self.snap["resolved_manifest_hash"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"]); self.assertEqual(par["exact_snapshot"]["blockers"], [])      # the same composition re-resolved from the REPLAYED snapshot Core
     # ---- negatives/restoration: each runs a SEPARATE OS worker over a COPY of the seeded directory, tampered ONLY through the store's public CAS (or file removal for 'missing')
     def copy_of(self, tag):
@@ -64,7 +75,7 @@ class ColdParent(MV.ViewInPath):
         par = self.parent(); hs = self.parts["hs"]; good = child(self.fs._r); self.assertEqual(good["exact"], par["exact"])
         # 1. corrupt VIEW record
         d = self.copy_of("view"); k = self.keys(d, "ml/featureview/")[0]; orig = self.tamper(d, k, self.flip); w = child(d)
-        self.assertEqual(w["distinct_feature"], self.distinct, w); self.assertEqual(w["exact"], {"refused": "FEATURE_VIEW_DURABLE_DECODE_FAILED"}, w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])                       # the unrelated legacy BASE still delivers, identical to the parent's
+        self.assertEqual(w["distinct_feature"], self.distinct, w); self.assertEqual(w["usable_separate_feature"], self.usable_sep, w); self.assertEqual(w["exact"], {"refused": "FEATURE_VIEW_DURABLE_DECODE_FAILED"}, w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])                       # the unrelated legacy BASE still delivers, identical to the parent's
         self.tamper(d, k, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])                                                                         # exact restoration
         # 2. MISSING view record (file removed from the copy) -> HELD/denied, not promoted by absence
         d = self.copy_of("noview"); fsx = FileObjectStore(d); os.remove(fsx._p(k)); w = child(d); self.assertEqual(w["exact"]["blockers"], ["TRACKER_ML_VIEW_NOT_REGISTERED"], w); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"])
@@ -108,7 +119,7 @@ class ColdParent(MV.ViewInPath):
                              ("catalog", lambda r: r.update(catalog=["d", "f", "x"]), "JOIN_J2_INCLUDED_FEATURES_MISMATCH"), ("closure", lambda r: r["health"].update(closure=[]), "HEALTH_REFUSE_ENTRY_NOT_IN_CONSUMER_CLOSURE")):
             d, orig = mutated(tag, f); w = child(d)
             for n in ("exact", "exact_again", "exact_snapshot", "legacy_same_feature_no_view"): self.assertEqual(w[n]["blockers"], [code], (tag, n, w)); self.assertFalse(w[n]["usable"])
-            self.assertEqual(w["distinct_feature"], self.distinct, (tag, w))                                          # blast radius: the DISTINCT feature (own facts, own window) is unaffected
+            self.assertEqual(w["usable_separate_feature"], self.usable_sep, (tag, w)); self.assertEqual(w["distinct_feature"], self.distinct, (tag, w))                                          # blast radius: the DISTINCT feature (own facts, own window) is unaffected
             FileObjectStore(d); fsx = FileObjectStore(d); g = fsx.get(K); self.assertTrue(fsx.put_if_match(K, orig, g[1])); w = child(d); self.assertEqual(w["exact"], par["exact"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"])   # exact restoration
         d, orig = mutated("failed", lambda r: r["health"].update(failed=[CC.FB.hex()])); w = child(d); self.assertEqual(w["exact"], {"refused": "FAILED_SUBJECT_NOT_AN_IDENTITY"}, w)                                            # the owning Health check refuses a non-identity failed subject
         d, orig = mutated("foreign", lambda r: r.update(feature_version=99)); w = child(d)
