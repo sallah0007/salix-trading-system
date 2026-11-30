@@ -5,6 +5,7 @@ source, so none is invented. News/Context Health has no governed profile home ye
 solved here. Health evidence never becomes control (H: BLOCK != CONTROL)."""
 import json
 from ..errors import Refusal
+from ..timestamps import is_ts
 
 REQUIRED = ("SOURCE_AUTHORITY_REF", "SUBJECT_IDENTITY", "PRODUCER_ID", "PRODUCER_VERSION", "HEALTH_PROFILE_ID", "HEALTH_PROFILE_VERSION",
             "HEALTH_POLICY_ID", "HEALTH_POLICY_VERSION", "PRODUCER_REPORTED_LOCAL_STATE", "EVIDENCE_REF", "REASON_CODE", "REASON_CODE_VERSION",
@@ -33,7 +34,8 @@ def check_envelope(e: dict, known_schema_versions) -> None:
     if e["EFFECTIVE_FROM_BASIS"] not in FROM_BASIS:
         raise Refusal(str(e["EFFECTIVE_FROM_BASIS"]), code="BAD_EFFECTIVE_FROM_BASIS")
     et = e["EFFECTIVE_TO"]
-    if et != "OPEN" and (type(et) is not int or et < e["EFFECTIVE_FROM"]):
+    if not is_ts(e["EFFECTIVE_FROM"]): raise Refusal("time fields", code="HEALTH_ENVELOPE_TIME_MALFORMED")      # R56 D18: EFFECTIVE_FROM is COMPARED with EFFECTIVE_TO here, so it must be a real signed-INT64 timestamp (NaN made `<` False; str crashed). Other envelope time fields are not compared in this module and no type is asserted for them; VALIDITY_EXPIRES_AT is typed where it is used (derive_silence)
+    if et != "OPEN" and (not is_ts(et) or et < e["EFFECTIVE_FROM"]):
         raise Refusal(str(et), code="BAD_EFFECTIVE_TO")
     if type(e["PRODUCER_SEQUENCE"]) is not int or e["PRODUCER_SEQUENCE"] < 0:
         raise Refusal("PRODUCER_SEQUENCE", code="BAD_PRODUCER_SEQUENCE")
@@ -62,6 +64,7 @@ def derive_silence(now: int, validity_expires_at: int, expectation: str):
     """NO_HEARTBEAT after validity expiry derives STALE_NO_PRODUCER; silence is never HEALTHY; EXPECTATION_UNKNOWN != NOT_EXPECTED."""
     if expectation not in EXPECTATION:
         raise Refusal(expectation, code="BAD_EXPECTATION_STATE")
+    if not (is_ts(now) and is_ts(validity_expires_at)): raise Refusal("silence times", code="HEALTH_SILENCE_TIME_MALFORMED")      # R56 D18: an inf expiry returned None (silence never became STALE); fail closed on the unread
     if now <= validity_expires_at:
         return None
     if expectation == "EXPECTED":

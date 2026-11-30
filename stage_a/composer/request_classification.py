@@ -11,6 +11,7 @@ NO_QUANT_FEATURE = "NO_QUANT_FEATURE"
 ROUTES = (DIRECT_TRACKER_FEATURE, COMPOSER_BUILT_QUANT_FEATURE, NO_QUANT_FEATURE)
 
 def route_from_adapter(classification: str) -> str:
+    if type(classification) is not str: raise Refusal("classification type", code="UNKNOWN_CLASSIFICATION")      # R56 D8: only an exact str is compared; a foreign object with a permissive __eq__ is never routed
     if classification == A.QUANT_FEATURE:
         return COMPOSER_BUILT_QUANT_FEATURE
     if classification == A.NO_QUANT_FEATURE:
