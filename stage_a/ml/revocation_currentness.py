@@ -35,7 +35,7 @@ class RevocationCurrentnessGate:
         return t
     def _heads(self): return tuple(self._d.ledger()), tuple(self._g.ledger())
     def observe(self, consumer, use, dataset_id, generation_id):
-        if not (_s(consumer) and _s(use) and _s(dataset_id) and _s(generation_id)): raise Refusal("observe", code="REVOCATION_OBSERVATION_REQUEST_MALFORMED")
+        if not (_s(consumer) and _s(use) and (_s(dataset_id) or dataset_id is None) and (_s(generation_id) or generation_id is None) and (dataset_id is not None or generation_id is not None)): raise Refusal("observe", code="REVOCATION_OBSERVATION_REQUEST_MALFORMED")
         a = self._heads(); b = self._heads()
         if a != b: raise Refusal("ledger", code="REVOCATION_LEDGER_READBACK_DISAGREES")      # independent readback of the owning heads; a moving head is never stamped
         self._n += 1; ts = self._now()
