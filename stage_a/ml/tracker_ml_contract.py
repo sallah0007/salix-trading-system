@@ -47,17 +47,51 @@ class FeatureViewManifest:
 def _body(m): d = dict(m.__dict__); d.pop("replay_identity"); return d
 
 class FeatureViewStore:
-    def __init__(self, grants=None):
+    """p337 immutable manifest store. In-memory by default (legacy, unchanged). OPTIONAL SUPPLIED durability (R56): `durable=(object_store, encode, decode)` - the ObjectStore port plus a SUPPLIED codec (`encode(manifest)->bytes`, `decode(bytes)->manifest`); NO canonical wire format, hash rule or identity is invented here. `register` writes through with write-once (`put_if_absent`) semantics and re-reads/decodes what is
+    actually stored; `get` on a cache miss reads the durable record, decodes it, and refuses a record that is not a FeatureViewManifest, names a different manifest_id (foreign/swapped), or does not re-encode to the exact stored bytes (body drift / codec disagreement). An unreadable/absent record is None (a consumer then HELD), never a fabricated view. The codec is part of the SUPPLIED authority: the store does not verify that it is the admitted one."""
+    def __init__(self, grants=None, *, durable=None):
         self._m = {}; self._grants = None if grants is None else frozenset(grants)
         if self._grants is not None and not (self._grants and all(_s(g) for g in self._grants)): raise Refusal("grants", code="ML_PRINCIPAL_GRANTS_INVALID")
+        if durable is not None and not (isinstance(durable, tuple) and len(durable) == 3 and all(callable(getattr(durable[0], n, None)) for n in ("get", "put_if_absent")) and callable(durable[1]) and callable(durable[2])): raise Refusal("durable", code="FEATURE_VIEW_DURABLE_PORT_INVALID")
+        self._d = durable
+    @staticmethod
+    def _key(mid): import hashlib; return "ml/featureview/" + hashlib.sha256(mid.encode("utf-8")).hexdigest()
+    def _enc(self, m):
+        try: b = self._d[1](m)
+        except Refusal: raise
+        except Exception: raise Refusal(m.manifest_id, code="FEATURE_VIEW_DURABLE_CODEC_RAISED")
+        if type(b) is not bytes or not b: raise Refusal(m.manifest_id, code="FEATURE_VIEW_DURABLE_CODEC_MALFORMED")
+        return b
+    def _load(self, mid):
+        g = self._d[0].get(self._key(mid))
+        if g is None: return None
+        raw = g[0]
+        try: m = self._d[2](raw)
+        except Refusal: raise
+        except Exception: raise Refusal(mid, code="FEATURE_VIEW_DURABLE_DECODE_FAILED")
+        if not isinstance(m, FeatureViewManifest): raise Refusal(mid, code="FEATURE_VIEW_DURABLE_NOT_A_MANIFEST")
+        if m.manifest_id != mid: raise Refusal(mid, code="FEATURE_VIEW_DURABLE_FOREIGN_MANIFEST")
+        if self._enc(m) != raw: raise Refusal(mid, code="FEATURE_VIEW_DURABLE_BODY_DRIFT")
+        return m
     def register(self, caller, m):
         if self._grants is None: raise Refusal("grants", code="ML_PRINCIPAL_GRANTS_UNBOUND_HELD")
         if caller not in self._grants: raise Refusal("caller", code="ML_CALLER_NOT_GRANTED")
         if not (isinstance(m, FeatureViewManifest) and _s(m.manifest_id)): raise Refusal("manifest", code="FEATURE_VIEW_MANIFEST_MALFORMED")
         old = self._m.get(m.manifest_id)
+        if old is None and self._d is not None: old = self._load(m.manifest_id)                           # another instance/process may already hold it
         if old is not None and old != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
+        if self._d is not None and old is None:
+            self._d[0].put_if_absent(self._key(m.manifest_id), self._enc(m)); stored = self._load(m.manifest_id)
+            if stored != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")           # lost a race to a different body, or the store did not keep what was written
         self._m[m.manifest_id] = m; return m
-    def get(self, mid): return self._m.get(mid)
+    def get(self, mid):
+        m = self._m.get(mid)
+        if self._d is not None and _s(mid):                                                                 # with a durable record the cache is never trusted: re-read, re-decode, re-encode every time
+            d = self._load(mid)
+            if m is not None and d != m: raise Refusal(mid, code="FEATURE_VIEW_DURABLE_DRIFT_FROM_CACHE")
+            if d is not None: self._m[mid] = d
+            m = d if d is not None else m
+        return m
 
 def _ivs(m):
     """Return {name: (start, end)} or None when malformed."""
