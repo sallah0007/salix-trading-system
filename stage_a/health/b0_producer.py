@@ -7,6 +7,8 @@ import copy, hashlib, json
 from dataclasses import dataclass
 from ..errors import Refusal
 from . import adapters as AD, envelope as EN
+from .profile_registry import HealthProfileRegistry, DOMAIN as PR_DOMAIN, _shape as PR_shape
+from ..storage.byte_primitives import domain_hash
 
 SLOTS = ("health_profile", "health_policy", "critical_set", "producer", "reason_for", "expectation_for", "times_for", "integrity_for", "event_id_for", "authority_state", "instrument_id", "schema_version", "known_schema_versions", "state_policy")
 LABEL = "B0_CANDIDATE_UNADMITTED"
@@ -33,10 +35,12 @@ def receipt_of(obs, *, expected_subject) -> OwnedFactReceipt:
     return OwnedFactReceipt(obs.kind, tuple(obs.subject), obs.source_ref, basis, hashlib.sha256(_canon(obs.facts).encode()).hexdigest())
 
 class B0Producer:
-    def __init__(self, profile, sink, *, journals, profile_resolver=None):
+    def __init__(self, profile, sink, *, journals, profile_resolver=None, profile_pin_of=None):
         if not callable(getattr(sink, "commit", None)) or not callable(getattr(sink, "readback", None)): raise Refusal("sink", code="B0_SINK_NOT_IDEMPOTENT_INTERFACE")
         if journals is None or not callable(getattr(journals, "journal", None)): raise Refusal("journals", code="B0_JOURNALS_PORT_MISSING")
         if profile_resolver is not None and not callable(profile_resolver): raise Refusal("profile_resolver", code="B0_PROFILE_RESOLVER_INVALID")
+        if profile_pin_of is not None and not callable(profile_pin_of): raise Refusal("profile_pin_of", code="B0_PROFILE_PIN_PORT_INVALID")
+        self._pin_of = profile_pin_of                                        # OPTIONAL SUPPLIED admitted-pin authority (id, version) -> pin; REQUIRED for any resolver that is not the checked HealthProfileRegistry.resolve_for_envelope (which pins from its OWN admission)
         self._pr = profile_resolver                                          # OPTIONAL SUPPLIED pinned-profile readback (e.g. HealthProfileRegistry.resolve_for_envelope); absent = the envelope's profile stays an explicitly UNADMITTED legacy candidate
         self._p, self._sink, self._js = dict(profile or {}), sink, journals; self._ar = EN.AntiReplay(); self._seq = {}; self._done = {}
     def _held(self):
@@ -84,8 +88,19 @@ class B0Producer:
         try: ans = self._pr(copy.deepcopy(env))
         except Refusal as e: raise Refusal(i, code="B0_PROFILE_NOT_PINNED_ADMITTED:" + str(e.code))
         except Exception: raise Refusal(i, code="B0_PROFILE_RESOLVER_RAISED")
-        ok = isinstance(ans, tuple) and len(ans) == 2 and isinstance(ans[0], dict) and isinstance(ans[1], str) and len(ans[1]) == 64
+        ok = isinstance(ans, tuple) and len(ans) == 2 and isinstance(ans[0], dict) and type(ans[1]) is str and len(ans[1]) == 64 and all(c in "0123456789abcdef" for c in ans[1])
         if not ok or ans[0].get("HEALTH_PROFILE_ID") != i or ans[0].get("HEALTH_PROFILE_VERSION") != v: raise Refusal(i, code="B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
+        try: cand = domain_hash(PR_DOMAIN, PR_shape(ans[0]))                      # the registry's OWN canonical body/hash rule (no new codec)
+        except Refusal: raise Refusal(i, code="B0_PROFILE_BODY_NOT_CANONICAL_RECORD")
+        if cand != ans[1]: raise Refusal(i, code="B0_PROFILE_BODY_DIGEST_MISMATCH")      # body drifted from the pin it is returned with
+        pr = self._pr
+        own = getattr(pr, "__self__", None) is not None and type(pr.__self__) is HealthProfileRegistry and getattr(pr, "__func__", None) is HealthProfileRegistry.resolve_for_envelope
+        if self._pin_of is not None:
+            try: want = self._pin_of(i, v)
+            except Exception: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_RAISED")
+            if type(want) is not str or len(want) != 64: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_ANSWER_MALFORMED")
+            if want != ans[1]: raise Refusal(i, code="B0_PROFILE_NOT_THE_ADMITTED_PIN")      # self-consistent replacement body+digest is not admission
+        elif not own: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD")      # arbitrary resolver can supply BOTH body and digest: no admission without a bound pin
         return "PROFILE_PINNED_BODY_VERIFIED"
     def _commit(self, env):
         eid = env["HEALTH_EVENT_ID"]; pre = self._sink.readback(eid)

@@ -5,14 +5,15 @@ A pass is a candidate engineering check, never an acceptance or gate clearance."
 from dataclasses import dataclass
 from ..errors import Refusal
 REQ_CLASSES = ("REQUIRED", "PREFERRED", "OPTIONAL", "EXPERIMENTAL")           # source-given four classes
-FIELDS = ("consumer", "build", "policy", "purpose", "run", "attempt", "instrument", "timeframes", "horizon", "asof_interval", "features", "vintage_requirements", "event_context_request", "source_provider_constraints", "missingness_behavior", "cross_instrument_permission", "label_access_class")
+FIELDS = ("consumer", "build", "policy", "purpose", "run", "attempt", "instrument", "timeframes", "horizon", "asof_interval", "features", "vintage_requirements", "event_context_request", "source_provider_constraints", "missingness_behavior", "cross_instrument_permission", "label_access_class", "raw_semantic_requirements")
 def _s(x): return isinstance(x, str) and bool(x)
 @dataclass(frozen=True)
 class ConsumerRequestManifest:
     consumer: str; build: str; policy: str; purpose: str; run: str; attempt: str; instrument: str; timeframes: tuple; horizon: str; asof_interval: tuple
     features: tuple            # ((feature_id, feature_version, requirement_class), ...)
     vintage_requirements: tuple; event_context_request: tuple; source_provider_constraints: tuple; missingness_behavior: str; cross_instrument_permission: bool; label_access_class: str
-    def validate(self, *, label_access_classes, missingness_behaviors):
+    raw_semantic_requirements: tuple = None      # Registry p320 'raw/semantic requirements': ((feature_id, feature_version, kind), ...) with `kind` from a SUPPLIED vocabulary; None = NOT CARRIED (legacy manifest: p320 raw/semantic part unmet, labelled, never a pass of `require_full`)
+    def validate(self, *, label_access_classes, missingness_behaviors, require_full=False, raw_semantic_kinds=None):
         """label_access_classes / missingness_behaviors are SUPPLIED vocabularies (source gives the field, not the values)."""
         if not (isinstance(label_access_classes, frozenset) and label_access_classes and isinstance(missingness_behaviors, frozenset) and missingness_behaviors): raise Refusal("vocab", code="CONSUMER_REQUEST_VOCABULARY_NOT_SUPPLIED_HELD")
         for f in ("consumer", "build", "policy", "purpose", "run", "attempt", "instrument", "horizon", "missingness_behavior", "label_access_class"):
@@ -32,11 +33,28 @@ class ConsumerRequestManifest:
             keys.add(e[:2])
         if self.label_access_class not in label_access_classes: raise Refusal(self.label_access_class, code="CONSUMER_REQUEST_LABEL_ACCESS_CLASS_UNKNOWN")
         if self.missingness_behavior not in missingness_behaviors: raise Refusal(self.missingness_behavior, code="CONSUMER_REQUEST_MISSINGNESS_BEHAVIOR_UNKNOWN")
+        rs = self.raw_semantic_requirements
+        if rs is None:
+            if require_full: raise Refusal("raw_semantic_requirements", code="CONSUMER_REQUEST_RAW_SEMANTIC_NOT_CARRIED_HELD")
+        else:
+            if not (isinstance(raw_semantic_kinds, frozenset) and raw_semantic_kinds): raise Refusal("kinds", code="CONSUMER_REQUEST_RAW_SEMANTIC_VOCABULARY_NOT_SUPPLIED_HELD")
+            if not (isinstance(rs, tuple) and rs): raise Refusal("raw_semantic_requirements", code="CONSUMER_REQUEST_FIELD_MISSING")
+            seen = set()
+            for e in rs:
+                if not (isinstance(e, tuple) and len(e) == 3 and _s(e[0]) and type(e[1]) is int and e[2] in raw_semantic_kinds and e[:2] in keys): raise Refusal(repr(e), code="CONSUMER_REQUEST_RAW_SEMANTIC_ENTRY_INVALID")
+                if e[:2] in seen: raise Refusal(repr(e), code="CONSUMER_REQUEST_RAW_SEMANTIC_DUPLICATE")
+                seen.add(e[:2])
 @dataclass(frozen=True)
 class ResponsePackage:
     request_policy: str; resolver_policy: str; instrument: str; timeframes: tuple; query_asof: int; features: tuple      # ((fid, ver, formula_hash, relationship_ref_or_None), ...)
     omissions: tuple                                                                                                  # ((fid, ver, reason_code), ...)
     package_hash: str
+    # Registry p321 full response fields. None = NOT CARRIED (legacy package; `require_full` refuses HELD). All shapes are structural (no wire/hash layout, no vocabulary invented).
+    request_policy_hash: str = None; resolver_policy_hash: str = None; watermarks: tuple = None          # current watermarks
+    snapshots: tuple = None                                                                               # ((timeframe, snapshot_or_bar_ref), ...)
+    lineage: tuple = None                                                                                 # ((feature_id, feature_version, dependency_vintage_lineage_ref), ...)
+    event_context: tuple = None; coverage_state: str = None                                               # exact Event/Context record refs + coverage state
+    tie_break: tuple = None                                                                               # ((feature_id, feature_version, candidate_tie_break_provenance_ref), ...)
 def _tup(x, code):
     if not isinstance(x, (tuple, list)): raise Refusal(code, code="CONSUMER_RESPONSE_SHAPE_INVALID")
     return tuple(tuple(e) if isinstance(e, (tuple, list)) else e for e in x)
@@ -49,11 +67,20 @@ def _pin(r):
         if not (isinstance(e, tuple) and len(e) == 4 and _s(e[0]) and type(e[1]) is int and _s(e[2]) and (e[3] is None or _s(e[3]))): raise Refusal(repr(e), code="CONSUMER_RESPONSE_FEATURE_ENTRY_INVALID")
     for o in om:
         if not (isinstance(o, tuple) and len(o) == 3 and _s(o[0]) and type(o[1]) is int and _s(o[2])): raise Refusal(repr(o), code="CONSUMER_RESPONSE_OMISSION_INVALID")
-    return ResponsePackage(r.request_policy, r.resolver_policy, r.instrument, tf, r.query_asof, feats, om, r.package_hash)
-def check_response(req, resp, *, hasher, content_of, successor_of, optional_degradation_permitted=False, label_access_classes, missingness_behaviors):
+    ex = {}
+    for f in ("watermarks", "snapshots", "lineage", "event_context", "tie_break"):
+        v = getattr(r, f)
+        if v is not None: ex[f] = _tup(v, f)
+    for f in ("request_policy_hash", "resolver_policy_hash", "coverage_state"):
+        v = getattr(r, f)
+        if v is not None:
+            if not _s(v): raise Refusal(f, code="CONSUMER_RESPONSE_SHAPE_INVALID")
+            ex[f] = v
+    return ResponsePackage(r.request_policy, r.resolver_policy, r.instrument, tf, r.query_asof, feats, om, r.package_hash, **ex)
+def check_response(req, resp, *, hasher, content_of, successor_of, optional_degradation_permitted=False, label_access_classes, missingness_behaviors, require_full=False, raw_semantic_kinds=None, policy_hash_of=None, watermarks_current=None):
     """No silent timeframe/instrument/feature substitution; required unavailable => refuse; optional/preferred/experimental may be omitted only WITH an omission record (and degradation permitted by the manifest port); a feature that is a governed
     successor/replacement carries its FEATURE_VERSION_RELATIONSHIP reference; the package hash is recomputed through the SUPPLIED hasher over SUPPLIED content_of(resp). Returns normally only if every check holds."""
-    req.validate(label_access_classes=label_access_classes, missingness_behaviors=missingness_behaviors)
+    req.validate(label_access_classes=label_access_classes, missingness_behaviors=missingness_behaviors, require_full=require_full, raw_semantic_kinds=raw_semantic_kinds)
     if not (callable(hasher) and callable(content_of) and callable(successor_of)): raise Refusal("ports", code="CONSUMER_RESPONSE_PORTS_NOT_SUPPLIED_HELD")
     resp = _pin(resp)                                   # typed shape check and DETACH into immutable tuples BEFORE any supplied callback: checks and the hash below use this same pinned body, so no callback can reinterpret accepted content
     if resp.request_policy != req.policy: raise Refusal(resp.request_policy, code="CONSUMER_RESPONSE_REQUEST_POLICY_MISMATCH")
@@ -80,6 +107,7 @@ def check_response(req, resp, *, hasher, content_of, successor_of, optional_degr
         if cls == "REQUIRED": raise Refusal(repr(k), code="CONSUMER_RESPONSE_REQUIRED_FEATURE_UNAVAILABLE")
         if k not in omitted: raise Refusal(repr(k), code="CONSUMER_RESPONSE_SILENT_FEATURE_OMISSION")
         if not optional_degradation_permitted: raise Refusal(repr(k), code="CONSUMER_RESPONSE_DEGRADATION_NOT_PERMITTED_BY_MANIFEST")
+    if require_full: _check_p321(req, resp, got, policy_hash_of, watermarks_current)
     import copy
     c1 = copy.deepcopy(content_of(resp)); c2 = copy.deepcopy(content_of(resp))
     if c1 != c2: raise Refusal("content", code="CONSUMER_RESPONSE_PORT_RESULT_DRIFTS")
@@ -87,6 +115,37 @@ def check_response(req, resp, *, hasher, content_of, successor_of, optional_degr
     if h1 != h2: raise Refusal("hash", code="CONSUMER_RESPONSE_PORT_RESULT_DRIFTS")
     if not _s(resp.package_hash) or h1 != resp.package_hash: raise Refusal("hash", code="CONSUMER_RESPONSE_PACKAGE_HASH_MISMATCH")
     return resp
+def _check_p321(req, resp, got, policy_hash_of, watermarks_current):
+    """Registry p321 'immutable response identifies ...' structural completeness over the PINNED body. HELD = a field is not carried or a currentness/identity port is not supplied; refuse = a carried field contradicts the request or the delivered features. Nothing here defines a hash/wire layout or a coverage/lineage vocabulary."""
+    for f in ("request_policy_hash", "resolver_policy_hash", "watermarks", "snapshots", "lineage", "event_context", "coverage_state", "tie_break"):
+        if getattr(resp, f) is None: raise Refusal(f, code="CONSUMER_RESPONSE_P321_FIELD_NOT_CARRIED_HELD")
+    if not callable(policy_hash_of): raise Refusal("policy_hash_of", code="CONSUMER_RESPONSE_POLICY_HASH_PORT_NOT_SUPPLIED_HELD")
+    for pid, ph, why in ((resp.request_policy, resp.request_policy_hash, "REQUEST"), (resp.resolver_policy, resp.resolver_policy_hash, "RESOLVER")):
+        want = policy_hash_of(pid)
+        if not _s(want): raise Refusal(pid, code="CONSUMER_RESPONSE_%s_POLICY_HASH_UNRESOLVED_HELD" % why)
+        if policy_hash_of(pid) != want: raise Refusal(pid, code="CONSUMER_RESPONSE_PORT_RESULT_DRIFTS")
+        if ph != want: raise Refusal(pid, code="CONSUMER_RESPONSE_%s_POLICY_HASH_MISMATCH" % why)
+    if not (resp.watermarks and all(_s(w) for w in resp.watermarks)): raise Refusal("watermarks", code="CONSUMER_RESPONSE_WATERMARKS_MISSING")
+    if not callable(watermarks_current): raise Refusal("watermarks_current", code="CONSUMER_RESPONSE_WATERMARK_CURRENTNESS_PORT_NOT_SUPPLIED_HELD")
+    for w in resp.watermarks:
+        if watermarks_current(w) is not True: raise Refusal(repr(w), code="CONSUMER_RESPONSE_WATERMARK_NOT_CURRENT")
+    tfs = set(resp.timeframes); seen = set()
+    for e in resp.snapshots:
+        if not (isinstance(e, tuple) and len(e) == 2 and _s(e[0]) and _s(e[1])): raise Refusal(repr(e), code="CONSUMER_RESPONSE_SNAPSHOT_ENTRY_INVALID")
+        if e[0] not in tfs: raise Refusal(repr(e[0]), code="CONSUMER_RESPONSE_SNAPSHOT_FOR_UNREQUESTED_TIMEFRAME")
+        seen.add(e[0])
+    if seen != tfs: raise Refusal(",".join(sorted(tfs - seen)), code="CONSUMER_RESPONSE_SNAPSHOT_MISSING_FOR_TIMEFRAME")
+    for name, rows, code in (("lineage", resp.lineage, "LINEAGE"), ("tie_break", resp.tie_break, "TIE_BREAK")):
+        keys = set()
+        for e in rows:
+            if not (isinstance(e, tuple) and len(e) == 3 and _s(e[0]) and type(e[1]) is int and _s(e[2])): raise Refusal(repr(e), code="CONSUMER_RESPONSE_%s_ENTRY_INVALID" % code)
+            if e[:2] not in got: raise Refusal(repr(e[:2]), code="CONSUMER_RESPONSE_%s_FOR_NON_DELIVERED_FEATURE" % code)
+            if e[:2] in keys: raise Refusal(repr(e[:2]), code="CONSUMER_RESPONSE_%s_DUPLICATE" % code)
+            keys.add(e[:2])
+        if name == "lineage" and keys != set(got): raise Refusal(repr(sorted(set(got) - keys)), code="CONSUMER_RESPONSE_LINEAGE_MISSING_FOR_DELIVERED_FEATURE")
+    if not all(_s(x) for x in resp.event_context): raise Refusal("event_context", code="CONSUMER_RESPONSE_EVENT_CONTEXT_ENTRY_INVALID")
+    if req.event_context_request and not (resp.event_context and resp.coverage_state): raise Refusal("event_context", code="CONSUMER_RESPONSE_EVENT_CONTEXT_REQUESTED_BUT_NOT_COVERED")
+    if not req.event_context_request and resp.event_context: raise Refusal("event_context", code="CONSUMER_RESPONSE_EVENT_CONTEXT_NOT_REQUESTED")
 class ManifestRegistry:
     """R56: issued-request correlation for the REAL Gateway resolve routes (`SimulatedGateway.request_manifests`, optional). A request_id is bound ONCE to one validated manifest; `check` is called by `resolve` / `resolve_window`
     BEFORE any outcome lookup or evaluation, so a foreign consumer, an unrequested feature/instrument/timeframe, or (with require=True) an unregistered request is refused with no effect.
