@@ -84,7 +84,16 @@ class ViewInPath(R43.MLIntegration):
         cold = TM.FeatureViewStore({"ml-writer"}); cfv = dict(fv, store=cold)                                                              # process restart: in-memory store is empty; durable manifest layout is HELD (not invented)
         self.assertEqual(go(feature_view=cfv).blockers, ("TRACKER_ML_VIEW_NOT_REGISTERED",))                                              # fail closed: no silent pass from a forgotten view
         cold.register("ml-writer", m); self.assertEqual(go(feature_view=cfv).blockers, ())                                                # same immutable manifest re-registered -> same verdict
+        pin = m.replay_identity; pfv = dict(fv, store=cold, expected_replay_identity=pin)
+        self.assertEqual(go(feature_view=pfv).blockers, ()); self.assertNotIn("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD", go(feature_view=pfv).held)                      # genuine same identity recovers under the pin
+        self.assertIn("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD", go(feature_view=cfv).held)                                                  # legacy scope, disclosed: no pin => explicit HELD (not a pass claim)
         cold2 = TM.FeatureViewStore({"ml-writer"}); changed = dataclasses.replace(m, target_id="tgt-OTHER"); changed = dataclasses.replace(changed, replay_identity=ident(TM._body(changed))); cold2.register("ml-writer", changed)
-        self.assertNotEqual(changed.replay_identity, m.replay_identity)                                                                  # DISCLOSED LIMIT (HELD, not a pass claim): consume evaluates whatever manifest the supplied store holds under the id; with no durable write-once store or caller-pinned identity (layout/pin source HELD, not invented) a re-registered CHANGED manifest is judged on its own duties. Only the replay identity differs.
-        self.assertEqual(go(feature_view=dict(fv, store=cold2)).blockers[:0], ())
-        self.assertEqual(TM.FeatureViewStore({"ml-writer"}).get("fv-1"), None)                                                             # write-once across restart is NOT provable in-process: cross-restart immutability stays HELD
+        self.assertNotEqual(changed.replay_identity, m.replay_identity)
+        self.assertEqual(go(feature_view=dict(fv, store=cold2)).blockers, ())                                                                  # DISCLOSED legacy behaviour: unpinned, a changed same-id manifest is judged on its own duties
+        self.assertEqual(go(feature_view=dict(fv, store=cold2, expected_replay_identity=pin)).blockers, ("TRACKER_ML_VIEW_IDENTITY_PIN_MISMATCH",))   # pinned to the OLD identity: refused
+        for what, chg in (("splits", dict(splits=(("train", 0, 100), ("validation", 100, 150), ("test", 150, 300)))), ("rows", dict(rows=m.rows[:1])), ("target", dict(target_id="tgt-2"))):
+            sneaky = dataclasses.replace(m, **chg); st3 = TM.FeatureViewStore({"ml-writer"}); st3.register("ml-writer", sneaky)                  # content changed, OLD replay_identity kept: identity not recomputed
+            b = go(feature_view=dict(fv, store=st3, expected_replay_identity=pin)).blockers
+            self.assertIn("TRACKER_ML_DUTY_p349_FAIL", b, what); self.assertEqual(b.count("TRACKER_ML_VIEW_IDENTITY_PIN_MISMATCH"), 0, what)
+        self.assertEqual(go(feature_view=dict(pfv, expected_replay_identity="")).blockers, ("TRACKER_ML_VIEW_PIN_INVALID",)); self.assertEqual(go(feature_view=dict(pfv, expected_replay_identity=None)).blockers, ("TRACKER_ML_VIEW_PIN_INVALID",))
+        self.assertEqual(go(feature_view=dict(pfv, resolvers=dict(res, identity_fn=None))).blockers, ("TRACKER_ML_DUTY_p349_HELD",))              # pin without a recompute rule never passes
