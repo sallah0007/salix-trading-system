@@ -32,7 +32,36 @@ from .test_r56_feature_view_durable import enc, dec
 from .r56_consume_world import GRANTS, summ
 from .test_r53_ml_view_in_consumer_path import ident
 approve_test_adapter(FileObjectStore)
+from .test_r37_sim_publication_path import supplied as _supplied
+FA_ID = _supplied().feature_id
 PIN_KEY = "TESTREQ/view-pin/fv-1"        # labelled TEST request evidence, not a canonical wire/principal
+FACTS_KEY = "TESTREQ/consume-facts/v1"; FKA = FeatureKey(Scope("XAUUSD", "H4"), "mom3", "1")   # facts are stored per consumed feature under FACTS_KEY + "/" + feature_id.hex(); FKA = the DISTINCT second feature (mom3)     # labelled SUPPLIED TEST request evidence (the join/catalog/health FACT INPUTS); persisting an assertion does not qualify it
+def facts_record(fid=None, ver=None):
+    """The SUPPLIED fact inputs a consume request carries (values are the fixture's, now PERSISTED and READ BACK, not re-typed in the worker)."""
+    return {"feature_id": (fid if fid is not None else FB).hex(), "feature_version": ver if ver is not None else FK.feature_version, "dataset": "D1", "generation": "G1",
+            "j1": {"dataset_manifest_hash": "h-D1"}, "j2": {"definition_hash": "d", "formula_hash": "f", "graph_hash": "g", "closure_ref": "c"}, "j3": {"EVIDENCE_REF": "ev"},
+            "j6": {"family_ref": "fam", "ledger_ref": "l", "ledger_version": "1", "ledger_hash": "lh", "consulted_available_asof": 5}, "catalog": ["d", "f", "g"],
+            "health": {"kind": "ML", "closure": [(fid if fid is not None else FB).hex()], "deps": {(fid if fid is not None else FB).hex(): []}, "failed": [], "unread": []}}
+class FactsHeld(Exception): pass
+def load_facts(fs, e):
+    """Recovered record or FactsHeld(state). Missing / unparseable / wrong shape / FOREIGN (names another feature, version, dataset or generation) is HELD - never a default fixture substitute."""
+    g = fs.get(FACTS_KEY + "/" + e.feature_id.hex())
+    if g is None: raise FactsHeld("MISSING")
+    try: r = json.loads(g[0].decode("utf-8")); assert isinstance(r, dict) and all(k in r for k in ("feature_id", "feature_version", "dataset", "generation", "j1", "j2", "j3", "j6", "catalog", "health"))
+    except Exception: raise FactsHeld("MALFORMED")
+    if (r["feature_id"], r["feature_version"], r["dataset"], r["generation"]) != (e.feature_id.hex(), e.feature_version, "D1", "G1"): raise FactsHeld("FOREIGN")
+    return r
+def joins_from(r, e, bind, gid, gm, reg):
+    return {"J1_DATASET_MANIFEST": {"binding_id": bind, "dataset_manifest_id": r["dataset"], "dataset_manifest_hash": r["j1"]["dataset_manifest_hash"]},
+            "J2_INCLUDED_FEATURES": [dict(feature_id=e.feature_id.hex(), feature_version=e.feature_version, **r["j2"])], "J3_BIND_TIME_HEALTH": dict(r["j3"]),
+            "J4_GENERATION_COMPONENTS": {"manifest_id": gid, "manifest_hash": gm.manifest_hash, "components": dict(gm.components)},        # J4/J5 from the RECOVERED generation state
+            "J5_LIFECYCLE_LEDGER": {"manifest_id": gid, "manifest_hash": gm.manifest_hash, "epoch": reg.epoch}, "J6_RESEARCH_FAMILY_EXPOSURE": dict(r["j6"])}
+def health_from(r, e):
+    from stage_a.fw import lanes as LN
+    from stage_a.tracker.health_wiring import make_supplier as HS
+    h = r["health"]; cl = tuple(bytes.fromhex(x) for x in h["closure"]); deps = {bytes.fromhex(k): tuple(bytes.fromhex(x) for x in v) for k, v in h["deps"].items()}
+    m = LN.ConsumerManifest(r["dataset"], h["kind"], cl)
+    return HS({r["dataset"]: m}, deps, (lambda f=tuple(h["failed"]): f), tuple(h["unread"]))                                    # the EXISTING make_supplier over RECOVERED fact inputs
 FK = FeatureKey(Scope("XAUUSD", "H4"), "mom4", "1")        # SUPPLIED label (the test feature); version re-checked against the recovered accepted manifest
 L = lambda fs, p: DML.EventLog(fs, p, H)
 def registries(fs, fresh):
@@ -94,16 +123,17 @@ def worker(d, mode):
         if proj_from is not None: e = dc.replace(e, expected_projection=rows.load(proj_from).published_projection_name)
         health = core.gateway_health(FK.key(), ver, 12, R("hl-" + tag), 11, binding=G.HealthBinding(FB, ver, I, I), require_ancestry=True)
         return e, co.gateway.resolve_window("ml-" + tag, FI("ML", bind, "XAUUSD", tag), e, I, I, step, 60 if proj_from is not None else 20, health)
-    def consume(tag, bind, e, o, **k):
-        pth = CP.MLConsumerPath(gateway=co.gateway, final_store=co.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB)
-        j = MI_.joins(None, e, bind, "D1", "G1", reg.manifest_of("G1"), reg)
-        kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=HF.ml_supplier(e, "D1"), catalog_snapshot={(e.feature_id.hex(), e.feature_version): ("d", "f", "g")})
+    def consume(tag, bind, e, o, co_=None, **k):
+        co_ = co_ or co; pth = CP.MLConsumerPath(gateway=co_.gateway, final_store=co_.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB)
+        fr = load_facts(fs, e); j = joins_from(fr, e, bind, "G1", reg.manifest_of("G1"), reg)                       # J1/J2/J3/J6 from the PERSISTED fact record; J4/J5 from the recovered generation registry
+        kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=health_from(fr, e), catalog_snapshot={(e.feature_id.hex(), e.feature_version): tuple(fr["catalog"])})
         kw.update(k)
         assert dsr.manifest("D1") is not None, "recovered dataset registry holds no D1"
         return pth.consume("w", dsr.manifest("D1"), e, o, "ml-" + tag, joins=j, **kw)
     def run(name, f):
         try: out[name] = summ(f())
         except Refusal as e: out[name] = {"refused": e.code}
+        except FactsHeld as e: out[name] = {"facts_held": str(e)}
         except Exception as e: out[name] = {"exc": type(e).__name__, "msg": str(e)[:160]}
     hs = [h for _f, h in (mv.rows if mv else ())]
     if not hs:                                                                                                   # view unavailable: the window's row is still found from the recovered ROW store (mrow = the consumed materialization version)
@@ -126,6 +156,14 @@ def worker(d, mode):
     if exact_ok and o_ex is not None and snap is not None: run("exact_snapshot", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv, snapshot=snap))
     if exact_ok and o_ex is not None: run("exact", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv)); run("exact_again", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv))
     if o_lg is not None: run("legacy_same_feature_no_view", lambda: consume("B1", "BIND-B1", e_lg, o_lg))
+    # ---- DISTINCT feature control (mom3, FA): its own publication path recovered from the SAME directory, its own window and its own persisted facts, through the ACTUAL consume
+    try:
+        FA = FA_ID; sja = ObjectStoreJournal(rig.store, "SIMPUB-XAUUSD-mom3", "wW"); sja.acquire_epoch(); ja = rig.journals.journal(FKA.namespace())
+        coa = CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=core, path=SP.SimulationPublicationPath(rig.store, ja, sja, SPEC), gateway_factory=lambda proj: _gw(proj, core, fs), l2_scope_resolver=RES); coa.recover_publication(FKA)
+        ea = _entry(fid=FA, ver=FKA.feature_version); ha = core.gateway_health(FKA.key(), FKA.feature_version, 12, R("hl-A1"), 11, binding=G.HealthBinding(FA, FKA.feature_version, I, I), require_ancestry=True)
+        oa = coa.gateway.resolve_window("ml-A1", FI("ML", "BIND-A1", "XAUUSD", "A1"), ea, I, I, 3, 20, ha); out["distinct_window"] = type(oa).__name__
+        run("distinct_feature", lambda: consume("A1", "BIND-A1", ea, oa, co_=coa))
+    except Exception as e_: out["distinct_feature"] = {"exc": type(e_).__name__, "msg": str(e_)[:200]}
     print(json.dumps(out))
 def main(d, mode):
     try: worker(d, mode)
