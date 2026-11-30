@@ -48,7 +48,7 @@ class NotRequested(unittest.TestCase):
     def test_a_genuine_not_requested_window_is_delivered_with_both_context_args_omitted_fresh_and_recovered_and_still_denies_stray_h2(self):
         from tests.trk_stage_a.test_r50_h1_augmented import h1 as H1
         plain = H1(ELIGIBILITY_AS_OF_T=CC.FENCE); w = FI("FW", "M1", "XAUUSD", "WN"); obj = InMemoryObjectStore(); g = _gw(); g.final_store = DS(obj)
-        g.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=plain, context_h2=None); self.assertEqual(g.final_store.pin_of(w)[-1], {"CONSUMER_BINDING_ID": "B1", "CONTEXT": None})
+        g.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=plain, context_h2=None); pn = g.final_store.pin_of(w)[-1]; self.assertEqual((pn["CONSUMER_BINDING_ID"], pn["CONTEXT"]), ("B1", None))
         g2 = _gw(); g2.final_store = DS(obj); g2.final_store.recover(); g2.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=plain, context_h2=None); self.assertEqual(g2.final_store.evaluations, 0)
         for gg in (g, g2):
             self.assertEqual(gg.context_readback("rq1", w, None, None), ()); self.assertEqual(gg.context_readback("rq1", w, plain, None), ())          # NOT_REQUESTED is not blocked; no H2 fabricated

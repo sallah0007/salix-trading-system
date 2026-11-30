@@ -40,7 +40,7 @@ class ConsumerContext(unittest.TestCase):
         self.assertEqual((g.final_store.evaluations, g.final_store.pin_of(w)), (0, None))                                    # nothing pinned, nothing evaluated, nothing stored
     def test_genuine_not_requested_and_unrelated_base_resolution_stay_usable(self):
         g = self.rig(); plain = H1(ELIGIBILITY_AS_OF_T=FENCE); w = FI("FW", "M1", "XAUUSD", "W1")
-        self.assertIsNotNone(self.win(g, w, plain, None)); self.assertEqual(g.final_store.pin_of(w)[-1], {"CONSUMER_BINDING_ID": "B1", "CONTEXT": None})
+        self.assertIsNotNone(self.win(g, w, plain, None)); pn = g.final_store.pin_of(w)[-1]; self.assertEqual((pn["CONSUMER_BINDING_ID"], pn["CONTEXT"], pn["H1"]["CONSUMER_BINDING_ID"]), ("B1", None, "B1"))
         wb = FI("FW", "MB", "XAUUSD", "WB"); self.assertIsNotNone(g.resolve_window("rqB", wb, _entry(), I, I, 3, FENCE, _health()))        # BASE: no context arguments at all, unchanged
         self.assertEqual(code(g.resolve_window, "rq1", w, _entry(), I, I, 3, FENCE, _health()), "RESOLUTION_IDENTITY_PARAMETERS_DIFFER")   # a legacy no-context call cannot silently reuse a context-pinned identity
     def test_mismatched_binding_window_cutoff_request_and_future_facts_are_refused_or_excluded(self):

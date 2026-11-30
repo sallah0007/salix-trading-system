@@ -4,6 +4,7 @@ STATUS: contract objects and a simulated resolver. This is NOT a connection to t
 implementation (not present in this repository). It encodes Annex V1.2 §§X, XII and the G1..G9 / OB1 / OB2 families so that a
 real Gateway can be held to the same behaviour. Dependency schema is generic (G8): no feature-specific connector exists.
 Visibility is half-open: a row is eligible iff available_asof < consumer fence (G1)."""
+import json
 from dataclasses import dataclass, field, replace
 from typing import Dict, Optional, Tuple
 from ..errors import Refusal
@@ -178,10 +179,12 @@ class SimulatedGateway:
         V.check_h1(h1); V.check_binding_matches_identity(h1, identity)
         if h1["REQUEST_ID"] != request_id: raise Refusal("%r!=%r" % (h1["REQUEST_ID"], request_id), code="CONTEXT_H1_REQUEST_ID_DIFFERS")
         V.check_h2_applicability(h1, h2)
-        if h2 is None: return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": None}
+        try: h1c = json.loads(json.dumps(h1, sort_keys=True))                    # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; JSON-friendly copy, no aliasing
+        except (TypeError, ValueError): raise Refusal(request_id, code="CONTEXT_H1_CONTENT_NOT_PINNABLE")
+        if h2 is None: return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": None, "H1": h1c}
         if h2["AVAILABLE_ASOF"] != fence: raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], fence), code="CONTEXT_CUTOFF_DIFFERS_FROM_RESOLUTION_FENCE")
         keys = V.H2_REQUIRED + ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")
-        return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": {k: (list(h2[k]) if isinstance(h2.get(k), (list, tuple)) else h2.get(k)) for k in keys}}
+        return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "H1": h1c, "CONTEXT": {k: (list(h2[k]) if isinstance(h2.get(k), (list, tuple)) else h2.get(k)) for k in keys}}
 
     def context_readback(self, request_id, identity, h1, h2):
         """R55: consumer-side READBACK of the Event/Context pin the Gateway's final store holds for this identity. Returns blockers (empty = the H1+H2 the consumer presents are exactly the ones this identity was resolved with). It reads the pin only: no raw store read, no resolver call, no re-evaluation. A legacy (no-context) identity, an unpinned identity, a missing/stray/mismatched H2 or an H1 that does not belong to this request all block."""

@@ -1,0 +1,49 @@
+"""R55 E09-M1 (Build Plan p1063-1072; Root 210 counterexample): ONE final immutable H1 CONSUMER_BINDING per CBID. The FULL typed H1 content (every field, incl. PACKAGE_HASH, FINAL_PACKAGE_HASH, BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the issued final-resolution identity
+(durable store) and held by the FW desk per CBID. A second payload under the same CBID/request/consumer/manifest binding/identity/H2 is refused on registration, on resolve_window (same identity), on the consumer-side readback and on FW request, fresh and after a restart (new Gateway + desk over the retained durable store);
+an exact retry is idempotent; a new legitimate binding (new CBID/request/identity) resolves on its own. Limits: candidate/SIM stores; the values are SELF-DECLARED test strings, not governed hashes or a governed H1 byte codec (held); CBID != manifest binding id; no claim that no other generic store exists; FW `delivered` stays False (held H3)."""
+import pytest
+from stage_a.errors import Refusal
+from stage_a.fw import outcome_desk as OD
+from stage_a.gateway.durable_final_store import DurableFinalResolutionStore as DS
+from stage_a.gateway.h1_record import TypedH1
+from stage_a.gateway.v038 import FinalResolutionIdentity as FI
+from stage_a.storage.object_store import InMemoryObjectStore
+from . import test_r55_gateway_context_delivery as GD
+from . import test_r55_consumer_context_path as CC
+from .test_boundaries import _gw, _entry, _health, I
+from .test_r28_h3 import pkg, ctx
+FIELDS = ("PACKAGE_HASH", "FINAL_PACKAGE_HASH", "BOUND_PAYLOAD_OR_PACKAGE_ID")
+def code(f, *a, **k):
+    try: f(*a, **k)
+    except Refusal as e: return e.code
+def win(g, w, h1, h2, rid="rq1"): return g.resolve_window(rid, w, _entry(), I, I, 3, CC.FENCE, _health(), consumer_h1=h1, context_h2=h2)
+def rig():
+    r = GD.Route(); s = r.store(evs=("E1",)); h1 = CC.fwh1(); h2 = r.bind(s, h1)["h2"]; obj = InMemoryObjectStore(); g = _gw(); g.final_store = DS(obj); w = FI("FW", "M1", "XAUUSD", "W1")
+    return r, s, h1, h2, obj, g, w
+@pytest.mark.parametrize("field", FIELDS)
+def test_a_second_payload_under_the_same_cbid_is_refused_everywhere_fresh_retry_and_restart_and_a_new_binding_resolves_on_its_own(field):
+    r, s, h1, h2, obj, g, w = rig(); o = win(g, w, h1, h2); d = OD.OutcomeSeriesDesk(g); rec = d.register_h1(TypedH1(h1), identity=w)           # genuine control
+    other = dict(h1, **{field: "DIFFERENT-SELF-DECLARED-PAYLOAD"}); T2 = TypedH1(other); assert T2.thaw()[field] != h1[field]                  # the changed H1 is itself VALID (typed validation passes): same CBID/request/consumer/manifest binding
+    assert d.register_h1(TypedH1(h1), identity=w) == rec                                                                                      # exact retry: idempotent
+    assert code(d.register_h1, T2, identity=w) == "CONSUMER_BINDING_H1_CONTENT_IMMUTABLE"                                                      # same desk
+    d_fresh = OD.OutcomeSeriesDesk(g); assert code(d_fresh.register_h1, T2, identity=w) == "CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE"            # a desk that never saw the genuine one still reads the pin
+    assert code(win, g, w, other, h2) == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER" and g.final_store.evaluations == 1                              # window resolution is NOT silently reused for another payload
+    assert g.context_readback("rq1", w, other, h2) == ("CONTEXT_NOT_THE_RESOLVED_ONES",) and g.context_readback("rq1", w, h1, h2) == ()
+    assert code(d.request, "rq1", pkg(), ctx(), identity=w, consumer_h1=other, context_h2=h2) == "CONTEXT_NOT_THE_RESOLVED_ONES"
+    assert d.request("rq1", pkg(), ctx(), identity=w, consumer_h1=h1, context_h2=h2).delivered is False                                       # genuine: still issued (delivered False = held H3)
+    g2 = _gw(); g2.final_store = DS(obj); g2.final_store.recover(); assert win(g2, w, h1, h2) == o and g2.final_store.evaluations == 0           # restart: stored outcome, nothing re-evaluated
+    assert code(win, g2, w, other, h2) == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER"; dd = OD.OutcomeSeriesDesk(g2)
+    assert code(dd.register_h1, T2, identity=w) == "CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE"; assert dd.register_h1(TypedH1(h1), identity=w) == rec  # genuine H1 registers again after restart
+    h1b = CC.fwh1(REQUEST_ID="rq2", CONSUMER_BINDING_ID="B2", MANIFEST_OR_DATASET_BINDING_ID="M2", **{field: "LEGIT-OTHER"}); w2 = FI("FW", "M2", "XAUUSD", "W2")      # a NEW legitimate binding (new CBID/request/identity) may carry other package fields
+    assert win(g2, w2, h1b, r.bind(s, h1b)["h2"], "rq2") is not None and dd.register_h1(TypedH1(h1b), identity=w2).consumer_binding_id == "B2"
+def test_the_legacy_no_context_window_without_an_h1_is_unaffected():
+    g = _gw(); g.final_store = DS(InMemoryObjectStore()); w = FI("FW", "M1", "XAUUSD", "WL"); win(g, w, None, None); assert not isinstance(g.final_store.pin_of(w)[-1], dict)
+    assert g.context_readback("rq1", w, None, None) == ()
+@pytest.mark.parametrize("field", FIELDS)
+def test_the_same_holds_for_a_genuine_not_requested_window_without_h2(field):
+    from tests.trk_stage_a.test_r50_h1_augmented import h1 as H1
+    plain = H1(ELIGIBILITY_AS_OF_T=CC.FENCE); g = _gw(); g.final_store = DS(InMemoryObjectStore()); w = FI("FW", "M1", "XAUUSD", "WN"); win(g, w, plain, None)
+    other = dict(plain, **{field: "DIFFERENT-SELF-DECLARED-PAYLOAD"}); assert TypedH1(other).thaw()[field] != plain[field]
+    assert code(win, g, w, other, None) == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER" and g.context_readback("rq1", w, other, None) == ("CONTEXT_NOT_THE_RESOLVED_ONES",)
+    assert g.context_readback("rq1", w, plain, None) == () and g.context_readback("rq1", w, None, None) == () and win(g, w, plain, None) is not None       # genuine retry + both-omitted stay delivered
+    assert code(OD.OutcomeSeriesDesk(g).register_h1, TypedH1(other), identity=w) == "CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE"
