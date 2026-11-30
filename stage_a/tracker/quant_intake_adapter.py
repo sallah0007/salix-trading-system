@@ -241,12 +241,12 @@ def _check_ancestry(pkg, m, a, resolver):
     a.ancestry = ("PASS_CANDIDATE", "")
 
 def _check_inputs(m, resolver, fail):
-    """R55 (Composer s28 'Every input must resolve to a Tracker identity or a returned node. Dangling or unresolved input fails'): with a SUPPLIED `resolver(input_name) -> True` the manifest's declared inputs are resolved through the existing `check_inputs_resolve` (returned nodes = the manifest's own node ids); anything not exactly True, or a raising resolver, is UNRESOLVED and fails (never defaulted). Returns the unverified-duty reason: the supplied resolver is NOT Tracker-originated duty evidence, so the mandatory duty stays unverified for qualified acceptance (DutyEvidence decides)."""
+    """R55 (Composer s28 'Every input must resolve to a Tracker identity or a returned node. Dangling or unresolved input fails'). The EXTERNAL input names are the manifest's declared `inputs` PLUS the `name` of every input-op leaf node; each must resolve through the SUPPLIED `resolver(name) -> True` (a Tracker identity). A node ID never witnesses an input NAME: a leaf named like its own external input (or a computed node given that name) would otherwise self-certify a still-unresolved input by namespace collision, so `returned_nodes` is deliberately EMPTY for leaves (internal node-to-node references are checked at manifest parse as DANGLING_ARG; no key exists for an input that is another build's returned node, so that case is only resolvable if the supplied resolver itself answers True). Anything not exactly True, or a raising resolver, is UNRESOLVED and fails. Returns the unverified-duty reason: a supplied resolver is NOT Tracker-originated duty evidence, so the mandatory duty stays unverified for qualified acceptance (DutyEvidence decides)."""
     if resolver is None: return "NOT_VERIFIED_NO_RESOLVER_SUPPLIED"
-    ids = list(m.data["inputs"])
+    ids = list(m.data["inputs"]) + [n["name"] for n in m.data["nodes"] if n.get("op") == "input" and isinstance(n.get("name"), str) and n["name"] not in m.data["inputs"]]
     try: ok = {i for i in ids if resolver(i) is True}
     except Exception: fail("INPUT_RESOLUTION", "INPUT_RESOLVER_RAISED"); return "RESOLVER_RAISED"
-    try: check_inputs_resolve(ids, ok, {n["id"] for n in m.data["nodes"]})
+    try: check_inputs_resolve(ids, ok, set())
     except Refusal as e: fail("INPUT_RESOLUTION", e.code); return "RESOLVER_LEFT_INPUTS_UNRESOLVED"
     return "SUPPLIED_RESOLVER_RESOLVED_ALL_NOT_TRACKER_ORIGINATED_EVIDENCE"
 

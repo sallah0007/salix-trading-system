@@ -32,7 +32,7 @@ def key_row(n, name, keys):
 G = {g[0]: g for g in B.SECTION27_GROUPS}
 def man_neg(n):
     if n == 14: return "declared_graph_hash tampered -> " + failed(A(dataclasses.replace(P, declared_graph_hash="0" * 64)))
-    if n == 15: return "inputs unresolved via supplied resolver -> " + failed(A(input_resolver=lambda x: False)) + "; resolved -> " + failed(A(input_resolver=lambda x: True)) + "; manifest input list emptied -> " + failed(A(man(lambda m: m.__setitem__("inputs", []))))
+    if n == 15: return "inputs unresolved via supplied resolver -> " + failed(A(input_resolver=lambda x: False)) + "; resolved -> " + failed(A(input_resolver=lambda x: True)) + "; input leaf renamed to its own external input name + resolver False (reviewer collision repro) -> " + failed(A(package(__import__("json").loads(__import__("json").dumps(P.manifest).replace('"a"', '"close"')), order_id=P.order_id), input_resolver=lambda x: False)) + "; manifest input list emptied -> " + failed(A(man(lambda m: m.__setitem__("inputs", []))))
     if n == 16: return "identity field feature_version differs from manifest -> " + failed(A(man(lambda m: m.__setitem__("feature_version", "9"))))
     if n == 17: return "node arg names an unknown node -> " + failed(A(man(lambda m: m["nodes"][1].__setitem__("args", ["zz"]))))
     if n == 19: return "declared opcode set short by one -> " + failed(A(man(lambda m: m["declared_opcodes"].pop())))
