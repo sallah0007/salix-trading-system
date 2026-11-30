@@ -208,6 +208,10 @@ def check_h2(fields: dict) -> None:
     for a, b in (("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION"),):
         if (fields.get(a) is None) != (fields.get(b) is None): raise Refusal(a + "/" + b, code="H2_CONDITIONAL_GROUP_INCOMPLETE")
     if fields["COVERAGE_STATE"] not in ("COMPLETE", "PARTIAL", "DELAYED", "UNKNOWN", "NOT_EVALUATED"): raise Refusal(str(fields["COVERAGE_STATE"]), code="H2_COVERAGE_STATE_VOCABULARY")
+    # CONDITIONAL (Contract H2): OPTIONAL_DEGRADED_POLICY_REF 'required if optional degraded/unknown context is permitted'; PRIOR_COVERAGE_OBJECT_REF 'required if COMPLETE relies on a prior immutable coverage object' (UNAVAILABLE + COMPLETE is the source's reliance case, News Hub V2 9.3). Reference PRESENCE is a presence check only: it is not proof the policy/object qualifies or contains the window.
+    degraded = fields["CONTEXT_REQUIREMENT_CLASS"] == "OPTIONAL" and (fields["EVENT_PRESENCE_STATE"] in ("UNKNOWN", "NOT_EVALUATED") or fields["COVERAGE_STATE"] != "COMPLETE" or fields["SOURCE_AVAILABILITY_STATE"] != "AVAILABLE")
+    if degraded and fields.get("OPTIONAL_DEGRADED_POLICY_REF") is None: raise Refusal("OPTIONAL_DEGRADED_POLICY_REF", code="H2_OPTIONAL_DEGRADED_POLICY_REF_REQUIRED")
+    if fields["SOURCE_AVAILABILITY_STATE"] == "UNAVAILABLE" and fields["COVERAGE_STATE"] == "COMPLETE" and fields.get("PRIOR_COVERAGE_OBJECT_REF") is None: raise Refusal("PRIOR_COVERAGE_OBJECT_REF", code="H2_PRIOR_COVERAGE_OBJECT_REF_REQUIRED")
 
 def h1_has_context_request(h1: dict) -> bool:
     """H1 says Event/Context is requested/evaluated iff its CONTEXT group is present with a class other than NOT_REQUESTED (group completeness is `check_h1`'s)."""
@@ -216,6 +220,11 @@ def check_h1_h2_agree(h1: dict, h2: dict) -> None:
     """R55 (Registry p294 / Contract H2): the delivery's H2 EVENT_CONTEXT_DELIVERY_BINDING must be the one the H1 consumer binding announces: same CONSUMER_BINDING_ID, and the shared context fields equal (COVERAGE_BASIS only when H1 carries it). Refuses; never reconciles."""
     check_h2(h2)
     if h2["CONSUMER_BINDING_ID"] != h1.get("CONSUMER_BINDING_ID"): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
+    if h2["AVAILABLE_ASOF"] != h1.get("ELIGIBILITY_AS_OF_T"): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
+    for k in ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION"):                      # the pair is bound identity (Contract H1 / H2; News Hub V2 COVERAGE_BASIS): H1 and H2 carry the SAME pair or both none; no cross-namespace mapping is invented
+        if h1.get(k) != h2.get(k): raise Refusal(k, code="H2_APPLICABILITY_MAP_DIFFERS_FROM_H1")
+    for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"):
+        if h1.get(k) is not None and h1[k] != h2.get(k): raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
     for k in H1_CONTEXT_GROUP + ("COVERAGE_BASIS",):
         if h1.get(k) is not None and h1[k] != h2[k]: raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
 def check_h2_applicability(h1: dict, h2) -> None:
