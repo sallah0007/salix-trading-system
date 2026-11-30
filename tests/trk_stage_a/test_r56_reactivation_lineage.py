@@ -25,3 +25,11 @@ class Lineage(unittest.TestCase):
         c, k = self._c(); c.reactivate("S"); self.assertIn("NOT_SUPPLIED_HELD", repr(self._rec(c))); self.assertTrue(c.retry_allowed("S"))
         c2 = mk(); c2.declare_dependency("S", "missing"); c2.quarantine("S", "R"); c2.clear_reason("S", "R", "cert", "maker"); self.assertEqual(code(c2.reactivate, "S", lambda n: full(n)), "NOT_RECONSTRUCTABLE")      # lineage never substitutes reconstruction
         self.assertEqual(code(mk(False).reactivate, "S", lambda n: full(n)), "RECONSTRUCTION_PROOF_BINDING_UNBOUND_HELD")
+    def test_cached_aliased_resolver_dict_cannot_fake_readback_and_evidence_is_retained(self):
+        import itertools
+        c, k = self._c(); cache = {}; cnt = itertools.count()
+        def port(n): e = cache.setdefault(n, full(n)); e["CODE"] = "changed-%d" % next(cnt); return e
+        self.assertEqual(code(c.reactivate, "S", port), "REACTIVATION_LINEAGE_READBACK_DISAGREES"); self.assertFalse(c.retry_allowed("S"))
+        c, k = self._c(); cache = {n: full(n) for n in ("S", k)}; c.reactivate("S", lambda n: cache[n]); self.assertTrue(c.retry_allowed("S"))      # unchanged cached object: genuine
+        import json; b = json.loads(self._rec(c).body_json); self.assertEqual(b["evidence"], {n: full(n) for n in ("S", k)}); self.assertEqual(b["lineage"], "SUPPLIED_UNADMITTED")
+        cache["S"]["CODE"] = "later"; self.assertEqual(json.loads(self._rec(c).body_json)["evidence"]["S"]["CODE"], full("S")["CODE"])      # the record is detached from the resolver's object

@@ -402,15 +402,16 @@ class TrackerCore:
             if q is None or q["reasons"]: raise Refusal(subject, code="REASONS_STILL_OPEN")
             bad = [u for u in self._closure(st, subject) if not self._reconstructable(st, u)]
             if bad: raise Refusal(",".join(bad), code="NOT_RECONSTRUCTABLE")
-            return None, ("Q_REACTIVATE", {"subject": subject, "lineage": self._lineage_check(st, subject, lineage)})
+            return None, ("Q_REACTIVATE", {"subject": subject, **self._lineage_check(st, subject, lineage)})
         self._commit(decide)
 
     def _lineage_check(self, st, subject, lineage):
         """R56 (Registry p283): reactivation needs complete dependency/source/code/environment/contract lineage for the subject and EVERY recorded closure node. `lineage` is a SUPPLIED callable node -> {dim: non-empty ref}; it is read twice (readback
         agreement) and every node x dimension must be present, else REACTIVATION_LINEAGE_INCOMPLETE (nothing recorded). None => the legacy SIM path is kept and the record says NOT_SUPPLIED_HELD (never a lineage pass). Real build/deploy provenance instances stay held; a supplied ref is never admitted here."""
-        if lineage is None: return "NOT_SUPPLIED_HELD"
+        if lineage is None: return {"lineage": "NOT_SUPPLIED_HELD"}
         if not callable(lineage): raise Refusal("lineage", code="REACTIVATION_LINEAGE_PORT_INVALID")
-        nodes = sorted({subject, *self._closure(st, subject)}); a = {n: lineage(n) for n in nodes}; b = {n: lineage(n) for n in nodes}
+        import copy
+        nodes = sorted({subject, *self._closure(st, subject)}); a = {n: copy.deepcopy(lineage(n)) for n in nodes}; b = {n: copy.deepcopy(lineage(n)) for n in nodes}     # detached at receipt: a resolver-owned (cached/aliased) dict can never make the readback tautological
         if a != b: raise Refusal("lineage", code="REACTIVATION_LINEAGE_READBACK_DISAGREES")
         miss = []
         for n in nodes:
@@ -419,7 +420,7 @@ class TrackerCore:
             m = [d for d in self.LINEAGE_DIMS if not (isinstance(e.get(d), str) and e[d])]
             if m: miss.append(n + ":" + "+".join(m))
         if miss: raise Refusal(";".join(miss), code="REACTIVATION_LINEAGE_INCOMPLETE")
-        return "SUPPLIED_UNADMITTED"
+        return {"lineage": "SUPPLIED_UNADMITTED", "evidence": {n: {d: a[n][d] for d in self.LINEAGE_DIMS} for n in nodes}}      # exact detached supplied refs kept for replay/audit (not admitted)
 
     def _blocked(self, st, key) -> list:
         out = []; q = st["q"].get(key)
