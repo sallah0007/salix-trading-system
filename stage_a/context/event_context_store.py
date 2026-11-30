@@ -37,6 +37,8 @@ class EventContextStore:
                 got = self._s.get(ck)
                 if got is None or got[0] != body: raise IntegrityFailure("correction lineage differs")
         return ident
+    @property
+    def semantic_port_bound(self) -> bool: return self._sv is not None
     def get_for_semantic_use(self, ident):
         """R52 (Manager 21:03, Registry p293): the raw store PRESERVES any supplied evidence, but a fact may be used as FACTUAL Event/Context truth only if an explicit governed semantic-validation port is bound AND accepts it. Unbound port => semantic use is HELD (refusal, nothing returned); a port refusal propagates; a missing fact returns None. No label list or grammar is defined here: whatever the bound port enforces is the only semantic rule (the pure four-token check in `news_hub_v2.check_event_record` is a PARTIAL candidate, not a complete factual-semantics validator)."""
         if self._sv is None: raise Refusal(str(ident), code="EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT")
