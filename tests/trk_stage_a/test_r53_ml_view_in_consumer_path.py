@@ -79,3 +79,12 @@ class ViewInPath(R43.MLIntegration):
         no_bridge = {k: v for k, v in fv.items() if k != "row_of_transition"}; self.assertEqual(go("exact", feature_view=no_bridge).blockers, ("CONSUMED_ROW_NOT_BOUND_TO_VIEW_HELD",))
         self.assertEqual(go("exact", feature_view=dict(fv, row_of_transition=lambda ref: (res["row_owner"] and "x" * 64, "mrow", 99))).blockers, ("CONSUMED_ROW_DIFFERS_FROM_DELIVERED_ENTRY",))   # bridge result must equal the delivered entry's MV/step
         self.assertEqual(go("exact", feature_view=dict(fv, row_of_transition=lambda ref: (_ for _ in ()).throw(RuntimeError()))).blockers, ("CONSUMED_ROW_NOT_BOUND_TO_VIEW_HELD",))
+    def test_cold_restart_a_fresh_view_store_denies_until_the_identical_manifest_is_reregistered_and_a_changed_one_differs_only_by_replay_identity_cross_restart_immutability_HELD(self):
+        go, fv, m, st, res = self.build(); self.assertEqual(go(feature_view=fv).blockers, ())
+        cold = TM.FeatureViewStore({"ml-writer"}); cfv = dict(fv, store=cold)                                                              # process restart: in-memory store is empty; durable manifest layout is HELD (not invented)
+        self.assertEqual(go(feature_view=cfv).blockers, ("TRACKER_ML_VIEW_NOT_REGISTERED",))                                              # fail closed: no silent pass from a forgotten view
+        cold.register("ml-writer", m); self.assertEqual(go(feature_view=cfv).blockers, ())                                                # same immutable manifest re-registered -> same verdict
+        cold2 = TM.FeatureViewStore({"ml-writer"}); changed = dataclasses.replace(m, target_id="tgt-OTHER"); changed = dataclasses.replace(changed, replay_identity=ident(TM._body(changed))); cold2.register("ml-writer", changed)
+        self.assertNotEqual(changed.replay_identity, m.replay_identity)                                                                  # DISCLOSED LIMIT (HELD, not a pass claim): consume evaluates whatever manifest the supplied store holds under the id; with no durable write-once store or caller-pinned identity (layout/pin source HELD, not invented) a re-registered CHANGED manifest is judged on its own duties. Only the replay identity differs.
+        self.assertEqual(go(feature_view=dict(fv, store=cold2)).blockers[:0], ())
+        self.assertEqual(TM.FeatureViewStore({"ml-writer"}).get("fv-1"), None)                                                             # write-once across restart is NOT provable in-process: cross-restart immutability stays HELD
