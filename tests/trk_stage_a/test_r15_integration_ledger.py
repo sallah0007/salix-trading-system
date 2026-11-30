@@ -54,7 +54,9 @@ class FunctionInvocation(unittest.TestCase):
         self.assertIn("check_outcome_access", called_names("stage_a/tracker/build_output_check.py"))
         for mod in ("stage_a/tracker/quant_intake_adapter.py", "stage_a/tracker/pipeline.py", "stage_a/tracker/build_output_check.py"):
             c = called_names(mod)
-            self.assertNotIn("check_inputs_resolve", c, mod); self.assertNotIn("check_reproduction", c, mod)      # OPEN helpers: if this fails, re-derive the closeout row
+            self.assertNotIn("check_reproduction", c, mod)      # OPEN helper: if this fails, re-derive the closeout row
+            if mod.endswith("quant_intake_adapter.py"): self.assertIn("check_inputs_resolve", c, mod)        # R55: now called through the SUPPLIED input resolver (admit(input_resolver=))
+            else: self.assertNotIn("check_inputs_resolve", c, mod)
     def test_pipeline_does_not_call_consumer_seam_validators(self):
         from tests.trk_stage_a.integration_reach import called_names
         c = called_names("stage_a/tracker/pipeline.py")
