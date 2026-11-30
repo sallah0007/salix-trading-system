@@ -17,7 +17,7 @@ from ..composer.expression.hashing import manifest_hash, graph_hash, program_has
 from ..composer.expression.capability import check_declared
 from ..composer.expression.fit_generation import check_fit_refs
 from ..composer.request_record import check_request_record
-from .build_output_check import check_build_output, check_conformance
+from .build_output_check import check_build_output, check_conformance, check_inputs_resolve
 from ..composer.expression.ceilings import check_ceilings, check_capability_declaration
 
 VERIFIER_ID = "SALIX_STAGE_A_TRACKER_INTAKE_V1"
@@ -240,7 +240,17 @@ def _check_ancestry(pkg, m, a, resolver):
         return fail("NO_LEARNED_EDGE_TO_UPSTREAM_IDS")
     a.ancestry = ("PASS_CANDIDATE", "")
 
-def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None) -> Admission:
+def _check_inputs(m, resolver, fail):
+    """R55 (Composer s28 'Every input must resolve to a Tracker identity or a returned node. Dangling or unresolved input fails'): with a SUPPLIED `resolver(input_name) -> True` the manifest's declared inputs are resolved through the existing `check_inputs_resolve` (returned nodes = the manifest's own node ids); anything not exactly True, or a raising resolver, is UNRESOLVED and fails (never defaulted). Returns the unverified-duty reason: the supplied resolver is NOT Tracker-originated duty evidence, so the mandatory duty stays unverified for qualified acceptance (DutyEvidence decides)."""
+    if resolver is None: return "NOT_VERIFIED_NO_RESOLVER_SUPPLIED"
+    ids = list(m.data["inputs"])
+    try: ok = {i for i in ids if resolver(i) is True}
+    except Exception: fail("INPUT_RESOLUTION", "INPUT_RESOLVER_RAISED"); return "RESOLVER_RAISED"
+    try: check_inputs_resolve(ids, ok, {n["id"] for n in m.data["nodes"]})
+    except Refusal as e: fail("INPUT_RESOLUTION", e.code); return "RESOLVER_LEFT_INPUTS_UNRESOLVED"
+    return "SUPPLIED_RESOLVER_RESOLVED_ALL_NOT_TRACKER_ORIGINATED_EVIDENCE"
+
+def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None) -> Admission:
     """Pure admissibility + identification (no journal effects)."""
     if not pkg.quant_feature_requested:
         # Explicit NO_QUANT_FEATURE only when no quant build was requested AND none was supplied.
@@ -297,7 +307,7 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
         a.unverified.append(("OUTCOME_ACCESS_DECLARATION_GOVERNED_BEFORE_BUILD", "NOT_VERIFIED_SUPPLIED_RECORD_STRUCTURAL_EQUALITY"))
         # Composer s28 duties the Tracker cannot determine here (R19): exact input ids are prose-only (no key; check_inputs_resolve is never called), the pipeline's hash recomputation is
         # domain-limited (not a build-output reproduction claim), and full s28 conformance is a boundary the Tracker did not assess.
-        a.unverified.extend([("S28_INPUTS_RESOLVE", "NOT_VERIFIED_NO_KEY_FOR_EXACT_INPUT_IDS"), ("S28_REPRODUCTION", "NOT_VERIFIED_DOMAIN_LIMITED_HASH_RECOMPUTE_ONLY"),
+        a.unverified.extend([("S28_INPUTS_RESOLVE", _check_inputs(m, input_resolver, fail)), ("S28_REPRODUCTION", "NOT_VERIFIED_DOMAIN_LIMITED_HASH_RECOMPUTE_ONLY"),
                              ("S28_FULL_CONFORMANCE", "NOT_ASSESSED_BOUNDARY")])
     except Refusal as e:
         fail("BUILD_CONFORMANCE", e.code)
