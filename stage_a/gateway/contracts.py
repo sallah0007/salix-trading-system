@@ -183,6 +183,15 @@ class SimulatedGateway:
         keys = V.H2_REQUIRED + ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")
         return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": {k: (list(h2[k]) if isinstance(h2.get(k), (list, tuple)) else h2.get(k)) for k in keys}}
 
+    def context_readback(self, request_id, identity, h1, h2):
+        """R55: consumer-side READBACK of the Event/Context pin the Gateway's final store holds for this identity. Returns blockers (empty = the H1+H2 the consumer presents are exactly the ones this identity was resolved with). It reads the pin only: no raw store read, no resolver call, no re-evaluation. A legacy (no-context) identity, an unpinned identity, a missing/stray/mismatched H2 or an H1 that does not belong to this request all block."""
+        fs = self.final_store
+        if fs is None: return ("CONTEXT_FINAL_STORE_NOT_CONFIGURED",)
+        pin = fs.pin_of(identity)
+        if not pin: return ("CONTEXT_PIN_ABSENT",)
+        try: exp = self._context_pin(request_id, identity, None if h2 is None else h2.get("AVAILABLE_ASOF"), h1, h2)
+        except Refusal as e: return ("CONTEXT_" + e.code,)
+        return () if pin[-1] == exp else ("CONTEXT_NOT_THE_RESOLVED_ONES",)
     def resolve_window(self, request_id: str, identity, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int, fence: int, health,
                        require_current: bool = True, data_vintage_mode: Optional[str] = None, observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None,
                        consumer_h1=None, context_h2=None):

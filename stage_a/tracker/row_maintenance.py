@@ -86,7 +86,7 @@ def verify_stored_rows(b: RowBinding) -> dict:
         except (IntegrityFailure, Refusal, KeyError, ValueError, TypeError) as e: out[h] = ("FAIL", "STORED_ROW_OR_PREDECESSOR_UNREADABLE:" + getattr(e, "code", type(e).__name__)); continue
         try:
             res = verify_row_step(row=stored, predecessor=pred, schema=p["schema"], reference_step=p["reference_step"], decode=p["decode"], encode=p["encode"], resolve_inputs=p["resolve_inputs"], input_symbols=p["input_symbols"],
-                                  recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(p["tables"], r), p["tables"].enums).hex(), expect_row_hash=h, schema_registry=p["schema_registry"], invariant_resolver=p.get("invariant_resolver"))
+                                  recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(p["tables"], r), p["tables"].enums).hex(), expect_row_hash=h, schema_registry=p["schema_registry"], invariant_resolver=p.get("invariant_resolver"), typed_manifest_check=p.get("typed_manifest_check"))
         except Exception as e: out[h] = ("UNAVAILABLE", "ROW_VERIFIER_PORT_ERROR:" + type(e).__name__); continue
         if res.scope != SCOPE_ROW_STEP: out[h] = ("FAIL", "VERIFIER_SCOPE"); continue
         if res.status == FAIL: out[h] = ("FAIL", "ROW_REVERIFICATION_FAIL:" + ",".join(res.reasons)); continue

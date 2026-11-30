@@ -2,9 +2,9 @@
 Authority of a stored typed manifest = the Annex MANIFEST_HASH recomputed from the stored bytes by BOTH the producer encoder (`schema.objects`) and the independent encoder (`schema.independent`); the JSON document is a non-authoritative sidecar accepted only if the rebuilt object re-encodes to exactly the stored bytes (same pattern as `row_store`). The CodeTables are the SUPPLIED ones: while the numeric enum/ref-type codes are D3-open every hash here is PROVISIONAL.
 The expression-kernel manifest hash (what `accepted_manifest` reads) is a DIFFERENT object. `TypedManifestBinding` relates the two ONLY through a supplied mapping port: unbound -> HELD (no identity mapping, no string equality, no default); a mapped typed hash that is not persisted or whose manifest disagrees with the row's feature id/version -> refused.
 HELD and not built: the real expression<->typed mapping INSTANCE, program refs/grammar, the numeric code tables, the codec-conformance instance, who may write."""
-import json
+import copy, json
 from dataclasses import dataclass
-from ..errors import Refusal
+from ..errors import Refusal, UnknownCommit
 from ..schema import objects as O, independent as X
 from ..schema.encoding import Ref
 
@@ -44,18 +44,26 @@ class TypedManifestReceipt:
 class TypedManifestStore:
     def __init__(self, store, tables):
         if store is None or tables is None: raise Refusal("port", code="TYPED_MANIFEST_STORE_PART_MISSING")
-        self._st, self._t = store, tables
+        self._st, self._t = store, copy.deepcopy(tables)          # SNAPSHOT of the supplied code tables: a later caller mutation of the nested enum/ref-type maps cannot reinterpret stored or new operations (a different store/config is a different instance)
+    def _ensure(self, k, data, attempts=3):
+        """put_if_absent with read-back: returns the bytes that are PERSISTED under `k` (never overwriting). An UnknownCommit that landed is found by the read-back; one that did not is re-attempted; a write that never lands refuses."""
+        for _ in range(attempts):
+            try: self._st.put_if_absent(k, data)
+            except UnknownCommit: pass
+            got = self._st.get(k)
+            if got is not None: return got[0]
+        raise Refusal(k, code="TYPED_MANIFEST_WRITE_NOT_LANDED")
     def put(self, m):
         """Persist ONE typed manifest content-addressed by its Annex hash. Both encoders must agree BEFORE anything is written; a re-put is idempotent; a different manifest cannot land on the same key (it would have a different hash)."""
         raw = O.manifest_bytes(self._t, m); h = O.manifest_hash(self._t, m)
         try: xh = X.manifest_hash(independent_dict(self._t, m), self._t.enums)
         except (ValueError, KeyError, TypeError) as e: raise Refusal(str(e), code="TYPED_MANIFEST_INDEPENDENT_ENCODING_REFUSED")
         if xh != h: raise Refusal(h.hex(), code="TYPED_MANIFEST_INDEPENDENT_HASH_DIFFERS")
-        k = key(h.hex()); got = self._st.get(k)
-        if got is not None:
-            if got[0] != raw: raise Refusal(h.hex(), code="TYPED_MANIFEST_KEY_CONFLICT")
-        else: self._st.put_if_absent(k, raw)
-        if self._st.get(sidecar_key(h.hex())) is None: self._st.put_if_absent(sidecar_key(h.hex()), _to_json(m))
+        k = key(h.hex())
+        if self._ensure(k, raw) != raw: raise Refusal(h.hex(), code="TYPED_MANIFEST_KEY_CONFLICT")                 # existing bytes are never overwritten
+        self._ensure(sidecar_key(h.hex()), _to_json(m))                                                          # an existing sidecar is judged by the exact readback below, never replaced to hide corruption
+        back = self.load(h.hex())                                                                                  # exact persisted readback BEFORE any success claim (conflicting/unreadable sidecar => no receipt)
+        if O.manifest_bytes(self._t, back) != raw: raise Refusal(h.hex(), code="TYPED_MANIFEST_READBACK_DIFFERS")
         return TypedManifestReceipt(h.hex(), k, len(raw), True)
     def load(self, manifest_hash):
         """Read back by hash. The stored bytes are re-hashed, the sidecar object is rebuilt and must re-encode to exactly the stored bytes, and the independent encoder must agree; anything else is refused (never returned partially)."""

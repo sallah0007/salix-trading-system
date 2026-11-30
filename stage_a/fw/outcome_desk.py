@@ -32,7 +32,7 @@ class OutcomeSeriesDesk:
         if not isinstance(h1, TypedH1): raise Refusal(type(h1).__name__, code="H1_RECORD_NOT_TYPED")
         if h1.fields["CONSUMER_ID"] != "FW": raise Refusal(h1.fields["CONSUMER_ID"], code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
         return self.register_consumer_binding(h1.correlation(identity), identity=identity)
-    def request(self, request_id, pkg, ctx, *, identity):
+    def request(self, request_id, pkg, ctx, *, identity, consumer_h1=None, context_h2=None):
         if not isinstance(pkg, H.OutcomeSeriesPackage) or not isinstance(request_id, str) or not request_id: raise Refusal("request", code="OUTCOME_REQUEST_MALFORMED")
         fs = getattr(self._g, "final_store", None)
         if fs is None: raise Refusal("final store", code="OUTCOME_REQUEST_NO_WINDOW_STORE")
@@ -42,6 +42,9 @@ class OutcomeSeriesDesk:
         if rec.request_id != request_id or rec.consumer_id != "FW" or rec.manifest_or_dataset_binding_id != identity.manifest_or_dataset_binding_id: raise Refusal(request_id, code="OUTCOME_REQUEST_CONSUMER_BINDING_FOR_DIFFERENT_WINDOW")
         issued = self._g.outcome(request_id, "FW")
         if not isinstance(issued, Binding): raise Refusal(request_id, code="OUTCOME_REQUEST_WINDOW_OUTCOME_NOT_A_BINDING")        # a non-delivery window outcome can never carry an outcome series
+        if consumer_h1 is not None or context_h2 is not None:                                              # R55: the context presented with this request must be the one the window identity was resolved with (pin readback)
+            cb = self._g.context_readback(request_id, identity, consumer_h1, context_h2)
+            if cb: raise Refusal(request_id, code=cb[0])
         old = self._r.get(request_id)
         if old is not None:
             if old[0] != pkg: raise Refusal(request_id, code="OUTCOME_REQUEST_IMMUTABLE")
