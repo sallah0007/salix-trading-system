@@ -18,7 +18,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | B12 | SD | S4 Reg p219-222 | n/a (no module cited) | YES | not re-read in R54 |
 | B13 | IA | S4 Reg p260-287 | n/a (no module cited) | YES | not re-read in R54 |
 | B14 | IA | S4 Reg p203-212,254-259 | n/a (no module cited) | YES | not re-read in R54 |
-| B15 | SD | S4 Reg p367-381; S9 | health/envelope: importers=adapters,expectation; health/expectation: importers=composition | YES | not re-read in R54 |
+| B15 | SD | S4 Reg p367-381; S9 | health/envelope: importers=adapters,b0_producer,expectation; health/expectation: importers=composition | YES | not re-read in R54 |
 | B16 | SD | S4 Reg p382-408 | health/blast_radius: importers=impact_supplier | YES | not re-read in R54 |
 | B17 | MR | S10 bounded prefix (Manager evidence) | n/a (no module cited) | YES | not re-read in R54 |
 | B18 | OP | S4 Reg p394-399; S3 s4/s21 | n/a (no module cited) | YES | R54: planes enforced on restart (test_r54_shared_rebuild plane test) and E05 rebuild exercised on the shared assembly's own durable records; data/control/recording plane NAMES beyond the four source-named planes are not invented. |
