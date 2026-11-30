@@ -81,7 +81,7 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
         except Exception as e: got = False; reasons.append("schema_registry:%s" % type(e).__name__)
         if got is None: subject["schema_identity"] = "NOT_REGISTERED_HELD"; held.add("schema_identity_registry_bound")        # nothing to compare against: unavailable, not a failed rule
         elif got is False: subject["schema_identity"] = "REGISTRY_READBACK_FAILED"
-        elif not _schema_ok(got): subject["schema_identity"] = "REGISTRY_READBACK_MALFORMED"; reasons.append("schema_registry:READBACK_NOT_A_WELL_FORMED_SCHEMA")      # the readback must itself be a well-formed schema (bool is not an int rank/dimension, 1.0 is not an int, True is not PUBLISHED) before any comparison can grant a binding
+        elif not _schema_ok(got): subject["schema_identity"] = "REGISTRY_READBACK_MALFORMED"; reasons.append("schema_registry:READBACK_NOT_A_WELL_FORMED_SCHEMA")      # the readback must itself be a well-formed schema (bool is not an int rank/dimension, 1.0 is not an int, integer 1 is not PUBLISHED, which is BOOL; True itself is a valid BOOL) before any comparison can grant a binding
         else: reg_ok = _norm(got) == _norm(schema); subject["schema_identity"] = "REGISTRY_BOUND" if reg_ok else "REGISTRY_MISMATCH"
     chk("schema_identity_registry_bound", reg_ok)
     try: rh = recompute_row_hash(row)
