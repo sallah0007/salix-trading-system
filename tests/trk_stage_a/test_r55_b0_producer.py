@@ -27,6 +27,7 @@ def prof(**o):
              authority_state="TEST-AUTH", instrument_id="XAUUSD", schema_version="TEST-SCHEMA-1", known_schema_versions=KNOWN,
              state_policy=lambda facts: "HEALTHY" if facts["status"].startswith("VERIFIED") else "NOT_HEALTHY"); p.update(o); return p
 
+GENUINE_TIMES = prof()["times_for"](None, None)
 class B0Route(RLM.RowL2):
     def fx(self, tag="B"):
         fk = self.o[tag][0]; b = self.reg(tag=tag)
@@ -69,10 +70,22 @@ class B0Route(RLM.RowL2):
             o = rr(); f = dict(o.facts); f["pinned_heads"] = tuple((ns, seq + 1, hh) for ns, seq, hh in f["pinned_heads"]); return AD.HealthObservation(o.kind, f, o.source_ref, subject=o.subject, scope=o.scope)
         self.assertEqual(code(p.produce, stale, expected_subject=sub), "B0_OWNED_FACT_BASIS_STALE")                                  # a basis that is not the live owning head
         self.assertEqual(sink.s, {}); self.assertEqual(p.produce(rr, expected_subject=sub)["committed"], "COMMITTED")
+    def test_the_time_port_cannot_rewrite_producer_owned_identity_or_add_master_only_state_and_callbacks_cannot_mutate_the_bound_fact(self):
+        fk, rr, sub = self.fx()
+        for name, extra in (("evidence", {"EVIDENCE_REF": "FOREIGN"}), ("subject", {"SUBJECT_IDENTITY": {"AUTHORITY_STATE": "OTHER", "INSTRUMENT_ID": "EURUSD", "SUBJECT": [["expect_scope_key", "FOREIGN"]]}}), ("operational state", {"DERIVED_OPERATIONAL_STATE": "HEALTHY"}),
+                            ("event id", {"HEALTH_EVENT_ID": "X"}), ("sequence", {"PRODUCER_SEQUENCE": 9}), ("local state", {"PRODUCER_REPORTED_LOCAL_STATE": "HEALTHY"})):
+            sink = Sink(); p = self.producer(sink, times_for=lambda o, r, e=extra: dict(GENUINE_TIMES, **e)); self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_TIME_PORT_OUTPUT_NOT_THE_TIME_SLOTS", name); self.assertEqual(sink.s, {}, name)
+        sink = Sink(); self.assertEqual(code(self.producer(sink, times_for=lambda o, r: [1]).produce, rr, expected_subject=sub), "B0_TIME_PORT_OUTPUT_NOT_THE_TIME_SLOTS")
+        def evil_reason(facts, st): facts["status"] = "TAMPERED"; facts["pinned_heads"] = (); return ("R", "0")                                          # callbacks receive COPIES
+        def evil_times(o, r): o.facts["status"] = "TAMPERED"; return dict(GENUINE_TIMES)
+        for o in (dict(reason_for=evil_reason), dict(times_for=evil_times), dict(expectation_for=lambda ob: (ob.facts.update(status="TAMPERED") or "EXPECTED"))):
+            sink = Sink(); r = self.producer(sink, **o).produce(rr, expected_subject=sub); self.assertEqual(r["envelope"]["EVIDENCE_REF"], r["receipt"].receipt_id()); self.assertEqual(r["envelope"]["PRODUCER_REPORTED_LOCAL_STATE"], "HEALTHY")      # the bound fact is unchanged
+            self.assertEqual(r["receipt"], rr and BP.receipt_of(rr(), expected_subject=sub))
+        sink = Sink(); self.assertEqual(self.producer(sink, times_for=lambda o, r: dict(GENUINE_TIMES)).produce(rr, expected_subject=sub)["committed"], "COMMITTED")        # genuine control
     def test_envelope_field_schema_and_integrity_failures_refuse_and_a_retry_is_not_a_second_sequence(self):
         fk, rr, sub = self.fx()
         for name, o, c in (("no reason", dict(reason_for=lambda f, s: (None, "0")), "HEALTH_ENVELOPE_FIELD_MISSING"), ("unknown schema", dict(schema_version="NOPE"), "UNKNOWN_ENVELOPE_SCHEMA_VERSION"), ("bad expectation", dict(expectation_for=lambda o_: "MAYBE"), "BAD_EXPECTATION_STATE"),
-                           ("missing time field", dict(times_for=lambda o_, r: {"EFFECTIVE_ASOF": 1}), "HEALTH_ENVELOPE_FIELD_MISSING"), ("bad policy result", dict(state_policy=lambda f: "FINE"), "HEALTH_POLICY_RESULT_INVALID")):
+                           ("missing time field", dict(times_for=lambda o_, r: {"EFFECTIVE_ASOF": 1}), "B0_TIME_PORT_OUTPUT_NOT_THE_TIME_SLOTS"), ("bad policy result", dict(state_policy=lambda f: "FINE"), "HEALTH_POLICY_RESULT_INVALID")):
             sink = Sink(); self.assertEqual(code(self.producer(sink, **o).produce, rr, expected_subject=sub), c, name); self.assertEqual(sink.s, {}, name)
         sink = Sink(); p = self.producer(sink); sink.fail_before = True; self.assertEqual(code(p.produce, rr, expected_subject=sub), "B0_SINK_OUTCOME_UNKNOWN"); sink.fail_before = False
         r = p.produce(rr, expected_subject=sub); self.assertEqual((r["committed"], r["envelope"]["PRODUCER_SEQUENCE"]), ("COMMITTED", 0))                                    # failed attempt consumed no sequence
@@ -80,4 +93,37 @@ class B0Route(RLM.RowL2):
         sink3 = Sink(); p3 = self.producer(sink3); r = p3.produce(rr, expected_subject=sub); sink3.s[r["envelope"]["HEALTH_EVENT_ID"]]["REASON_CODE"] = "TAMPER"
         p4 = self.producer(sink3); self.assertEqual(code(p4.produce, rr, expected_subject=sub), "B0_SINK_DIFFERENT_PAYLOAD")                                                    # a different payload under the same event id is refused
 
-for _n in [n for n in dir(RLM.RowL2) if n.startswith("test_")]: setattr(B0Route, _n, None)
+class Moved:
+    """A journals port whose live heads are NOT the heads the fact was read at (stale basis)."""
+    def __init__(self, j): self._j = j
+    def journal(self, ns):
+        h = self._j.journal(ns).head(); return type("J", (), {"head": lambda self_: type("H", (), {"seq": h.seq + 1, "hash": h.hash})()})()
+class B0Wired(B0Route):
+    def setUp(self):
+        super().setUp(); self.sink = Sink(); self.reg(); self.reg(tag="A")
+    def wire(self, p=None):
+        p = p or self.producer(self.sink)
+        for t in "AB": self.o[t][1].register_b0_producer(p)
+        return p
+    def test_absent_port_is_HELD_maintenance_runs_exactly_as_before_and_nothing_is_emitted(self):
+        self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); self.assertEqual((self.o["B"][1].b0_results, self.sink.s), ({}, {})); self.delivered("B", "h", 0, 14); self.denied("A", "ha", 0, 14)
+        self.assertEqual(code(self.o["B"][1].register_b0_producer, object()), "COMPOSITION_B0_PRODUCER_INVALID")
+    def test_the_owning_maintenance_route_offers_its_own_row_fact_to_the_supplied_producer_and_deliveries_are_unchanged_before_and_after(self):
+        self.wire(); heads = self.heads(); self.delivered("B", "b0", 0, 12); self.denied("A", "a0", 0, 12)
+        self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); k = self.o["B"][0].key(); st, how, eid = self.o["B"][1].b0_results[k]; self.assertEqual((st, how), ("PRODUCED", "COMMITTED")); e = self.sink.s[eid]
+        self.assertEqual((e["PRODUCER_REPORTED_LOCAL_STATE"], e["SUBJECT_IDENTITY"]["SUBJECT"][0][1]), ("HEALTHY", k)); self.assertNotIn("DERIVED_OPERATIONAL_STATE", e)
+        self.assertEqual(self.heads(), heads); self.delivered("B", "b1", 0, 14); self.delivered("B", "b2", 1, 14); self.denied("A", "a1", 0, 14)                      # evidence is not control: same deliveries after
+        self.assertEqual([x[2] for x in self.maint(14, "A")], ["VERIFIED"]); ka = self.o["A"][0].key(); self.assertEqual(self.o["A"][1].b0_results[ka][:2], ("PRODUCED", "COMMITTED")); self.assertNotEqual(self.o["A"][1].b0_results[ka][2], eid); self.denied("A", "a2", 0, 15)   # unrelated subject: own envelope, A still denied by ITS ancestry
+    def test_a_failing_fact_is_offered_as_NOT_HEALTHY_and_the_denial_comes_only_from_the_Core_record(self):
+        self.wire(); self.src["in1"] = 99.0; self.assertEqual([x[2] for x in self.maint(13)], ["RECORDED_NOT_PASS"]); k = self.o["B"][0].key(); e = self.sink.s[self.o["B"][1].b0_results[k][2]]
+        self.assertEqual(e["PRODUCER_REPORTED_LOCAL_STATE"], "NOT_HEALTHY"); self.denied("B", "n0", 0, 14)
+        self.src["in1"] = 2.0; self.assertEqual([x[2] for x in self.maint(17)], ["VERIFIED"]); self.delivered("B", "back", 0, 18); self.assertEqual(self.sink.s[self.o["B"][1].b0_results[k][2]]["PRODUCER_REPORTED_LOCAL_STATE"], "HEALTHY")
+    def test_missing_stale_or_held_profile_refusals_are_recorded_and_never_change_the_maintenance_outcome_or_deliveries(self):
+        k = self.o["B"][0].key()
+        self.wire(self.producer(self.sink, health_policy=None)); self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); self.assertEqual(self.o["B"][1].b0_results[k], ("REFUSED", "B0_PROFILE_SLOT_HELD", None)); self.delivered("B", "r0", 0, 14)                      # held profile slot
+        self.wire(B0Producer_moved(self)); self.assertEqual([x[2] for x in self.maint(20)], ["VERIFIED"]); self.assertEqual(self.o["B"][1].b0_results[k][:2], ("REFUSED", "B0_OWNED_FACT_BASIS_STALE")); self.delivered("B", "r1", 0, 21)       # stale owning basis
+        self.reg(dict(tables=None)); self.wire(); self.maint(30); self.assertIn(self.o["B"][1].b0_results[k][1], ("B0_OWNED_FACT_BASIS_ABSENT_HELD", "B0_OWNED_FACT_UNREADABLE_HELD", "B0_PROFILE_SLOT_HELD")); self.assertEqual(self.sink.s, {})  # unbound owning profile: no basis, nothing committed
+        self.reg(); self.wire(); self.assertEqual([x[2] for x in self.maint(40)], ["VERIFIED"]); self.assertEqual(self.o["B"][1].b0_results[k][:2], ("PRODUCED", "COMMITTED")); self.delivered("B", "r2", 0, 41)           # restoration
+def B0Producer_moved(t): return BP.B0Producer(prof(), t.sink, journals=Moved(t.a.rig.journals))
+
+for _n in [n for n in dir(RLM.RowL2) if n.startswith("test_")]: setattr(B0Route, _n, None); setattr(B0Wired, _n, None)
