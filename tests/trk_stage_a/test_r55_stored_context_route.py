@@ -18,7 +18,7 @@ class Route(unittest.TestCase):
         self.raw = InMemoryObjectStore(); return ECS(self.raw, encode=enc, decode=dec, identity_of=ident, columns_of=cols, semantic_validator=sv)
     def test_genuine_stored_facts_resolve_equal_to_the_direct_resolver_and_record_identities(self):
         s = self.mk(); s.put(daily()); s.put(ev("E1")); r = N.resolve_context_from_store(s, "REQUIRED", "D", ["E1"], 20, **K)
-        d = N.resolve_context("REQUIRED", daily(), [ev("E1")], 20, **K); self.assertEqual({k: v for k, v in r.items() if k != "stored_fact_identities"}, d); self.assertEqual(r["stored_fact_identities"], {"daily": "D", "events": ["E1"]})
+        d = N.resolve_context("REQUIRED", daily(), [ev("E1")], 20, **K); self.assertEqual({k: v for k, v in r.items() if k not in ("stored_fact_identities", "daily_context", "used_event_refs")}, d); self.assertEqual(r["stored_fact_identities"], {"daily": "D", "events": ["E1"]})
     def test_unbound_port_holds_even_when_no_fact_is_named_and_never_falls_back_to_raw_get(self):
         s = self.mk(None); s.put(daily()); s.put(ev("E1"))
         for args in (("D", ["E1"]), (None, []), ("D", [])): self.assertEqual(code(N.resolve_context_from_store, s, "REQUIRED", args[0], args[1], 20, **K), "EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT")

@@ -43,7 +43,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | D12' | SD | - | n/a (no module cited) | YES | not re-read in R54 |
 | D13 | SD | - | n/a (no module cited) | YES | not re-read in R54 |
 | D14 | IA | S8; S10 prefix lines 538-544 | n/a (no module cited) | YES | not re-read in R54 |
-| D15 | IA | S6 | stage_a/gateway/v038: importers=contracts,durable_final_store,e05_sources,h1_record | YES | not re-read in R54 |
+| D15 | IA | S6 | stage_a/gateway/v038: importers=context_delivery,contracts,durable_final_store,e05_sources+1 | YES | not re-read in R54 |
 | D16 | OP | S6 | n/a (no module cited) | YES | not re-read in R54 |
 | D17 | SD | S9 | n/a (no module cited) | YES | not re-read in R54 |
 | D18 | SD | S9 | n/a (no module cited) | YES | not re-read in R54 |
