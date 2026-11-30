@@ -51,23 +51,24 @@ class MLConsumerPath:
             consumed = {(b.entry.feature_id.hex(), b.entry.feature_version) for b in row.bindings} | {(a.feature_id.hex(), a.feature_version) for a in row.absence_applied}
             jr = SJ.check_six_joins(joins, self._gr, fence=fence, consumed_features=consumed, catalog_snapshot=catalog_snapshot, request_snapshot=snap, dataset_manifests=self._a._d.manifest_index(), binding_to_manifest=self._a._d.binding_index(), consumer_binding_id=bh["binding_id"], family_map=family_map, hypothesis_family_id=hypothesis_family_id)
             blockers += ["JOINS_" + c + "_" + s for c, s, _ in jr.correlation if s in (SJ.MISMATCH, SJ.MISSING)] + ["JOIN_" + j + "_" + s for j, s, _ in jr.statuses if s in (SJ.MISMATCH, SJ.MISSING)]
-        if snapshot is not None:                                                                          # R53: each consumed ROW against the Core's resolved per-timeframe composition (row_snapshot)
-            from ..tracker.row_snapshot import row_snapshot_blockers
-            for b in row.bindings: blockers += list(row_snapshot_blockers(snapshot, b.entry))
         held = HELD
+        if snapshot is not None:                                                                          # R53: each consumed ROW against the Core's resolved composition and the bound TRACKER_SNAPSHOT_MANIFEST (row_snapshot)
+            from ..tracker.row_snapshot import row_snapshot_blockers, row_snapshot_held
+            for b in row.bindings: blockers += list(row_snapshot_blockers(snapshot, b.entry))
+            held = held + tuple(x for x in row_snapshot_held(snapshot, None) if x not in held)
         if feature_view is not None:                                                                      # R53: the Tracker REGISTRY section 14 thirteen duties over the registered view that this consumption reads
             blockers += self._view_blockers(feature_view, entry, row)
         else: held = held + ("TRACKER_ML_FEATURE_VIEW_NOT_SUPPLIED",)
         required = getattr(entry, "requirement_class", None) == REQUIRED
         if health is None:
             if required: blockers.append("HEALTH_IMPACT_NOT_EVALUATED_FOR_REQUIRED_USE")          # a required use is never allowed by omission (R49)
-            else: held = HELD + ("HEALTH_CARRIED_UPSTREAM_IMPACT_NOT_EVALUATED",)
+            else: held = held + ("HEALTH_CARRIED_UPSTREAM_IMPACT_NOT_EVALUATED",)
         else:
             use, _imp = health.decide(dataset_manifest.dataset_manifest_id, "ML", entry)         # CANDIDATE relation: the ML consumer manifest id is the consumed dataset manifest id (unbound otherwise)
             if use == "BLOCK_PROVEN_DEPENDENCY": blockers.append("HEALTH_PROVEN_DEPENDENCY_ON_FAILED_SUBJECT")
             elif use == "REFUSE_UNPROVEN_INDEPENDENCE": blockers.append("HEALTH_REQUIRED_ANCESTRY_UNPROVEN:" + str(getattr(_imp, "reason", "")))
             elif use.startswith("REFUSE_"): blockers.append("HEALTH_" + use)
-            elif use.startswith("NO_SOURCE_RULE"): held = HELD + ("HEALTH_NO_SOURCE_RULE_UNDETERMINED_NON_REQUIRED_USE",)       # named, not decided
+            elif use.startswith("NO_SOURCE_RULE"): held = held + ("HEALTH_NO_SOURCE_RULE_UNDETERMINED_NON_REQUIRED_USE",)       # named, not decided
         return MLConsumption(row, bh, gate, corr, snap, jr, tuple(blockers), held)
 
     def _view_blockers(self, fv, entry, row):
