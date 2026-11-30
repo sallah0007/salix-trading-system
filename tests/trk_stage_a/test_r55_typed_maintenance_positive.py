@@ -97,6 +97,30 @@ class Typed(RLM.RowL2):
     def test_a_port_naming_another_features_expression_for_B_rows_fails_closed(self):
         pt = typed_manifest_check_port(obj_store=self.a.rig.store, tables=SA.T, mapping=self.mapping, expression_hash_of=lambda row: self.exprs["A"])        # B rows claimed to belong to A's accepted expression
         r = RM.verify_stored_rows(self.reg(self.prof(self.src, typed_manifest_check=pt))); self.assertEqual(r["overall"], "FAIL", r); self.assertTrue(all(v[0] != "VERIFIED" for v in r["rows"].values()), r)
+    def second_mv(self, typed_hash, mv, ev0):
+        fv = self.o["B"][0].feature_version; fixed = dict(FX, feature_id=FB, feature_version=fv, quant_manifest_hash=bytes.fromhex(typed_hash), instrument_id=I, timeframe_id=I, materialization_version=mv)
+        ch = RS.CommittedRowChain(StateRowBuilder(SCHEMA, T, enc, dec, fixed), self.rows); out, ph = [], None
+        for i, x in enumerate([1.0, 2.0]):
+            row, rc = ch.step(step_fn, ph, {"x": x}, **dict(rkw(i, origin=ph is None), event_time=ev0 + i)); out.append(rc.row_hash); ph = rc.row_hash; self.accept_typed(rc.row_hash)
+        return out
+    def test_two_accepted_MVs_of_the_same_feature_under_the_SAME_typed_binding_both_verify(self):
+        b = self.preg(); extra = self.second_mv(self.typed["B"], "mother", 80); r = RM.verify_stored_rows(b)
+        self.assertEqual(r["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED", r); self.assertEqual(set(r["rows"]), {self.chain["B"][i][1].row_hash[:16] for i in range(3)} | {h[:16] for h in extra}); self.assertTrue(all(r["rows"][h[:16]][0] == "VERIFIED" for h in extra))
+    def test_a_second_accepted_MV_under_a_DIFFERENT_persisted_typed_hash_cannot_hide_or_replace_the_original_MV_and_restoration_needs_every_required_row_satisfied(self):
+        b = self.preg(); base = RM.verify_stored_rows(b); hb = {self.chain["B"][i][1].row_hash[:16] for i in range(3)}; self.assertEqual(set(base["rows"]), hb)
+        other = self.ts.put(SA.manifest(feature_id=FB, feature_version=self.o["B"][0].feature_version, model_profile_id="other-live-materialization")).manifest_hash; self.map[self.exprs["B"]] = other; extra = self.second_mv(other, "mother", 80)
+                                                                                            # ONLY the supplied mapping changes; the original accepted rows stay accepted/stored/published
+        r = RM.verify_stored_rows(b); self.assertEqual(r["overall"], "FAIL", r); self.assertTrue(all(r["rows"][h][0] == "FAIL" and "NOT_UNDER_THE_GOVERNING_TYPED_BINDING" in r["rows"][h][1] for h in hb if h in r["rows"]) and len([h for h in hb if h in r["rows"]]) == 2, r)
+        self.assertTrue(all(r["rows"][h[:16]][0] == "VERIFIED" for h in extra), r)                                                      # the sibling survivor is still verified, but cannot certify B complete
+        self.assertEqual([x[2] for x in self.maint(13)], ["RECORDED_NOT_PASS"]); self.denied("B", "mv0", 0, 14); self.denied("B", "mv1", 1, 14)
+        st = self.a.rig.store._i; saved = [st._d.pop(AC._PREFIX + "pending-row-fields/" + h) for h in extra]; r = RM.verify_stored_rows(b); self.assertNotEqual(r["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED", r)     # sibling sidecars lost: still not PASS
+        for h, v in zip(extra, saved): st._d[AC._PREFIX + "pending-row-fields/" + h] = v
+        self.map[self.exprs["B"]] = self.typed["B"]; r = RM.verify_stored_rows(b); self.assertEqual(r["overall"], "FAIL", r)          # restoring the ORIGINAL binding does not pass: the second MV's accepted rows now violate it (no silent discard)
+        self.assertTrue(all(r["rows"][h[:16]][0] == "FAIL" for h in extra), r); self.assertEqual([x[2] for x in self.maint(15)], ["RECORDED_NOT_PASS"]); self.denied("B", "mv2", 0, 16)
+        ra = RM.verify_stored_rows(self.reg(self.prof(self.src, typed_manifest_check=self.port()), tag="A")); self.assertEqual(ra["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED")         # A's own scoped verification unaffected
+    def test_relation_unavailable_diagnostics_label_only_this_features_rows_as_failed(self):
+        b = self.preg(); self.map.pop(self.exprs["B"]); r = RM.verify_stored_rows(b); ha = {self.chain["A"][i][1].row_hash[:16] for i in range(3)}
+        self.assertEqual(r["overall"], "FAIL", r); self.assertFalse(set(r["rows"]) & ha, r)                                           # A's row hashes are NOT listed as B-local failures
     def test_a_changed_source_input_still_fails_the_typed_recomputation_and_restoring_it_passes(self):
         self.preg(); self.assertEqual([x[2] for x in self.maint(13)], ["VERIFIED"]); self.src["in1"] = 99.0
         r = RM.verify_stored_rows(self.bindingB()); self.assertEqual(r["overall"], "FAIL"); self.assertEqual([x[2] for x in self.maint(15)], ["RECORDED_NOT_PASS"]); self.denied("B", "n", 0, 16)
