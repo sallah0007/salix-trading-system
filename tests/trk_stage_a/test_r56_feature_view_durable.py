@@ -61,6 +61,18 @@ class DurableViewInPath(MV.ViewInPath):
         fs._d[k] = good; self.assertEqual(go(feature_view=dict(fv, store=TM.FeatureViewStore({"ml-writer"}, durable=(fs, enc, dec)))).blockers, ())                                                  # own restoration
 for _n in dir(MV.ViewInPath):
     if _n.startswith("test_") and _n not in DurableViewInPath.__dict__: setattr(DurableViewInPath, _n, None)         # only this class's own test runs; inherited ones are covered in their own module
+class CachedRetry(unittest.TestCase):
+    """Manager finding on #274: a CACHED idempotent register used to return success without re-reading the durable record. Now every positive durable register re-reads/compares the actual record first."""
+    def setUp(self): self.fs = InMemoryObjectStore(); self.st = TM.FeatureViewStore({"w"}, durable=(self.fs, enc, dec)); self.m = mk(); self.st.register("w", self.m); self.k = TM.FeatureViewStore._key("fv-1"); self.good = self.fs.get(self.k)
+    def put(self, data): self.assertTrue(self.fs.put_if_match(self.k, data, self.fs.get(self.k)[1]))
+    def test_cached_retry_over_corrupt_changed_or_missing_record_refuses_without_overwriting_then_exact_restoration_passes(self):
+        self.put(b"not json"); self.assertEqual(code(self.st.register, "w", self.m), "FEATURE_VIEW_DURABLE_DECODE_FAILED"); self.assertEqual(self.fs.get(self.k)[0], b"not json")                      # refused, NOT overwritten
+        self.put(enc(mk(as_of_t=999))); self.assertEqual(code(self.st.register, "w", self.m), "FEATURE_VIEW_MANIFEST_IMMUTABLE"); self.assertEqual(self.fs.get(self.k)[0], enc(mk(as_of_t=999)))
+        self.assertEqual(code(TM.FeatureViewStore({"w"}, durable=(self.fs, enc, dec)).get, "fv-1"), None); self.put(self.good[0]); self.assertEqual(self.st.register("w", self.m), self.m); self.assertEqual(TM.FeatureViewStore({"w"}, durable=(self.fs, enc, dec)).get("fv-1"), self.m)
+        del self.fs._d[self.k]; self.assertEqual(code(self.st.register, "w", self.m), "FEATURE_VIEW_DURABLE_RECORD_MISSING_FOR_CACHED"); self.assertIsNone(self.fs.get(self.k))                    # not silently re-created
+        self.assertEqual(TM.FeatureViewStore({"w"}, durable=(self.fs, enc, dec)).register("w", self.m), self.m)                                                                                  # a FRESH instance may legitimately write the first record
+    def test_cached_retry_on_the_untouched_record_and_legacy_store_are_unchanged(self):
+        self.assertEqual(self.st.register("w", self.m), self.m); leg = TM.FeatureViewStore({"w"}); leg.register("w", self.m); self.assertEqual(leg.register("w", self.m), self.m); self.assertEqual(code(leg.register, "w", mk(as_of_t=5)), "FEATURE_VIEW_MANIFEST_IMMUTABLE")
 class DropsWrites(InMemoryObjectStore):
     def put_if_absent(self, key, data): return True            # claims success, keeps nothing
 class Lying(unittest.TestCase):

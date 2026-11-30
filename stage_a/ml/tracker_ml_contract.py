@@ -78,11 +78,16 @@ class FeatureViewStore:
         if caller not in self._grants: raise Refusal("caller", code="ML_CALLER_NOT_GRANTED")
         if not (isinstance(m, FeatureViewManifest) and _s(m.manifest_id)): raise Refusal("manifest", code="FEATURE_VIEW_MANIFEST_MALFORMED")
         old = self._m.get(m.manifest_id)
-        if old is None and self._d is not None: old = self._load(m.manifest_id)                           # another instance/process may already hold it
+        if self._d is not None:                                                                            # durable: re-read the ACTUAL record before EVERY positive register (a cached idempotent retry is not a durable confirmation)
+            dur = self._load(m.manifest_id)
+            if dur is not None and dur != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
+            if old is not None and old != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
+            if dur is None and old is not None: raise Refusal(m.manifest_id, code="FEATURE_VIEW_DURABLE_RECORD_MISSING_FOR_CACHED")   # never silently re-create a record that vanished under a cached view
+            if dur is None:
+                self._d[0].put_if_absent(self._key(m.manifest_id), self._enc(m)); stored = self._load(m.manifest_id)
+                if stored != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")       # lost a race to a different body, or the store did not keep what was written
+            self._m[m.manifest_id] = m; return m
         if old is not None and old != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
-        if self._d is not None and old is None:
-            self._d[0].put_if_absent(self._key(m.manifest_id), self._enc(m)); stored = self._load(m.manifest_id)
-            if stored != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")           # lost a race to a different body, or the store did not keep what was written
         self._m[m.manifest_id] = m; return m
     def get(self, mid):
         m = self._m.get(mid)
