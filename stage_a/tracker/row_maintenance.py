@@ -66,7 +66,7 @@ def verify_stored_rows(b: RowBinding) -> dict:
     except (Refusal, IntegrityFailure, KeyError, ValueError, TypeError): return non("UNAVAILABLE", "ACCEPTED_MANIFEST_UNAVAILABLE", l1="FAIL")
     got, why = _expected(b.journals, b.store)
     if got is None: return non("UNAVAILABLE", why)
-    heads, exp = got; fields, bad = _attribute(b.store); out, p = {}, b.profile
+    heads, exp = got; fields, bad = _attribute(b.store); out, p = {}, b.profile; evid = {}
     mine = {h for h, r in fields.items() if r.feature_version == fk.feature_version and r.quant_manifest_hash.hex() == mh}
     my_fids = {_fid(RA.row_namespace(fields[h])) for h in mine}; unattributable = []
     todo = {}                                                                                  # hashes this feature must account for
@@ -92,6 +92,7 @@ def verify_stored_rows(b: RowBinding) -> dict:
         if res.status == FAIL: out[h] = ("FAIL", "ROW_REVERIFICATION_FAIL:" + ",".join(res.reasons)); continue
         if res.status != PASS: out[h] = ("UNAVAILABLE", "ROW_REVERIFICATION_" + res.status + ":" + ",".join(res.reasons)); continue
         ev = acc.get("verification_evidence_ref"); ok = isinstance(ev, list) and len(ev) == 4 and ev[3] == res.result_hash
+        evid[h[:16]] = res.result_hash
         out[h] = ("VERIFIED", "") if ok else ("FAIL", "ROW_REVERIFICATION_DIFFERS_FROM_ACCEPTED_EVIDENCE")
     for ns, h0 in heads.items():                                                               # the read basis must not have moved while verifying
         try: now_head = b.journals.journal(ns).head()
@@ -104,7 +105,7 @@ def verify_stored_rows(b: RowBinding) -> dict:
     elif not counted: overall, reason = "UNAVAILABLE", "ACCEPTED_ROWS_ABSENT"
     else: overall, reason = "VERIFIED_ROWS_EQUAL_RECOMPUTED", ""
     good = overall.startswith("VERIFIED")
-    return dict(base, overall=overall, reason=reason, l1="PASS", l2="PASS" if good else overall, stored_values_compared=good, health_effect="NONE_ASSERTED" if good else "NOT_HEALTHY", rows={h[:16]: v for h, v in sorted(out.items())}, unattributable=[h[:16] for h in unattributable], pinned_heads={ns: (h.seq, h.hash) for ns, h in heads.items()})
+    return dict(base, overall=overall, reason=reason, l1="PASS", l2="PASS" if good else overall, stored_values_compared=good, health_effect="NONE_ASSERTED" if good else "NOT_HEALTHY", rows={h[:16]: v for h, v in sorted(out.items())}, unattributable=[h[:16] for h in unattributable], pinned_heads={ns: (h.seq, h.hash) for ns, h in heads.items()}, evidence=evid)
 _RANK = {"PASS": 0, "UNAVAILABLE": 1, "FAIL": 2}
 def verify_feature(b: RowBinding) -> dict:
     """Rows, and (when the feature also carries a feature-version StoredBinding) its segments; the WORST of the two is the single L2 outcome (FAIL > UNAVAILABLE > PASS). L1 stays the as-found binding (FAIL if either L1 FAIL)."""

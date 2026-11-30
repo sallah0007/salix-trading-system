@@ -6,7 +6,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 |---|---|---|---|---|---|
 | B01 | SD | S4 Reg p99; S3 | core/tracker_core: importers=contracts,reverification | YES | not re-read in R54 |
 | B02 | IA | S4 Reg p97-102 | core/time_family: importers=snapshot_binding,tracker_core; tracker/snapshot_carrier: importers=observation_snapshot | YES | not re-read in R54 |
-| B03 | IA | S4 Reg p104-124; S5 | tracker/registry_semantics: importers=registry_entry,registry_integrity,snapshot_binding,snapshot_carrier | YES | not re-read in R54 |
+| B03 | IA | S4 Reg p104-124; S5 | tracker/registry_semantics: importers=registry_entry,registry_integrity,row_snapshot,snapshot_binding+1 | YES | not re-read in R54 |
 | B04 | SD | S4/S3 s6 | tracker/quant_intake_adapter: importers=pipeline,request_classification,separated_caller | YES | not re-read in R54 |
 | B05 | MR | S3 s6 p6-8 | n/a (no module cited) | YES | not re-read in R54 |
 | B06 | SD | S4 Reg p129 | storage/byte_primitives: importers=atomic_publication,composition,evidence_resolver,object_store_journal+15; tracker/accepted_manifest: importers=composition,row_maintenance,row_publication,sim_publication_path | YES | not re-read in R54 |

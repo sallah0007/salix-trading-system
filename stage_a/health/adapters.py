@@ -22,6 +22,13 @@ def from_verification_result(res, source_ref: str) -> HealthObservation:
     l1, l2 = split_levels(res)
     return HealthObservation("MATERIALIZATION_ROW", {"status": res.status, "scope": res.scope, "l1": l1, "l2": l2, "failed_checks": tuple(sorted(n for n, ok in res.checks if not ok)), "reasons": tuple(res.reasons), "result_hash": res.result_hash, "self_consistent": result_is_self_consistent(res)}, source_ref, subject=tuple(res.subject), scope="SUBJECT")
 
+def from_row_maintenance(r: dict, feature_key, source_ref: str) -> HealthObservation:
+    """MATERIALIZATION_ROW (existing kind; NO new Health kind): facts about ONE per-ROW L2 maintenance outcome (`tracker.row_maintenance`), SUBJECT-scoped to that exact feature key/version. Immutable HISTORY and current TRUST are carried apart: `pinned_heads` (the owning ROW_ACCEPTED journal heads read) and `result_hashes` (the re-derived independent verification hashes) reference history; `status`/`l1`/`l2`/`row_outcomes` are the current-trust reading, valid only at the Core `recording_health` time/age. No verdict is made here (state_for needs a SUPPLIED unadmitted policy) and index/projection presence authorizes nothing."""
+    if not isinstance(r, dict) or "overall" not in r or "rows" not in r: return HealthObservation("MATERIALIZATION_ROW", None, source_ref)
+    facts = {"status": r["overall"], "reason": r.get("reason", ""), "scope": "ROW_STORED_L2_RECOMPUTE", "l1": r.get("l1"), "l2": r.get("l2"), "stored_values_compared": bool(r.get("stored_values_compared")), "row_outcomes": tuple(sorted((h, v[0], v[1]) for h, v in r["rows"].items())),
+             "result_hashes": tuple(sorted(r.get("evidence", {}).items())), "pinned_heads": tuple(sorted((ns, seq, hh) for ns, (seq, hh) in r.get("pinned_heads", {}).items())), "unattributable": tuple(r.get("unattributable", ())), "result_digest": r.get("result_digest")}
+    return HealthObservation("MATERIALIZATION_ROW", facts, source_ref, subject=_subject(feature_key), scope="SUBJECT")
+
 def from_reverify_pass(core, pass_id: str) -> HealthObservation:
     p = core.reverify_pass(pass_id)
     if p is None: return HealthObservation("SCHEDULER_RESOURCE_STATE", None, "reverify_pass:" + str(pass_id))

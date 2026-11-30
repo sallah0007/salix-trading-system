@@ -58,7 +58,7 @@ class ViewInPath(R43.MLIntegration):
         m = dataclasses.replace(m, replay_identity=ident(TM._body(m))); st = TM.FeatureViewStore({"ml-writer"}); st.register("ml-writer", m)
         fv = dict(store=st, manifest_id="fv-1", resolvers=res, symbol_of=lambda fid: fkb.feature_id if fid == FB else None, row_of_transition=bridge)
         def go(which="exact", **k):
-            e_, o_, bind, tag = win[which]; kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=HF.ml_supplier(e_, "D1"))
+            e_, o_, bind, tag = win[which]; req = k.pop("req", None); e_ = e_ if req is None else dc.replace(e_, requirement_class=req, absence_rule_ref=R("abs")); kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=HF.ml_supplier(e_, "D1"))
             kw.update(k); j = self.joins(e_, bind, "D1", "G1", reg.manifest_of("G1"), reg)
             return CP.MLConsumerPath(gateway=cob.gateway, final_store=cob.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB).consume("w", ds("D1"), e_, o_, "ml-" + tag, joins=j, catalog_snapshot={(e_.feature_id.hex(), e_.feature_version): ("d", "f", "g")}, **kw)
         return go, fv, m, st, res
