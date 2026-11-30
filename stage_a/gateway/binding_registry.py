@@ -26,5 +26,10 @@ class FinalBindingRegistry:
                 if got[0] != raw: raise Refusal(cbid, code="CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL")
                 return cbid
         raise Refusal(cbid, code="CONSUMER_BINDING_WRITE_NOT_LANDED")
+    def check(self, h1):
+        """READ-ONLY: refuse (CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL) when a DIFFERENT final object already holds this CBID; absent or byte-identical returns the CBID. Writes nothing."""
+        cbid, raw = self.payload(h1); got = self._s.get(binding_key(cbid))
+        if got is not None and got[0] != raw: raise Refusal(cbid, code="CONSUMER_BINDING_PAYLOAD_DIFFERS_FROM_FINAL")
+        return cbid
     def final_payload(self, cbid):
         got = self._s.get(binding_key(cbid)); return None if got is None else json.loads(got[0].decode("ascii"))

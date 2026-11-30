@@ -214,12 +214,14 @@ class SimulatedGateway:
             gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2)]
         prior = self.final_store.pin_of(identity)
         if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
-        if consumer_h1 is not None and getattr(self, "binding_registry", None) is not None: self.binding_registry.register(consumer_h1)       # E09-M1: one final immutable binding object per CBID (optional port; absent = unchanged)        # governing parameters only; the retry's observation clock is NOT part of the identity
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
         def evaluate():
             if prior is None: self.final_store.set_pin(identity, gov, {"observed_at": observed_at, "watermark": self.watermark})   # facts of the FIRST evaluation: immutable, never compared
             return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, lambda rid, o: o, target_instrument, cid)   # provisional: published nowhere
+        reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
+        if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
         out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
+        if reg is not None: reg.register(consumer_h1)                                     # the final binding object lands only AFTER the window outcome is durably resolved (a request rejected earlier mints nothing); a retry reconciles idempotently
         canon = self._window_outcome.get(identity)
         if canon is None: canon = self._window_outcome[identity] = out                  # first confirmation (or restart: adopt the STORED outcome, the store is the authority)
         elif canon != out: raise Refusal(request_id, code="WINDOW_OUTCOME_STORE_DISAGREES")
