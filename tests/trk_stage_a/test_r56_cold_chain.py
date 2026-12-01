@@ -205,6 +205,30 @@ class ColdParent(MV.ViewInPath):
         for k in [k for k in fx.list_prefix("final-resolution/") if not k.endswith("/HEAD")]: os.remove(fx._p(k))             # the fresh unrelated feature legitimately re-committed ITS OWN records; reset to the pre-deletion bytes
         for k, b in saved.items(): self.assertTrue(fx.put_if_absent(k, b))                                                    # exact restoration
         w = child(d); self.assertEqual(w["issuer_c1_evaluations"], 0); self.assertEqual(w["issuer_c1"], self.issuer_c1)
+    def test_CURRENTNESS_and_CONSUMPTION_CLAIMS_through_the_same_recovered_issuer_H1_H2_chain(self):
+        par = self.parent(); w = child(self.copy_of("cur0")); self.assertNotIn("fatal", w, w)
+        self.assertEqual(w["cur_ok"]["blockers"], [], w["cur_ok"]); self.assertTrue(w["cur_ok"]["usable"]); self.assertEqual(w["cur_ok"]["held"], [h for h in w["issuer_c1"]["held"] if h != "REVOCATION_CURRENTNESS_GATE_NOT_SUPPLIED_HELD"])      # a gate-supplied route with a current required-use observation on the recovered chain is usable; the gate-not-supplied hold is gone
+        for name, code in (("cur_missing", "REVOCATION_OBSERVATION_MISSING"), ("cur_foreign_use", "REVOCATION_OBSERVATION_FOREIGN_CONSUMER_OR_USE"), ("cur_foreign_subject", "REVOCATION_OBSERVATION_FOREIGN_SUBJECT"), ("cur_unclassified", "REVOCATION_CURRENTNESS_USE_UNCLASSIFIED_HELD"), ("cur_age", "REVOCATION_CURRENTNESS_STALE_AGE")):
+            self.assertEqual(w[name]["blockers"], [code], (name, w[name])); self.assertFalse(w[name]["usable"])
+        self.assertEqual(w["issuer_c1"], self.issuer_c1); self.assertEqual(w["usable_separate_feature"], self.usable_sep)                                  # the route WITHOUT a gate (and the unrelated feature) is unchanged: a named hold, not a global denial
+        self.assertIn("REVOCATION_CURRENTNESS_GATE_NOT_SUPPLIED_HELD", w["issuer_c1"]["held"])
+        self.assertTrue(w["claim_binding_is_h1_manifest_or_dataset_binding"]); self.assertFalse(w["claim_binding_is_h1_consumer_binding_id"])      # the claim names the SAME dataset binding id that the recovered H1 carries as MANIFEST_OR_DATASET_BINDING_ID (not the H1 consumer-binding id); the family ledger ref is a SUPPLIED literal, not a consulted-ledger readback
+        # CLAIMS: recorded through the recovered authority/ledger; owning refusals; ledger unchanged by refused claims
+        self.assertEqual((w["claim_prior"], w["claim_ok"], w["claim_ok_ledger_delta"], w["claim_again"], w["claim_again_ledger_delta"]), (0, "RECORDED", 1, "RECORDED", 0))
+        for name, code in (("claim_changed", "CONSUMPTION_CLAIM_IMMUTABLE"), ("claim_foreign_binding", "CLAIM_BINDING_NOT_LINKED_TO_THIS_DATASET"), ("claim_unknown_manifest", "CLAIM_DATASET_UNKNOWN"), ("claim_era_mismatch", "FEED_ERA_MISMATCH"), ("claim_no_ledger_ref", "AUTHORITY_BEARING_CLAIM_WITHOUT_FAMILY_LEDGER_REF")):
+            self.assertEqual((w[name], w[name + "_ledger_delta"]), ({"refused": code}, 0), name)
+        d = self.copy_of("cur1"); child(d); w2 = child(d); self.assertEqual((w2["claim_prior"], w2["claim_ok"], w2["claim_ok_ledger_delta"]), (1, "RECORDED", 0))     # a NEW OS worker recovers the SAME claim cold (idempotent, no duplicate)
+        self.assertEqual(w2["claim_changed"], {"refused": "CONSUMPTION_CLAIM_IMMUTABLE"})                                                                  # and the recovered claim is immutable
+        # drift: the owning dataset ledger advances AFTER the observation -> the required-use observation is stale; restoration = a fresh worker on an untouched copy
+        wd = child(self.copy_of("cur2"), "drift"); self.assertEqual(wd["cur_drift"]["blockers"], ["REVOCATION_CURRENTNESS_STALE_LEDGER_ADVANCED"], wd["cur_drift"]); self.assertEqual(child(self.copy_of("cur3"))["cur_ok"]["blockers"], [])
+        # tampered claims log: replay re-validates every claim, a corrupted record fails closed on recovery
+        d = self.copy_of("cur4"); child(d); ks = [k for k in self.keys(d, "ml/claims")]; self.assertGreater(len(ks), 0)
+        for k in ks: self.tamper(d, k, self.flip)
+        self.assertEqual(child(d), {"fatal_refused": "DURABLE_ML_LOG_HEAD_CORRUPT"})                                                       # the recovered ledger refuses on the owning durable-log check; nothing is consumed
+        # FINDING (recorded, not repaired): deleting the WHOLE claims log is indistinguishable from an empty ledger (registries recover with allow_empty=True); no source-defined expected-claim readback exists in the sources read.
+        d = self.copy_of("cur5"); child(d); fx = FileObjectStore(d)
+        for k in self.keys(d, "ml/claims"): os.remove(fx._p(k))
+        self.assertEqual(child(d)["claim_prior"], 0)
 for _n in dir(MV.ViewInPath):
     if _n.startswith("test_") and _n not in ColdParent.__dict__: setattr(ColdParent, _n, None)
 if __name__ == "__main__": unittest.main()

@@ -32,6 +32,7 @@ from .test_r56_response_issue import registry as _registry, issuer as _issuer, C
 from .r56_consume_world import MLF
 from stage_a.gateway import binding_registry as BR, context_delivery as CD, consumer_request as CRQ, response_issue as RI
 from stage_a.gateway import durable_final_store as DF
+from stage_a.ml import revocation_currentness as RCG, consumption_claim as CCL
 from stage_a.ops.context_delivery_wiring import store_resolver
 from stage_a.context.event_context_store import EventContextStore as ECS
 from .test_r55_stored_context_route import enc as cenc, dec as cdec, ident as cident, cols as ccols, validator as cvalid
@@ -137,8 +138,8 @@ def worker(d, mode):
         if proj_from is not None: e = dc.replace(e, expected_projection=rows.load(proj_from).published_projection_name)
         health = core.gateway_health(FK.key(), ver, 12, R("hl-" + tag), 11, binding=G.HealthBinding(FB, ver, I, I), require_ancestry=True)
         return e, co.gateway.resolve_window("ml-" + tag, FI("ML", bind, "XAUUSD", tag), e, I, I, step, 60 if proj_from is not None else 20, health)
-    def consume(tag, bind, e, o, co_=None, iss=None, **k):
-        co_ = co_ or co; pth = CP.MLConsumerPath(gateway=co_.gateway, final_store=co_.gateway.final_store, issuer=iss, authority=auth, generations=reg, writer=wf, tables=GTAB)
+    def consume(tag, bind, e, o, co_=None, iss=None, cur=None, **k):
+        co_ = co_ or co; pth = CP.MLConsumerPath(gateway=co_.gateway, final_store=co_.gateway.final_store, issuer=iss, authority=auth, generations=reg, writer=wf, tables=GTAB, currentness=cur)
         fr = load_facts(fs, e); j = joins_from(fr, e, bind, "G1", reg.manifest_of("G1"), reg)                       # J1/J2/J3/J6 from the PERSISTED fact record; J4/J5 from the recovered generation registry
         kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=health_from(fr, e), catalog_snapshot={(e.feature_id.hex(), e.feature_version): tuple(fr["catalog"])})
         kw.update(k)
@@ -180,6 +181,31 @@ def worker(d, mode):
             oC = gw.resolve_window("ml-I1", FI("ML", "BIND-I1", "XAUUSD", "I1"), eC, I, I, 3, 20, hC, consumer_h1=h1, context_h2=h2); out["issuer_c1_window"] = type(oC).__name__; out["issuer_c1_evaluations"] = gw.final_store.evaluations - ev0
             pkg = CRQ.ResponsePackage(**{k: RI._t(v) for k, v in json.loads(pkgg[0]).items()})
             run("issuer_c1", lambda: consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2))
+            # ---- CURRENTNESS gate over the RECOVERED registries (observations are issued by THIS process's gate over the recovered ledgers; SUPPLIED labelled TEST policy: values are NOT source values) + CONSUMPTION CLAIMS through the recovered ledger, same issuer/H1/H2 chain
+            clock = [50]; gate = RCG.RevocationCurrentnessGate(datasets=auth._d, generations=reg, clock=lambda: clock[0], policy=RCG.CurrentnessPolicy(100, frozenset({"USE-REQ"}), frozenset({"USE-STALE"}), "SUPPLIED-TEST-POLICY-NOT-SOURCE-VALUES"))
+            def icons(name, **k): run(name, lambda: consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2, cur=gate, **k))
+            obs = gate.observe("w", "USE-REQ", "D1", "G1"); icons("cur_ok", currentness_observation=obs, currentness_use="USE-REQ")
+            icons("cur_missing", currentness_observation=None, currentness_use="USE-REQ")
+            icons("cur_foreign_use", currentness_observation=gate.observe("w", "USE-STALE", "D1", "G1"), currentness_use="USE-REQ")
+            icons("cur_foreign_subject", currentness_observation=gate.observe("w", "USE-REQ", "D1", None), currentness_use="USE-REQ")
+            icons("cur_unclassified", currentness_observation=obs, currentness_use="USE-X")
+            clock[0] = 500; icons("cur_age", currentness_observation=obs, currentness_use="USE-REQ"); clock[0] = 50
+            if mode == "drift":                                                                                   # the owning DATASET ledger advances AFTER the observation (another dataset registered and revoked through the durable registry)
+                dsr.register("w", dc.replace(dsr.manifest("D1"), dataset_manifest_id="D2", manifest_hash="h-D2-TEST")); dsr.revoke("w", "D2", 60, "TEST", "TEST-AUTH"); icons("cur_drift", currentness_observation=obs, currentness_use="USE-REQ")
+            try:
+                cons = consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2); bid = cons.binding_health["binding_id"]; m1 = dsr.manifest("D1"); out["claim_prior"] = len(auth._claims.claims()); out["claim_binding_is_h1_manifest_or_dataset_binding"] = bid == h1.get("MANIFEST_OR_DATASET_BINDING_ID"); out["claim_binding_is_h1_consumer_binding_id"] = bid == h1.get("CONSUMER_BINDING_ID")
+                def claim(name, c):
+                    n = len(auth._claims.claims())
+                    try: auth.record_claim(c); out[name] = "RECORDED"
+                    except Refusal as e_: out[name] = {"refused": e_.code}
+                    out[name + "_ledger_delta"] = len(auth._claims.claims()) - n
+                FL = CCL.FamilyLedgerRef("FAMILY-TEST-REF", "v1", "hash-test", 90)
+                claim("claim_ok", CCL.ConsumptionClaim("CL-I1", bid, "D1", 100, True, m1.feed_era_id, FL)); claim("claim_again", CCL.ConsumptionClaim("CL-I1", bid, "D1", 100, True, m1.feed_era_id, FL))
+                claim("claim_changed", CCL.ConsumptionClaim("CL-I1", bid, "D1", 101, True, m1.feed_era_id, FL)); claim("claim_foreign_binding", CCL.ConsumptionClaim("CL-X", "BIND-FOREIGN", "D1", 100, True, m1.feed_era_id, FL))
+                claim("claim_unknown_manifest", CCL.ConsumptionClaim("CL-Y", bid, "D-NONE", 100, True, m1.feed_era_id, FL)); claim("claim_era_mismatch", CCL.ConsumptionClaim("CL-Z", bid, "D1", 100, True, "ERA-OTHER", FL))
+                claim("claim_no_ledger_ref", CCL.ConsumptionClaim("CL-W", bid, "D1", 100, True, m1.feed_era_id, None))
+            except Refusal as e_: out["claim_chain"] = {"refused": e_.code}
+            except Exception as e_: out["claim_chain"] = {"exc": type(e_).__name__, "msg": str(e_)[:200]}
             out["h1_final"] = gw.binding_registry.final_payload(h1["CONSUMER_BINDING_ID"]) == json.loads(json.dumps(dict(h1)))
     except Refusal as e_: out["issuer_c1"] = {"refused": e_.code}
     except Exception as e_: out["issuer_c1"] = {"exc": type(e_).__name__, "msg": str(e_)[:240]}
