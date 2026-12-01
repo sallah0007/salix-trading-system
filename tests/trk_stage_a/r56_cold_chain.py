@@ -176,10 +176,10 @@ def worker(d, mode):
         h1g = fs.get(H1_KEY); pkgg = fs.get(PKG_KEY)
         if h1g is None or pkgg is None: out["issuer_c1"] = {"request_evidence_held": "MISSING:" + ("h1" if h1g is None else "package")}
         else:
-            h1 = json.loads(h1g[0]); gw = co.gateway; gw.binding_registry = BR.FinalBindingRegistry(fs); gw.final_store = DF.DurableFinalResolutionStore(fs, expected_commit=lambda rid, ident: rid in RI.issued_sub_request_ids(fs)); gw.final_store.recover(); h2 = h2_from(fs, h1); ev0 = gw.final_store.evaluations
+            h1 = json.loads(h1g[0]); gw = co.gateway; gw.binding_registry = BR.FinalBindingRegistry(fs); rm = req_manifests(gw); iss = _issuer(gw, rm, formula_identity_of=MLF, durable=fs); gw.final_store = DF.DurableFinalResolutionStore(fs, expected_commit=lambda rid, ident: rid in iss.issued_sub_request_ids()); gw.final_store.recover(); h2 = h2_from(fs, h1); ev0 = gw.final_store.evaluations
             hb = G.HealthBinding(FB, ver, I, I); eC = _entry(fid=FB, ver=ver); hC = core.gateway_health(FK.key(), ver, 12, R("hl-I1"), 11, binding=hb, require_ancestry=True)
             oC = gw.resolve_window("ml-I1", FI("ML", "BIND-I1", "XAUUSD", "I1"), eC, I, I, 3, 20, hC, consumer_h1=h1, context_h2=h2); out["issuer_c1_window"] = type(oC).__name__; out["issuer_c1_evaluations"] = gw.final_store.evaluations - ev0
-            rm = req_manifests(gw); iss = _issuer(gw, rm, formula_identity_of=MLF, durable=fs); pkg = CRQ.ResponsePackage(**{k: RI._t(v) for k, v in json.loads(pkgg[0]).items()})
+            pkg = CRQ.ResponsePackage(**{k: RI._t(v) for k, v in json.loads(pkgg[0]).items()})
             run("issuer_c1", lambda: consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2))
             # ---- CURRENTNESS gate over the RECOVERED registries (observations are issued by THIS process's gate over the recovered ledgers; SUPPLIED labelled TEST policy: values are NOT source values) + CONSUMPTION CLAIMS through the recovered ledger, same issuer/H1/H2 chain
             clock = [50]; gate = RCG.RevocationCurrentnessGate(datasets=auth._d, generations=reg, clock=lambda: clock[0], policy=RCG.CurrentnessPolicy(100, frozenset({"USE-REQ"}), frozenset({"USE-STALE"}), "SUPPLIED-TEST-POLICY-NOT-SOURCE-VALUES"))
