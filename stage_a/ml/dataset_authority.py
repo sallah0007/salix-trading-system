@@ -75,12 +75,12 @@ class DatasetAuthority:
         amb = tuple(sorted(n for n in seen if self._ambiguous(n)))
         if amb: return {"verdict": "BLOCKED_UNKNOWN", "report": {"status": "UNKNOWN", "unresolved": amb, "reason": "NODE_ID_NAMES_BOTH_DATASET_AND_GENERATION"}, "qualified": False}
         return DM.revoked_ancestry_gate(dataset_id, graph, self._d, self._g)
-    def record_claim(self, claim: CC.ConsumptionClaim, *, family_ledger_readback=None):
+    def record_claim(self, claim: CC.ConsumptionClaim, *, family_ledger_readback=None, holdout_relation=None):
         m = self._d.manifest(claim.manifest_id) if isinstance(claim, CC.ConsumptionClaim) else None
         if m is None: raise Refusal("claim", code="CLAIM_DATASET_UNKNOWN")
         if self._d.is_revoked(claim.manifest_id, claim.claim_ts): raise Refusal(claim.claim_id, code="CLAIM_ON_REVOKED_DATASET")
         if self._d._links.get(claim.consumer_binding_id) != claim.manifest_id: raise Refusal(claim.claim_id, code="CLAIM_BINDING_NOT_LINKED_TO_THIS_DATASET")
-        return self._claims.record(claim, manifest_feed_era_id=m.feed_era_id, family_ledger_readback=family_ledger_readback)      # OPT-IN supplied consultation (s5), forwarded to the SAME ledger AFTER this owner's own manifest/revocation/link guards; no port = legacy
+        return self._claims.record(claim, manifest_feed_era_id=m.feed_era_id, family_ledger_readback=family_ledger_readback, holdout_relation=holdout_relation)      # OPT-IN supplied consultation (s5), forwarded to the SAME ledger AFTER this owner's own manifest/revocation/link guards; no port = legacy
     def correlate(self, binding_id) -> dict:
         mid = self._d._links.get(binding_id)
         return {"binding_id": binding_id, "dataset_manifest_id": mid, "link": "PRESENT" if mid else "MISSING", "union_declared": mid in self._union if mid else False,
