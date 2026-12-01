@@ -21,7 +21,7 @@ class ConsumptionClaim:
 
 class ClaimLedger:
     def __init__(self): self._c = {}; self._order = []
-    def record(self, claim: ConsumptionClaim, *, manifest_feed_era_id: Optional[str] = None, family_ledger_readback=None) -> ConsumptionClaim:
+    def record(self, claim: ConsumptionClaim, *, manifest_feed_era_id: Optional[str] = None, family_ledger_readback=None, holdout_relation=None) -> ConsumptionClaim:
         c = claim
         if not (isinstance(c, ConsumptionClaim) and _s(c.claim_id) and _s(c.consumer_binding_id) and _s(c.manifest_id) and _i(c.claim_ts) and type(c.authority_bearing) is bool): raise Refusal("claim", code="CONSUMPTION_CLAIM_MALFORMED")
         if c.authority_bearing:
@@ -40,6 +40,23 @@ class ClaimLedger:
             if got is None: raise Refusal(c.claim_id, code="FAMILY_LEDGER_STATE_NOT_FOUND")
             if type(got) is not FamilyLedgerRef: raise Refusal(c.claim_id, code="FAMILY_LEDGER_READBACK_MALFORMED")
             if got != c.family_ledger: raise Refusal(c.claim_id, code="FAMILY_LEDGER_STATE_DIFFERS_FROM_CLAIMED")
+        if holdout_relation is not None and c.authority_bearing:
+            # R56 BATCH 48 (MLCore p276-p281; Root219): OPT-IN SUPPLIED holdout/generation/use relation for an AUTHORITY-BEARING (confirmatory) claim. `holdout_relation` = {"readback": callable(claim_id, manifest_id) -> {"CLAIM_ID","MANIFEST_ID","HOLDOUT_ID","GENERATION_ID"}, "blockers": callable(holdout_id, generation_id) -> list (e.g. `HoldoutLedger.confirmatory_blockers`)}.
+            # The claim's own identity is PINNED before any callback; the record must echo THIS claim and manifest; a non-empty blocker list (consumed holdout, or the generation exploratory for that holdout) refuses; missing/raising/malformed/foreign = HELD/refused BEFORE the claim is recorded. EXPOSED alone is not forbidden (no transition table is invented). The generation binding is SUPPLIED (no source-defined dataset->generation key exists); an empty blocker list is ledger-local, never proof that the holdout is untouched in the world or independent of cross-program exposure (p281).
+            if not (isinstance(holdout_relation, dict) and callable(holdout_relation.get("readback")) and callable(holdout_relation.get("blockers"))): raise Refusal(c.claim_id, code="HOLDOUT_RELATION_PORT_INVALID")
+            rb, bl = holdout_relation["readback"], holdout_relation["blockers"]; cid, mid = c.claim_id, c.manifest_id
+            try: rec = rb(cid, mid)
+            except Exception: raise Refusal(cid, code="HOLDOUT_RELATION_READBACK_RAISED")
+            if rec is None: raise Refusal(cid, code="HOLDOUT_RELATION_HELD:NO_RECORD")
+            if type(rec) is not dict: raise Refusal(cid, code="HOLDOUT_RELATION_MALFORMED")
+            if holdout_relation.get("readback") is not rb or holdout_relation.get("blockers") is not bl: raise Refusal(cid, code="HOLDOUT_RELATION_PORT_CHANGED_BY_READBACK")
+            if rec.get("CLAIM_ID") != cid or rec.get("MANIFEST_ID") != mid: raise Refusal(cid, code="HOLDOUT_RELATION_FOREIGN_CLAIM")
+            hid, gid = rec.get("HOLDOUT_ID"), rec.get("GENERATION_ID")
+            if not (_s(hid) and _s(gid)): raise Refusal(cid, code="HOLDOUT_RELATION_HELD:HOLDOUT_OR_GENERATION_MISSING")
+            try: blockers = bl(hid, gid)
+            except Exception: raise Refusal(cid, code="HOLDOUT_RELATION_BLOCKERS_RAISED")
+            if not (type(blockers) is list and all(isinstance(x, str) and x for x in blockers)): raise Refusal(cid, code="HOLDOUT_RELATION_BLOCKERS_MALFORMED")
+            if blockers: raise Refusal(cid, code="HOLDOUT_CONFIRMATORY_BLOCKED:" + ",".join(blockers))
         old = self._c.get(c.claim_id)
         if old is not None:
             if old != c: raise Refusal(c.claim_id, code="CONSUMPTION_CLAIM_IMMUTABLE")           # later exposure/ledger changes never rewrite the historical binding

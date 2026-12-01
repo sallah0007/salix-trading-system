@@ -222,9 +222,9 @@ from . import consumption_claim as CC
 class DurableClaimLedger(_Poison, CC.ClaimLedger):
     """Consumption claims (immutable, family-ledger-bound) survive a cold start; replay goes through `record`, so every claim is re-validated (era, ledger availability, immutability)."""
     def __init__(self, log): super().__init__(); self._log = log; self._poisoned = False; self._replaying = False
-    def record(self, claim, *, manifest_feed_era_id=None, family_ledger_readback=None):
+    def record(self, claim, *, manifest_feed_era_id=None, family_ledger_readback=None, holdout_relation=None):
         if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
-        n = len(self._c); r = super().record(claim, manifest_feed_era_id=manifest_feed_era_id, family_ledger_readback=family_ledger_readback)      # opt-in consultation happens inside the base record, BEFORE any durable write; replay passes no port (a recovered claim is not re-consulted against a later ledger state)
+        n = len(self._c); r = super().record(claim, manifest_feed_era_id=manifest_feed_era_id, family_ledger_readback=family_ledger_readback, holdout_relation=holdout_relation)      # opt-in consultation happens inside the base record, BEFORE any durable write; replay passes no port (a recovered claim is not re-consulted against a later ledger state)
         if not self._replaying and len(self._c) > n:
             fl = None if claim.family_ledger is None else dict(claim.family_ledger.__dict__)
             self._durable({"op": "claim", "id": claim.claim_id, "cb": claim.consumer_binding_id, "mid": claim.manifest_id, "ts": claim.claim_ts, "ab": claim.authority_bearing, "era": claim.feed_era_id, "fl": fl, "mera": manifest_feed_era_id})
