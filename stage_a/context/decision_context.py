@@ -26,7 +26,30 @@ def domain_for_event(event_class: str) -> str:
         raise Refusal(event_class, code="UNREGISTERED_CONTEXT_EVENT_CLASS")          # implementers may not invent domains
     return d
 
-def check_envelope(o: dict) -> None:
+CONTROL_PAIR = ("CONTROL_ID", "CONTROL_VERSION")
+def _present(v): return isinstance(v, str) and bool(v.strip())
+def _control_pair(o, origin, applicability):
+    """Decision Context V4 A0 lists CONTROL_ID / CONTROL_VERSION; the retained V3 applicability (Drive 1dwGRh2E..., 'V3 COMMON ENVELOPE APPLICABILITY', still current via V4) says: REQUIRED when ORIGIN = SYSTEM and a governed control/policy produced the context, otherwise NOT_APPLICABLE with reason; human contexts do not invent them.
+    The envelope has NO carrier for 'a governed control produced this' or for the N/A reason, and none is invented: `applicability(o)` is an OPTIONAL SUPPLIED readback returning True (a governed control/policy produced it: BOTH required) or ("NOT_APPLICABLE", non-blank reason: BOTH must be absent). Without it: a partial pair is refused, a complete pair on a SYSTEM context is accepted as supplied (its governed provenance is NOT verified here), and a SYSTEM context with neither is HELD (applicability unstated), never defaulted. HUMAN_GOVERNANCE never requires the pair; a partial pair is refused. Presence of a value proves no control exists."""
+    vals = [o.get(k) for k in CONTROL_PAIR]; pres = [v is not None for v in vals]
+    if any(pres) and not all(_present(v) for v in vals): raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_PAIR_PARTIAL_OR_MALFORMED")      # one without the other, or blank/non-string
+    both = all(pres)
+    if origin == "HUMAN_GOVERNANCE":
+        if applicability is not None: raise Refusal("applicability", code="CONTROL_APPLICABILITY_NOT_FOR_HUMAN_CONTEXT")
+        return
+    if applicability is None:
+        if not both: raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_APPLICABILITY_NOT_STATED_HELD")
+        return
+    if not callable(applicability): raise Refusal("applicability", code="CONTROL_APPLICABILITY_PORT_INVALID")
+    try: a = applicability(o)
+    except Exception: raise Refusal("applicability", code="CONTROL_APPLICABILITY_PORT_RAISED")
+    if a is True:
+        if not both: raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_PAIR_REQUIRED_FOR_GOVERNED_SYSTEM_CONTEXT")
+    elif isinstance(a, tuple) and len(a) == 2 and a[0] == "NOT_APPLICABLE" and _present(a[1]):
+        if any(pres): raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_PAIR_PRESENT_FOR_NOT_APPLICABLE_CONTEXT")      # contradictory branch
+    else: raise Refusal("applicability", code="CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD")
+
+def check_envelope(o: dict, control_applicability=None) -> None:
     if "NEXT_PERMITTED_ACTION" in o:
         raise Refusal("NEXT_PERMITTED_ACTION", code="PERMISSION_FIELD_IN_CONTEXT")   # eligibility is not authorization
     missing = [k for k in ENVELOPE_REQUIRED if o.get(k) is None]
@@ -40,6 +63,7 @@ def check_envelope(o: dict) -> None:
         m = [k for k in HUMAN_MIRROR if o.get(k) is None]
         if m:
             raise Refusal(",".join(m), code="HUMAN_MIRROR_FIELD_MISSING")
+    _control_pair(o, o["ORIGIN"], control_applicability)
 
 def check_status_event(e: dict, context_known: bool) -> None:
     """A status event without its DECISION_CONTEXT_ID is refused (STATUS_WITHOUT_REQUIRED_CONTEXT = FAIL_CLOSED) -- except the

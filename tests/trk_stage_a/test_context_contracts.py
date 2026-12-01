@@ -44,7 +44,7 @@ def test_optional_degraded_needs_policy_and_joins_respect_issued_at():
     assert N.missing_daily_record() == "UNKNOWN"
 
 def _env(**kw):
-    o = {k: "x" for k in D.ENVELOPE_REQUIRED}; o.update(CONTEXT_DOMAIN="TRACKER_LIFECYCLE", ORIGIN="SYSTEM"); o.update(kw); return o
+    o = {k: "x" for k in D.ENVELOPE_REQUIRED}; o.update(CONTEXT_DOMAIN="TRACKER_LIFECYCLE", ORIGIN="SYSTEM", CONTROL_ID="SUPPLIED-TEST-CONTROL", CONTROL_VERSION="1"); o.update(kw); return o
 def test_envelope_rules():
     D.check_envelope(_env())
     for k in D.ENVELOPE_REQUIRED:
@@ -53,9 +53,35 @@ def test_envelope_rules():
     with pytest.raises(Refusal): D.check_envelope(_env(ORIGIN="BOT"))
     with pytest.raises(Refusal): D.check_envelope(_env(NEXT_PERMITTED_ACTION="PROMOTE"))
     with pytest.raises(Refusal): D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE"))                  # mirror fields missing
-    h = {k: "x" for k in D.HUMAN_MIRROR}; D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", **h))
+    h = {k: "x" for k in D.HUMAN_MIRROR}; D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", CONTROL_ID=None, CONTROL_VERSION=None, **h))
     for k in D.HUMAN_MIRROR:
         with pytest.raises(Refusal): D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", **dict(h, **{k: None})))
+
+NA = lambda o: ("NOT_APPLICABLE", "no governed control/policy produced this SUPPLIED test context")
+def test_control_pair_conditional_applicability_from_the_retained_V3_rule():
+    gov = lambda o: True; H = {k: "x" for k in D.HUMAN_MIRROR}; NOC = dict(CONTROL_ID=None, CONTROL_VERSION=None)
+    D.check_envelope(_env(), gov); D.check_envelope(_env())                                                                 # own governed-system pair (with/without the supplied readback)
+    for kw in (dict(CONTROL_VERSION=None), dict(CONTROL_ID=None), dict(CONTROL_ID=""), dict(CONTROL_VERSION=3)):          # partial / blank / non-string: refused on every route
+        for port in (None, gov, NA):
+            with pytest.raises(Refusal) as e: D.check_envelope(_env(**kw), port)
+            assert e.value.code == "CONTROL_PAIR_PARTIAL_OR_MALFORMED", (kw, port)
+    with pytest.raises(Refusal) as e: D.check_envelope(_env(**NOC), gov)
+    assert e.value.code == "CONTROL_PAIR_REQUIRED_FOR_GOVERNED_SYSTEM_CONTEXT"                                              # source: governed control produced it -> BOTH required
+    with pytest.raises(Refusal) as e: D.check_envelope(_env(**NOC))
+    assert e.value.code == "CONTROL_APPLICABILITY_NOT_STATED_HELD"                                                          # applicability not stated: HELD, never defaulted
+    D.check_envelope(_env(**NOC), NA)                                                                                       # genuine reasoned NOT_APPLICABLE: pair absent
+    with pytest.raises(Refusal) as e: D.check_envelope(_env(), NA)
+    assert e.value.code == "CONTROL_PAIR_PRESENT_FOR_NOT_APPLICABLE_CONTEXT"                                                # contradictory branch
+    for bad, code in ((lambda o: False, "CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD"), (lambda o: None, "CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD"), (lambda o: ("NOT_APPLICABLE", ""), "CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD"), (lambda o: ("NOT_APPLICABLE",), "CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD"),
+                      (lambda o: 1, "CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD"), (lambda o: (_ for _ in ()).throw(RuntimeError()), "CONTROL_APPLICABILITY_PORT_RAISED"), (3, "CONTROL_APPLICABILITY_PORT_INVALID")):
+        with pytest.raises(Refusal) as e: D.check_envelope(_env(), bad)
+        assert e.value.code == code
+    D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", **H, **NOC))                                                           # human mirror: no pair, no applicability needed (not invented)
+    with pytest.raises(Refusal) as e: D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", **H, **NOC), gov)
+    assert e.value.code == "CONTROL_APPLICABILITY_NOT_FOR_HUMAN_CONTEXT"
+    with pytest.raises(Refusal) as e: D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", **H, CONTROL_ID="only", CONTROL_VERSION=None))
+    assert e.value.code == "CONTROL_PAIR_PARTIAL_OR_MALFORMED"
+    D.check_envelope(_env(**NOC), NA)                                                                                       # exact restoration of the genuine N/A form
 
 def test_event_domain_mapping_and_status_event_rules():
     assert D.domain_for_event("holdout_unseal") == "CONSUMER_STAGE_GOVERNANCE"
