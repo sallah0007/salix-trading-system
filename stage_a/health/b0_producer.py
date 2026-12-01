@@ -81,6 +81,35 @@ class B0Producer:
         out = self._commit(copy.deepcopy(env)); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
         self._done[key] = (rid, env["HEALTH_EVENT_ID"], label, _canon(env))
         return {"label": LABEL, "policy_label": label, "envelope": copy.deepcopy(env), "receipt": r2, "committed": out, "profile_check": pc}          # detached: the caller's copy is not the object that was committed or retained
+    def restore_from_index(self, index_reader):
+        """OPT-IN restart restoration of the producer-side state (V3 s C: monotonic ordering within producer/subject scope survives only if the owner's own state does; `_ar`, `_seq` and `_done` are memory-only).
+        `index_reader() -> iterable of this producer's COMMITTED envelopes` is SUPPLIED (a real index, its custody and any canonical layout are HELD; none is invented). Each envelope is re-validated (`check_envelope`),
+        must be this producer's own, must be reproduced EXACTLY by the SINK's own readback (so a forged or stale index row cannot seed state), and per (producer, subject) must arrive in strictly consecutive sequence from 0
+        (reordered / gapped / duplicate -> refuse; nothing is sorted or repaired). All-or-nothing: the live state is swapped only after every row passed; any refusal leaves the producer exactly as it was. Only on a FRESH producer.
+        Limit: a TAIL missing from the supplied index (committed in the sink but not listed) is NOT detectable here; it would surface later as B0_SINK_DIFFERENT_PAYLOAD / replay refusal, not as a silent reset."""
+        if self._seq or self._done or self._ar._last: raise Refusal("live", code="B0_RESTORE_ONLY_ON_FRESH_PRODUCER")
+        self._held()
+        if not callable(index_reader): raise Refusal("index", code="B0_RESTORE_INDEX_PORT_INVALID")
+        try: rows = list(index_reader())
+        except Exception: raise Refusal("index", code="B0_RESTORE_INDEX_UNREADABLE")
+        ar, seqs, done, seen = EN.AntiReplay(), {}, {}, set()
+        for raw in rows:
+            if not isinstance(raw, dict): raise Refusal(type(raw).__name__, code="B0_RESTORE_ROW_MALFORMED")
+            env = copy.deepcopy(raw); EN.check_envelope(env, self._p["known_schema_versions"])
+            if env["PRODUCER_ID"] != self._p["producer"][0]: raise Refusal(str(env["PRODUCER_ID"]), code="B0_RESTORE_FOREIGN_PRODUCER")
+            eid, sub = env["HEALTH_EVENT_ID"], env["SUBJECT_IDENTITY"].get("SUBJECT")
+            if not isinstance(sub, list) or not all(isinstance(x, list) for x in sub): raise Refusal(eid, code="B0_RESTORE_ROW_MALFORMED")
+            if eid in seen: raise Refusal(eid, code="B0_RESTORE_DUPLICATE_EVENT")
+            seen.add(eid)
+            try: got = self._sink.readback(eid)
+            except Exception: raise Refusal(eid, code="B0_RESTORE_SINK_UNREADABLE")
+            if got != env: raise Refusal(eid, code="B0_RESTORE_ROW_NOT_THE_SINK_ENVELOPE")
+            key = (env["PRODUCER_ID"], tuple(tuple(x) for x in sub)); seq = env["PRODUCER_SEQUENCE"]
+            if type(seq) is not int or seq != seqs.get(key, -1) + 1: raise Refusal(eid, code="B0_RESTORE_SEQUENCE_GAP_OR_ORDER")
+            ar.admit(env, True); seqs[key] = seq                                    # integrity: the row IS the sink-committed envelope (this producer's own prior output), not a re-verification of its binding
+            done[key] = (env["SUBJECT_VERSION_OR_HASH"], eid, "RESTORED_POLICY_LABEL_NOT_RECORDED", _canon(env))
+        self._ar, self._seq, self._done = ar, seqs, done
+        return {"restored_subjects": len(seqs), "restored_envelopes": len(rows), "AUTHORITATIVE": False}
     def _profile_check(self, env):
         """The envelope's OWN HEALTH_PROFILE_ID/VERSION must resolve, through the SUPPLIED pinned readback, to a record for exactly that id/version. Missing / foreign / same-id body drift / malformed answer -> refusal BEFORE the sink. No resolver supplied -> labelled unadmitted legacy candidate (never 'qualified')."""
         if self._pr is None: return "PROFILE_UNADMITTED_LEGACY_CANDIDATE"
