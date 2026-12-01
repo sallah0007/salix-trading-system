@@ -74,6 +74,24 @@ class Planner(unittest.TestCase):
         w = {k: "SCHEDULED" for k in self.META}; o = self.p()(w); self.assertEqual(sorted(o), sorted(w)); self.assertEqual(o, self.p()(dict(reversed(list(w.items())))))
         pr = [self.META[s][0] for s in o]; self.assertEqual(pr, sorted(pr, key=("P0_LIVE_HEAD", "P1_LIVE_CRITICAL", "P2_HISTORICAL_REPLAY").index))      # a P2 replay storm never delays a P0 head
         self.assertEqual(o[:3], ["a/u2", "b/u4", "c/u5"]) if False else self.assertEqual(set(o[:3]), {"a/u2", "b/u4", "c/u5"})
+    def test_N_simultaneously_active_families_all_requiring_replay_at_once_never_starve_live_heads_or_each_other(self):
+        """Parent V1.2 s4: shared-upstream replay with N simultaneously active profiles where EVERY dependent needs replay at once; a family may not starve unrelated live heads; within a class scheduling is deterministic and fair across families; no model name/arrival accident decides priority. Fixture-level structural property of the existing planner (N=40, supplied metadata); NOT a claim about the policy's own floor/burst/ceiling VALUES (source-owned, unsupplied)."""
+        N = 40; fams = ["fam%02d" % i for i in range(N)]
+        meta = {}; work = {}
+        for f in fams:
+            for j in range(5): s = "%s/rep%d" % (f, j); meta[s] = ("P2_HISTORICAL_REPLAY", f); work[s] = "S"
+        for k, f in enumerate(fams[:3]): s = "%s/live" % f; meta[s] = ("P0_LIVE_HEAD", f); work[s] = "S"                                          # unrelated live heads inside three of the replaying families
+        plan = lambda w, m=meta, mt=500: SubjectPlanner(ReplayScheduler(mt, 7), m.get)(w)
+        o = plan(work); self.assertEqual(sorted(o), sorted(work)); self.assertEqual(o[:3], sorted("%s/live" % f for f in fams[:3]))               # every live head is ahead of ALL replay, whatever replay storm exists
+        rep = o[3:]; self.assertEqual(len(rep), N * 5)
+        for r in range(5): self.assertEqual(sorted(x.split("/")[0] for x in rep[r * N:(r + 1) * N]), fams)                                          # fair rounds: each family served exactly once per round, none waits behind another's whole queue
+        import random
+        for seed in range(5):                                                                                                                         # arrival order / insertion order does not decide anything
+            ks = list(work); random.Random(seed).shuffle(ks); self.assertEqual(plan({k: work[k] for k in ks}), o)
+        ren = {f: "z%02d" % (N - i) for i, f in enumerate(fams)}; meta2 = {s: (c, ren[f]) for s, (c, f) in meta.items()}; o2 = plan(work, meta2)       # family NAMES (any model name) reorder ties only, never the priority classes or the fairness rounds
+        self.assertEqual(set(o2[:3]), set(o[:3])); self.assertEqual(sorted(meta2[x][1] for x in o2[3:3 + N]), sorted(ren.values()))
+        self.assertEqual(code(plan, work, meta, N * 5 + 2), "REPLAY_BUDGET_EXCEEDED")                                                                  # aggregate pending ceiling: a refusal, never a silent truncation
+        self.assertEqual(plan(work, meta, N * 5 + 3), o)                                                                                              # restoration at exactly the ceiling
     def test_oversubscription_missing_malformed_unknown_class_raising_metadata_refuse(self):
         w = {k: "S" for k in self.META}
         self.assertEqual(code(self.p(mt=4), w), "REPLAY_BUDGET_EXCEEDED")
