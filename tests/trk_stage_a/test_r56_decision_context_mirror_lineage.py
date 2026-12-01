@@ -66,3 +66,38 @@ def test_lineage_fields_conditional_nonblank_and_never_self():
         assert code(D.check_envelope, human(**{k: "  "})) == "CONTEXT_LINEAGE_REF_MALFORMED", k
         assert code(D.check_envelope, human(**{k: 7})) == "CONTEXT_LINEAGE_REF_MALFORMED", k
         D.check_envelope(human(**{k: None}))                                                                        # explicit None = not present
+
+
+# ---- Root167: ports may not change what is being verified ----------------------------------------------------------------------------------------------------
+def test_reader_mutating_the_envelope_text_is_refused_and_original_restoration_verifies():
+    o = human()
+    def r(f, rev): o["FULL_DECISION_TEXT"] = "CHANGED DURING PINNED REVISION READ"; return TEXT
+    assert code(D.verify_drive_mirror, o, r, H) == "DRIVE_MIRROR_ENVELOPE_CHANGED_DURING_CHECK"
+    assert D.verify_drive_mirror(human(), reader({(FILE, REV): TEXT}), H)["pinned_revision"] == "VERIFIED"       # exact original with a genuine reader
+
+
+def test_reader_hash_and_canonical_callbacks_mutating_the_original_are_refused_and_basis_is_detached():
+    o = human()
+    def r(f, rev): o["CONTENT_HASH"] = "h:other"; return TEXT
+    assert code(D.verify_drive_mirror, o, r, H) == "DRIVE_MIRROR_ENVELOPE_CHANGED_DURING_CHECK"
+    o2 = human()
+    def canon(env): o2["CANONICAL_CONTEXT_OBJECT_HASH"] = "canon-X"; return "canon-1"
+    assert code(D.verify_drive_mirror, o2, reader({(FILE, REV): TEXT}), H, canon) == "DRIVE_MIRROR_ENVELOPE_CHANGED_DURING_CHECK"
+    o3 = human(); seen = []
+    def hf(t):
+        seen.append(t)
+        o3["FULL_DECISION_TEXT"] = "mutated by the hash port"                                                       # mutating inside the hash callback is also detected
+        return H(t)
+    assert code(D.verify_drive_mirror, o3, reader({(FILE, REV): TEXT}), hf) == "DRIVE_MIRROR_ENVELOPE_CHANGED_DURING_CHECK" and seen[0] == TEXT
+
+
+def test_genuine_pinned_positive_later_head_irrelevant_and_no_authority_after_the_guard():
+    calls = []; o = human()
+    r = D.verify_drive_mirror(o, reader({(FILE, REV): TEXT, (FILE, "HEAD"): "later"}, calls), H, lambda env: "canon-1")
+    assert r == {"pinned_revision": "VERIFIED", "canonical_object": "VERIFIED", "AUTHORITATIVE": False} and calls == [(FILE, REV)] and o == human()
+
+
+def test_canonical_callback_receives_a_detached_copy_its_own_edits_do_not_leak():
+    o = human()
+    def canon(env): env["FULL_DECISION_TEXT"] = "scribbled on the callback's copy"; return "canon-1"
+    assert D.verify_drive_mirror(o, reader({(FILE, REV): TEXT}), H, canon)["canonical_object"] == "VERIFIED" and o == human()

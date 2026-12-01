@@ -87,16 +87,18 @@ def verify_drive_mirror(o: dict, read_pinned_revision, content_hash_fn, canonica
     Coder may read Drive but never write it): `read_pinned_revision(DRIVE_FILE_ID, DRIVE_REVISION_ID) -> str` (the pinned revision's text), `content_hash_fn(text) -> str` (the SALIX CONTENT_HASH rule is NOT
     specified by the source, so it is supplied, never defaulted), optional `canonical_object_hash_fn(envelope) -> str`. A pinned-revision text/hash mismatch, a mirror whose own text no longer
     hashes to its CONTENT_HASH, an unrecoverable pinned revision, or a canonical-object mismatch is FAIL-CLOSED (raises); with no canonical hash rule supplied the canonical check is reported
-    NOT_PERFORMED, never silently passed. A pass is not a gate clearance and creates no authority."""
-    if o.get("ORIGIN") != "HUMAN_GOVERNANCE": raise Refusal(str(o.get("ORIGIN")), code="DRIVE_MIRROR_ONLY_FOR_HUMAN_GOVERNANCE")
-    m = [k for k in HUMAN_MIRROR if o.get(k) is None]
+    NOT_PERFORMED, never silently passed. R56 Root167: ONE detached basis is pinned before any supplied port runs and every check uses that basis; if a port mutated the caller's envelope the
+    result is refused (the accepted input must be exactly what was verified). A pass is not a gate clearance and creates no authority."""
+    basis = copy.deepcopy(o)
+    if basis.get("ORIGIN") != "HUMAN_GOVERNANCE": raise Refusal(str(basis.get("ORIGIN")), code="DRIVE_MIRROR_ONLY_FOR_HUMAN_GOVERNANCE")
+    m = [k for k in HUMAN_MIRROR if basis.get(k) is None]
     if m: raise Refusal(",".join(m), code="HUMAN_MIRROR_FIELD_MISSING")
     if not (callable(read_pinned_revision) and callable(content_hash_fn)): raise Refusal("ports", code="DRIVE_MIRROR_PORT_INVALID")
-    text, want = o["FULL_DECISION_TEXT"], o["CONTENT_HASH"]
+    text, want = basis["FULL_DECISION_TEXT"], basis["CONTENT_HASH"]
     try: mirrored_ok = content_hash_fn(text) == want
     except Exception: raise Refusal("content_hash_fn", code="DRIVE_MIRROR_PORT_RAISED")
     if not mirrored_ok: raise Refusal("mirror text vs CONTENT_HASH", code="DRIVE_MIRROR_DIVERGENCE")
-    try: pinned = read_pinned_revision(o["DRIVE_FILE_ID"], o["DRIVE_REVISION_ID"])
+    try: pinned = read_pinned_revision(basis["DRIVE_FILE_ID"], basis["DRIVE_REVISION_ID"])
     except Exception: raise Refusal("pinned revision", code="DRIVE_PINNED_REVISION_UNRECOVERABLE")
     if not isinstance(pinned, str): raise Refusal("pinned revision", code="DRIVE_PINNED_REVISION_UNRECOVERABLE")
     try: pinned_ok = pinned == text and content_hash_fn(pinned) == want
@@ -105,10 +107,11 @@ def verify_drive_mirror(o: dict, read_pinned_revision, content_hash_fn, canonica
     canon = "NOT_PERFORMED_NO_HASH_RULE_SUPPLIED"
     if canonical_object_hash_fn is not None:
         if not callable(canonical_object_hash_fn): raise Refusal("ports", code="DRIVE_MIRROR_PORT_INVALID")
-        try: ok = canonical_object_hash_fn(copy.deepcopy(o)) == o["CANONICAL_CONTEXT_OBJECT_HASH"]
+        try: ok = canonical_object_hash_fn(copy.deepcopy(basis)) == basis["CANONICAL_CONTEXT_OBJECT_HASH"]
         except Exception: raise Refusal("canonical_object_hash_fn", code="DRIVE_MIRROR_PORT_RAISED")
         if not ok: raise Refusal("canonical object", code="DRIVE_MIRROR_DIVERGENCE")
         canon = "VERIFIED"
+    if o != basis: raise Refusal("envelope", code="DRIVE_MIRROR_ENVELOPE_CHANGED_DURING_CHECK")          # a port changed the caller's envelope: what was verified is not what was supplied
     return {"pinned_revision": "VERIFIED", "canonical_object": canon, "AUTHORITATIVE": False}
 
 
