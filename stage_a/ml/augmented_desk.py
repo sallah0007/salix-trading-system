@@ -27,8 +27,10 @@ class AugmentedBinding:
 
 
 class AugmentedDesk:
-    def __init__(self, gateway, graph, outcome_desk=None):
-        if gateway is None or not isinstance(graph, dict): raise Refusal("desk", code="AUGMENTED_DESK_PART_MISSING")
+    def __init__(self, gateway, graph, outcome_desk=None, return_manifest_of=None):
+        """`return_manifest_of(fw_request_id) -> manifest id` is an OPTIONAL SUPPLIED readback of WHICH FW manifest the issued FW request belongs to (the OutcomeReturn carries no manifest id and the source-owned relation between a window identity and a manifest id is not invented). Without it a caller-asserted `fw_manifest_id` is only checked to be an FW manifest of the graph (DISCLOSED: any issued return could then be recorded against another FW manifest)."""
+        if gateway is None or not isinstance(graph, dict) or not (return_manifest_of is None or callable(return_manifest_of)): raise Refusal("desk", code="AUGMENTED_DESK_PART_MISSING")
+        self._rmo = return_manifest_of
         self._g, self._graph, self._od, self._ret, self._lin, self._done = gateway, graph, outcome_desk, {}, {}, {}
     def record_fw_return(self, ret):
         if not isinstance(ret, FWReturnRecord): raise Refusal(type(ret).__name__, code="FW_RETURN_RECORD_MALFORMED")
@@ -37,6 +39,11 @@ class AugmentedDesk:
         from ..fw.outcome_desk import OutcomeReturn
         if not isinstance(self._od.return_for(ret.fw_request_id), OutcomeReturn): raise Refusal(ret.fw_request_id, code="FW_RETURN_NOT_AN_ISSUED_FW_RESULT")
         if "LINEAGE" not in ret.classes: raise Refusal(ret.return_id, code="FW_RETURN_HAS_NO_LINEAGE")
+        if self._rmo is not None:                                                                                            # R56: bind the asserted manifest to the issued request through the supplied readback, read ONCE
+            try: got = self._rmo(ret.fw_request_id)
+            except Exception: raise Refusal(ret.return_id, code="FW_RETURN_MANIFEST_READBACK_RAISED")
+            if got is None: raise Refusal(ret.return_id, code="FW_RETURN_MANIFEST_READBACK_HELD")
+            if type(got) is not str or got != ret.fw_manifest_id: raise Refusal(ret.return_id, code="FW_RETURN_MANIFEST_DIFFERS_FROM_ISSUED_REQUEST")
         fw = self._graph.get(ret.fw_manifest_id)
         if fw is None or fw.kind != "FW": raise Refusal(ret.fw_manifest_id, code="FW_RETURN_MANIFEST_NOT_AN_FW_MANIFEST")
         old = self._ret.get(ret.return_id)
