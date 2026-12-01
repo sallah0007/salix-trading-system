@@ -205,7 +205,16 @@ class DurableClaimLedger(_Poison, CC.ClaimLedger):
             self._durable({"op": "claim", "id": claim.claim_id, "cb": claim.consumer_binding_id, "mid": claim.manifest_id, "ts": claim.claim_ts, "ab": claim.authority_bearing, "era": claim.feed_era_id, "fl": fl, "mera": manifest_feed_era_id})
         return r
     @classmethod
-    def recover(cls, log, allow_empty=False):
+    def recover(cls, log, allow_empty=False, expected_head=None):
+        """R56: `expected_head` is an OPTIONAL SUPPLIED expected-history readback `() -> {"n": int>=0, "last": str|None}` that does NOT live in the log's own store (the log cannot vouch for its own completeness: deleting the WHOLE log, HEAD included, is otherwise indistinguishable from an empty one).
+        Read ONCE before recovery. The recovered (n, last) must equal it: fewer events -> DURABLE_ML_LOG_EXPECTED_HISTORY_MISSING; more -> DURABLE_ML_LOG_EXPECTED_HEAD_STALE_OR_ADVANCED; same count, other last -> DURABLE_ML_LOG_EXPECTED_HEAD_MISMATCH; no verdict/raising/malformed -> DURABLE_ML_EXPECTED_HEAD_HELD (never read as absence).
+        The supplied anchor's own custody/durability is NOT established here (no production supplier exists; none is invented); None keeps the legacy behaviour."""
+        exp = None
+        if expected_head is not None:
+            try: exp = expected_head()
+            except Exception: raise Refusal("claims", code="DURABLE_ML_EXPECTED_HEAD_HELD")
+            if not (type(exp) is dict and set(exp) == {"n", "last"} and type(exp["n"]) is int and exp["n"] >= 0 and (exp["last"] is None or (isinstance(exp["last"], str) and exp["last"])) and ((exp["n"] == 0) == (exp["last"] is None))): raise Refusal("claims", code="DURABLE_ML_EXPECTED_HEAD_HELD")
+            exp = dict(exp)
         r = cls(log); r._replaying = True
         for e in log.events(allow_empty):
             try:
@@ -214,6 +223,11 @@ class DurableClaimLedger(_Poison, CC.ClaimLedger):
                 r.record(CC.ConsumptionClaim(e["id"], e["cb"], e["mid"], e["ts"], e["ab"], e["era"], fl), manifest_feed_era_id=e["mera"])
             except Refusal as x: raise Refusal(x.code, code=x.code if x.code.startswith("DURABLE_ML_") else "DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+        if exp is not None:
+            n, last = (log._n or 0), log._last
+            if n < exp["n"]: raise Refusal("claims", code="DURABLE_ML_LOG_EXPECTED_HISTORY_MISSING")
+            if n > exp["n"]: raise Refusal("claims", code="DURABLE_ML_LOG_EXPECTED_HEAD_STALE_OR_ADVANCED")
+            if last != exp["last"]: raise Refusal("claims", code="DURABLE_ML_LOG_EXPECTED_HEAD_MISMATCH")
         r._replaying = False; return r
 
 def _bound(cls, names):
