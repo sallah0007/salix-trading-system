@@ -41,3 +41,22 @@ class Restore(B0Route):
             def readback(self, eid): raise RuntimeError("down")
         self.assertEqual(code(self.producer(Down()).restore_from_index, lambda: idx), "B0_RESTORE_SINK_UNREADABLE")
         self.assertEqual(code(self.producer(sink, producer=None).restore_from_index, lambda: idx), "B0_PROFILE_SLOT_HELD")
+
+
+class RestoreCompleteness(B0Route):
+    two = Restore.two
+    def test_omitted_tail_is_refused_when_expected_history_is_supplied_and_labelled_unverified_when_not(self):
+        rr, sub, sink, idx = self.two(); e0, e1 = idx; exp = lambda: {"n": 2, "last": e1["HEALTH_EVENT_ID"]}
+        q = self.producer(sink); self.assertEqual(code(q.restore_from_index, lambda: [e0], exp), "B0_RESTORE_EXPECTED_HISTORY_MISSING"); self.assertEqual((q._seq, q._done, q._ar._last), ({}, {}, {}))       # Root187 omitted-tail control: old HEALTHY prefix refused
+        self.assertEqual(code(self.producer(sink).restore_from_index, lambda: [], exp), "B0_RESTORE_EXPECTED_HISTORY_MISSING")                                                         # empty known history
+        r = self.producer(sink).restore_from_index(lambda: [e0]); self.assertEqual(r["COMPLETENESS"], "UNVERIFIED_NO_EXPECTED_HISTORY")                                                  # legacy/no expected: runs, but never claims complete
+        self.src["in1"] = 2.0; q2 = self.producer(sink); q2.restore_from_index(lambda: [e0]); self.assertEqual(q2.produce(rr, expected_subject=sub)["envelope"], e0)     # documents the UNVERIFIED limit: the old positive is still answered without the readback
+    def test_full_index_with_matching_expected_history_restores_and_continues_and_bad_expectations_are_held_or_refused_before_swap(self):
+        rr, sub, sink, idx = self.two(); e0, e1 = idx; lastid = e1["HEALTH_EVENT_ID"]
+        q = self.producer(sink); out = q.restore_from_index(lambda: idx, lambda: {"n": 2, "last": lastid}); self.assertEqual(out["COMPLETENESS"], "VERIFIED_AGAINST_SUPPLIED_EXPECTED_HISTORY")
+        self.src["in1"] = 2.0; self.assertEqual(q.produce(rr, expected_subject=sub)["envelope"]["PRODUCER_SEQUENCE"], 2)                                                                 # continues; HEALTHY old fact is not re-answered as seq 0
+        def boom(): raise RuntimeError("x")
+        for port, exp in ((boom, "B0_RESTORE_EXPECTED_HISTORY_HELD"), (lambda: None, "B0_RESTORE_EXPECTED_HISTORY_HELD"), (lambda: {"n": 2}, "B0_RESTORE_EXPECTED_HISTORY_HELD"), (lambda: {"n": -1, "last": None}, "B0_RESTORE_EXPECTED_HISTORY_HELD"),
+                          (lambda: {"n": 2, "last": None}, "B0_RESTORE_EXPECTED_HISTORY_HELD"), (lambda: {"n": 1, "last": lastid}, "B0_RESTORE_EXPECTED_HEAD_STALE_OR_ADVANCED"), (lambda: {"n": 2, "last": e0["HEALTH_EVENT_ID"]}, "B0_RESTORE_EXPECTED_HEAD_MISMATCH")):
+            z = self.producer(sink); self.assertEqual(code(z.restore_from_index, lambda: idx, port), exp); self.assertEqual((z._seq, z._done, z._ar._last), ({}, {}, {}), exp)
+        self.assertEqual(code(self.producer(sink).restore_from_index, lambda: idx, lambda: {"n": 0, "last": None}), "B0_RESTORE_EXPECTED_HEAD_STALE_OR_ADVANCED")      # recorded-empty expectation vs a non-empty index
