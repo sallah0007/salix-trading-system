@@ -17,7 +17,7 @@ def test_two_staged_sources_or_a_duplicated_source_is_refused_before_a_candidate
     k = known()
     assert code(SC("two", S.ONE_HOP, 1, ("s1", "s2")), k) == "ONE_HOP_NOT_EXACTLY_ONE_STAGED_SOURCE" and code(SC("dup", S.ONE_HOP, 1, ("s1", "s1")), k) == "ONE_HOP_NOT_EXACTLY_ONE_STAGED_SOURCE"
     assert "two" not in k and S.admit(SC("one", S.ONE_HOP, 1, ("s2",)), k)                                                      # restoration: the one-source form is admitted
-def test_a_false_publishable_declaration_is_refused_for_canonical_and_one_hop_never_rewritten():
+def test_a_false_publishable_declaration_is_refused_for_canonical_only_one_source_one_hop_target_is_admitted_never_rewritten():
     k = known()
     assert code(SC("nc", S.CANONICAL_ONLY, 0, (), False), k) == "CANDIDATE_CONTENT_INPUTS_NOT_PUBLISHABLE" and S.admit(SC("nh", S.ONE_HOP, 1, ("s1",), False), k).candidate_id == "nh" and code(SC("nh2", S.ONE_HOP, 1, ("s1", "s2"), False), k) == "ONE_HOP_NOT_EXACTLY_ONE_STAGED_SOURCE"      # original one-source target with flag False is NOT refused (permitted staged input); two-source still is
     k2 = known(); k2["sf"] = SC("sf", S.CANONICAL_ONLY, 0, (), False); k2["d1"] = SC("d1", S.ONE_HOP, 1, ("s1",)); assert code(SC("t", S.ONE_HOP, 1, ("sf",), False), k2) == "SPECULATIVE_SOURCE_NOT_ELIGIBLE" and code(SC("t", S.ONE_HOP, 1, ("d1",), True), k2) == "SPECULATIVE_SOURCE_NOT_ELIGIBLE"      # SOURCE flag False / depth 2 still refuse
