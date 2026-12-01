@@ -69,6 +69,23 @@ class EventLog:
         g = self._s.get(self._hkey())
         if not ok or g is None or g[0] != hd: raise Refusal(k, code="DURABLE_ML_LOG_HEAD_NOT_COMMITTED")
         self._he = g[1]; self._n += 1; self._last = e["check"]
+def _read_expected(expected_head):
+    """R56: shared OPTIONAL SUPPLIED expected-history readback `() -> {"n": int>=0, "last": str|None}` held OUTSIDE the log's own store (a log cannot vouch for its own completeness: deleting the WHOLE log, HEAD included, is otherwise indistinguishable from an empty one). None = legacy (no check). Read ONCE; no verdict/raising/malformed -> DURABLE_ML_EXPECTED_HEAD_HELD (never read as absence). The anchor's custody/durability is NOT established here (no production supplier exists; none is invented)."""
+    if expected_head is None: return None
+    try: exp = expected_head()
+    except Exception: raise Refusal("log", code="DURABLE_ML_EXPECTED_HEAD_HELD")
+    if not (type(exp) is dict and set(exp) == {"n", "last"} and type(exp["n"]) is int and exp["n"] >= 0 and (exp["last"] is None or (isinstance(exp["last"], str) and exp["last"])) and ((exp["n"] == 0) == (exp["last"] is None))): raise Refusal("log", code="DURABLE_ML_EXPECTED_HEAD_HELD")
+    return dict(exp)
+
+
+def _check_expected(exp, log):
+    if exp is None: return
+    n, last = (log._n or 0), log._last
+    if n < exp["n"]: raise Refusal("log", code="DURABLE_ML_LOG_EXPECTED_HISTORY_MISSING")
+    if n > exp["n"]: raise Refusal("log", code="DURABLE_ML_LOG_EXPECTED_HEAD_STALE_OR_ADVANCED")
+    if last != exp["last"]: raise Refusal("log", code="DURABLE_ML_LOG_EXPECTED_HEAD_MISMATCH")
+
+
 class _Poison:
     def _cur(self):
         if getattr(self, "_replaying", False): return
@@ -93,7 +110,8 @@ class DurableDatasetRegistry(_Poison, DM.DatasetRegistry):
         self._guard(); old = dict(self._links); super().link_binding(caller, bid, mid)
         if not self._replaying and self._links != old: self._durable({"op": "link", "caller": caller, "bid": bid, "mid": mid})
     @classmethod
-    def recover(cls, log, grants, grant_source_ref, allow_empty=False):
+    def recover(cls, log, grants, grant_source_ref, allow_empty=False, expected_head=None):
+        exp = _read_expected(expected_head)
         r = cls(grants, grant_source_ref, log); r._replaying = True
         for e in log.events(allow_empty):
             try:
@@ -103,6 +121,7 @@ class DurableDatasetRegistry(_Poison, DM.DatasetRegistry):
                 else: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
             except Refusal as x: raise Refusal(x.code, code="DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+        _check_expected(exp, log)
         r._replaying = False; return r
 class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
     def __init__(self, log): super().__init__(); self._log = log; self._poisoned = False; self._replaying = False
@@ -129,7 +148,8 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
         if not self._replaying and (ev in self._published, self._events.get(ev)) != before: self._durable({"op": "publish", "rid": snap.request_id, "result": body})
         return out
     @classmethod
-    def recover(cls, log, allow_empty=False):
+    def recover(cls, log, allow_empty=False, expected_head=None):
+        exp = _read_expected(expected_head)
         r = cls(log); r._replaying = True
         for e in log.events(allow_empty):
             try:
@@ -143,6 +163,7 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
                 else: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
             except Refusal as x: raise Refusal(x.code, code="DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+        _check_expected(exp, log)
         r._replaying = False; return r
 from . import writer_finalizer as WF, dataset_authority as DA
 class DurableGenerationAuthority(_Poison, WF.GenerationAuthority):
@@ -157,7 +178,8 @@ class DurableGenerationAuthority(_Poison, WF.GenerationAuthority):
         n = len(self._audit); super().finalize(caller, manifest_id, ts, reason)
         if not self._replaying and len(self._audit) > n: self._durable({"op": "FINALIZE", "caller": caller, "mid": manifest_id, "ts": ts, "reason": reason})
     @classmethod
-    def recover(cls, registry, grants, grant_source_ref, log, allow_empty=False):
+    def recover(cls, registry, grants, grant_source_ref, log, allow_empty=False, expected_head=None):
+        exp = _read_expected(expected_head)
         r = cls(registry, grants, grant_source_ref, log); r._replaying = True
         for e in log.events(allow_empty):
             try:
@@ -173,6 +195,7 @@ class DurableGenerationAuthority(_Poison, WF.GenerationAuthority):
                 else: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
             except Refusal as x: raise Refusal(x.code, code=x.code if x.code.startswith("DURABLE_ML_") else "DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+        _check_expected(exp, log)
         r._replaying = False; return r
 class DurableDatasetAuthority(_Poison, DA.DatasetAuthority):
     """Union declarations survive a cold start. The ConsumptionClaim ledger is persisted separately (DurableClaimLedger, passed as `claims`)."""
@@ -183,7 +206,8 @@ class DurableDatasetAuthority(_Poison, DA.DatasetAuthority):
         if not self._replaying and not had: self._durable({"op": "union", "caller": caller, "ds": dataset_id, "members": list(members), "gens": list(generation_ids)})
         return r
     @classmethod
-    def recover(cls, datasets, generations, log, allow_empty=False, claims=None):
+    def recover(cls, datasets, generations, log, allow_empty=False, claims=None, expected_head=None):
+        exp = _read_expected(expected_head)
         r = cls(datasets, generations, log, claims); r._replaying = True
         for e in log.events(allow_empty):
             try:
@@ -191,6 +215,7 @@ class DurableDatasetAuthority(_Poison, DA.DatasetAuthority):
                 r.declare_union(e["caller"], e["ds"], tuple(e["members"]), tuple(e["gens"]))
             except Refusal as x: raise Refusal(x.code, code=x.code if x.code.startswith("DURABLE_ML_") else "DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
+        _check_expected(exp, log)
         r._replaying = False; return r
 
 from . import consumption_claim as CC
@@ -209,12 +234,7 @@ class DurableClaimLedger(_Poison, CC.ClaimLedger):
         """R56: `expected_head` is an OPTIONAL SUPPLIED expected-history readback `() -> {"n": int>=0, "last": str|None}` that does NOT live in the log's own store (the log cannot vouch for its own completeness: deleting the WHOLE log, HEAD included, is otherwise indistinguishable from an empty one).
         Read ONCE before recovery. The recovered (n, last) must equal it: fewer events -> DURABLE_ML_LOG_EXPECTED_HISTORY_MISSING; more -> DURABLE_ML_LOG_EXPECTED_HEAD_STALE_OR_ADVANCED; same count, other last -> DURABLE_ML_LOG_EXPECTED_HEAD_MISMATCH; no verdict/raising/malformed -> DURABLE_ML_EXPECTED_HEAD_HELD (never read as absence).
         The supplied anchor's own custody/durability is NOT established here (no production supplier exists; none is invented); None keeps the legacy behaviour."""
-        exp = None
-        if expected_head is not None:
-            try: exp = expected_head()
-            except Exception: raise Refusal("claims", code="DURABLE_ML_EXPECTED_HEAD_HELD")
-            if not (type(exp) is dict and set(exp) == {"n", "last"} and type(exp["n"]) is int and exp["n"] >= 0 and (exp["last"] is None or (isinstance(exp["last"], str) and exp["last"])) and ((exp["n"] == 0) == (exp["last"] is None))): raise Refusal("claims", code="DURABLE_ML_EXPECTED_HEAD_HELD")
-            exp = dict(exp)
+        exp = _read_expected(expected_head)
         r = cls(log); r._replaying = True
         for e in log.events(allow_empty):
             try:
@@ -223,11 +243,7 @@ class DurableClaimLedger(_Poison, CC.ClaimLedger):
                 r.record(CC.ConsumptionClaim(e["id"], e["cb"], e["mid"], e["ts"], e["ab"], e["era"], fl), manifest_feed_era_id=e["mera"])
             except Refusal as x: raise Refusal(x.code, code=x.code if x.code.startswith("DURABLE_ML_") else "DURABLE_ML_REPLAY_REFUSED:" + str(x.code))
             except Exception: raise Refusal(str(e.get("op")), code="DURABLE_ML_LOG_EVENT_CORRUPT")
-        if exp is not None:
-            n, last = (log._n or 0), log._last
-            if n < exp["n"]: raise Refusal("claims", code="DURABLE_ML_LOG_EXPECTED_HISTORY_MISSING")
-            if n > exp["n"]: raise Refusal("claims", code="DURABLE_ML_LOG_EXPECTED_HEAD_STALE_OR_ADVANCED")
-            if last != exp["last"]: raise Refusal("claims", code="DURABLE_ML_LOG_EXPECTED_HEAD_MISMATCH")
+        _check_expected(exp, log)
         r._replaying = False; return r
 
 def _bound(cls, names):
