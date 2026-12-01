@@ -15,6 +15,10 @@ class ClosureFeaturesFailClosed(unittest.TestCase):
         self.assertEqual(code(CF, g["c"], g), "DERIVED_FROM_UNRESOLVED")
         self.assertEqual(code(CF, g["d"], g), "DERIVED_FROM_UNRESOLVED")
 
+    def test_misbound_ancestor_refuses(self):
+        g = {"c": M("c", "FW", (b"a",), derived_from="p"), "p": M("other", "FW", (b"b",))}
+        self.assertEqual(code(CF, g["c"], g), "GRAPH_KEY_MISMATCH")
+
     def test_cycle_refuses(self):
         g = {"a": M("a", "FW", (), derived_from="b"), "b": M("b", "FW", (), derived_from="a")}
         self.assertEqual(code(CF, g["a"], g), "DERIVATION_CYCLE")
