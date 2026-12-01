@@ -166,3 +166,32 @@ class CompositionPolicy(unittest.TestCase):
         co.register_scheduler(SubjectPlanner(ReplayScheduler(8, 2), lambda s: ("P0_LIVE_HEAD", "famA"), policy=pb)); cur[0] = "POLICY/drift"
         self.assertEqual(code(co.run_maintenance, [(k, "SCHEDULED")], now=12, max_age=50, max_items=4), "SCHEDULER_POLICY_DRIFT"); cur[0] = POL
         self.assertEqual([x[2] for x in co.run_maintenance([(k, "SCHEDULED")], now=12, max_age=50, max_items=4)], ["VERIFIED"]); self.assertIsInstance(co.deliver("fw-ok", W("W1"), e, I, I, 3, 20, r, now=13, **kw), G.Binding)
+
+from stage_a.coordination.scheduler import ResourceAccounting as RA
+R4 = RA.RESOURCES
+class Accounting(Seam):
+    """R56 OPTIONAL SUPPLIED aggregate accounting (four MAX_AGGREGATE_* ceilings + per-family burst) on the SAME SubjectPlanner/pass. Policy VALUES/units are source-owned and HELD: every number here is a labelled TEST value."""
+    for _n in [n for n in dir(Seam) if n.startswith("test_")]: locals()[_n] = None
+    def planner(self, ceil=(4, 4, 8, 8), use=(0, 0, 0, 0), dem=(1, 1, 1, 1), burst=None, **k):
+        mk = lambda t: dict(zip(R4, t))
+        acc = RA(ceilings=mk(ceil), in_use=k.pop("in_use", lambda: mk(use)), demand_of=k.pop("demand_of", lambda w: mk(dem)), max_per_family_burst=burst)
+        return SubjectPlanner(ReplayScheduler(max_total=9, max_batch=9), lambda s: ("P2_HISTORICAL_REPLAY", s.split("/")[0]), accounting=acc)
+    def test_within_the_supplied_ceilings_runs_identically_to_the_unaccounted_planner_and_exact_boundary_then_plus_one(self):
+        base = [x[0] for x in self.run_(core(), plan_of=SubjectPlanner(ReplayScheduler(9, 9), lambda s: ("P2_HISTORICAL_REPLAY", s.split("/")[0])))]
+        self.assertEqual([x[0] for x in self.run_(core(), plan_of=self.planner())], base)                                                  # same result as without accounting
+        self.assertEqual([x[0] for x in self.run_(core(), plan_of=self.planner(ceil=(1, 1, 1, 1)))], base)                                   # exactly AT every ceiling: allowed
+        for i, r in enumerate(R4):
+            c = [4, 4, 8, 8]; c[i] = 0; cc = code(self.run_, core(), plan_of=self.planner(ceil=tuple(c))); self.assertEqual(cc, "SCHEDULER_AGGREGATE_CEILING_EXCEEDED:" + r)   # +1 over THAT ceiling only
+        self.assertEqual(code(self.run_, core(), plan_of=self.planner(ceil=(4, 4, 8, 8), use=(4, 0, 0, 0))), "SCHEDULER_AGGREGATE_CEILING_EXCEEDED:" + R4[0])           # existing usage counts
+    def test_burst_refusal_has_no_core_effect_and_exact_restoration_then_unaccounted_and_unsupplied_legacy_unchanged(self):
+        c = core(); self.assertEqual(code(self.run_, c, plan_of=self.planner(burst=1, ceil=(9, 9, 9, 9)), events=[("a/u1", "SCHEDULED"), ("a/u2", "SCHEDULED")], subjects=[]), "SCHEDULER_FAMILY_BURST_EXCEEDED")
+        self.assertEqual(len(self.run_(c, plan_of=self.planner(burst=2, ceil=(9, 9, 9, 9)), events=[("a/u1", "SCHEDULED"), ("a/u2", "SCHEDULED")], subjects=[])), 2)    # restoration: same events at the burst boundary run
+        self.assertEqual(len(self.run_(core(), plan_of=None)), 1 + len(EVENTS))                                                                                           # no planner = legacy unchanged
+    def test_held_malformed_raising_ports_refuse_before_any_effect_and_a_bad_config_is_refused_at_construction(self):
+        mk = lambda t: dict(zip(R4, t)); boom = lambda *a: (_ for _ in ()).throw(RuntimeError())
+        for bad, want in ((lambda: None, "SCHEDULER_ACCOUNTING_IN_USE_HELD"), (lambda: {"x": 1}, "SCHEDULER_ACCOUNTING_IN_USE_MALFORMED"), (lambda: mk((True, 0, 0, 0)), "SCHEDULER_ACCOUNTING_IN_USE_MALFORMED"), (lambda: mk((-1, 0, 0, 0)), "SCHEDULER_ACCOUNTING_IN_USE_MALFORMED"), (boom, "SCHEDULER_ACCOUNTING_PORT_RAISED")):
+            self.assertEqual(code(self.run_, core(), plan_of=self.planner(in_use=bad)), want)
+        self.assertEqual(code(self.run_, core(), plan_of=self.planner(demand_of=lambda w: None)), "SCHEDULER_ACCOUNTING_DEMAND_HELD"); self.assertEqual(code(self.run_, core(), plan_of=self.planner(demand_of=lambda w: {})), "SCHEDULER_ACCOUNTING_DEMAND_MALFORMED")
+        for kw in (dict(ceilings={"x": 1}), dict(ceilings=dict(zip(R4, (1, 1, 1, True)))), dict(burst=0)):
+            with self.assertRaises(Refusal): RA(**{"ceilings": dict(zip(R4, (1, 1, 1, 1))), "in_use": lambda: {}, "demand_of": lambda w: {}, **({"max_per_family_burst": kw["burst"]} if "burst" in kw else kw)})
+        g = self.planner(); self.assertEqual([x[0] for x in self.run_(core(), plan_of=g)], [x[0] for x in self.run_(core(), plan_of=g)])                                    # genuine re-run is deterministic
