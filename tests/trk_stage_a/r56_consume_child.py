@@ -10,6 +10,7 @@ def main(d, pkgfile, mode):
         pkg = None if pkgfile == "-" else CR.ResponsePackage(**{k: RI._t(v) for k, v in json.load(open(pkgfile)).items()})
         gate = obs = None
         if "gate" in mode.split(): gate = RC.RevocationCurrentnessGate(datasets=X["dsr"], generations=X["reg"], clock=W.Clock(100), policy=W.POLICY); obs = gate.observe("w", "TRAIN", "D1", "G1")      # a NEW own required-use observation over the RECOVERED ledgers
+        if "evid" in mode.split(): out["evid"] = W.evidence_scenarios(t, X, pkg, gate, obs)
         if "base" in mode.split(): out["base"] = W.summ(W.consume(t, X, "B1", dsid="D2"))
         elif "noctx" in mode.split(): out["c1"] = W.summ(W.consume(t, X, package=pkg, context=False))
         else: out["c1"] = W.summ(W.consume(t, X, package=pkg, gate=gate, obs=obs, use="TRAIN" if gate else None))
