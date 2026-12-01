@@ -2,6 +2,7 @@
 OPTIONAL SUPPLIED readback `source(subject) -> dict|None` on the EXISTING VerificationResult -> pipeline route. `subject` is a plain dict naming the ACTUAL run (attempt, build, manifest, verification result hash, materialization hash); the record must ECHO exactly that subject (same run/subject/build) and carry the four provenance fields as non-empty strings.
 Missing record = HELD (opted-in path only); malformed/foreign/moving/raising evidence refuses BEFORE acceptance. The record is read ONCE, only an exact plain dict is accepted, and it is deep-copied before use.
 NOT claimed: attestation. Strings, function identities and presence are NOT proof of what actually ran; no canonical layout, hash rule, codec, default value or currentness is adopted; real build/deploy identity attestation, the source-owner principal and the actual environment INSTANCES stay HELD. INDEPENDENCE (UFV4 p70 'implementation-independent evaluator path', p71 'no reuse of Builder core routines'): NO equality or inequality between the two supplied code identities is enforced (separate implementations may share a repository/build SHA, and different SHAs do not prove independent core operations). The source-defined relationship is carried ONLY by a second OPTIONAL SUPPLIED relation readback `independence_source(subject_with_identities) -> dict|None` bound to THIS run and BOTH identities: evaluator_implementation_independent must be exactly True and builder_core_routines_reused exactly False. Without that source the relation is simply NOT claimed.
+ANCHOR: a record's own content check only detects corruption (anyone can recompute it). The ORIGINAL evidence digest is therefore returned on the outcome (`provenance_evidence_digest`) and publish may compare against an OPTIONAL SUPPLIED anchor readback held OUTSIDE the evidence record; absent/malformed/raising anchor = HELD/refused, no caller-selected checksum is its own authority.
 EVIDENCE LINKAGE: the checked record (and the independence record when supplied) is persisted as a content-checked record under `run-provenance/<verification_hash>` in the EXISTING ObjectStore BEFORE acceptance; `read_evidence` re-reads it against an ACCEPTED body (same attempt/manifest/verification/materialization) so a later publish/consume can refuse a missing, foreign or drifted record. Journal bodies and replay.py are UNCHANGED (historical bodies preserved); the SUPPLIED layout here is a labelled test/representation choice, not a normative wire format."""
 import copy, hashlib, json
 from ..errors import Refusal
@@ -47,12 +48,13 @@ def check_run_provenance(subject, source, independence_source=None):
 def evidence_key(verification_hash): return "run-provenance/" + verification_hash
 def evidence_bytes(ev):
     body = json.dumps(ev, sort_keys=True, separators=(",", ":")); return json.dumps({"body": ev, "check": hashlib.sha256(body.encode()).hexdigest()}, sort_keys=True, separators=(",", ":")).encode()
+def evidence_digest(ev): return hashlib.sha256(evidence_bytes(ev)).hexdigest()          # existing sha256 over the existing record bytes; the ORIGINAL digest is returned on the outcome so an ANCHOR OUTSIDE this store can hold it
 def store_evidence(store, ev):
     k = evidence_key(ev["subject"]["verification_hash"]); b = evidence_bytes(ev)
     if not store.put_if_absent(k, b):
         g = store.get(k)
         if g is None or g[0] != b: raise Refusal(k, code="RUN_PROVENANCE_RECORD_DIFFERS_FROM_STORED")
-def read_evidence(store, accepted_body, *, require_independence=False):
+def read_evidence(store, accepted_body, *, require_independence=False, expected_digest=None, anchor_required=False):
     """Re-reads the stored evidence of an ACCEPTED run and checks it names exactly that run. HELD when absent, refused when corrupt/foreign. Never defaults."""
     k = evidence_key(accepted_body["verification_hash"]); g = store.get(k)
     if g is None: raise Refusal(k, code="RUN_PROVENANCE_EVIDENCE_HELD:NOT_STORED")
@@ -64,4 +66,7 @@ def read_evidence(store, accepted_body, *, require_independence=False):
     if any(sub.get(f) != accepted_body.get(f) for f in ("attempt_id", "manifest_hash", "verification_hash", "materialization_hash")): raise Refusal(k, code="RUN_PROVENANCE_EVIDENCE_NOT_THIS_ACCEPTED_RUN")
     if require_independence and ev.get("independence") is None: raise Refusal(k, code="RUN_INDEPENDENCE_EVIDENCE_HELD:NOT_STORED")
     if ev.get("independence") is not None and (ev["independence"].get("evaluator_implementation_independent") is not True or ev["independence"].get("builder_core_routines_reused") is not False): raise Refusal(k, code="RUN_INDEPENDENCE_RELATION_FALSE")
+    if expected_digest is not None or anchor_required:
+        if type(expected_digest) is not str or not expected_digest: raise Refusal(k, code="RUN_PROVENANCE_ANCHOR_HELD:NO_EXPECTED_DIGEST")             # an opted-in anchor with nothing to compare is HELD, never skipped
+        if evidence_digest(ev) != expected_digest: raise Refusal(k, code="RUN_PROVENANCE_EVIDENCE_DIFFERS_FROM_ANCHORED_ORIGINAL")                      # a self-consistent replacement (own recomputed check) is not the original evidence
     return ev

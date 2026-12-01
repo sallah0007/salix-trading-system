@@ -67,6 +67,29 @@ class Provenance(unittest.TestCase):
         publication.publish(j2, e.admission.feature_key, e.verification, provenance_store=rig2.store)                                        # not demanded: publishes (provenance only)
         self.assertEqual(attempt(rig.store), (None, 1))                                                                                     # exact restoration
         k = qualified_journal_from_simulated(rig); publication.publish(k, fk, o.verification); self.assertEqual(k.head().seq, 2)             # legacy publish (no provenance_store) unchanged
+    def test_a_self_consistent_REPLACEMENT_of_the_stored_evidence_is_refused_against_the_anchored_original_digest(self):
+        o, rig, h = run(same, ind()); self.assertTrue(o.accepted_ok); fk = o.admission.feature_key; key = RP.evidence_key(o.verification.result_hash); b0, etag = rig.store.get(key); anchor = lambda body: o.provenance_evidence_digest
+        self.assertEqual(o.provenance_evidence_digest, RP.evidence_digest(json.loads(b0)["body"]))
+        def attempt(**k):
+            j = qualified_journal_from_simulated(rig); n = j.head().seq
+            try: publication.publish(j, fk, o.verification, provenance_store=rig.store, **k); return None, j.head().seq - n
+            except Refusal as e: return e.code, j.head().seq - n
+        self.assertEqual(attempt(require_independence=True, provenance_anchor=anchor), (None, 1))                                   # genuine original + recovered anchor
+        ev = json.loads(b0)["body"]; ev["provenance"] = dict(ev["provenance"], composer_code_sha="f" * 40, composer_environment="FOREIGN-ENV", evaluator_code_sha="e" * 40)
+        self.assertTrue(rig.store.put_if_match(key, RP.evidence_bytes(ev), etag))                                                  # same subject, OWN valid content check recomputed through public surfaces
+        self.assertEqual(RP.read_evidence(rig.store, {k: ev["subject"][k] for k in ("attempt_id", "manifest_hash", "verification_hash", "materialization_hash")}, require_independence=True)["provenance"]["composer_environment"], "FOREIGN-ENV")      # the self-check alone cannot see it (documented limitation)
+        self.assertEqual(attempt(require_independence=True, provenance_anchor=anchor), ("RUN_PROVENANCE_EVIDENCE_DIFFERS_FROM_ANCHORED_ORIGINAL", 0))
+        self.assertEqual(attempt(provenance_anchor=lambda body: RP.evidence_digest(ev)), (None, 1))                                  # a CALLER-chosen digest of the replacement is not authority only when the anchor is independent: shown here as the boundary, anchor must be held outside the store
+        for bad, code in ((lambda body: None, "RUN_PROVENANCE_ANCHOR_HELD:NO_EXPECTED_DIGEST"), (lambda body: 7, "RUN_PROVENANCE_ANCHOR_HELD:NO_EXPECTED_DIGEST"), (lambda body: (_ for _ in ()).throw(RuntimeError()), "RUN_PROVENANCE_ANCHOR_HELD:SOURCE_RAISED"), (lambda body: "0" * 64, "RUN_PROVENANCE_EVIDENCE_DIFFERS_FROM_ANCHORED_ORIGINAL")):
+            self.assertEqual(attempt(provenance_anchor=bad), (code, 0))
+        self.assertEqual(attempt(provenance_anchor=3), ("RUN_PROVENANCE_ANCHOR_PORT_INVALID", 0))
+        g, e2 = rig.store.get(key); self.assertTrue(rig.store.put_if_match(key, b0, e2)); self.assertEqual(rig.store.get(key)[0], b0)    # exact original restored through the public CAS
+        self.assertEqual(attempt(require_independence=True, provenance_anchor=anchor), (None, 1))
+        j = qualified_journal_from_simulated(rig)
+        for k in ({"require_independence": True}, {"provenance_anchor": anchor}):                                                    # a required gate with no store is never silently skipped
+            with self.assertRaises(Refusal) as x: publication.publish(j, fk, o.verification, **k)
+            self.assertEqual((x.exception.code, j.head().seq), ("RUN_PROVENANCE_STORE_REQUIRED_HELD", 1))
+        l, lrig, _ = run("LEGACY"); self.assertIsNone(l.provenance_evidence_digest); publication.publish(qualified_journal_from_simulated(lrig), l.admission.feature_key, l.verification)   # legacy/non-opted path unchanged
     def test_a_different_record_under_the_same_verification_is_refused_before_acceptance_and_ports_are_validated(self):
         o, rig, h = run(genuine); self.assertTrue(o.accepted_ok); rig.pipe._provenance_source = lambda s: dict(s, **dict(PROV, composer_environment="ENV-OTHER"))
         n = len(rig.journals.journal("XAUUSD/H4/mom3").read_from(1)); r = rig.pipe.run(package(momentum_manifest()))

@@ -30,7 +30,10 @@ def _commit(journal, namespace, build, retries=3):
             continue
     raise Refusal("head race exhausted", code="FENCE_RACE_EXHAUSTED")
 
-def publish(journal, feature_key, verification, provenance_store=None, require_independence=False) -> PublicationRecord:
+def publish(journal, feature_key, verification, provenance_store=None, require_independence=False, provenance_anchor=None) -> PublicationRecord:
+    if provenance_store is None and (require_independence or provenance_anchor is not None):
+        raise Refusal("provenance store", code="RUN_PROVENANCE_STORE_REQUIRED_HELD")        # an explicitly required gate is never silently disabled by a missing store
+    if provenance_anchor is not None and not callable(provenance_anchor): raise Refusal("provenance_anchor", code="RUN_PROVENANCE_ANCHOR_PORT_INVALID")
     require_qualified(journal, "publication")          # a simulated record can never become ordinary PUBLISHABLE eligibility
     verification.require_pass(SCOPE_MATERIALIZATION)
     ns, ver = feature_key.namespace(), feature_key.feature_version
@@ -44,7 +47,11 @@ def publish(journal, feature_key, verification, provenance_store=None, require_i
             raise Refusal("verification differs from the one accepted", code="VERIFICATION_NOT_THE_ACCEPTED_ONE")
         if provenance_store is not None:                  # R56 B17 OPTIONAL: the stored composer/evaluator evidence must name THIS accepted run (HELD when absent, refused when foreign/corrupt/false) BEFORE the PUBLISHABLE record is appended
             from .run_provenance import read_evidence
-            read_evidence(provenance_store, st.accepted_body, require_independence=require_independence)
+            exp = None
+            if provenance_anchor is not None:
+                try: exp = provenance_anchor(dict(st.accepted_body))      # OPTIONAL SUPPLIED readback of the ORIGINAL evidence digest, held outside the evidence record
+                except Exception: raise Refusal("anchor", code="RUN_PROVENANCE_ANCHOR_HELD:SOURCE_RAISED")
+            read_evidence(provenance_store, st.accepted_body, require_independence=require_independence, expected_digest=exp, anchor_required=provenance_anchor is not None)
         return T.PUBLISHABLE, {"feature_key": feature_key.key(), "feature_version": ver,
                                "accepted_seq": st.accepted_seq, "accepted_hash": st.accepted_hash,
                                "verification_hash": verification.result_hash}
