@@ -55,6 +55,7 @@ class Outcome:
     simulation: bool = False
     typed_certification: Any = None       # R56 optional supplied typed certification result (None = legacy route: NOT typed-certified)
     provenance_evidence_digest: Optional[str] = None      # R56 B17: digest of the ORIGINAL stored run-provenance evidence (None = legacy/not opted in); an anchor outside the evidence store may hold it
+    upstream_basis_digest: Optional[str] = None      # R56 BATCH 46: digest of the ORIGINAL stored checked upstream basis record (None = legacy/not opted in); an ANCHOR OUTSIDE the store may hold it (B17 convention): the stored record's own check is self-consistency only
     terminal_identities: tuple = ()      # typed, subject-bound TerminalIdentity results (report-only); NOT in the intake report: CANONICAL_SURVIVOR stays None
 
     @property
@@ -205,7 +206,7 @@ class TrackerPipeline:
             o.certification, o.materialization, o.verification = cert, rec, ver
             return o
 
-        provenance_digest = None
+        provenance_digest = None; upstream_digest = None
         if self._provenance_source is not None:                # R56 B17 (opted in only): the supplied record must relate to THIS run; missing = HELD, foreign/malformed/raising = refused BEFORE baseline registration and acceptance
             from .run_provenance import check_run_provenance, subject_of, store_evidence, evidence_digest
             pf, pev = check_run_provenance(subject_of(pkg, rec, ver), self._provenance_source, self._independence_source)
@@ -219,7 +220,7 @@ class TrackerPipeline:
                 return o
         if self._upstream_metadata_source is not None and getattr(adm, "upstream_basis", None) is not None:      # R56 BATCH 45 (opted in only): the CHECKED original basis is persisted (existing ObjectStore) BEFORE acceptance; a failed persist refuses before acceptance
             from . import upstream_basis as UB
-            try: UB.store_basis(self._store, UB.record_of(pkg, rec, ver, adm.upstream_basis))
+            try: ub_rec = UB.record_of(pkg, rec, ver, adm.upstream_basis); UB.store_basis(self._store, ub_rec); upstream_digest = UB.digest_of(ub_rec)
             except Refusal as e:
                 o = self._reject(pkg, adm, "UPSTREAM_BASIS", claim_id, [("UPSTREAM_BASIS", e.code)])
                 o.certification, o.materialization, o.verification = cert, rec, ver
@@ -250,7 +251,7 @@ class TrackerPipeline:
         ref = AuthorityRef(fk.namespace(), accepted.seq, accepted.record_hash).to_str()
         self._emit("CANONICAL_ACCEPTED", attempt=pkg.attempt_id, authority=ref)
         return Outcome("CANONICAL_ACCEPTANCE", QUANT_FEATURE, report=report, admission=adm, certification=cert,
-                       materialization=rec, verification=ver, accepted=accepted, authority_ref=ref, duty_evidence=duty_ev, simulation=self._simulation, typed_certification=tc, provenance_evidence_digest=provenance_digest)
+                       materialization=rec, verification=ver, accepted=accepted, authority_ref=ref, duty_evidence=duty_ev, simulation=self._simulation, typed_certification=tc, upstream_basis_digest=upstream_digest, provenance_evidence_digest=provenance_digest)
 
     def _emit(self, kind, **fields):
         try: self._events.emit(kind, **fields)
