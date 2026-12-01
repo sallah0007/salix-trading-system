@@ -36,3 +36,16 @@ def test_owner_guards_run_before_the_port_and_legacy_and_restoration_are_unchang
     r3, c3, _ = world(); assert r3.auth.record_claim(c3) is c3                                       # legacy no-port still records (NOT consultation proof)
     r4, _, _ = world(); nb = CC.ConsumptionClaim("N1", "B1", "D1", 10, False, ds("D1").feed_era_id, None); c4 = []
     assert r4.auth.record_claim(nb, family_ledger_readback=lambda s: c4.append(s)) is nb and c4 == []   # non-authority-bearing: no consultation
+
+
+def test_durable_claim_ledger_forwards_the_port_and_writes_nothing_durable_on_refusal_and_replay_needs_no_port():
+    from stage_a.ml import durable_ml as DML
+    from .test_r56_durable_ml import MemL, H
+    st = MemL(); led = DML.DurableClaimLedger(DML.EventLog(st, "ml/claims", H)); fl = CC.FamilyLedgerRef("s", "1", "h", 5); c = CC.ConsumptionClaim("c1", "B1", "D1", 10, True, "ERA", fl)
+    n0 = len(st.d)
+    for rb, exp in ((lambda s: None, "FAMILY_LEDGER_STATE_NOT_FOUND"), (lambda s: CC.FamilyLedgerRef("s", "1", "X", 5), "FAMILY_LEDGER_STATE_DIFFERS_FROM_CLAIMED")):
+        try: led.record(c, manifest_feed_era_id="ERA", family_ledger_readback=rb); assert False
+        except Refusal as e: assert e.code == exp
+    assert len(st.d) == n0 and led.claims() == ()                                       # refused consultation: no durable event, no record
+    assert led.record(c, manifest_feed_era_id="ERA", family_ledger_readback=lambda s: fl) is c and len(st.d) > n0
+    assert DML.DurableClaimLedger.recover(DML.EventLog(st, "ml/claims", H)).claims() == led.claims()   # cold replay re-validates without any port
