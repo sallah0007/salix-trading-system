@@ -41,7 +41,8 @@ class PipelineUpstreamMetadata(unittest.TestCase):
         self.assertFalse(o.accepted_ok); self.assertIn(("UPSTREAM_BASIS", "UPSTREAM_BASIS_PERSIST_FAILED"), o.failures); self.assertFalse([k for k in rig.raw_store._d if "upstream-basis/" in k])      # nothing stored, nothing accepted
         rig, p = world(lambda *a: rec()); o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures); keys = [k for k in rig.raw_store._d if "upstream-basis/" in k]; self.assertEqual(len(keys), 1)
         self.assertEqual(UB.read_basis(rig.store, o.accepted.body())["UPSTREAM_MODEL_ID"], META["UPSTREAM_MODEL_ID"])
+        self.assertEqual(o.upstream_basis_digest, UB.read_basis(rig.store, o.accepted.body(), with_digest=True)[1]); self.assertEqual(len(o.upstream_basis_digest), 64)      # the outcome returns the ORIGINAL record's digest for an anchor held outside the store
     def test_no_port_is_legacy_and_unrelated_package_unchanged(self):
-        rig, p = world(None); o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures)
+        rig, p = world(None); o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures); self.assertIsNone(o.upstream_basis_digest)
     def test_constructor_exposes_the_optional_port(self): self.assertIn("upstream_metadata_source", inspect.signature(TrackerPipeline.__init__).parameters)
 if __name__ == "__main__": unittest.main()

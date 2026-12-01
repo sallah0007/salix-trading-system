@@ -22,7 +22,7 @@ class LearnedProducerConsumer(_Base):
         super().setUp(); self.retained = {}                                                                 # feature key -> the construction-bound metadata RETAINED at construction (TEST dict, in memory only)
         def src(fk, mid, gid):
             r = self.retained.get((fk.feature_id, fk.feature_version)); return None if r is None else dict(r, SUBJECT=(fk.scope.instrument, fk.scope.timeframe, fk.feature_id, fk.feature_version, mid, gid))
-        self.rig = Rig(store=FileObjectStore(self.root), fits=FITS, ancestry_resolver=lambda *a: genuine_resolver(*a), upstream_metadata_source=src); self.acc = None            # in-process acceptance through the rig's PIPELINE
+        self.rig = Rig(store=FileObjectStore(self.root), fits=FITS, ancestry_resolver=lambda *a: genuine_resolver(*a), upstream_metadata_source=src); self.acc = None; self.anchors = {}; _run = self.rig.pipe.run; self.rig.pipe.run = lambda pkg: self._capture(_run(pkg))            # in-process acceptance through the rig's PIPELINE
     def _feature(self, fid, n, up=("MODEL-A", "GEN-A"), retained_up=None):
         rig = self.rig; oid = OA.order_id_for("cand-%d" % n); m = meta(*up); mr = meta(*(retained_up or up))
         p = package(momentum_manifest(feature_id=fid, window=2 + n, fit_refs=FR), identity_fields=dict(IDENTITY_FIELDS, parameters={"lookback_bars": 2 + n}), request_id="REQ-%d" % n, attempt_id="ATT-%d" % n, order_id=oid)
@@ -30,6 +30,9 @@ class LearnedProducerConsumer(_Base):
         a = admit(p, accepted_fit_generations=rig.fits, conformance=SIM_CONF); issue(rig.claims, orec(CANDIDATE_IDENTITY="cand-%d" % n), subject_key=a.subject_key); from stage_a.composer.build_gate import accept_build_start as abs_; abs_(rig.claims, oid, br(CANDIDATE_IDENTITY="cand-%d" % n)); fk = a.feature_key
         sj = ObjectStoreJournal(rig.store, "SIMPUB-%s-%s" % (fk.scope.instrument, fid), "w"); sj.acquire_epoch(); path = SP.SimulationPublicationPath(rig.store, rig.journals.journal(fk.namespace()), sj, SPEC)
         return p, fk, CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=self.c, path=path, gateway_factory=lambda proj: _g(proj, self.c), l2_scope_resolver=RES)
+    def _capture(self, o):
+        if getattr(o, "upstream_basis_digest", None) and getattr(o, "admission", None) is not None and o.admission.feature_key is not None: self.anchors[o.admission.feature_key.key()] = o.upstream_basis_digest       # the ANCHOR is held OUTSIDE the store (the digest the outcome returned at acceptance)
+        return o
     def state(self): p = self.parts; return (dict(p["dsr"]._links), dict(p["reg"]._issued))
     def retained_up(self, symbol): r = self.retained.get((symbol, "1")); return None if r is None else (r["UPSTREAM_MODEL_ID"], r["UPSTREAM_GENERATION_ID"])
     def stored_up(self, fkey, fresh=True):
@@ -38,7 +41,7 @@ class LearnedProducerConsumer(_Base):
         from stage_a.tracker.registry import FeatureJournalSet
         from stage_a.storage.authority_class import SimulationStore
         st = SimulationStore(FileObjectStore(self.root)) if fresh else self.rig.store; j = FeatureJournalSet(st, "tracker-1").journal(fkey.namespace()) if fresh else self.rig.journals.journal(fkey.namespace())
-        return UB.expected_upstream_from_retained(st, j, fkey)
+        return UB.expected_upstream_from_retained(st, j, fkey, anchor=lambda fk, body: self.anchors.get(fk.key()))
     def relation(self, fv, entry_symbol_of, *, record_up=None, expected_up=None, fn=None):
         """The relation for the CONSUMED feature: expected upstream and the supplier's record both come from the RETAINED construction binding of the feature the entry maps to (never a hardcoded tuple), unless a negative overrides one side."""
         sym = lambda fid_hex: entry_symbol_of(bytes.fromhex(fid_hex))
@@ -70,6 +73,23 @@ class LearnedProducerConsumer(_Base):
         self.retained[(fkb.feature_id, "1")] = meta("MODEL-B", "GEN-B")                                       # a CALLER-REWRITTEN retained dict: the record supplier now answers B, but the STORED original basis still says A
         s1 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=self.relation(fv, so)).blockers, ("UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED",)); self.assertEqual(self.state(), s1)
         self.retained[(fkb.feature_id, "1")] = meta("MODEL-A", "GEN-A")                                       # restored
+        # Root215: a SELF-CONSISTENT same-run REPLACEMENT (foreign model/generation, own recomputed check) must not become the expected ORIGINAL
+        from stage_a.tracker import upstream_basis as UB0
+        import json as _j0
+        jr0 = self.rig.journals.journal(fkb.namespace()); ab0 = [_j0.loads(r.body_json) for r in jr0.read_from(1) if r.kind == "CANONICAL_ACCEPTED"][0]; k0 = UB0.basis_key(ab0["verification_hash"], ab0["attempt_id"])
+        orig_rec = _j0.loads(self.rig.store.get(k0)[0])["body"]; fake = _j0.loads(_j0.dumps(orig_rec)); fake["basis"]["UPSTREAM_MODEL_ID"] = "FOREIGN-MODEL"; fake["basis"]["UPSTREAM_GENERATION_ID"] = "FOREIGN-GEN"
+        from stage_a.storage.authority_class import SimulationStore as _SS
+        import tempfile as _tf, os as _os
+        repl = _SS(FileObjectStore(_os.path.join(_tf.mkdtemp(), "s"))); repl.put_if_absent(k0, UB0.evidence_bytes(fake))                          # same subject/attempt/manifest/verification, recomputed own check
+        self.assertEqual(UB0.read_basis(repl, ab0)["UPSTREAM_MODEL_ID"], "FOREIGN-MODEL")                                                           # the record's own check ACCEPTS the replacement (self-consistency only)
+        with self.assertRaises(Exception) as cmr: UB0.expected_upstream_from_retained(repl, jr0, fkb, anchor=lambda fk, body: self.anchors[fk.key()])
+        self.assertEqual(cmr.exception.code, "UPSTREAM_BASIS_DIFFERS_FROM_ANCHORED_ORIGINAL")
+        for label, anc, code in (("absent", None, "UPSTREAM_BASIS_ANCHOR_HELD:NOT_SUPPLIED"), ("none", lambda fk, b: None, "UPSTREAM_BASIS_ANCHOR_HELD:MISSING_OR_MALFORMED"), ("malformed", lambda fk, b: 5, "UPSTREAM_BASIS_ANCHOR_HELD:MISSING_OR_MALFORMED"), ("raising", lambda fk, b: 1 / 0, "UPSTREAM_BASIS_ANCHOR_HELD:READBACK_RAISED"), ("foreign", lambda fk, b: "0" * 64, "UPSTREAM_BASIS_DIFFERS_FROM_ANCHORED_ORIGINAL")):
+            with self.assertRaises(Exception) as cma: UB0.expected_upstream_from_retained(self.rig.store, jr0, fkb, anchor=anc)
+            self.assertEqual(cma.exception.code, code, label)
+        s1 = self.state(); b = go("outside", upstream_forecast_relation=dict(readback=lambda f, v, e: rel_rec(f, v, e, ("FOREIGN-MODEL", "FOREIGN-GEN")), expected_upstream=lambda: UB0.expected_upstream_from_retained(repl, jr0, fkb, anchor=lambda fk, body: self.anchors[fk.key()])))
+        self.assertEqual(b.blockers, ("UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE",)); self.assertEqual(self.state(), s1)                # the replacement + a matching foreign record does NOT bless: HELD before effects
+        self.assertEqual(UB0.expected_upstream_from_retained(self.rig.store, jr0, fkb, anchor=lambda fk, body: self.anchors[fk.key()]), ("MODEL-A", "GEN-A"))    # exact original restored/unchanged
         # loss / corruption / foreign run of the stored basis under the REQUIRED path: HELD before any effect
         from stage_a.tracker import upstream_basis as UB
         from stage_a.storage.authority_class import SimulationStore
@@ -77,7 +97,7 @@ class LearnedProducerConsumer(_Base):
         def scratch(): d = tempfile.mkdtemp(); return SimulationStore(FileObjectStore(os.path.join(d, "s")))
         lost = scratch(); jr = self.rig.journals.journal(fkb.namespace())
         for label, store in (("lost", lost),):
-            s1 = self.state(); b = go("outside", upstream_forecast_relation=dict(readback=lambda f, v, e: rel_rec(f, v, e, ("MODEL-A", "GEN-A")), expected_upstream=lambda store=store: UB.expected_upstream_from_retained(store, jr, fkb))); self.assertEqual(b.blockers, ("UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE",), label); self.assertEqual(self.state(), s1)
+            s1 = self.state(); b = go("outside", upstream_forecast_relation=dict(readback=lambda f, v, e: rel_rec(f, v, e, ("MODEL-A", "GEN-A")), expected_upstream=lambda store=store: UB.expected_upstream_from_retained(store, jr, fkb, anchor=lambda fk, body: self.anchors[fk.key()]))); self.assertEqual(b.blockers, ("UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE",), label); self.assertEqual(self.state(), s1)
         import json as _j
         ab = [_j.loads(r.body_json) for r in jr.read_from(1) if r.kind == "CANONICAL_ACCEPTED"][0]
         k = UB.basis_key(ab["verification_hash"], ab["attempt_id"])
