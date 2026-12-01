@@ -443,7 +443,7 @@ def _make_issuance_authority():
         st["records"].extend(extra_records)
         return copy
 
-    def commit_registration_txn(store,*,identity,creation,content_key_composite,request_id):
+    def commit_registration_txn(store,*,identity,creation,content_key_composite,request_id,family_constraint_readback=None):
         """GOVERNED REGISTRATION — the whole transaction, owned by the store.
 
         The append lives HERE so no exported function can append a registered
@@ -475,6 +475,26 @@ def _make_issuance_authority():
                 for r in records:
                     if r.canonical_key==identity.canonical_key:
                         return False,"CANONICAL_KEY_ALREADY_REGISTERED:"+r.feature_id
+                # OPT-IN FAMILY CONSTRAINT RECHECK (source: active constraint is rechecked
+                # INSIDE the atomic registration). CANDIDATE seam: a SUPPLIED readback is
+                # consulted under the same locks, before append/consume; no readback = legacy
+                # behaviour unchanged. Contract (candidate, not a governed wire): returns a dict
+                # {"ACTIVE_BLOCKING": bool, "SCOPE_KEY": identity.canonical_key}. Raise, non-dict,
+                # non-bool flag or foreign/missing scope refuse fail-closed. Must not call back into
+                # this store (locks are held).
+                if family_constraint_readback is not None:
+                    if not callable(family_constraint_readback):
+                        return False,"FAMILY_CONSTRAINT_READBACK_INVALID"
+                    try:
+                        fc=family_constraint_readback(identity)
+                    except Exception:
+                        return False,"FAMILY_CONSTRAINT_READBACK_RAISED"
+                    if not isinstance(fc,dict) or type(fc.get("ACTIVE_BLOCKING")) is not bool:
+                        return False,"FAMILY_CONSTRAINT_READBACK_MALFORMED"
+                    if fc.get("SCOPE_KEY")!=getattr(identity,"canonical_key",None) or not fc.get("SCOPE_KEY"):
+                        return False,"FAMILY_CONSTRAINT_SCOPE_MISMATCH"
+                    if fc["ACTIVE_BLOCKING"]:
+                        return False,"FAMILY_CONSTRAINT_ACTIVE"
                 # GOVERNED CONSTRUCTION AUTHORITY — the last gate before the
                 # registry is written. Evaluated after the claim, duplicate and
                 # canonical-key checks so each stays independently observable.
@@ -812,7 +832,7 @@ class CanonicalIdentityStore:
 
     # ---- one atomic registration transaction --------------------------------
     def commit_registration(self,*,identity,creation,content_key_composite:str|None,
-                            request_id:str|None):
+                            request_id:str|None,family_constraint_readback=None):
         """Re-check, append and consume the claim as ONE atomic transition.
 
         Delegates to the store-owned registration transaction, which holds the
@@ -827,4 +847,5 @@ class CanonicalIdentityStore:
         """
         return _commit_governed_registration(
             self,identity=identity,creation=creation,
-            content_key_composite=content_key_composite,request_id=request_id)
+            content_key_composite=content_key_composite,request_id=request_id,
+            family_constraint_readback=family_constraint_readback)
