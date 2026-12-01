@@ -71,8 +71,16 @@ def test_an_ungated_row_must_not_carry_a_gate_dependency_transition_ref_without_
     assert e.value.code == "GATE_DEPENDENCY_TRANSITION_REF_NOT_ALLOWED_FOR_UNGATED_ROW" and t.calls == calls and js.journal(RA.row_namespace(out[0][0])).head().seq == 0
     assert acc(a, h).seq == 1                                                                                                                  # restoration: the legacy OFF acceptance is unchanged
 
-def test_retrying_an_ALREADY_accepted_gated_row_returns_the_recorded_acceptance_and_a_non_callable_port_is_refused():
-    s, js, rows, out, a, recs, ref_of, g, gh, _ = setup(); r = acc(a, gh, gate_dependency_transition_ref=ref_of(recs[0]))
-    assert acc(a, gh).record_hash == r.record_hash                                                                                              # DISCLOSED: idempotent replay of an existing acceptance precedes the gate check (no new time, no new record)
+def test_retrying_an_ALREADY_accepted_gated_row_returns_the_record_only_for_the_SAME_request_and_a_non_callable_port_is_refused():
+    s, js, rows, out, a, recs, ref_of, g, gh, _ = setup(); r = acc(a, gh, gate_dependency_transition_ref=ref_of(recs[0])); head = gated_ns_head(js, g)
+    assert acc(a, gh, gate_dependency_transition_ref=ref_of(recs[0])).record_hash == r.record_hash and gated_ns_head(js, g) == head          # exact replay: the SAME record, no new time/record
+    # REPAIRED (was DISCLOSED): a retry that omits or changes the gate ref / currentness / status event is NOT answered with a record that does not reflect it
+    for k in (dict(), dict(gate_dependency_transition_ref=ref_of(recs[1])), dict(gate_dependency_transition_ref=ref_of(recs[0]), currentness_state="CATCHING_UP"), dict(gate_dependency_transition_ref=ref_of(recs[0]), status_event="OTHER")):
+        with pytest.raises(Refusal) as e: acc(a, gh, **k)
+        assert e.value.code == "ROW_ACCEPTANCE_REPLAY_DIFFERS_FROM_RECORD" and gated_ns_head(js, g) == head
+    res, ev = evidence_for(a, gh, dep_check(a)); other = type(ev)(ev.ref_type, b"row-step-other", ev.target_version, ev.target_hash)
+    with pytest.raises(Refusal) as e: a.accept(gh, verification_result=res, verification_evidence_ref=other, currentness_state="CURRENT", status_event="PUBLISHABLE", gate_dependency_transition_ref=ref_of(recs[0]))
+    assert e.value.code == "ROW_ACCEPTANCE_REPLAY_DIFFERS_FROM_RECORD" and gated_ns_head(js, g) == head
+    assert acc(a, gh, gate_dependency_transition_ref=ref_of(recs[0])).record_hash == r.record_hash                                           # restoration
     with pytest.raises(Refusal) as e2: RA.RowAcceptor(js, rows, T, Time(), CP(), gate_dependency_relation=42)
     assert e2.value.code == "GATE_DEPENDENCY_RELATION_PORT_INVALID"
