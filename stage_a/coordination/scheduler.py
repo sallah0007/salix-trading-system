@@ -49,9 +49,9 @@ class SubjectPlanner:
     """R56 OPTIONAL SUPPLIED selection port for a maintenance pass: orders the due/event work by `ReplayScheduler.plan_prioritized` (strict P0->P1->P2, per-call round-robin over supplied FAMILY groups, aggregate ceiling = the scheduler's `max_total`).
     `metadata_of(subject) -> (priority_class, family)` is SUPPLIED from admitted manifest/resource metadata / policy readback; nothing is invented here: a missing/malformed/raising answer is HELD (Refusal, before any effect), an unknown class is refused by `plan_prioritized`.
     ADDED generic (opt-in `PolicyBinding`): opaque supplied-ref equality of the scheduling-policy REF readback and of per-subject resource_ceiling_ref readback vs admitted. NOT claimed: anti-starvation across calls (BuildPlan 1711), per-family bursts/floors (1714-1715), enforcement of any ceiling VALUE (1713, 1716), or the actual source instances (the real policy ref/value, the typed-manifest/resource-ref adapter that supplies the ports, real metadata): those stay supplier-owned/HELD. This is NOT scheduler qualification."""
-    def __init__(self, scheduler, metadata_of, *, policy=None, evidence_sink=None):
-        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of) or not (policy is None or isinstance(policy, PolicyBinding)) or not (evidence_sink is None or callable(evidence_sink)): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
-        self._s, self._m, self._pol, self._sink = scheduler, metadata_of, policy, evidence_sink       # evidence_sink: OPTIONAL SUPPLIED recorder of the scheduling EVIDENCE (Parent p84: policy identity + the policy observation used are recorded in runtime/Health evidence); where it writes is the caller's
+    def __init__(self, scheduler, metadata_of, *, policy=None, evidence_sink=None, accounting=None):
+        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of) or not (policy is None or isinstance(policy, PolicyBinding)) or not (evidence_sink is None or callable(evidence_sink)) or not (accounting is None or isinstance(accounting, ResourceAccounting)): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
+        self._acc = accounting; self._s, self._m, self._pol, self._sink = scheduler, metadata_of, policy, evidence_sink       # evidence_sink: OPTIONAL SUPPLIED recorder of the scheduling EVIDENCE (Parent p84: policy identity + the policy observation used are recorded in runtime/Health evidence); where it writes is the caller's
 
     def __call__(self, work: dict):
         observed = None if self._pol is None else self._pol.check(sorted(work))            # OPTIONAL opted-in policy/ref binding, BEFORE any planning output and so before any Core/B0 effect
@@ -65,6 +65,7 @@ class SubjectPlanner:
             cls, fam = md; pending.setdefault(fam + "\x00" + cls, (cls, []))
             if pending[fam + "\x00" + cls][0] != cls: raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
             pending[fam + "\x00" + cls][1].append(sub)
+        if self._acc is not None: self._acc.check(work, {sub: k.split("\x00")[0] for k, (_c, subs) in pending.items() for sub in subs})      # OPTIONAL supplied accounting, BEFORE any planning output / Core effect
         order = [sub for batch in self._s.plan_prioritized(pending) for _ns, sub in batch]
         if self._sink is not None:                                   # evidence is recorded ONLY for a fully validated plan; a sink that cannot record refuses BEFORE any Core effect (never a silently unrecorded authority-bearing schedule)
             cf = {sub: (cls, k.split("\x00")[0]) for k, (cls, subs) in pending.items() for sub in subs}
@@ -100,3 +101,34 @@ class PolicyBinding:
             r = _opaque_ref(self._call(self._r, sub), str(sub), "SCHEDULER_CEILING_REF_HELD", "SCHEDULER_CEILING_REF_MALFORMED")
             if a != r: raise Refusal(str(sub), code="SCHEDULER_CEILING_REF_DRIFT")
         return got                                                    # the OBSERVED policy ref (equal to the expected one): scheduling evidence
+
+
+class ResourceAccounting:
+    """R56 OPTIONAL SUPPLIED aggregate-resource accounting for ONE planned pass (BuildPlan s16 'aggregate materializer/verifier/pending/commit ceilings' and 'per-family burst controls'; Parent V1.2 s4 MAX_AGGREGATE_* and MAX_PER_FAMILY_BURST).
+    EVERYTHING is supplied by the caller from the (source-owned, HELD) QUANT_EXECUTION_SCHEDULING_POLICY instance: `ceilings` {the four MAX_AGGREGATE_* names -> non-negative int}, `in_use()` the current usage readback (same four names), `demand_of(work)` this pass's demand (same four names), optional `max_per_family_burst` (positive int).
+    Units are whatever the supplied policy uses; only SAME-KEY integers are compared (in_use + demand <= ceiling); no value, unit, default, scaling or algorithm is invented. Missing (None) = HELD; malformed = MALFORMED; raising = RAISED; exceeding = SCHEDULER_AGGREGATE_CEILING_EXCEEDED:<name> / SCHEDULER_FAMILY_BURST_EXCEEDED.
+    NOT claimed: policy floors/deficits/eligible replay share/anti-starvation grant, canonical tie-breakers, ceiling values, or that these four names are the only resources; usage readback custody is not established."""
+    RESOURCES = ("MAX_AGGREGATE_MATERIALIZER_WORKERS", "MAX_AGGREGATE_VERIFIER_WORKERS", "MAX_AGGREGATE_PENDING_ROWS", "MAX_AGGREGATE_CANONICAL_COMMIT_QUEUE")
+    @staticmethod
+    def _ints(d, who, held, bad):
+        if d is None: raise Refusal(who, code=held)
+        if not (type(d) is dict and set(d) == set(ResourceAccounting.RESOURCES) and all(type(v) is int and v >= 0 for v in d.values())): raise Refusal(who, code=bad)
+        return dict(d)
+    def __init__(self, *, ceilings, in_use, demand_of, max_per_family_burst=None):
+        if not (callable(in_use) and callable(demand_of) and (max_per_family_burst is None or (type(max_per_family_burst) is int and max_per_family_burst >= 1))): raise Refusal("accounting", code="SCHEDULER_ACCOUNTING_CONFIG_INVALID")
+        self._c = self._ints(ceilings, "ceilings", "SCHEDULER_ACCOUNTING_CONFIG_INVALID", "SCHEDULER_ACCOUNTING_CONFIG_INVALID"); self._u, self._d, self._b = in_use, demand_of, max_per_family_burst
+    @staticmethod
+    def _call(f, *a):
+        try: return f(*a)
+        except Refusal: raise
+        except Exception: raise Refusal("accounting port", code="SCHEDULER_ACCOUNTING_PORT_RAISED")
+    def check(self, work, family_of):
+        use = self._ints(self._call(self._u), "in_use", "SCHEDULER_ACCOUNTING_IN_USE_HELD", "SCHEDULER_ACCOUNTING_IN_USE_MALFORMED")
+        dem = self._ints(self._call(self._d, dict(work) if isinstance(work, dict) else work), "demand", "SCHEDULER_ACCOUNTING_DEMAND_HELD", "SCHEDULER_ACCOUNTING_DEMAND_MALFORMED")
+        for r in self.RESOURCES:
+            if use[r] + dem[r] > self._c[r]: raise Refusal(r, code="SCHEDULER_AGGREGATE_CEILING_EXCEEDED:" + r)
+        if self._b is not None:
+            n = {}
+            for sub, fam in family_of.items(): n[fam] = n.get(fam, 0) + 1
+            for fam in sorted(n):
+                if n[fam] > self._b: raise Refusal(fam, code="SCHEDULER_FAMILY_BURST_EXCEEDED")
