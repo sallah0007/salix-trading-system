@@ -193,7 +193,7 @@ def worker(d, mode):
             if mode == "drift":                                                                                   # the owning DATASET ledger advances AFTER the observation (another dataset registered and revoked through the durable registry)
                 dsr.register("w", dc.replace(dsr.manifest("D1"), dataset_manifest_id="D2", manifest_hash="h-D2-TEST")); dsr.revoke("w", "D2", 60, "TEST", "TEST-AUTH"); icons("cur_drift", currentness_observation=obs, currentness_use="USE-REQ")
             try:
-                cons = consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2); bid = cons.binding_health["binding_id"]; m1 = dsr.manifest("D1"); out["claim_prior"] = len(auth._claims.claims()); out["claim_binding_is_h1_consumer_binding"] = bid == h1.get("CONSUMER_BINDING_ID")
+                cons = consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2); bid = cons.binding_health["binding_id"]; m1 = dsr.manifest("D1"); out["claim_prior"] = len(auth._claims.claims()); out["claim_binding_is_h1_manifest_or_dataset_binding"] = bid == h1.get("MANIFEST_OR_DATASET_BINDING_ID"); out["claim_binding_is_h1_consumer_binding_id"] = bid == h1.get("CONSUMER_BINDING_ID")
                 def claim(name, c):
                     n = len(auth._claims.claims())
                     try: auth.record_claim(c); out[name] = "RECORDED"

@@ -212,6 +212,7 @@ class ColdParent(MV.ViewInPath):
             self.assertEqual(w[name]["blockers"], [code], (name, w[name])); self.assertFalse(w[name]["usable"])
         self.assertEqual(w["issuer_c1"], self.issuer_c1); self.assertEqual(w["usable_separate_feature"], self.usable_sep)                                  # the route WITHOUT a gate (and the unrelated feature) is unchanged: a named hold, not a global denial
         self.assertIn("REVOCATION_CURRENTNESS_GATE_NOT_SUPPLIED_HELD", w["issuer_c1"]["held"])
+        self.assertTrue(w["claim_binding_is_h1_manifest_or_dataset_binding"]); self.assertFalse(w["claim_binding_is_h1_consumer_binding_id"])      # the claim names the SAME dataset binding id that the recovered H1 carries as MANIFEST_OR_DATASET_BINDING_ID (not the H1 consumer-binding id); the family ledger ref is a SUPPLIED literal, not a consulted-ledger readback
         # CLAIMS: recorded through the recovered authority/ledger; owning refusals; ledger unchanged by refused claims
         self.assertEqual((w["claim_prior"], w["claim_ok"], w["claim_ok_ledger_delta"], w["claim_again"], w["claim_again_ledger_delta"]), (0, "RECORDED", 1, "RECORDED", 0))
         for name, code in (("claim_changed", "CONSUMPTION_CLAIM_IMMUTABLE"), ("claim_foreign_binding", "CLAIM_BINDING_NOT_LINKED_TO_THIS_DATASET"), ("claim_unknown_manifest", "CLAIM_DATASET_UNKNOWN"), ("claim_era_mismatch", "FEED_ERA_MISMATCH"), ("claim_no_ledger_ref", "AUTHORITY_BEARING_CLAIM_WITHOUT_FAMILY_LEDGER_REF")):
