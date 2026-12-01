@@ -27,23 +27,25 @@ def transition_independent_dict(t, c):
             "gate_dependency_transition_ref": None if c.gate_dependency_transition_ref is None else _xref(t, c.gate_dependency_transition_ref),
             "currentness_state_at_acceptance": t.enums["CURRENTNESS_STATE"][c.currentness_state_at_acceptance], "status_event": t.enums["TRANSITION_STATUS_EVENT"][c.status_event]}
 
-def failed_input_verdict(port, row, row_hash):
+def failed_input_verdict(port, row, row_hash, status=None):
     """Parent V1.2 s1 (p29): a rejected/failed speculative input invalidates ONLY directly dependent staged work PROVEN BY LINEAGE. Through an OPTIONAL SUPPLIED exact lineage readback `port(row) -> False | True | None` (False = no failed speculative input is a direct source of this staged row; True = one is; None = unreadable) a GATED row that directly depends on a failed input is stopped before acceptance/publication. Absent port = legacy (unchanged); None = HELD; True = refused; any other result/raise = refused. Immutable rows/history are not touched; no invalidation record/status/carrier is invented; the port decides the (source-owned) lineage and nothing recursive is followed here."""
     if port is None: return
     try: v = port(row)
     except Exception: raise Refusal(row_hash, code="GATED_ROW_FAILED_INPUT_PORT_RAISED")
     if v is None: raise Refusal(row_hash, code="GATED_ROW_FAILED_INPUT_LINEAGE_HELD")
-    if v is True: raise Refusal(row_hash, code="GATED_ROW_DEPENDS_ON_FAILED_SPECULATIVE_INPUT")
+    if v is True:
+        if status is not None: status.record(row, row_hash)                                                  # OPTIONAL non-authoritative candidate-status evidence (Annex p361-370); the stop itself never depends on it succeeding silently
+        raise Refusal(row_hash, code="GATED_ROW_DEPENDS_ON_FAILED_SPECULATIVE_INPUT")
     if v is not False: raise Refusal(row_hash, code="GATED_ROW_FAILED_INPUT_RESULT_MALFORMED")
 
 
 class RowAcceptor:
-    def __init__(self, journals, rows, tables, time_port, commit_point_port, gate_dependency_relation=None, failed_input_check=None):
+    def __init__(self, journals, rows, tables, time_port, commit_point_port, gate_dependency_relation=None, failed_input_check=None, failed_input_status=None):
         AT.port_ok(time_port)
         if commit_point_port is None: raise Refusal("commit-point id port", code="COMMIT_POINT_RULE_NOT_SUPPLIED_HELD")
         if not callable(getattr(commit_point_port, "derive", None)): raise Refusal("commit-point id port", code="COMMIT_POINT_PORT_INVALID")
         if failed_input_check is not None and not callable(failed_input_check): raise Refusal("failed input port", code="FAILED_INPUT_CHECK_PORT_INVALID")
-        self._failed = failed_input_check
+        self._failed = failed_input_check; self._fstat = failed_input_status
         if gate_dependency_relation is not None and not callable(gate_dependency_relation): raise Refusal("gate dependency relation port", code="GATE_DEPENDENCY_RELATION_PORT_INVALID")
         self._j, self._rows, self._t, self._time, self._cp = journals, rows, copy.deepcopy(tables), time_port, commit_point_port; self._gate_rel = gate_dependency_relation
 
@@ -80,7 +82,7 @@ class RowAcceptor:
         try: ok = self._gate_rel(ref, row)
         except Exception: raise Refusal(row_hash, code="GATE_DEPENDENCY_RELATION_PORT_RAISED")
         if ok is not True: raise Refusal(row_hash, code="GATE_DEPENDENCY_RELATION_NOT_VERIFIED")
-        failed_input_verdict(self._failed, row, row_hash)
+        failed_input_verdict(self._failed, row, row_hash, self._fstat)
 
     def accept(self, row_hash, *, verification_result, verification_evidence_ref, currentness_state, status_event, gate_dependency_transition_ref=None):
         row = self._rows.load(row_hash)                                         # committed, re-verified row only
