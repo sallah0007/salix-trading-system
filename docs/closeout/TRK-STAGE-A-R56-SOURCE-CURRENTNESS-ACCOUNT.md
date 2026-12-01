@@ -1,0 +1,29 @@
+# R56 source completeness / currentness accounting (distinct from the internal 1-28.15 vs 28.16 history diff)
+
+DERIVATION_CLASS = INDEPENDENTLY_DERIVED for every metadata cell (Drive `get_file_metadata` / `list_file_revisions` read-only calls made by the Coder this session, time-bound below); the "cited in" column is a repository grep of `docs/closeout/*.md` for the Drive ID prefix (METHOD: `grep -rl <id-prefix>`; REPRODUCIBLE_BY_MANAGER = YES). EXACT_INPUTS = the Drive IDs below. Drive was READ-ONLY throughout. Nothing here clears any gate or hold; a metadata match is NOT a content-read proof.
+
+SCOPE LIMIT (stated, not hidden): this table covers the 16 full-length Drive document IDs that appear in `docs/closeout`. It does NOT enumerate sources never cited in the closeout (the Manager's governed list is the completeness reference and was not supplied to the Coder as a document ID list: `INSUFFICIENT_EVIDENCE` for "no governing source is missing"), the shorter 33-character identifiers (not resolved here), or the Drive revision tokens quoted in older entries (Drive exposes numeric revision ids to this connector; the opaque `AHj4e...` tokens are NOT mapped to a numeric revision: `INSUFFICIENT_EVIDENCE`). Time bound: metadata read 1 Dec 2026 ~10:20-10:25Z.
+
+| Drive ID (prefix) | Title (short) | modifiedTime (UTC) | head revision seen | cited in (closeout files) | currentness reading |
+|---|---|---|---|---|---|
+| 1CVUUPJ4GSOq… | Build Plan / Connected Contract V0.38 (Matrix V5) | 2026-11-11T06:06:17Z | 75 (74 at 05:02:43Z) | TR/B/R55 tables, combined closeout | The closeout already records the 06:06:17Z stamp (combined closeout, R38 table): the cited state IS the current head; no later revision exists. Content readings pinned to earlier revisions are NOT re-proved by this row. |
+| 1RRZD4i_81Q4… | Frozen Current Control 00 (Matrix V5, Stateful Quant V1.2) | 2026-11-11T06:04:54Z | 82 (81 at 05:02:45Z) | R48 body comparison, combined closeout | Head is 11 Nov. The cited entries do not each state a reading revision/time: reading currentness `INSUFFICIENT_EVIDENCE` (Manager to confirm which revision the 06:04:54Z state supersedes). |
+| 1xBZdg-jI6uk… | Composer Binding Addendum V1 (current, Matrix V3) | 2026-11-11T06:06:15Z | not listed | R56 D-row review | Modified 11 Nov (after its 22 Sep title date); the D-row review reading time vs this stamp not recorded: `INSUFFICIENT_EVIDENCE`. |
+| 1G-A_sGliSh… | TO-DO LIST & ROADMAP - CURRENT | 2026-11-21T01:36:00Z | not listed | R55 D13 reconciliation | Modified 21 Nov, the LATEST of all rows; a roadmap, cited only in the D13 reconciliation; any use of it as a source for a clause must be re-read: reading currentness `INSUFFICIENT_EVIDENCE`. |
+| 1xf9Lv0qCoUk… | Frozen 01 Integrated Blueprint + Stateful Quant V1.2 | 2026-10-20T06:17:32Z | not listed | R55 B-table | Modified 20 Oct (after its 23 Sep title date); reading revision not recorded: `INSUFFICIENT_EVIDENCE`. |
+| 1GSaxvVSkRmJ… | News Hub Event/Context Delivery Contract V2 | 2026-10-20T06:17:47Z | not listed | R52 source reads | Modified 20 Oct; the R52 read pre-dates or post-dates it unknown: `INSUFFICIENT_EVIDENCE`. |
+| 1neiQsQ9AG-Q… | Frozen 02 Connected Contract V0.38 (Matrix V4) | 2026-09-22T13:55:26Z | not listed | R26, R52, R54 | Unmodified since 22 Sep. Title says Matrix V4; the Build Plan row above is the V5 successor; the supersession relationship (which clauses still cite V4) is a Manager record, not derived here. |
+| 1eZThdektQNU… | Integrated Architecture + Feature Registry (frozen) | 2026-09-16T13:51:16Z | not listed | B21, R53, closeout | Unmodified since freeze. |
+| 13PE_pli3ZlF… | Typed Schema Annex V1.2 (Matrix V5) | 2026-09-23T03:02:19Z | not listed | R52, D13, TR table, closeout | Unmodified since 23 Sep. |
+| 1i5P8zxQmvBD… | Stateful Quantitative Feature Contract V1.2 | 2026-09-23T03:02:17Z | not listed | R54, D-row, closeout | Unmodified since 23 Sep. |
+| 1paXK6vPORaZ… | 04 Master Health Extension V3 (Matrix V3 promoted) | 2026-09-25T00:31:59Z | not listed | closeout | Modified 25 Sep (after its 22 Sep title date). |
+| 1aMYAmh5i7og… | TRACKER COMPOSER | 2026-09-18T13:47:44Z | not listed | R54, R55, R56 s27/s28 | Unmodified since 18 Sep. |
+| 1_QAOZNOy4bW3… | ML Integration Binding Addendum V1 | 2026-09-22T06:24:40Z | not listed | closeout | Unmodified since 22 Sep. |
+| 18aMPP7LmtWM… | E-01 S3 Exploratory Reconciliation + Conformance Tooling Authorization | 2026-09-23T07:34:01Z | not listed | closeout, R17-R23 provenance | Unmodified since 23 Sep. |
+| 1vP-mgDNibNK… | FW Universal Scope-Split + Portability Probe Schema V1.2 | 2026-09-24T01:48:15Z | not listed | closeout | Unmodified since 24 Sep. |
+| 1Wsqw3NRJBoB… | Tracker Health Profile V1 | 2026-09-19T05:23:42Z | not listed | R53 Health profile read | Unmodified since 19 Sep. |
+
+## What this does and does not prove
+- PROVES (metadata, as read): none of the 16 files is trashed; the modified stamps above are the current stamps; five documents (Build Plan, Control 00, Composer Binding Addendum, Blueprint 01, News Hub V2) plus the Roadmap and Master Health Extension carry a modification AFTER the date in their titles, so any clause reading made before those stamps is stale until re-read.
+- DOES NOT PROVE: that any clause's cited text equals the current head (only the Build Plan has a recorded matching stamp); that the 16 IDs are the complete governing set; that older citations by opaque revision token map to a numeric revision.
+- RECOMMENDED (Manager records, Coder cannot): (a) supply the governed source list with the intended revision per source; (b) for each row marked `INSUFFICIENT_EVIDENCE`, state which revision the existing clause readings were taken against, or authorize a re-read of the delta between that revision and the head (the Coder can read revisions through the read-only connector and report a delta); (c) rule whether the Roadmap is a governing source or a status record.
