@@ -59,3 +59,15 @@ def consume(t, X, which="C1", *, package=None, ctx=CTX, gate=None, obs=None, use
 def summ(x):
     return {"blockers": list(x.blockers), "held": list(x.held), "usable": x.usable_for_simulation, "qualified": x.qualified, "included": x.row.included, "binding": None if x.binding_health is None else x.binding_health.get("binding_id"),
             "snapshot": None if x.snapshot is None else [x.snapshot.request_id, x.snapshot.manifest_id, x.snapshot.epoch_at_snapshot], "gate": None if x.gate is None else x.gate["verdict"], "joins": None if x.joins is None else [[a, b] for a, b, *_ in x.joins.statuses]}
+
+def evidence_scenarios(t, X, pkg, gate, obs):
+    """R56: labelled SUPPLIED TEST Health suppliers + a list sink through the ACTUAL consume (issuer readback, H1/H2 pin, currentness gate, six joins). Returns JSON-able {scenario: {blockers, records, chain_ran}}."""
+    import dataclasses as dc
+    Q = b"\x01" * len(X["e"].feature_id); fid = X["e"].feature_id; out = {}
+    def rec(r): return {k: (v.hex() if isinstance(v, bytes) else [x.hex() for x in v] if isinstance(v, tuple) else v) for k, v in dc.asdict(r).items()}
+    sc = {"own": dict(), "affected": dict(failed=(Q,), deps={fid: (Q,)}), "unknown": dict(failed=(Q,), deps={}), "unbound": dict(dsid="OTHER"), "restored": dict()}
+    for name, a in sc.items():
+        recs = []; dsid = a.pop("dsid", "D1"); h = HF.ml_supplier(X["e"], dsid, **a)
+        c = consume(t, X, package=pkg, gate=gate, obs=obs, use="TRAIN" if gate else None, health=h, carried_evidence_sink=recs.append)
+        out[name] = {"blockers": list(c.blockers), "records": [rec(r) for r in recs], "chain_ran": c.snapshot is not None and c.joins is not None and c.binding_health is not None}
+    return out
