@@ -266,7 +266,11 @@ def _check_upstream_metadata(pkg, m, a, source, fail):
     if a.feature_key is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:SUBJECT_IDENTITY_NOT_DERIVED")
     try: rec = source(a.feature_key, mid, gid)
     except Exception: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_SOURCE_RAISED")
-    if _typed_eq(live, bo) is False: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE")      # a callback-driven change to the original package refuses before any further claim
+    if set(live) != set(bo): return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE")
+    verdicts = {k: _typed_eq(live[k], bo[k]) for k in bo}
+    if any(v is False for v in verdicts.values()): return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE")      # a DEFINITE change is never masked by an unrelated unsupported sibling
+    for k in UPSTREAM_METADATA_KEYS + ("UPSTREAM_GENERATION_ID",):
+        if k in bo and verdicts[k] is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:UNSUPPORTED_ORIGINAL_BASIS:" + k)      # the REQUIRED original basis cannot be checked unchanged: HELD, never an implicit pass
     if rec is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:NO_RECORD")
     if type(rec) is not dict: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_MALFORMED")
     try: rec = copy.deepcopy(rec)

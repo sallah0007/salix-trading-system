@@ -58,5 +58,24 @@ class UpstreamMetadata(unittest.TestCase):
         nest = {"a": (1, [2.5, "x"])}
         self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=dict(nest)), bo={"UPSTREAM_EVIDENCE_CLASS": dict(nest)})), [])
         self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS={"a": (1, [2, "x"])}), bo={"UPSTREAM_EVIDENCE_CLASS": dict(nest)})), one("UPSTREAM_METADATA_DIFFERS:UPSTREAM_EVIDENCE_CLASS"))
-        o = object(); self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=o), bo={"UPSTREAM_EVIDENCE_CLASS": o})), one("UPSTREAM_METADATA_HELD:UNSUPPORTED_VALUE_SHAPE:UPSTREAM_EVIDENCE_CLASS"))      # never coerced by repr/str: HELD, not a claimed equality
+        o = object(); self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=o), bo={"UPSTREAM_EVIDENCE_CLASS": o})), one("UPSTREAM_METADATA_HELD:UNSUPPORTED_ORIGINAL_BASIS:UPSTREAM_EVIDENCE_CLASS"))      # never coerced by repr/str: HELD, not a claimed equality
+    def test_definite_change_not_masked_by_unrelated_unsupported_sibling_and_unsupported_required_basis_held(self):
+        # Root199 residual: unrelated EXTRA=object() makes the whole comparison UNKNOWN; the callback rewrites model AND generation but returns the ORIGINAL record
+        for extra in (True, False):
+            p = package(momentum_manifest(fit_refs=FR)); p = dataclasses.replace(p, build_output=dict(p.build_output, **META, **({"EXTRA": object()} if extra else {}))); orig = dict(p.build_output)
+            def src(fk, mid, gid):
+                p.build_output["UPSTREAM_MODEL_ID"] = "FOREIGN-MODEL"; p.build_output["UPSTREAM_GENERATION_ID"] = "FOREIGN-GEN"; return rec()
+            self.assertEqual(um(admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, upstream_metadata_source=src)), one("UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE"), extra)
+            p.build_output.clear(); p.build_output.update(orig)
+            self.assertEqual(um(admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, upstream_metadata_source=lambda *a: rec())), [], extra)      # genuine own + same package restored
+            if extra:
+                def addkey(fk, mid, gid): p.build_output["NEWKEY"] = 1; return rec()
+                self.assertEqual(um(admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, upstream_metadata_source=addkey)), one("UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE")); p.build_output.pop("NEWKEY")
+        o = object()                                                                                         # a REQUIRED original value of an unsupported shape cannot be checked unchanged: HELD, even when readback equals it
+        self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=o), bo={"UPSTREAM_EVIDENCE_CLASS": o})), one("UPSTREAM_METADATA_HELD:UNSUPPORTED_ORIGINAL_BASIS:UPSTREAM_EVIDENCE_CLASS"))
+        a = adm(lambda *a: rec(), bo={"EXTRA": o}); self.assertEqual(um(a), []); self.assertEqual(a.failed, adm(None, bo={"EXTRA": o}).failed)      # unrelated unsupported extra alone neither fails nor changes legacy
+    def test_unsupported_readback_value_with_supported_original_is_held(self):
+        self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=object()))), one("UPSTREAM_METADATA_HELD:UNSUPPORTED_VALUE_SHAPE:UPSTREAM_EVIDENCE_CLASS"))
+    def test_unsupported_original_generation_id_is_held(self):
+        self.assertEqual(um(adm(lambda *a: rec(), bo={"UPSTREAM_GENERATION_ID": object()})), one("UPSTREAM_METADATA_HELD:UNSUPPORTED_ORIGINAL_BASIS:UPSTREAM_GENERATION_ID"))
 if __name__ == "__main__": unittest.main()
