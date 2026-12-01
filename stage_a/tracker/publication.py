@@ -33,6 +33,8 @@ def _commit(journal, namespace, build, retries=3):
 def publish(journal, feature_key, verification, provenance_store=None, require_independence=False, provenance_anchor=None) -> PublicationRecord:
     if provenance_store is None and (require_independence or provenance_anchor is not None):
         raise Refusal("provenance store", code="RUN_PROVENANCE_STORE_REQUIRED_HELD")        # an explicitly required gate is never silently disabled by a missing store
+    if require_independence and provenance_anchor is None:
+        raise Refusal("provenance anchor", code="RUN_PROVENANCE_ANCHOR_REQUIRED_HELD")      # relying on stored independence evidence needs the ORIGINAL anchor: the evidence record's own check only detects corruption. require_independence=False/no anchor stays the explicitly UNANCHORED self-consistency mode
     if provenance_anchor is not None and not callable(provenance_anchor): raise Refusal("provenance_anchor", code="RUN_PROVENANCE_ANCHOR_PORT_INVALID")
     require_qualified(journal, "publication")          # a simulated record can never become ordinary PUBLISHABLE eligibility
     verification.require_pass(SCOPE_MATERIALIZATION)

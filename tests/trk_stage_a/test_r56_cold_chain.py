@@ -197,10 +197,14 @@ class ColdParent(MV.ViewInPath):
             if code: refused(w, code)
             else: self.assertEqual(w["issuer_c1"]["exc"], "IntegrityFailure", w); self.assertIn("does not match its identity key", w["issuer_c1"]["msg"])
             back(fx, key, orig); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
-        # FINDING (recorded, not repaired here): deleting the durable FINAL-RESOLUTION records is NOT detected - the recovered chain simply RE-EVALUATES (evaluations=1) and, with unchanged inputs, yields the same usable result. A missing store is indistinguishable from a first run (no sentinel/tail marker for the final store).
-        d = self.copy_of("finalres"); fx = FileObjectStore(d); ks = [k for k in fx.list_prefix("final-resolution/") if not k.endswith("/HEAD")]; self.assertGreater(len(ks), 0)
+        # FINAL-RESOLUTION deletion: the issuer already ISSUED a package for sub request ml-I1 (durable issue/package record). With the OPTIONAL SUPPLIED expected-commit readback over those EXISTING records, a deleted final-resolution record is refused BEFORE re-evaluation/consume. J3 EVIDENCE_REF / health.unread remain honestly unproven.
+        d = self.copy_of("finalres"); fx = FileObjectStore(d); ks = [k for k in fx.list_prefix("final-resolution/") if not k.endswith("/HEAD")]; self.assertGreater(len(ks), 0); saved = {k: fx.get(k)[0] for k in ks}
         for k in ks: os.remove(fx._p(k))
-        w = child(d); self.assertEqual(w["issuer_c1_evaluations"], 1, w); self.assertEqual(w["issuer_c1"], self.issuer_c1)
+        w = child(d); self.assertEqual(w["issuer_c1"], {"refused": "FINAL_RESOLUTION_COMMITTED_RECORD_MISSING"}, w); self.assertNotIn("issuer_c1_window", w); self.assertNotIn("issuer_c1_evaluations", w)      # refused before any evaluation or consume
+        self.assertEqual(w["usable_separate_feature"], self.usable_sep)                                                         # a genuinely fresh unrelated feature (different request id, never issued) still works
+        for k in [k for k in fx.list_prefix("final-resolution/") if not k.endswith("/HEAD")]: os.remove(fx._p(k))             # the fresh unrelated feature legitimately re-committed ITS OWN records; reset to the pre-deletion bytes
+        for k, b in saved.items(): self.assertTrue(fx.put_if_absent(k, b))                                                    # exact restoration
+        w = child(d); self.assertEqual(w["issuer_c1_evaluations"], 0); self.assertEqual(w["issuer_c1"], self.issuer_c1)
 for _n in dir(MV.ViewInPath):
     if _n.startswith("test_") and _n not in ColdParent.__dict__: setattr(ColdParent, _n, None)
 if __name__ == "__main__": unittest.main()
