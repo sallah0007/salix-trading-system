@@ -1,6 +1,7 @@
 """Decision Context V4 envelope/domain rules (A0, A1, F, H, FAIL-CLOSED SAFETY RULE) as pure validators. Source: Drive
 1dwGRh2EOxzhQGwV6x6TS4K5FFTu3_TJaES4R4BpW-PQ (read read-only). CONTEXT != AUTHORITY: nothing here grants anything.
 No storage/mirror producer is built; DRIVE mirror comparison needs Drive bytes the Coder may read but never write."""
+import copy
 from ..errors import Refusal
 
 DOMAINS = ("TRACKER_LIFECYCLE", "FW_RESEARCH", "ML_GOVERNANCE", "HEALTH_GOVERNANCE",
@@ -41,7 +42,7 @@ def _control_pair(o, origin, applicability):
         if not both: raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_APPLICABILITY_NOT_STATED_HELD")
         return
     if not callable(applicability): raise Refusal("applicability", code="CONTROL_APPLICABILITY_PORT_INVALID")
-    try: a = applicability(o)
+    try: a = applicability(copy.deepcopy(o))                                  # the readback gets a DETACHED copy: it can never alter the envelope that was (or is being) validated
     except Exception: raise Refusal("applicability", code="CONTROL_APPLICABILITY_PORT_RAISED")
     if a is True:
         if not both: raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_PAIR_REQUIRED_FOR_GOVERNED_SYSTEM_CONTEXT")
@@ -63,7 +64,9 @@ def check_envelope(o: dict, control_applicability=None) -> None:
         m = [k for k in HUMAN_MIRROR if o.get(k) is None]
         if m:
             raise Refusal(",".join(m), code="HUMAN_MIRROR_FIELD_MISSING")
+    basis = copy.deepcopy(o)
     _control_pair(o, o["ORIGIN"], control_applicability)
+    if o != basis: raise Refusal("envelope", code="CONTROL_APPLICABILITY_ENVELOPE_CHANGED_DURING_CHECK")          # defensive: the accepted input must be exactly what was validated (readback once)
 
 def check_status_event(e: dict, context_known: bool) -> None:
     """A status event without its DECISION_CONTEXT_ID is refused (STATUS_WITHOUT_REQUIRED_CONTEXT = FAIL_CLOSED) -- except the

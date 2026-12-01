@@ -82,6 +82,15 @@ def test_control_pair_conditional_applicability_from_the_retained_V3_rule():
     with pytest.raises(Refusal) as e: D.check_envelope(_env(ORIGIN="HUMAN_GOVERNANCE", **H, CONTROL_ID="only", CONTROL_VERSION=None))
     assert e.value.code == "CONTROL_PAIR_PARTIAL_OR_MALFORMED"
     D.check_envelope(_env(**NOC), NA)                                                                                       # exact restoration of the genuine N/A form
+    # a callback may not invalidate the accepted input while returning success: it receives a DETACHED copy (caller envelope unchanged), called ONCE
+    o = _env(); calls = []
+    def mutate(q): calls.append(1); q.pop("CONTROL_VERSION"); q.pop("NARRATIVE"); return True
+    D.check_envelope(o, mutate); assert calls == [1] and o == _env() and o["CONTROL_VERSION"] == "1"
+    o2 = _env()
+    def mutate_real(q): o2.pop("CONTROL_VERSION"); return True                                                              # reaches the caller's real object by closure: refused, never a success with a now-partial envelope
+    with pytest.raises(Refusal) as e: D.check_envelope(o2, mutate_real)
+    assert e.value.code == "CONTROL_APPLICABILITY_ENVELOPE_CHANGED_DURING_CHECK"
+    D.check_envelope(_env(), lambda q: True)                                                                                # exact fresh restoration
 
 def test_event_domain_mapping_and_status_event_rules():
     assert D.domain_for_event("holdout_unseal") == "CONSUMER_STAGE_GOVERNANCE"
