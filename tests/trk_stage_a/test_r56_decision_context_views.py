@@ -38,3 +38,34 @@ def test_malformed_sets_fail_closed():
     assert code(D.context_views, [c("A", 1, SUPERSEDES_CONTEXT_ID="A")], 9) == "CONTEXT_LINEAGE_SELF_REFERENCE"
     assert code(D.context_views, [c("A", 1)], True) == "AS_OF_TIMESTAMP_MALFORMED"
     assert code(D.context_views, [c("A", 1), c("B", "x", CORRECTS_CONTEXT_ID="A")], 5) == "AS_OF_TIMESTAMP_MALFORMED"
+
+
+def test_generator_that_mutates_a_prior_yielded_envelope_cannot_mix_bases_views_use_the_snapshots_as_yielded():
+    a = c("A", 1)
+    def gen():
+        yield a
+        a["DECISION_CONTEXT_ID"] = "B"; a["AVAILABLE_ASOF"] = 999                 # mutate the SAME live dict after it was yielded
+        yield c("B", 2)
+    v = D.context_views(gen(), 10)
+    assert v["AS_KNOWN_THEN"] == ["A", "B"] and sorted(v["CURRENT_CORRECTED"]) == ["A", "B"] and v["CURRENT_GOVERNING"] == ["A", "B"]   # exactly the as-yielded snapshots, one coherent population
+    assert a["DECISION_CONTEXT_ID"] == "B"                                          # caller's own object is untouched by the helper
+
+
+def test_generator_lineage_mutation_after_yield_is_ignored_and_source_is_consumed_once():
+    a, b = c("A", 1), c("B", 2, CORRECTS_CONTEXT_ID="A")
+    n = {"it": 0}
+    class Once:
+        def __iter__(self): n["it"] += 1; assert n["it"] == 1; return iter([a, b])
+    v = D.context_views(Once(), 10); assert n["it"] == 1
+    def gen():
+        yield a; yield b; a["SUPERSEDES_CONTEXT_ID"] = "B"
+    assert D.context_views(gen(), 10)["CURRENT_GOVERNING"] == ["A", "B"]            # late supersession edit on a yielded dict is not seen
+    assert v["CURRENT_CORRECTED"]["A"]["tips"] == ["B"]
+
+
+def test_stable_own_duplicate_fork_and_source_immutability_controls_and_non_dict_refused():
+    src = [c("A", 1), c("B", 2, CORRECTS_CONTEXT_ID="A"), c("D", 3, CORRECTS_CONTEXT_ID="A")]
+    import copy; before = copy.deepcopy(src)
+    assert D.context_views(iter(src), 10)["CURRENT_CORRECTED"]["A"]["status"] == "AMBIGUOUS_FORK" and src == before
+    assert code(D.context_views, iter([c("B", 2), c("B", 3)]), 5) == "CONTEXT_ID_MISSING_OR_DUPLICATE"
+    assert code(D.context_views, ["A"], 5) == "CONTEXT_ID_MISSING_OR_DUPLICATE"
