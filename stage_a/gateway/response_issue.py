@@ -16,16 +16,6 @@ def _dec(b, code):
     if not isinstance(o, dict): raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
     return o
 def _hex(h): return h.hex() if isinstance(h, (bytes, bytearray)) else None
-def issued_sub_request_ids(durable):
-    """Pure readback over the EXISTING durable `issue/package/*` records (no new registry/key): the set of sub request ids already ISSUED. An unreadable/corrupt record RAISES (never an empty set: absence of evidence is not evidence of absence)."""
-    out = set()
-    for k in durable.list_prefix("issue/package/"):
-        g = durable.get(k)
-        if g is None: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        rec = _dec(g[0], k)
-        try: out.update(c for _a, _b, c in rec["sub_ids"])
-        except Exception: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
-    return frozenset(out)
 class ResponseIssuer:
     def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
@@ -33,6 +23,28 @@ class ResponseIssuer:
         if full_source is not None and not all(callable(getattr(full_source, n, None)) for n in FULL_PORTS) or full_source is not None and not (isinstance(getattr(full_source, "raw_semantic_kinds", None), frozenset) and full_source.raw_semantic_kinds): raise Refusal("full_source", code="RESPONSE_ISSUER_FULL_SOURCE_INVALID")
         self._fs = full_source                      # OPTIONAL SUPPLIED p321 source readback (snapshot/lineage/tie-break/Event-Context/policy-hash/watermark ports). Used ONLY for a request whose manifest carries raw_semantic_requirements (the requested full path); the legacy path is untouched.
         self._fid = formula_identity_of; self._issued = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
+    def issued_sub_request_ids(self):
+        """Readback over the EXISTING durable `issue/package/*` records (no new registry/key/checksum): the set of sub request ids already ISSUED. Each record is validated BEFORE it is trusted - the SUPPLIED hasher check (stale/changed body refuses), request id == key, sub_ids a duplicate-free list of [feature, version, non-blank str] whose (feature, version) population is EXACTLY the record's own manifest features. It does NOT require the final outcomes to exist (a lost outcome is the thing being checked). Any malformed/foreign/empty-population/stale record RAISES: a malformed record is never an absence, and the result is never silently empty because of one."""
+        if self._dur is None: raise Refusal("durable", code="RESPONSE_ISSUE_DURABLE_STORE_NOT_SUPPLIED_HELD")
+        out = set()
+        for k in self._dur.list_prefix("issue/package/"):
+            g = self._dur.get(k)
+            if g is None: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
+            rid = k[len("issue/package/"):]; rec = _dec(g[0], k)
+            try:
+                check = rec.pop("check")
+                if check != self._h(rec) or rec["request_id"] != rid: raise ValueError
+                subs = rec["sub_ids"]; feats = {tuple(f[:2]) for f in rec["manifest"]["features"]}
+                if not (isinstance(subs, list) and subs and feats): raise ValueError
+                got = []
+                for e in subs:
+                    if not (isinstance(e, list) and len(e) == 3 and all(isinstance(x, str) and x for x in (e[0], e[2])) and (type(e[1]) is int or (isinstance(e[1], str) and e[1]))): raise ValueError
+                    got.append((e[0], e[1]))
+                if len(set(got)) != len(got) or set(got) != feats: raise ValueError
+                out.update(e[2] for e in subs)
+            except Refusal: raise
+            except Exception: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        return frozenset(out)
     def bound_to(self, gateway):
         """True only for the Gateway this issuer reads AND whose registered manifests are this issuer's registry: a foreign issuer (own gateway/registry, own valid package) cannot certify a route it does not own."""
         return self._g is gateway and getattr(gateway, "request_manifests", None) is self._r
