@@ -17,6 +17,9 @@ class StagedCandidate:
 def admit(candidate: StagedCandidate, known: dict):
     """known: candidate_id -> StagedCandidate (already admitted). Raises Refusal; returns candidate."""
     c = candidate
+    if type(c) is not StagedCandidate or type(c.candidate_id) is not str or not c.candidate_id or type(c.input_speculation_class) is not str or type(c.transitive_speculation_depth) is not int \
+            or type(c.staged_inputs) is not tuple or any(type(x) is not str or not x for x in c.staged_inputs) or type(c.all_content_inputs_publishable) is not bool:
+        raise Refusal("malformed staged candidate", code="STAGED_CANDIDATE_MALFORMED")               # R56: exact types (a bool depth, a list/str inputs or a non-bool flag is a contradiction, never coerced)
     if c.transitive_speculation_depth not in (0, 1):
         raise Refusal("depth must be 0 or 1", code="DEPTH_OUT_OF_RANGE")
     if c.input_speculation_class not in (CANONICAL_ONLY, ONE_HOP):
@@ -25,6 +28,10 @@ def admit(candidate: StagedCandidate, known: dict):
         raise Refusal("CANONICAL_ONLY cannot reference staged inputs", code="STAGED_INPUT_UNDECLARED")
     if c.input_speculation_class == ONE_HOP and not c.staged_inputs:
         raise Refusal("ONE_HOP without a staged input", code="ONE_HOP_NO_INPUT")
+    if c.input_speculation_class == ONE_HOP and len(c.staged_inputs) != 1:
+        raise Refusal("ONE_HOP names %d staged sources" % len(c.staged_inputs), code="ONE_HOP_NOT_EXACTLY_ONE_STAGED_SOURCE")        # Parent p25: ONE non-speculative staged candidate (no resource/state counting invented)
+    if not c.all_content_inputs_publishable:
+        raise Refusal(c.candidate_id, code="CANDIDATE_CONTENT_INPUTS_NOT_PUBLISHABLE")                       # Parent p23-28: its own canonical content inputs must be PUBLISHABLE; a false declaration is refused, never rewritten to true
     for sid in c.staged_inputs:
         src = known.get(sid)
         if src is None:
