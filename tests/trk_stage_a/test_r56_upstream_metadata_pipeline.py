@@ -31,6 +31,16 @@ class PipelineUpstreamMetadata(unittest.TestCase):
             self.assertEqual(rig.raw_store._d, before, mode)                                                                                          # full raw store (incl. the claims journal head) identical: refused BEFORE any effect
             p.build_output.clear(); p.build_output.update(orig)                                                                                       # restore the SAME package dict
         st["mode"] = "genuine"; o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures); self.assertNotEqual(rig.raw_store._d, before)       # SAME pipeline, SAME package: accepted, store changed
+    def test_a_failed_persist_of_the_checked_basis_refuses_before_acceptance_and_a_genuine_run_stores_it_one_shot_claim_released_so_not_a_retry(self):
+        from unittest import mock
+        from stage_a.tracker import upstream_basis as UB
+        from stage_a.errors import Refusal
+        rig, p = world(lambda *a: rec()); before = dict(rig.raw_store._d)
+        with mock.patch.object(UB, "store_basis", side_effect=Refusal("k", code="UPSTREAM_BASIS_PERSIST_FAILED")):
+            o = rig.pipe.run(p)
+        self.assertFalse(o.accepted_ok); self.assertIn(("UPSTREAM_BASIS", "UPSTREAM_BASIS_PERSIST_FAILED"), o.failures); self.assertFalse([k for k in rig.raw_store._d if "upstream-basis/" in k])      # nothing stored, nothing accepted
+        rig, p = world(lambda *a: rec()); o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures); keys = [k for k in rig.raw_store._d if "upstream-basis/" in k]; self.assertEqual(len(keys), 1)
+        self.assertEqual(UB.read_basis(rig.store, o.accepted.body())["UPSTREAM_MODEL_ID"], META["UPSTREAM_MODEL_ID"])
     def test_no_port_is_legacy_and_unrelated_package_unchanged(self):
         rig, p = world(None); o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures)
     def test_constructor_exposes_the_optional_port(self): self.assertIn("upstream_metadata_source", inspect.signature(TrackerPipeline.__init__).parameters)

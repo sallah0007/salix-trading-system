@@ -110,13 +110,18 @@ class MLConsumerPath:
     def _upstream_forecast_blockers(entry, event, rel):
         """`rel` = {"readback": callable(feature_id_hex, feature_version, event) -> dict|None, "expected_upstream": (upstream_model_id, upstream_generation_id)} (both SUPPLIED; opaque values, no codec/time-unit/enum). The independently supplied record must echo THIS consumed feature (`FEATURE` = (feature_id.hex(), feature_version)) and THIS event (`EVENT`, exact type+equality; the port is handed a detached copy of the event), name the EXPECTED upstream model and generation (`UPSTREAM_MODEL_ID`, `UPSTREAM_GENERATION_ID`) and state `CAUSAL_FOR_EVALUATED_FORECAST` is exactly True. Missing basis is HELD, a foreign/changed/malformed/raising/false relation blocks. Metadata presence or an echo is not causality, and a True from the supplier is the supplier's statement: no timestamp inequality or default is computed here, and the real relation instance stays HELD."""
         import copy
-        if not (isinstance(rel, dict) and callable(rel.get("readback")) and isinstance(rel.get("expected_upstream"), tuple) and len(rel["expected_upstream"]) == 2 and all(_s(x) for x in rel["expected_upstream"])): return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
-        readback, exp = rel["readback"], tuple(rel["expected_upstream"])                                  # required basis PINNED before the external callback; every comparison below uses the pin
+        if not (isinstance(rel, dict) and callable(rel.get("readback"))): return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
+        exp = rel0 = rel.get("expected_upstream")
+        if callable(exp):                                                                                  # R56 BATCH 45: the expected basis may be a SUPPLIED readback of the stored ORIGINAL checked construction basis; read ONCE before the record callback
+            try: exp = exp()
+            except Exception: return ["UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE"]
+        if not (isinstance(exp, tuple) and len(exp) == 2 and all(_s(x) for x in exp)): return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
+        readback = rel["readback"]                                                                          # required basis PINNED before the external callback; every comparison below uses the pin
         try: fid, ver, ev0 = entry.feature_id.hex(), entry.feature_version, copy.deepcopy(event)
         except Exception: return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
         try: rec = readback(fid, ver, copy.deepcopy(ev0))
         except Exception: return ["UPSTREAM_FORECAST_RELATION_READBACK_RAISED"]
-        if rel.get("readback") is not readback or rel.get("expected_upstream") != exp: return ["UPSTREAM_FORECAST_RELATION_BASIS_CHANGED_BY_READBACK"]      # a callback-driven change of the supplied basis refuses, never compared to the rewritten expectation
+        if rel.get("readback") is not readback or rel.get("expected_upstream") is not rel0: return ["UPSTREAM_FORECAST_RELATION_BASIS_CHANGED_BY_READBACK"]      # a callback-driven change of the supplied basis refuses, never compared to the rewritten expectation
         if rec is None: return ["UPSTREAM_FORECAST_RELATION_HELD:NO_RECORD"]
         if type(rec) is not dict: return ["UPSTREAM_FORECAST_RELATION_MALFORMED"]
         try: rec = copy.deepcopy(rec)

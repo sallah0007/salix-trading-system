@@ -57,7 +57,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+26 | YES | not re-read in R54 |
 | TR-05 | MR | S2 s27; S7 | composer/request_record: importers=intake,quant_intake_adapter | YES | not re-read in R54 |
 | TR-06 | SF | S2 s27; Manager input | n/a (no module cited) | YES | not re-read in R54 |
-| TR-07 | IA | S2 s27; S6 | fw/receiver: importers=augmented_desk,composition,consumer_path,lanes+1; ml/receiver: importers=augmented_desk,composition,consumer_path,lanes+1 | YES | not re-read in R54 |
+| TR-07 | IA | S2 s27; S6 | fw/receiver: importers=augmented_desk,composition,consumer_path,lanes+2; ml/receiver: importers=augmented_desk,composition,consumer_path,lanes+2 | YES | not re-read in R54 |
 | TR-08 | SD | S2 s27; S9 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-09 | MR | S5 | verification/stateful_verifier: importers=pipeline,reverification,separated_caller,separated_handlers+2 | YES | not re-read in R54 |
 | TR-10 | SF | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
