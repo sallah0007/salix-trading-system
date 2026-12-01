@@ -1,5 +1,5 @@
 """R56 BATCH 43 (MLCore p997; Root195/205): the OPTIONAL SUPPLIED causal relation of the consumed feature's upstream generation to THIS evaluated forecast event, through the ACTUAL MLConsumerPath.consume and validated BEFORE its first effects (dataset reverse link, issued snapshot). Same real rig as the R53 view-in-path tests. Opaque values; no timestamp inequality, codec or default; the supplier's True is the supplier's statement, not proof; real relation instances stay HELD; qualified stays False; nothing here clears any gate."""
-import unittest
+import dataclasses, unittest
 from . import test_r53_ml_view_in_consumer_path as V
 _Base = V.ViewInPath
 MID, GID = "MODEL-TEST", "GEN-TEST"
@@ -29,7 +29,20 @@ class UpstreamForecastRelation(_Base):
             s0 = self.state(); b = go("outside", upstream_forecast_relation=r)
             self.assertEqual(b.blockers, (code.strip(),), code); self.assertIsNone(b.row); self.assertFalse(b.usable_for_simulation); self.assertEqual(self.state(), s0, code)      # refused BEFORE any dataset-link/snapshot effect
         self.assertEqual(go("outside", upstream_forecast_relation=dict(readback=src, expected_upstream=(MID,))).blockers, ("UPSTREAM_FORECAST_RELATION_INPUT_INVALID",))
-        again = go("legacy", upstream_forecast_relation=rel(src)); self.assertEqual(again.blockers, ())                                           # SAME world, restored genuine relation: consumes again
+        def typed_event(fid, ver, ev): return good(fid, ver, dataclasses.replace(ev, forecast_ts=float(ev.forecast_ts)))               # same EventIdentity type, int field returned as float: NOT the same typed event
+        def typed_event2(fid, ver, ev): return good(fid, ver, dataclasses.replace(ev, knowledge_boundary=float(ev.knowledge_boundary)))
+        for fn in (typed_event, typed_event2):
+            s0 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=rel(fn)).blockers, ("UPSTREAM_FORECAST_RELATION_FOREIGN_EVENT",)); self.assertEqual(self.state(), s0)
+        for bad_rec in (lambda f, v, e: good(f, v, e), lambda f, v, e: good(f, v, e, UPSTREAM_MODEL_ID="FOREIGN", UPSTREAM_GENERATION_ID="FOREIGN-GEN")):      # the readback rewrites the SUPPLIED expectation, answering with the ORIGINAL or the FOREIGN record
+            r = rel(None); r["readback"] = lambda f, v, e, bad_rec=bad_rec, r=r: (r.__setitem__("expected_upstream", ("FOREIGN", "FOREIGN-GEN")), bad_rec(f, v, e))[1]
+            s0 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=r).blockers, ("UPSTREAM_FORECAST_RELATION_BASIS_CHANGED_BY_READBACK",)); self.assertEqual(self.state(), s0)
+        def other_inst(fid, ver, ev): return good(fid, ver, dataclasses.replace(ev, instrument_id=ev.instrument_id + "-X"))
+        s0 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=rel(other_inst)).blockers, ("UPSTREAM_FORECAST_RELATION_FOREIGN_EVENT",)); self.assertEqual(self.state(), s0)      # same type, a DIFFERENT scalar field value
+        s0 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=rel(lambda f, v, e: good(f, v, object()))).blockers, ("UPSTREAM_FORECAST_RELATION_HELD:UNSUPPORTED_EVENT_SHAPE",)); self.assertEqual(self.state(), s0)      # unsupported shape: HELD, never coerced
+        r2 = rel(None); r2["readback"] = lambda f, v, e: (r2.__setitem__("readback", lambda *a: good(*a)), good(f, v, e))[1]
+        s0 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=r2).blockers, ("UPSTREAM_FORECAST_RELATION_BASIS_CHANGED_BY_READBACK",)); self.assertEqual(self.state(), s0)      # the callback swaps the readback itself
+        s0 = self.state(); aff = go("outside", upstream_forecast_relation=rel(src)); self.assertEqual(aff.blockers, ()); self.assertNotEqual(self.state(), s0)    # the AFFECTED window itself: genuine relation consumes after the negatives and DOES produce the effects
+        again = go("legacy", upstream_forecast_relation=rel(src)); self.assertEqual(again.blockers, ())                                                            # and another window on the same world
     def test_a_relation_for_another_upstream_is_not_causality_for_this_one(self):
         go, fv, m, st, res = self.build()
         def mut(fid, ver, ev): return good(fid, ver, ev, UPSTREAM_MODEL_ID="OTHER")

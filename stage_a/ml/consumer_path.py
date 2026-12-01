@@ -27,6 +27,21 @@ class MLConsumption:
     @property
     def usable_for_simulation(self): return not self.blockers
 HELD = ("ML_PRINCIPAL_GRANTS_ARE_CALLER_SUPPLIED_NOT_APPOINTED", "J2_CATALOG_SNAPSHOT_INSTANCE_IF_NOT_SUPPLIED", "J3_BIND_TIME_HEALTH_SERVICE_INSTANCE", "J6_EXPOSURE_LEDGER_INSTANCE", "DATASET_TO_GENERATION_KEY_NOT_SOURCE_DEFINED", "NATIVE_ML_FORWARD_CONSUMER_BINDING_FIELD_NOT_YET_NATIVE")
+_SC = (str, int, float, bool, type(None), bytes)
+def _typed_same(x, y):
+    """Exact TYPED equality of opaque values, field by field (dataclass fields included): the same type at every level, no bool/int/float conflation, no coercion. True/False, or None for a shape not supported (caller HELDs)."""
+    import dataclasses as _dc
+    if type(x) is not type(y): return False if all(_dc.is_dataclass(v) or type(v) in _SC + (tuple, list, dict) for v in (x, y)) else None
+    if type(x) in _SC: return x == y
+    if _dc.is_dataclass(x) and not isinstance(x, type): x, y = {f.name: getattr(x, f.name) for f in _dc.fields(x)}, {f.name: getattr(y, f.name) for f in _dc.fields(y)}
+    if type(x) in (tuple, list):
+        if len(x) != len(y): return False
+        r = [_typed_same(i, j) for i, j in zip(x, y)]
+    elif type(x) is dict:
+        if set(x) != set(y) or any(type(k) is not str for k in x): return False
+        r = [_typed_same(x[k], y[k]) for k in x]
+    else: return None
+    return None if None in r else all(r)
 class MLConsumerPath:
     def __init__(self, *, gateway, final_store, authority, generations, writer, tables, currentness=None, issuer=None):
         if any(x is None for x in (gateway, final_store, authority, generations, writer, tables)): raise Refusal("ports", code="ML_CONSUMER_PATH_PORT_MISSING")
@@ -96,17 +111,21 @@ class MLConsumerPath:
         """`rel` = {"readback": callable(feature_id_hex, feature_version, event) -> dict|None, "expected_upstream": (upstream_model_id, upstream_generation_id)} (both SUPPLIED; opaque values, no codec/time-unit/enum). The independently supplied record must echo THIS consumed feature (`FEATURE` = (feature_id.hex(), feature_version)) and THIS event (`EVENT`, exact type+equality; the port is handed a detached copy of the event), name the EXPECTED upstream model and generation (`UPSTREAM_MODEL_ID`, `UPSTREAM_GENERATION_ID`) and state `CAUSAL_FOR_EVALUATED_FORECAST` is exactly True. Missing basis is HELD, a foreign/changed/malformed/raising/false relation blocks. Metadata presence or an echo is not causality, and a True from the supplier is the supplier's statement: no timestamp inequality or default is computed here, and the real relation instance stays HELD."""
         import copy
         if not (isinstance(rel, dict) and callable(rel.get("readback")) and isinstance(rel.get("expected_upstream"), tuple) and len(rel["expected_upstream"]) == 2 and all(_s(x) for x in rel["expected_upstream"])): return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
+        readback, exp = rel["readback"], tuple(rel["expected_upstream"])                                  # required basis PINNED before the external callback; every comparison below uses the pin
         try: fid, ver, ev0 = entry.feature_id.hex(), entry.feature_version, copy.deepcopy(event)
         except Exception: return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
-        try: rec = rel["readback"](fid, ver, copy.deepcopy(ev0))
+        try: rec = readback(fid, ver, copy.deepcopy(ev0))
         except Exception: return ["UPSTREAM_FORECAST_RELATION_READBACK_RAISED"]
+        if rel.get("readback") is not readback or rel.get("expected_upstream") != exp: return ["UPSTREAM_FORECAST_RELATION_BASIS_CHANGED_BY_READBACK"]      # a callback-driven change of the supplied basis refuses, never compared to the rewritten expectation
         if rec is None: return ["UPSTREAM_FORECAST_RELATION_HELD:NO_RECORD"]
         if type(rec) is not dict: return ["UPSTREAM_FORECAST_RELATION_MALFORMED"]
         try: rec = copy.deepcopy(rec)
         except Exception: return ["UPSTREAM_FORECAST_RELATION_MALFORMED"]
         if rec.get("FEATURE") != (fid, ver): return ["UPSTREAM_FORECAST_RELATION_FOREIGN_FEATURE"]
-        if type(rec.get("EVENT")) is not type(ev0) or rec.get("EVENT") != ev0: return ["UPSTREAM_FORECAST_RELATION_FOREIGN_EVENT"]
-        if (rec.get("UPSTREAM_MODEL_ID"), rec.get("UPSTREAM_GENERATION_ID")) != rel["expected_upstream"]: return ["UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED"]
+        ev_same = _typed_same(rec.get("EVENT"), ev0)
+        if ev_same is None: return ["UPSTREAM_FORECAST_RELATION_HELD:UNSUPPORTED_EVENT_SHAPE"]
+        if not ev_same: return ["UPSTREAM_FORECAST_RELATION_FOREIGN_EVENT"]
+        if (rec.get("UPSTREAM_MODEL_ID"), rec.get("UPSTREAM_GENERATION_ID")) != exp: return ["UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED"]
         c = rec.get("CAUSAL_FOR_EVALUATED_FORECAST")
         if type(c) is not bool: return ["UPSTREAM_FORECAST_RELATION_HELD:CAUSAL_STATEMENT_MISSING_OR_NOT_BOOL"]
         if c is not True: return ["UPSTREAM_FORECAST_RELATION_CAUSAL_NOT_ESTABLISHED"]
