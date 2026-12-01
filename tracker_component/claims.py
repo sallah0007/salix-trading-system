@@ -1,7 +1,7 @@
 import copy
 import functools
 import inspect
-from .journal_port import HeadMismatch
+from .journal_port import HeadMismatch, JournalWriteRejected
 from .order import (ConstructionOrder, TrustAnchor, CLAIM_BOUND, CLAIM_CONSUMED,
                     CLAIM_RELEASED, ORDER_ISSUED, ORDER_REVOKED, ORDER_PROVENANCE)
 from .projection import Projection
@@ -17,7 +17,7 @@ _IDENT_ARGS = ("subject_key", "request_id", "order_id", "claim_id")
 
 def _recorded(op):
     """R56 (SIFP Durable Coordination Addendum s3: accepted AND rejected transitions are preserved): OPT-IN, SUPPLIED-SINK plumbing. When `rejected_transition_sink` was supplied, an ATTEMPTED transition that is
-    refused (a ClaimService Refusal or a journal StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonical field names, retention/PII policy
+    refused (a ClaimService Refusal or a journal exception typed `JournalWriteRejected`, e.g. the real StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonical field names, retention/PII policy
     or custody: the record is INTERNAL (AUTHORITATIVE=False), the carrier/readback/authority are SUPPLIED by the caller, and with no sink nothing changes. `stage` = AT_HEAD when the refusal arose after a HEAD
     basis was pinned (state-verified attempt), PRE_VALIDATION otherwise (input/lookup gates before any basis)."""
     def deco(fn):
@@ -30,7 +30,7 @@ def _recorded(op):
             try:
                 return fn(self, *a, **k)
             except Exception as e:
-                if not (isinstance(e, Refusal) or type(e).__name__ == "StaleFence"):
+                if not isinstance(e, (Refusal, JournalWriteRejected)):
                     raise
                 try:
                     bound = sig.bind(self, *a, **k).arguments
