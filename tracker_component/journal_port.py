@@ -23,6 +23,11 @@ class JournalRecord:
     def body(self):
         return json.loads(self.body_json)
 
+class JournalWriteRejected(Exception):
+    """Typed marker (lower layer, no spelling-based matching): a journal backend REFUSED a write attempt as a rejected transition (e.g. a fenced-out writer). A backend's own exception type
+    opts in by inheriting this class; ClaimService's opt-in rejected-transition sink records exactly Refusal and this marker, never an unrelated exception that merely shares a class name."""
+
+
 class HeadMismatch(Exception):
     def __init__(self, expected: Head, actual: Head):
         super().__init__("journal head moved: expected %s actual %s" % (expected, actual))

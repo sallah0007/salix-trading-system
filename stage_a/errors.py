@@ -1,5 +1,8 @@
 """Fail-closed error types. A Refusal is a normal, typed negative outcome; it never means 'try again unqualified'."""
 
+from tracker_component.journal_port import JournalWriteRejected
+
+
 class StageAError(Exception):
     code = "STAGE_A_ERROR"
     def __init__(self, detail: str = "", code: str = None):
@@ -14,7 +17,7 @@ class Refusal(StageAError):
 class IntegrityFailure(StageAError):
     code = "INTEGRITY_FAILURE"
 
-class StaleFence(StageAError):
+class StaleFence(StageAError, JournalWriteRejected):
     code = "STALE_FENCE"
 
 class UnknownCommit(StageAError):

@@ -2,7 +2,7 @@
 The record is an INTERNAL candidate dict (AUTHORITATIVE=False); carrier, readback, retention, time and policy are supplied/held; no wire format or field name is claimed.
 Real ObjectStoreJournal + InMemoryObjectStore are used for the epoch cases (unit aid, not a provider qualification)."""
 import pytest
-from stage_a.errors import StaleFence
+from stage_a.errors import StaleFence as RealStaleFence
 from stage_a.coordination.object_store_journal import ObjectStoreJournal
 from stage_a.storage.object_store import InMemoryObjectStore
 from tracker_component.journal_port import InMemoryJournal
@@ -63,7 +63,7 @@ def test_stale_epoch_rejection_is_recorded_with_the_holding_writers_epoch_and_re
     st = InMemoryObjectStore(); j1 = ObjectStoreJournal(st, "ns", "w1"); j1.acquire_epoch()
     got1 = []; s1 = ClaimService(j1, ANCHOR, rejected_transition_sink=got1.append); s1.issue_order(order())
     j2 = ObjectStoreJournal(st, "ns", "w2"); j2.acquire_epoch()
-    with pytest.raises(StaleFence): s1.revoke_order("O1", "late")
+    with pytest.raises(RealStaleFence): s1.revoke_order("O1", "late")
     assert len(got1) == 1 and got1[0]["code"] == "STALE_FENCE" and got1[0]["journal_epoch"] == 1 and got1[0]["transition"] == "REVOKE_ORDER"
     assert j2.head().seq == 1                                           # the fenced attempt appended nothing
     got2 = []; s2 = ClaimService(j2, ANCHOR, rejected_transition_sink=got2.append)
@@ -79,3 +79,37 @@ def test_failing_sink_refuses_closed_and_non_refusal_errors_are_not_recorded():
     got = []; j2, s2 = mk(sink=got.append)
     with pytest.raises(TypeError): s2.consume()                       # a programming error is not a rejected transition
     assert got == []
+
+
+# ---- Root163: classification is by the typed contract, never by class spelling ----------------------------------------------------------------------------------
+class StaleFence(Exception):                      # UNRELATED type that merely shares the real class's NAME; no `code`, not a JournalWriteRejected
+    pass
+
+
+class UnrelatedJournal(InMemoryJournal):
+    def append(self, *a, **k): raise StaleFence("adapter fault")
+
+
+def test_same_name_unrelated_exception_is_not_recorded_and_propagates_unchanged():
+    got = []; j = UnrelatedJournal(); s = ClaimService(j, ANCHOR, rejected_transition_sink=got.append); head = j.head()
+    with pytest.raises(StaleFence) as e: s.issue_order(order())
+    assert type(e.value) is StaleFence and got == [] and j.head() == head
+
+
+def test_genuine_journal_stale_fence_is_recorded_exact_code_no_append_and_real_journal_restoration_issues():
+    st = InMemoryObjectStore(); j1 = ObjectStoreJournal(st, "ns", "w1"); j1.acquire_epoch()
+    got = []; s1 = ClaimService(j1, ANCHOR, rejected_transition_sink=got.append)
+    j2 = ObjectStoreJournal(st, "ns", "w2"); j2.acquire_epoch(); h = j2.head()
+    with pytest.raises(RealStaleFence) as e: s1.issue_order(order())
+    assert e.value.code == "STALE_FENCE" and [r["code"] for r in got] == ["STALE_FENCE"] and j2.head() == h
+    got2 = []; s2 = ClaimService(InMemoryJournal(), ANCHOR, rejected_transition_sink=got2.append)
+    assert s2.issue_order(order()) is not None and got2 == []                                         # real-journal restoration: accepted, nothing recorded
+
+
+def test_real_stale_fence_type_carries_the_marker_and_claimservice_refusal_still_recorded():
+    from stage_a.errors import StaleFence as Real
+    from tracker_component.journal_port import JournalWriteRejected
+    assert issubclass(Real, JournalWriteRejected) and not issubclass(StaleFence, JournalWriteRejected)
+    got = []; j, s = mk(sink=got.append)
+    with pytest.raises(Refusal): s.consume("CLAIM:NO", "x")
+    assert [r["code"] for r in got] == ["CLAIM_NOT_FOUND"]
