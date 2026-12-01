@@ -23,12 +23,12 @@ def _accepted_record(journals, row):
         yield r, b
 
 class RowPublication:
-    def __init__(self, path, journals, rows, tables, store, typed_binding=None, gate_dependency_relation=None, failed_input_check=None):
+    def __init__(self, path, journals, rows, tables, store, typed_binding=None, gate_dependency_relation=None, failed_input_check=None, failed_input_status=None):
         for n, o in (("path", path), ("journals", journals), ("rows", rows), ("tables", tables), ("store", store)):
             if o is None: raise Refusal(n, code="ROW_PUBLICATION_PART_MISSING")
         if gate_dependency_relation is not None and not callable(gate_dependency_relation): raise Refusal("gate relation", code="ROW_PUBLICATION_GATE_RELATION_PORT_INVALID")
         if failed_input_check is not None and not callable(failed_input_check): raise Refusal("failed input port", code="ROW_PUBLICATION_FAILED_INPUT_PORT_INVALID")
-        self._failed = failed_input_check
+        self._failed = failed_input_check; self._fstat = failed_input_status
         self._gate_rel = gate_dependency_relation       # R56 OPTIONAL SUPPLIED (ref,row)->True relation, the same labelled port the acceptor used (source-owned relation unspecified)
         self._path, self._js, self._rows, self._t, self._st = path, journals, rows, tables, store; self._tb = typed_binding        # R55: optional supplied TypedManifestBinding; None keeps the legacy candidate equality (expression hash == row quant_manifest_hash), which is NOT a typed binding
 
@@ -41,7 +41,7 @@ class RowPublication:
         try: ok = self._gate_rel(gref, row)
         except Exception: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_PORT_RAISED")
         if ok is not True: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_NOT_VERIFIED")
-        RA.failed_input_verdict(self._failed, row, row_hash)
+        RA.failed_input_verdict(self._failed, row, row_hash, self._fstat)
     def _derive(self, feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref):
         row = self._rows.load(row_hash)                                                       # committed + re-verified row only
         hit = [(r, b) for r, b in _accepted_record(self._js, row) if b["row_content_hash"] == row_hash]

@@ -103,7 +103,10 @@ class CommittedRowChain:
     @staticmethod
     def _check_staging(row, staging, failed_inputs=None):
         """R56 (Parent p21-29, Annex p20-29): a GATED_ONE_STEP row is a STAGED candidate. With an OPTIONAL SUPPLIED lineage port `staging(row) -> (StagedCandidate, known) | None` the candidate is admitted through the EXISTING `speculation.admit` and its effective depth is independently recomputed BEFORE the row is committed (no candidate exists on refusal). Missing = HELD, raising/malformed/foreign = refused. The port, not this code, owns the relation between the candidate's staged source and the row's GATE_DEPENDENCY_HASH (no source defines an equality). No future accepted transition is required here (it is a post-accept stage). Ungated rows and the absence of a port are legacy, unchanged."""
-        if staging is None or row.speculation_mode != "GATED_ONE_STEP": return
+        if row.speculation_mode != "GATED_ONE_STEP": return
+        if staging is None:
+            if failed_inputs is not None: raise Refusal("staging", code="STAGING_LINEAGE_NOT_SUPPLIED_HELD")     # Root #306: supplying the failed-input port is an opt-in to the gate; without the staging lineage it can NEVER silently become the legacy no-lineage commit
+            return
         from .. import speculation as SP
         try: got = staging(row)
         except Exception: raise Refusal("staging port", code="STAGING_LINEAGE_PORT_RAISED")
