@@ -44,8 +44,11 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
     A failure BEFORE the commit point (read-back proves the record absent) rolls the provisional memory state back; the original error is re-raised and nothing was published.
     A write that RAISED but whose read-back finds the exact record is treated as committed. If the read-back itself fails the identity is HELD (`FINAL_RESOLUTION_RECOVERY_REQUIRED`): no second evaluation, no outcome, until `recover()` rebuilds from the store.
     A failure AFTER the commit point (request binding) keeps the committed identity and outcome in memory (a retry returns it, never re-evaluates) and removes only the request binding it created."""
-    def __init__(self, store):
+    def __init__(self, store, expected_commit=None):
+        """`expected_commit(request_id, identity) -> bool` is an OPTIONAL SUPPLIED readback (e.g. over the existing durable issued-package records) saying whether a final resolution for this request was ALREADY committed. For an identity this store does not hold: True = the committed record is MISSING (deleted/lost) -> refused BEFORE evaluation and consume; False = genuinely fresh; anything else (non-bool, raising) = HELD. Absent port = legacy behaviour, unchanged. No global sentinel, no blanket deny."""
         super().__init__(); self._o = store; self._held = set()
+        if expected_commit is not None and not callable(expected_commit): raise Refusal("expected_commit", code="FINAL_RESOLUTION_EXPECTED_COMMIT_PORT_INVALID")
+        self._expected = expected_commit
     def _put(self, key, rec, equal=None):
         try:
             if self._o.put_if_absent(key, rec): return
@@ -76,6 +79,11 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
     def resolve(self, request_id, identity, evaluate):
         with self._lock:
             self._check_held(identity)
+            if self._expected is not None and identity not in self._by_identity:
+                try: exp = self._expected(request_id, identity)
+                except Exception: raise Refusal(request_id, code="FINAL_RESOLUTION_EXPECTED_COMMIT_HELD")
+                if type(exp) is not bool: raise Refusal(request_id, code="FINAL_RESOLUTION_EXPECTED_COMMIT_HELD")
+                if exp: raise Refusal(request_id, code="FINAL_RESOLUTION_COMMITTED_RECORD_MISSING")        # an issued package already depends on this final resolution: re-evaluating would silently re-decide
             had_id = identity in self._by_identity; had_rq = (identity.consumer_id, request_id) in self._req_ids
             out = super().resolve(request_id, identity, evaluate)
             def undo():

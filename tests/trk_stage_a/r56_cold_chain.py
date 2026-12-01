@@ -31,6 +31,7 @@ from .test_r56_consumer_request import H, req
 from .test_r56_response_issue import registry as _registry, issuer as _issuer, CTX as RCTX
 from .r56_consume_world import MLF
 from stage_a.gateway import binding_registry as BR, context_delivery as CD, consumer_request as CRQ, response_issue as RI
+from stage_a.gateway import durable_final_store as DF
 from stage_a.ops.context_delivery_wiring import store_resolver
 from stage_a.context.event_context_store import EventContextStore as ECS
 from .test_r55_stored_context_route import enc as cenc, dec as cdec, ident as cident, cols as ccols, validator as cvalid
@@ -174,7 +175,7 @@ def worker(d, mode):
         h1g = fs.get(H1_KEY); pkgg = fs.get(PKG_KEY)
         if h1g is None or pkgg is None: out["issuer_c1"] = {"request_evidence_held": "MISSING:" + ("h1" if h1g is None else "package")}
         else:
-            h1 = json.loads(h1g[0]); gw = co.gateway; gw.binding_registry = BR.FinalBindingRegistry(fs); h2 = h2_from(fs, h1); ev0 = gw.final_store.evaluations
+            h1 = json.loads(h1g[0]); gw = co.gateway; gw.binding_registry = BR.FinalBindingRegistry(fs); gw.final_store = DF.DurableFinalResolutionStore(fs, expected_commit=lambda rid, ident: rid in RI.issued_sub_request_ids(fs)); gw.final_store.recover(); h2 = h2_from(fs, h1); ev0 = gw.final_store.evaluations
             hb = G.HealthBinding(FB, ver, I, I); eC = _entry(fid=FB, ver=ver); hC = core.gateway_health(FK.key(), ver, 12, R("hl-I1"), 11, binding=hb, require_ancestry=True)
             oC = gw.resolve_window("ml-I1", FI("ML", "BIND-I1", "XAUUSD", "I1"), eC, I, I, 3, 20, hC, consumer_h1=h1, context_h2=h2); out["issuer_c1_window"] = type(oC).__name__; out["issuer_c1_evaluations"] = gw.final_store.evaluations - ev0
             rm = req_manifests(gw); iss = _issuer(gw, rm, formula_identity_of=MLF, durable=fs); pkg = CRQ.ResponsePackage(**{k: RI._t(v) for k, v in json.loads(pkgg[0]).items()})

@@ -16,6 +16,16 @@ def _dec(b, code):
     if not isinstance(o, dict): raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
     return o
 def _hex(h): return h.hex() if isinstance(h, (bytes, bytearray)) else None
+def issued_sub_request_ids(durable):
+    """Pure readback over the EXISTING durable `issue/package/*` records (no new registry/key): the set of sub request ids already ISSUED. An unreadable/corrupt record RAISES (never an empty set: absence of evidence is not evidence of absence)."""
+    out = set()
+    for k in durable.list_prefix("issue/package/"):
+        g = durable.get(k)
+        if g is None: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        rec = _dec(g[0], k)
+        try: out.update(c for _a, _b, c in rec["sub_ids"])
+        except Exception: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
+    return frozenset(out)
 class ResponseIssuer:
     def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
