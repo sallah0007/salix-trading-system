@@ -33,9 +33,12 @@ class MLConsumerPath:
         self._g, self._f, self._a, self._gr, self._w, self._t = gateway, final_store, authority, generations, writer, tables; self._cur = currentness; self._iss = issuer
         if issuer is not None and not issuer.bound_to(gateway): raise Refusal("issuer", code="ML_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY")
         if currentness is not None and not currentness.bound_to(authority._d, generations): raise Refusal("currentness", code="REVOCATION_CURRENTNESS_GATE_NOT_BOUND_TO_THIS_ROUTES_LEDGERS")      # the gate must read THIS route's authority dataset registry and generation registry; a foreign gate cannot certify itself     # R56: optional SUPPLIED RevocationCurrentnessGate
-    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, currentness_observation=None, currentness_use=None, response_package=None, response_context=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None, alias_of_request_id=None, carried_evidence_sink=None):
+    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, currentness_observation=None, currentness_use=None, response_package=None, response_context=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None, alias_of_request_id=None, carried_evidence_sink=None, upstream_forecast_relation=None):
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")      # R56: opted-in recording needs the supplier (checked before any effect)
         if self._iss is not None: self._iss.readback(request_id, "ML", response_package, response_context, outcome)      # R56: issued-package readback BEFORE any effect
+        if upstream_forecast_relation is not None:                                                            # R56 BATCH 43 (MLCore p997; Root195/205): OPTIONAL SUPPLIED causal relation of the CONSUMED feature's upstream generation to THIS evaluated forecast event, validated BEFORE the first effect (dataset register / reverse link / snapshot)
+            bl = self._upstream_forecast_blockers(entry, event, upstream_forecast_relation)
+            if bl: return MLConsumption(None, None, None, None, None, None, tuple(bl), HELD)
         bh = self._a.request_binding(caller, dataset_manifest, outcome, gateway=self._g, final_store=self._f, request_id=request_id)           # refuses foreign / forged / unissued / re-linked
         row = MLR.build_row(row_id, generation_ref, [entry], [outcome], self._g, vintage_mode, eligibility_reason, exclusion_reason_for_missing, tables=self._t, expected_request_ids={(entry.feature_id, entry.feature_version): getattr(outcome, "request_id", None)})
         if not row.included: return MLConsumption(row, bh, None, None, None, None, ("ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED",), HELD)
@@ -87,6 +90,27 @@ class MLConsumerPath:
             elif use.startswith("REFUSE_"): blockers.append("HEALTH_" + use)
             elif use.startswith("NO_SOURCE_RULE"): held = held + ("HEALTH_NO_SOURCE_RULE_UNDETERMINED_NON_REQUIRED_USE",)       # named, not decided
         return MLConsumption(row, bh, gate, corr, snap, jr, tuple(blockers), held)
+
+    @staticmethod
+    def _upstream_forecast_blockers(entry, event, rel):
+        """`rel` = {"readback": callable(feature_id_hex, feature_version, event) -> dict|None, "expected_upstream": (upstream_model_id, upstream_generation_id)} (both SUPPLIED; opaque values, no codec/time-unit/enum). The independently supplied record must echo THIS consumed feature (`FEATURE` = (feature_id.hex(), feature_version)) and THIS event (`EVENT`, exact type+equality; the port is handed a detached copy of the event), name the EXPECTED upstream model and generation (`UPSTREAM_MODEL_ID`, `UPSTREAM_GENERATION_ID`) and state `CAUSAL_FOR_EVALUATED_FORECAST` is exactly True. Missing basis is HELD, a foreign/changed/malformed/raising/false relation blocks. Metadata presence or an echo is not causality, and a True from the supplier is the supplier's statement: no timestamp inequality or default is computed here, and the real relation instance stays HELD."""
+        import copy
+        if not (isinstance(rel, dict) and callable(rel.get("readback")) and isinstance(rel.get("expected_upstream"), tuple) and len(rel["expected_upstream"]) == 2 and all(_s(x) for x in rel["expected_upstream"])): return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
+        try: fid, ver, ev0 = entry.feature_id.hex(), entry.feature_version, copy.deepcopy(event)
+        except Exception: return ["UPSTREAM_FORECAST_RELATION_INPUT_INVALID"]
+        try: rec = rel["readback"](fid, ver, copy.deepcopy(ev0))
+        except Exception: return ["UPSTREAM_FORECAST_RELATION_READBACK_RAISED"]
+        if rec is None: return ["UPSTREAM_FORECAST_RELATION_HELD:NO_RECORD"]
+        if type(rec) is not dict: return ["UPSTREAM_FORECAST_RELATION_MALFORMED"]
+        try: rec = copy.deepcopy(rec)
+        except Exception: return ["UPSTREAM_FORECAST_RELATION_MALFORMED"]
+        if rec.get("FEATURE") != (fid, ver): return ["UPSTREAM_FORECAST_RELATION_FOREIGN_FEATURE"]
+        if type(rec.get("EVENT")) is not type(ev0) or rec.get("EVENT") != ev0: return ["UPSTREAM_FORECAST_RELATION_FOREIGN_EVENT"]
+        if (rec.get("UPSTREAM_MODEL_ID"), rec.get("UPSTREAM_GENERATION_ID")) != rel["expected_upstream"]: return ["UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED"]
+        c = rec.get("CAUSAL_FOR_EVALUATED_FORECAST")
+        if type(c) is not bool: return ["UPSTREAM_FORECAST_RELATION_HELD:CAUSAL_STATEMENT_MISSING_OR_NOT_BOOL"]
+        if c is not True: return ["UPSTREAM_FORECAST_RELATION_CAUSAL_NOT_ESTABLISHED"]
+        return []
 
     def _view_blockers(self, fv, entry, row):
         """`fv` = {"store": FeatureViewStore, "manifest_id": str, "resolvers": {evaluate keyword resolvers}, "symbol_of": callable(feature_id bytes) -> declared symbol | None}. Every non-PASS duty blocks (FAIL and HELD alike: an unbound duty is never a pass); a consumed feature
