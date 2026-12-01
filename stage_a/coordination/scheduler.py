@@ -49,12 +49,12 @@ class SubjectPlanner:
     """R56 OPTIONAL SUPPLIED selection port for a maintenance pass: orders the due/event work by `ReplayScheduler.plan_prioritized` (strict P0->P1->P2, per-call round-robin over supplied FAMILY groups, aggregate ceiling = the scheduler's `max_total`).
     `metadata_of(subject) -> (priority_class, family)` is SUPPLIED from admitted manifest/resource metadata / policy readback; nothing is invented here: a missing/malformed/raising answer is HELD (Refusal, before any effect), an unknown class is refused by `plan_prioritized`.
     ADDED generic (opt-in `PolicyBinding`): opaque supplied-ref equality of the scheduling-policy REF readback and of per-subject resource_ceiling_ref readback vs admitted. NOT claimed: anti-starvation across calls (BuildPlan 1711), per-family bursts/floors (1714-1715), enforcement of any ceiling VALUE (1713, 1716), or the actual source instances (the real policy ref/value, the typed-manifest/resource-ref adapter that supplies the ports, real metadata): those stay supplier-owned/HELD. This is NOT scheduler qualification."""
-    def __init__(self, scheduler, metadata_of, *, policy=None):
-        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of) or not (policy is None or isinstance(policy, PolicyBinding)): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
-        self._s, self._m, self._pol = scheduler, metadata_of, policy
+    def __init__(self, scheduler, metadata_of, *, policy=None, evidence_sink=None):
+        if not isinstance(scheduler, ReplayScheduler) or not callable(metadata_of) or not (policy is None or isinstance(policy, PolicyBinding)) or not (evidence_sink is None or callable(evidence_sink)): raise Refusal("scheduler", code="SCHEDULER_PLANNER_CONFIG_INVALID")
+        self._s, self._m, self._pol, self._sink = scheduler, metadata_of, policy, evidence_sink       # evidence_sink: OPTIONAL SUPPLIED recorder of the scheduling EVIDENCE (Parent p84: policy identity + the policy observation used are recorded in runtime/Health evidence); where it writes is the caller's
 
     def __call__(self, work: dict):
-        if self._pol is not None: self._pol.check(sorted(work))            # OPTIONAL opted-in policy/ref binding, BEFORE any planning output and so before any Core/B0 effect
+        observed = None if self._pol is None else self._pol.check(sorted(work))            # OPTIONAL opted-in policy/ref binding, BEFORE any planning output and so before any Core/B0 effect
         pending = {}
         for sub in sorted(work):
             try: md = self._m(sub)
@@ -65,7 +65,12 @@ class SubjectPlanner:
             cls, fam = md; pending.setdefault(fam + "\x00" + cls, (cls, []))
             if pending[fam + "\x00" + cls][0] != cls: raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
             pending[fam + "\x00" + cls][1].append(sub)
-        return [sub for batch in self._s.plan_prioritized(pending) for _ns, sub in batch]
+        order = [sub for batch in self._s.plan_prioritized(pending) for _ns, sub in batch]
+        if self._sink is not None:                                   # evidence is recorded ONLY for a fully validated plan; a sink that cannot record refuses BEFORE any Core effect (never a silently unrecorded authority-bearing schedule)
+            cf = {sub: (cls, k.split("\x00")[0]) for k, (cls, subs) in pending.items() for sub in subs}
+            try: self._sink({"policy_ref_observed": observed, "policy_binding_supplied": self._pol is not None, "order": [(sub, cf[sub][0], cf[sub][1]) for sub in order]})
+            except Exception: raise Refusal("sink", code="SCHEDULER_EVIDENCE_SINK_RAISED")
+        return order
 
 
 def _opaque_ref(v, who, held, bad):
@@ -94,3 +99,4 @@ class PolicyBinding:
             a = _opaque_ref(self._call(self._a, sub), str(sub), "SCHEDULER_CEILING_REF_HELD", "SCHEDULER_CEILING_REF_MALFORMED")
             r = _opaque_ref(self._call(self._r, sub), str(sub), "SCHEDULER_CEILING_REF_HELD", "SCHEDULER_CEILING_REF_MALFORMED")
             if a != r: raise Refusal(str(sub), code="SCHEDULER_CEILING_REF_DRIFT")
+        return got                                                    # the OBSERVED policy ref (equal to the expected one): scheduling evidence

@@ -117,6 +117,18 @@ class PolicyBound(unittest.TestCase):
     def test_genuine_binding_runs_the_same_pass_read_once_and_unbound_planner_is_unchanged(self):
         o = self.s.run_(core(), plan_of=self.planner()); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED"); self.assertEqual(self.calls["pol"], 1)
         self.assertEqual([x[0] for x in self.s.run_(core(), plan_of=SubjectPlanner(ReplayScheduler(20, 3), lambda x: ("P0_LIVE_HEAD", "famA")))], sorted(self.subs))
+    def test_scheduling_evidence_sink_records_the_observed_policy_and_the_validated_plan_once_and_a_failing_or_drifting_run_records_nothing(self):
+        got = []
+        def plan(**kw): b = self.planner(**kw); return SubjectPlanner(ReplayScheduler(20, 3), lambda x: ("P0_LIVE_HEAD", "famA"), policy=b._pol, evidence_sink=got.append)
+        o = self.s.run_(core(), plan_of=plan()); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED"); self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["policy_ref_observed"], POL); self.assertTrue(got[0]["policy_binding_supplied"]); self.assertEqual([x[0] for x in got[0]["order"]], sorted(self.subs)); self.assertTrue(all(x[1:] == ("P0_LIVE_HEAD", "famA") for x in got[0]["order"]))
+        got.clear(); self.assertEqual(code(self.s.run_, core(), plan_of=plan(pol=lambda: "POLICY/other")), "SCHEDULER_POLICY_DRIFT"); self.assertEqual(got, [])                         # a refused plan records no evidence
+        def boom(rec): raise RuntimeError()
+        c = core(); bad = SubjectPlanner(ReplayScheduler(20, 3), lambda x: ("P0_LIVE_HEAD", "famA"), policy=self.planner()._pol, evidence_sink=boom)
+        self.assertEqual(code(self.s.run_, c, plan_of=bad), "SCHEDULER_EVIDENCE_SINK_RAISED")                                                                                                  # cannot record -> refused before any Core effect
+        self.assertEqual(code(SubjectPlanner, ReplayScheduler(20, 3), lambda x: ("P0_LIVE_HEAD", "famA"), evidence_sink=3), "SCHEDULER_PLANNER_CONFIG_INVALID")
+        got.clear(); o2 = self.s.run_(core(), plan_of=plan()); self.assertEqual(len(got), 1); self.assertEqual(o2, o)                                                                        # exact restoration; no-sink planner (legacy) is unchanged and records nothing
+        nosink = self.s.run_(core(), plan_of=self.planner()); self.assertEqual(nosink, o); self.assertEqual(len(got), 1)
     def test_held_foreign_drift_malformed_raising_refuse_with_no_effect_then_restoration_verifies(self):
         c = core()
         def with_(**kw): return code(self.s.run_, c, plan_of=self.planner(**kw))
