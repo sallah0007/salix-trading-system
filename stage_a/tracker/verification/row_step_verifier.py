@@ -58,7 +58,7 @@ def _norm(x):
 _IDENT = ("feature_id", "feature_version", "quant_manifest_hash", "instrument_id", "timeframe_id", "materialization_version", "state_schema_version",
           "logical_encoding_version", "arithmetic_contract_version")
 
-def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None, typed_projection=None):
+def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None, typed_projection=None, gate_dependency_check=None):
     schema = _snap(schema); input_symbols = _snap(input_symbols)      # R53: snapshot what is validated; a supplied port can never change it afterwards
     checks, reasons = [], []
     subject = {"row_content_hash": str(expect_row_hash), "state_tuple_sha256": hashlib.sha256(getattr(row, "state_tuple", b"") if isinstance(getattr(row, "state_tuple", b""), bytes) else b"").hexdigest(),
@@ -117,6 +117,15 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
         try: ok = recompute_row_hash(predecessor) == row.predecessor_row_hash.hex() and row.step_index == predecessor.step_index + 1 and all(getattr(row, k) == getattr(predecessor, k) for k in _IDENT)
         except Exception: ok = False
     chk("predecessor_linkage", ok)
+    gated = getattr(row, "speculation_mode", None) == "GATED_ONE_STEP"; gh = getattr(row, "gate_dependency_hash", None)          # R56 (Typed Annex p357-358 / p415-416: GATE_DEPENDENCY_HASH required IFF gated). Presence is checked here directly; the VALUE relation is source-owned and only a SUPPLIED port can decide it - no hash equality is invented.
+    if gated != (gh is not None) or (gated and (type(gh) is not bytes or len(gh) != 32)): chk("gate_presence_consistent", False, "gate hash must be present (32 bytes) iff GATED_ONE_STEP"); subject["gate_dependency"] = "PRESENCE_INCONSISTENT"
+    elif gated:
+        if gate_dependency_check is None: held.add("gate_dependency_verified"); chk("gate_dependency_verified", False, "no supplied gate dependency relation"); subject["gate_dependency"] = "RELATION_NOT_SUPPLIED_HELD"      # a gated row never PASSes independent verification on presence alone
+        else:
+            try: gok = gate_dependency_check(row)
+            except Exception as e: gok = False; reasons.append("gate_dependency_check:%s" % type(e).__name__)
+            if gok is None: held.add("gate_dependency_verified"); chk("gate_dependency_verified", False, "relation port returned no verdict"); subject["gate_dependency"] = "RELATION_PORT_NO_VERDICT_HELD"
+            else: chk("gate_dependency_verified", gok is True, "" if gok is True else "relation not verified"); subject["gate_dependency"] = "RELATION_VERIFIED_SUPPLIED" if gok is True else "RELATION_NOT_VERIFIED"
     pc = True
     if predecessor is not None and ok:
         try:

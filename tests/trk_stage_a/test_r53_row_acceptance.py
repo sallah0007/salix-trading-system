@@ -36,15 +36,15 @@ def _ref_step(prior, inputs):
     acc_ = (0.0 if prior is None else prior["acc"]) + inputs["x"]; return {"acc": acc_, "vec": [acc_, acc_ * 2.0]}
 def _i_enc(st): return struct.pack(">3d", st["acc"], *st["vec"])
 def _i_dec(b): v = struct.unpack(">3d", b); return {"acc": v[0], "vec": [v[1], v[2]]}
-def evidence_for(a, h):
+def evidence_for(a, h, gate_check=None):
     """ACTUAL independent verification of the stored row against its stored predecessor; returns (result, evidence ref naming it)."""
     row = a._rows.load(h); pred = None if row.predecessor_row_hash is None else a._rows.load(row.predecessor_row_hash.hex()); xs = {"in0": 1.0, "in1": 2.0, "in2": 4.0}
     res = VR.verify_row_step(row=row, predecessor=pred, schema=SCHEMA, reference_step=_ref_step, decode=_i_dec, encode=_i_enc,
         resolve_inputs=lambda d: {"declared": [(r, hh, xs[r.target_id.decode()]) for r, hh in d]}, input_symbols={"x": 0},
-        recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(T, r), T.enums).hex(), expect_row_hash=h, schema_registry=lambda v: __import__('copy').deepcopy(SCHEMA))
+        recompute_row_hash=lambda r: X.row_hash(RS.independent_dict(T, r), T.enums).hex(), expect_row_hash=h, schema_registry=lambda v: __import__('copy').deepcopy(SCHEMA), gate_dependency_check=gate_check)
     return res, Ref("VERIFICATION_EVIDENCE_REF", b"row-step", b"v1", bytes.fromhex(res.result_hash))
 def acc(a, h, **kw):
-    res, ev = evidence_for(a, h)
+    res, ev = evidence_for(a, h, kw.pop("gate_check", None))
     d = dict(verification_result=res, verification_evidence_ref=ev, currentness_state="CURRENT", status_event="PUBLISHABLE"); d.update(kw)
     return a.accept(h, **d)
 
