@@ -62,13 +62,12 @@ class SubjectPlanner:
             except Exception: raise Refusal(str(sub), code="SCHEDULER_METADATA_RAISED")
             if md is None: raise Refusal(str(sub), code="SCHEDULER_METADATA_HELD")
             if not (isinstance(md, tuple) and len(md) == 2 and isinstance(md[0], str) and isinstance(md[1], str) and md[1]): raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
-            cls, fam = md; pending.setdefault(fam + "\x00" + cls, (cls, []))
-            if pending[fam + "\x00" + cls][0] != cls: raise Refusal(str(sub), code="SCHEDULER_METADATA_MALFORMED")
-            pending[fam + "\x00" + cls][1].append(sub)
-        if self._acc is not None: self._acc.check(work, {sub: k.split("\x00")[0] for k, (_c, subs) in pending.items() for sub in subs})      # OPTIONAL supplied accounting, BEFORE any planning output / Core effect
+            cls, fam = md; pending.setdefault((fam, cls), (cls, []))                # R56: the namespace key is the (family, class) TUPLE, so the supplied family is retained exactly (no delimiter encoding/decoding of an opaque name)
+            pending[(fam, cls)][1].append(sub)
+        if self._acc is not None: self._acc.check(work, {sub: k[0] for k, (_c, subs) in pending.items() for sub in subs})      # OPTIONAL supplied accounting, BEFORE any planning output / Core effect
         order = [sub for batch in self._s.plan_prioritized(pending) for _ns, sub in batch]
         if self._sink is not None:                                   # evidence is recorded ONLY for a fully validated plan; a sink that cannot record refuses BEFORE any Core effect (never a silently unrecorded authority-bearing schedule)
-            cf = {sub: (cls, k.split("\x00")[0]) for k, (cls, subs) in pending.items() for sub in subs}
+            cf = {sub: (cls, k[0]) for k, (cls, subs) in pending.items() for sub in subs}
             try: self._sink({"policy_ref_observed": observed, "policy_binding_supplied": self._pol is not None, "order": [(sub, cf[sub][0], cf[sub][1]) for sub in order]})
             except Exception: raise Refusal("sink", code="SCHEDULER_EVIDENCE_SINK_RAISED")
         return order

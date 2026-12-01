@@ -195,3 +195,24 @@ class Accounting(Seam):
         for kw in (dict(ceilings={"x": 1}), dict(ceilings=dict(zip(R4, (1, 1, 1, True)))), dict(burst=0)):
             with self.assertRaises(Refusal): RA(**{"ceilings": dict(zip(R4, (1, 1, 1, 1))), "in_use": lambda: {}, "demand_of": lambda w: {}, **({"max_per_family_burst": kw["burst"]} if "burst" in kw else kw)})
         g = self.planner(); self.assertEqual([x[0] for x in self.run_(core(), plan_of=g)], [x[0] for x in self.run_(core(), plan_of=g)])                                    # genuine re-run is deterministic
+
+class FamilyIdentity(Seam):
+    """Root #137: the supplied FAMILY must be retained EXACTLY through planning, burst counting and evidence (no delimiter encoding/decoding of an opaque name; no grammar invented, no character outlawed)."""
+    for _n in [n for n in dir(Seam) if n.startswith("test_")]: locals()[_n] = None
+    def plan(self, fams, burst=1, sink=None):
+        acc = RA(ceilings=dict(zip(R4, (10,) * 4)), in_use=lambda: dict(zip(R4, (0,) * 4)), demand_of=lambda w: dict(zip(R4, (2,) * 4)), max_per_family_burst=burst)
+        return SubjectPlanner(ReplayScheduler(9, 9), lambda s: ("P2_HISTORICAL_REPLAY", fams[s]), accounting=acc, evidence_sink=sink)
+    def test_distinct_families_differing_after_an_embedded_separator_are_permitted_at_burst_1_the_bound_subject_really_verifies_and_the_same_family_pair_is_refused_with_no_effect(self):
+        other = "a/u2"; ev = [(self.key, "SCHEDULED"), (other, "SCHEDULED")]; got = []
+        nul = {self.key: "F\x00A", other: "F\x00B"}; c = core()
+        o = self.run_(c, plan_of=self.plan(nul, sink=got.append), events=ev, subjects=[]); self.assertEqual({x[0]: x[2] for x in o}[self.key], "VERIFIED")                      # actual owning pass: the bound subject is verified
+        self.assertEqual(sorted(x[2] for x in got[0]["order"]), ["F\x00A", "F\x00B"]); self.assertEqual(sorted(x[0] for x in got[0]["order"]), sorted([self.key, other]))        # evidence retains EACH original family exactly
+        plain = {self.key: "F-A", other: "F-B"}; got2 = []; c2 = core(); o2 = self.run_(c2, plan_of=self.plan(plain, sink=got2.append), events=ev, subjects=[])
+        self.assertEqual([(x[0], x[2]) for x in o2], [(x[0], x[2]) for x in o]); self.assertEqual(sorted(x[2] for x in got2[0]["order"]), ["F-A", "F-B"])                          # plain labels: same result (determinism / own restoration)
+        same = {self.key: "F\x00A", other: "F\x00A"}; c3 = core(); h = c3._j.head() if hasattr(c3._j, "head") else None; got3 = []
+        self.assertEqual(code(self.run_, c3, plan_of=self.plan(same, sink=got3.append), events=ev, subjects=[]), "SCHEDULER_FAMILY_BURST_EXCEEDED"); self.assertEqual(got3, [])      # actual SAME family pair: refused, no evidence
+        if h is not None: self.assertEqual(c3._j.head(), h)                                                                                                                      # no Core effect
+        o3 = self.run_(c3, plan_of=self.plan(nul, burst=1), events=ev, subjects=[]); self.assertEqual({x[0]: x[2] for x in o3}[self.key], "VERIFIED")                           # restoration on the SAME core after the refusal
+    def test_a_family_that_embeds_the_separator_and_a_class_name_cannot_collide_with_another_family_class_pair(self):
+        got = []; fams = {"z/u1": "F\x00P2_HISTORICAL_REPLAY", "a/u2": "F"}
+        order = self.plan(fams, burst=1, sink=got.append)(dict.fromkeys(fams)); self.assertEqual(sorted(order), sorted(fams)); self.assertEqual(sorted((x[0], x[2]) for x in got[0]["order"]), sorted(fams.items()))
