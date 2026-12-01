@@ -57,9 +57,10 @@ def byte_string(b, max_len=2**32 - 1):
 def version_id(s):
     if not isinstance(s, str):
         raise Refusal(repr(s), code="BAD_VERSION_ID")
-    b = s.encode("utf-8")
+    try: b = str.encode(s, "utf-8")             # R56 Root151: the builtin on the actual string value; a str subclass's own `encode` override is never consulted
+    except UnicodeEncodeError: raise Refusal("unencodable VERSION_ID", code="BAD_VERSION_ID")
     if not 1 <= len(b) <= 128:
-        raise Refusal(s, code="VERSION_ID_LENGTH")
+        raise Refusal("VERSION_ID length %d" % len(b), code="VERSION_ID_LENGTH")
     return u32(len(b)) + b
 
 def id128(b):

@@ -12,7 +12,8 @@ def _n(v, width, lo, hi):
         raise ValueError("range")
     return v.to_bytes(width, "big", signed=lo < 0)
 def _vid(s):
-    b = s.encode("utf-8")
+    if not isinstance(s, str): raise ValueError("vid")
+    b = str.encode(s, "utf-8")                  # builtin on the actual value (a subclass's own `encode` is never consulted); lone surrogates raise ValueError (UnicodeEncodeError)
     if not 1 <= len(b) <= 128: raise ValueError("vid")
     return len(b).to_bytes(4, "big") + b
 def _fix(b, n):
