@@ -23,11 +23,22 @@ def _accepted_record(journals, row):
         yield r, b
 
 class RowPublication:
-    def __init__(self, path, journals, rows, tables, store, typed_binding=None):
+    def __init__(self, path, journals, rows, tables, store, typed_binding=None, gate_dependency_relation=None):
         for n, o in (("path", path), ("journals", journals), ("rows", rows), ("tables", tables), ("store", store)):
             if o is None: raise Refusal(n, code="ROW_PUBLICATION_PART_MISSING")
+        if gate_dependency_relation is not None and not callable(gate_dependency_relation): raise Refusal("gate relation", code="ROW_PUBLICATION_GATE_RELATION_PORT_INVALID")
+        self._gate_rel = gate_dependency_relation       # R56 OPTIONAL SUPPLIED (ref,row)->True relation, the same labelled port the acceptor used (source-owned relation unspecified)
         self._path, self._js, self._rows, self._t, self._st = path, journals, rows, tables, store; self._tb = typed_binding        # R55: optional supplied TypedManifestBinding; None keeps the legacy candidate equality (expression hash == row quant_manifest_hash), which is NOT a typed binding
 
+    def gate_correlation(self, row, row_hash, gref):
+        """R56 (Parent p236-243; Typed Annex p415-416): the ACCEPTED record's gate-dependency transition ref must correspond to the row's speculation mode (required IFF gated) at PUBLICATION as well, and a gated row's ref is re-checked through the supplied relation port (HELD when absent, refused when false/non-bool/raising). Fail-closed on a historical body that was accepted before the acceptor enforced it; ungated rows are unaffected."""
+        gated = row.speculation_mode == "GATED_ONE_STEP"
+        if gated != (gref is not None): raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_REF_INCONSISTENT_WITH_SPECULATION_MODE")
+        if not gated: return
+        if self._gate_rel is None: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_NOT_SUPPLIED_HELD")
+        try: ok = self._gate_rel(gref, row)
+        except Exception: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_PORT_RAISED")
+        if ok is not True: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_NOT_VERIFIED")
     def _derive(self, feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref):
         row = self._rows.load(row_hash)                                                       # committed + re-verified row only
         hit = [(r, b) for r, b in _accepted_record(self._js, row) if b["row_content_hash"] == row_hash]
@@ -39,6 +50,7 @@ class RowPublication:
         elif row.quant_manifest_hash != bytes.fromhex(rb.manifest_hash): raise Refusal(row_hash, code="ROW_FEATURE_BINDING_MISMATCH")      # legacy candidate equality (no typed binding supplied)
         ev = b["verification_evidence_ref"]; evref = Ref(ev[0], bytes.fromhex(ev[1]), bytes.fromhex(ev[2]), None if ev[3] is None else bytes.fromhex(ev[3]))
         gd = b["gate_dependency_transition_ref"]; gref = None if gd is None else Ref(gd[0], bytes.fromhex(gd[1]), bytes.fromhex(gd[2]), None if gd[3] is None else bytes.fromhex(gd[3]))
+        self.gate_correlation(row, row_hash, gref)
         c = O.CanonicalTransition(bytes.fromhex(row_hash), evref, b["sifp_fencing_epoch"], bytes.fromhex(b["canonical_commit_point_id"]), b[RA.AT.TIME_KEY], b["available_asof"], gref, b["currentness_state_at_acceptance"], b["status_event"])
         try: th = X.transition_hash(RA.transition_independent_dict(self._t, c), self._t.enums); ok = th.hex() == b["transition_hash"] and O.transition_hash(self._t, c).hex() == b["transition_hash"]
         except (ValueError, KeyError, TypeError): ok = False                                  # a record whose fields do not form a valid typed transition is refused, not propagated untyped
