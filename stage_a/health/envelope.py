@@ -84,6 +84,26 @@ def may_clear(recovery_class: str, evidence_kind: str) -> bool:
         return evidence_kind == "REVALIDATION_PROOF"
     return evidence_kind in ("FRESH_QUALIFYING_EVIDENCE", "REVALIDATION_PROOF")
 
+def recovery_class_for(e: dict, registry) -> str:
+    """Source s6 (Master Health V3): the recovery class is FIXED BY REASON CODE in a VERSIONED governed registry; the caller may not choose it. `registry(reason_code, reason_code_version) -> class | None` is SUPPLIED
+    (the real registry and its values are held; none is defined or defaulted here). Missing/blank code or version, a non-callable or raising registry, an unregistered pair or a class outside RECOVERY all refuse (fail closed on the unread)."""
+    rc, rv = e.get("REASON_CODE"), e.get("REASON_CODE_VERSION")
+    if not (isinstance(rc, str) and rc.strip() and isinstance(rv, str) and rv.strip()):
+        raise Refusal("reason code/version", code="HEALTH_REASON_CODE_MALFORMED")
+    if not callable(registry):
+        raise Refusal("registry", code="HEALTH_REASON_REGISTRY_PORT_MISSING")
+    try: cls = registry(rc, rv)
+    except Exception: raise Refusal(rc, code="HEALTH_REASON_REGISTRY_RAISED")
+    if cls is None:
+        raise Refusal(rc, code="HEALTH_REASON_CODE_UNREGISTERED")
+    if cls not in RECOVERY:
+        raise Refusal(str(cls), code="UNKNOWN_RECOVERY_CLASS")
+    return cls
+
+def may_clear_for_envelope(e: dict, registry, evidence_kind: str) -> bool:
+    """may_clear with the class resolved from the envelope's own REASON_CODE/VERSION via the supplied registry (never caller-chosen)."""
+    return may_clear(recovery_class_for(e, registry), evidence_kind)
+
 # ---- Master Health V3 invariants (sections 5, 10): aggregate masking and upstream-vs-local attribution -------------------------
 def aggregate_state(members) -> str:
     """AGGREGATE_HEALTHY cannot mask a critical member. members = iterable of (producer_reported_state, is_critical).
