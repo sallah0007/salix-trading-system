@@ -152,7 +152,9 @@ def context_views(contexts, t: int) -> dict:
     target. RESPONDS_TO_ is explanatory lineage only and affects no view. Derived, AUTHORITATIVE=False; creates no authority."""
     if isinstance(t, bool) or not isinstance(t, int): raise Refusal(repr(t), code="AS_OF_TIMESTAMP_MALFORMED")
     by = {}
-    for c in contexts:
+    for c in contexts:                                        # source iterable consumed ONCE; each element detached AS YIELDED, before any check, so later source mutation cannot mix bases
+        if not isinstance(c, dict): raise Refusal(type(c).__name__, code="CONTEXT_ID_MISSING_OR_DUPLICATE")
+        c = copy.deepcopy(c)
         i = c.get("DECISION_CONTEXT_ID")
         if not _present(i) or i in by: raise Refusal(repr(i), code="CONTEXT_ID_MISSING_OR_DUPLICATE")
         check_lineage(c); by[i] = c
