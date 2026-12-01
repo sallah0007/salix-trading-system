@@ -142,3 +142,48 @@ def fail_closed_transition(subject_kind: str, risk_reducing: bool, domain_resolv
     if domain_resolvable:
         return dict(apply=True, review=None, restoration_allowed=True)
     return dict(apply=True, review="CONTEXT_DOMAIN_RESOLUTION_FAILURE", restoration_allowed=False)
+
+
+def context_views(contexts, t: int) -> dict:
+    """V2 s8 / V4 E: the THREE REQUIRED VIEWS over a SUPPLIED set of Decision Context envelopes (the store/selection owner is not decided here; no field->store correlation is invented).
+    AS_KNOWN_THEN(t): ids whose CREATED_AT and AVAILABLE_ASOF are <= t (never EFFECTIVE_AT). CURRENT_CORRECTED: for every context, the TIPS of its CORRECTS_CONTEXT_ID chain over the whole supplied set
+    (correction never rewrites the prior context, which stays listed); more than one tip is reported AMBIGUOUS_FORK and NO tip is chosen. CURRENT_GOVERNING: contexts not replaced by any
+    SUPERSEDES_CONTEXT_ID (correction does not remove a context from governing). Lineage targets must exist in the set, may not form a cycle, and a corrector/superseder may not be CREATED before its
+    target. RESPONDS_TO_ is explanatory lineage only and affects no view. Derived, AUTHORITATIVE=False; creates no authority."""
+    if isinstance(t, bool) or not isinstance(t, int): raise Refusal(repr(t), code="AS_OF_TIMESTAMP_MALFORMED")
+    by = {}
+    for c in contexts:
+        i = c.get("DECISION_CONTEXT_ID")
+        if not _present(i) or i in by: raise Refusal(repr(i), code="CONTEXT_ID_MISSING_OR_DUPLICATE")
+        check_lineage(c); by[i] = c
+    corr, sup = {}, {}
+    for i, c in by.items():
+        for k, into in (("CORRECTS_CONTEXT_ID", corr), ("SUPERSEDES_CONTEXT_ID", sup)):
+            tgt = c.get(k)
+            if tgt is None: continue
+            if tgt not in by: raise Refusal(tgt, code="CONTEXT_LINEAGE_TARGET_UNKNOWN")
+            if isinstance(c.get("CREATED_AT"), bool) or not isinstance(c.get("CREATED_AT"), int) or isinstance(by[tgt].get("CREATED_AT"), bool) or not isinstance(by[tgt].get("CREATED_AT"), int):
+                raise Refusal(i, code="AS_OF_TIMESTAMP_MALFORMED")
+            if c["CREATED_AT"] < by[tgt]["CREATED_AT"]: raise Refusal(i, code="CONTEXT_LINEAGE_CREATED_BEFORE_TARGET")
+            into.setdefault(tgt, []).append(i)
+    for into in (corr, sup):                                  # cycle check over each lineage relation (target -> referrers)
+        for start in by:
+            seen, stack = set(), [start]
+            while stack:
+                n = stack.pop()
+                for m in into.get(n, ()):
+                    if m == start: raise Refusal(start, code="CONTEXT_LINEAGE_CYCLE")
+                    if m not in seen: seen.add(m); stack.append(m)
+    def tips(i):
+        out, stack, seen = [], [i], set()
+        while stack:
+            n = stack.pop()
+            nxt = corr.get(n, [])
+            if not nxt and n != i: out.append(n)
+            for m in nxt:
+                if m not in seen: seen.add(m); stack.append(m)
+        return sorted(out)
+    known = sorted(i for i, c in by.items() if as_of_visible(c, t))
+    cc = {i: (tips(i) or [i]) for i in sorted(by)}
+    return {"AS_KNOWN_THEN": known, "CURRENT_CORRECTED": {i: {"tips": v, "status": "AMBIGUOUS_FORK" if len(v) > 1 else "SINGLE"} for i, v in cc.items()},
+            "CURRENT_GOVERNING": sorted(i for i in by if i not in sup), "AUTHORITATIVE": False}
