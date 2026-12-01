@@ -21,7 +21,7 @@ class Provenance(unittest.TestCase):
         seen = []; o, rig, h = run(lambda s: seen.append(dict(s)) or genuine(s)); self.assertTrue(o.accepted_ok, o.failures); self.assertEqual(h, 1); self.assertEqual(len(seen), 1); s = seen[0]
         self.assertEqual((s["verification_hash"], s["materialization_hash"], s["manifest_hash"]), (o.verification.result_hash, o.materialization["materialization_hash"], o.materialization["manifest_hash"]))      # read ONCE, naming the ACTUAL run
         ev = RP.read_evidence(rig.store, rig.journals.journal("XAUUSD/H4/mom3").read_from(1)[0].body()); self.assertEqual(ev["provenance"], PROV); self.assertIsNone(ev["independence"])                           # the SAME accepted run's evidence reads back
-        l, lrig, _ = run("LEGACY"); self.assertTrue(l.accepted_ok); self.assertIsNone(lrig.store.get(RP.evidence_key(l.verification.result_hash)))                                                                  # legacy: nothing stored
+        l, lrig, _ = run("LEGACY"); self.assertTrue(l.accepted_ok); self.assertIsNone(lrig.store.get(RP.evidence_key(l.verification.result_hash, 'ATT-1')))                                                                  # legacy: nothing stored
     def test_NO_equality_or_inequality_between_the_two_code_identities_is_enforced(self):
         for src in (genuine, same): o, rig, h = run(src); self.assertTrue(o.accepted_ok, (src, o.failures))        # same SHA and different SHAs are both accepted by the presence/echo check alone
     def test_missing_record_HELD_and_malformed_foreign_or_raising_evidence_refuse_before_acceptance_with_no_journal_effect(self):
@@ -48,7 +48,7 @@ class Provenance(unittest.TestCase):
             self.assertTrue(run(src, ind())[0].accepted_ok)                                                                                 # restoration
         self.assertTrue(run(genuine)[0].accepted_ok)                                                                                        # legacy/no independence source: the relation is simply NOT claimed
     def test_evidence_linkage_a_cold_readback_gates_publication_and_a_missing_foreign_corrupt_or_drifted_record_refuses_before_PUBLISHABLE(self):
-        o, rig, h = run(same, ind()); self.assertTrue(o.accepted_ok); fk = o.admission.feature_key; key = RP.evidence_key(o.verification.result_hash); good = rig.store.get(key)[0]
+        o, rig, h = run(same, ind()); self.assertTrue(o.accepted_ok); fk = o.admission.feature_key; key = RP.evidence_key(o.verification.result_hash, 'ATT-1'); good = rig.store.get(key)[0]
         def attempt(store, **k):
             j = qualified_journal_from_simulated(rig); n = j.head().seq
             try: publication.publish(j, fk, o.verification, provenance_store=store, **k); return None, j.head().seq - n
@@ -68,7 +68,7 @@ class Provenance(unittest.TestCase):
         self.assertEqual(attempt(rig.store), (None, 1))                                                                                     # exact restoration
         k = qualified_journal_from_simulated(rig); publication.publish(k, fk, o.verification); self.assertEqual(k.head().seq, 2)             # legacy publish (no provenance_store) unchanged
     def test_a_self_consistent_REPLACEMENT_of_the_stored_evidence_is_refused_against_the_anchored_original_digest(self):
-        o, rig, h = run(same, ind()); self.assertTrue(o.accepted_ok); fk = o.admission.feature_key; key = RP.evidence_key(o.verification.result_hash); b0, etag = rig.store.get(key); anchor = lambda body: o.provenance_evidence_digest
+        o, rig, h = run(same, ind()); self.assertTrue(o.accepted_ok); fk = o.admission.feature_key; key = RP.evidence_key(o.verification.result_hash, 'ATT-1'); b0, etag = rig.store.get(key); anchor = lambda body: o.provenance_evidence_digest
         self.assertEqual(o.provenance_evidence_digest, RP.evidence_digest(json.loads(b0)["body"]))
         def attempt(**k):
             j = qualified_journal_from_simulated(rig); n = j.head().seq
@@ -90,6 +90,36 @@ class Provenance(unittest.TestCase):
             with self.assertRaises(Refusal) as x: publication.publish(j, fk, o.verification, **k)
             self.assertEqual((x.exception.code, j.head().seq), ("RUN_PROVENANCE_STORE_REQUIRED_HELD", 1))
         l, lrig, _ = run("LEGACY"); self.assertIsNone(l.provenance_evidence_digest); publication.publish(qualified_journal_from_simulated(lrig), l.admission.feature_key, l.verification)   # legacy/non-opted path unchanged
+    def test_unknown_commit_of_the_evidence_write_is_resolved_by_readback_and_a_fresh_attempt_is_not_blocked_by_an_orphan_sharing_the_verification_hash(self):
+        class Fake:
+            def __init__(s, put, get): s.put, s.get_ = put, get
+            def put_if_absent(s, k, b): return s.put(k, b)
+            def get(s, k): return s.get_(k)
+        def boom(*a): raise RuntimeError()
+        from stage_a.errors import UnknownCommit
+        def unk(*a): raise UnknownCommit("x")
+        ev = {"subject": {"attempt_id": "A", "build_id": "b", "manifest_hash": "m", "verification_hash": "v" * 8, "materialization_hash": "x"}, "provenance": dict(PROV), "independence": None}; b = RP.evidence_bytes(ev)
+        RP.store_evidence(Fake(unk, lambda k: (b, 1)), ev)                                                                              # landed, ack lost: exact readback = success
+        for put, get, code in ((unk, lambda k: None, "RUN_PROVENANCE_PERSIST_FAILED"), (unk, boom, "RUN_PROVENANCE_PERSIST_UNKNOWN_HELD"), (unk, lambda k: (b + b"x", 1), "RUN_PROVENANCE_RECORD_DIFFERS_FROM_STORED"), (lambda k, v: False, lambda k: (b + b"x", 1), "RUN_PROVENANCE_RECORD_DIFFERS_FROM_STORED")):
+            with self.assertRaises(Refusal) as e: RP.store_evidence(Fake(put, get), ev)
+            self.assertEqual(e.exception.code, code)
+        # actual pipeline: acknowledgement lost AFTER the evidence landed -> accepted, evidence exact, same attempt
+        rig = Rig(); p = package(momentum_manifest()); rig.issue(p)
+        def src(sub): rig.raw_store.lose_ack_on_next_write = True; return genuine(sub)
+        rig.pipe._provenance_source = src; o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures); self.assertEqual(len(rig.store.list_prefix("run-provenance/")), 1)
+        self.assertEqual(RP.read_evidence(rig.store, rig.journals.journal("XAUUSD/H4/mom3").read_from(1)[0].body())["provenance"], PROV)
+        # genuinely absent write: refused, nothing stored, then a legitimate NEW attempt (same feature, same verification hash) is accepted
+        rig = Rig(); p = package(momentum_manifest()); rig.issue(p)
+        def drop(sub): rig.raw_store.drop_next_write = True; return genuine(sub)
+        rig.pipe._provenance_source = drop; o = rig.pipe.run(p); self.assertFalse(o.accepted_ok); self.assertIn(("RUN_PROVENANCE", "RUN_PROVENANCE_PERSIST_FAILED"), o.failures); self.assertEqual(list(rig.store.list_prefix("run-provenance/")), [])
+        # an ORPHAN record of a prior non-accepted attempt sharing the verification hash is preserved and does not block attempt B
+        rig = Rig(); pa = package(momentum_manifest(), request_id="REQ-A", attempt_id="ATT-A", order_id="ORD-A"); rig.issue(pa); seen = []
+        rig.pipe._provenance_source = lambda sub: seen.append(sub) or genuine(sub); rig.pipe._independence_source = lambda a: (_ for _ in ()).throw(RuntimeError()); oa = rig.pipe.run(pa); self.assertFalse(oa.accepted_ok)
+        ka = RP.evidence_key(seen[0]["verification_hash"], "ATT-A"); orphan = dict(subject=dict(seen[0]), provenance=dict(PROV), independence=None); RP.store_evidence(rig.store, orphan); ob = rig.store.get(ka)[0]
+        pb = package(momentum_manifest(), request_id="REQ-B", attempt_id="ATT-B", order_id="ORD-B"); rig.issue(pb); rig.pipe._independence_source = None; ob_ = rig.pipe.run(pb)
+        self.assertTrue(ob_.accepted_ok, ob_.failures); self.assertEqual(rig.store.get(ka)[0], ob); self.assertEqual(len(rig.store.list_prefix("run-provenance/")), 2)       # orphan untouched, B has its own record
+        pb2 = package(momentum_manifest(), request_id="REQ-B", attempt_id="ATT-B", order_id="ORD-B")
+        rig.pipe._provenance_source = lambda sub: dict(genuine(sub), composer_environment="ENV-OTHER"); r = rig.pipe.run(pb2); self.assertFalse(r.accepted_ok)           # same attempt with a DIFFERENT record is still refused (foreign mismatch)
     def test_a_different_record_under_the_same_verification_is_refused_before_acceptance_and_ports_are_validated(self):
         o, rig, h = run(genuine); self.assertTrue(o.accepted_ok); rig.pipe._provenance_source = lambda s: dict(s, **dict(PROV, composer_environment="ENV-OTHER"))
         n = len(rig.journals.journal("XAUUSD/H4/mom3").read_from(1)); r = rig.pipe.run(package(momentum_manifest()))

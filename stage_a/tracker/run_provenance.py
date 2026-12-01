@@ -45,18 +45,25 @@ def check_run_provenance(subject, source, independence_source=None):
     return [], ev
 
 # ---- evidence linkage over the EXISTING ObjectStore (SUPPLIED labelled layout; not a normative wire format)
-def evidence_key(verification_hash): return "run-provenance/" + verification_hash
+def evidence_key(verification_hash, attempt_id): return "run-provenance/%s/%s" % (verification_hash, hashlib.sha256(attempt_id.encode()).hexdigest()[:32])      # per ACTUAL run (verification hash + attempt): an orphan from a failed attempt cannot block a genuine fresh attempt that shares the verification hash
 def evidence_bytes(ev):
     body = json.dumps(ev, sort_keys=True, separators=(",", ":")); return json.dumps({"body": ev, "check": hashlib.sha256(body.encode()).hexdigest()}, sort_keys=True, separators=(",", ":")).encode()
 def evidence_digest(ev): return hashlib.sha256(evidence_bytes(ev)).hexdigest()          # existing sha256 over the existing record bytes; the ORIGINAL digest is returned on the outcome so an ANCHOR OUTSIDE this store can hold it
 def store_evidence(store, ev):
-    k = evidence_key(ev["subject"]["verification_hash"]); b = evidence_bytes(ev)
-    if not store.put_if_absent(k, b):
+    k = evidence_key(ev["subject"]["verification_hash"], ev["subject"]["attempt_id"]); b = evidence_bytes(ev)
+    try: landed = store.put_if_absent(k, b)
+    except Exception:                                  # unknown commit (Blueprint p812-817): resolve by ObjectStore READBACK, never guess
+        try: g = store.get(k)
+        except Exception: raise Refusal(k, code="RUN_PROVENANCE_PERSIST_UNKNOWN_HELD")
+        if g is None: raise Refusal(k, code="RUN_PROVENANCE_PERSIST_FAILED")                    # genuinely absent: nothing landed (original evidence is never written/deleted to make a retry pass)
+        if g[0] != b: raise Refusal(k, code="RUN_PROVENANCE_RECORD_DIFFERS_FROM_STORED")
+        return
+    if not landed:
         g = store.get(k)
         if g is None or g[0] != b: raise Refusal(k, code="RUN_PROVENANCE_RECORD_DIFFERS_FROM_STORED")
 def read_evidence(store, accepted_body, *, require_independence=False, expected_digest=None, anchor_required=False):
     """Re-reads the stored evidence of an ACCEPTED run and checks it names exactly that run. HELD when absent, refused when corrupt/foreign. Never defaults."""
-    k = evidence_key(accepted_body["verification_hash"]); g = store.get(k)
+    k = evidence_key(accepted_body["verification_hash"], accepted_body["attempt_id"]); g = store.get(k)
     if g is None: raise Refusal(k, code="RUN_PROVENANCE_EVIDENCE_HELD:NOT_STORED")
     try:
         d = json.loads(g[0]); ev = d["body"]; ok = d["check"] == hashlib.sha256(json.dumps(ev, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
