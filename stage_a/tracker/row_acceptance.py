@@ -76,7 +76,10 @@ class RowAcceptor:
         for _ in range(3):
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance")
             basis = j.head(); acc = self._accepted_rows([r for r in j.read_from(1) if r.seq <= basis.seq])
-            if row_hash in acc: return acc[row_hash]                              # idempotent replay: the SAME record, no new time
+            if row_hash in acc:                                                  # idempotent replay: the SAME record, no new time - but ONLY for the SAME request; a retry naming a different evidence ref / currentness / status event / gate ref is refused, never answered with a record that does not reflect it
+                b = json.loads(acc[row_hash].body_json)
+                if (b["verification_evidence_ref"], b["currentness_state_at_acceptance"], b["status_event"], b["gate_dependency_transition_ref"]) != (_ref_j(verification_evidence_ref), currentness_state, status_event, _ref_j(gate_dependency_transition_ref)): raise Refusal(row_hash, code="ROW_ACCEPTANCE_REPLAY_DIFFERS_FROM_RECORD")
+                return acc[row_hash]
             self._check_gate(row, row_hash, gate_dependency_transition_ref)
             if row.predecessor_row_hash is not None and row.predecessor_row_hash.hex() not in acc: raise Refusal(row_hash, code="PREDECESSOR_ROW_NOT_ACCEPTED")
             cp = self._cp.derive(row_hash)
