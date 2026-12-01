@@ -1,4 +1,6 @@
 import copy
+import functools
+import inspect
 from .journal_port import HeadMismatch
 from .order import (ConstructionOrder, TrustAnchor, CLAIM_BOUND, CLAIM_CONSUMED,
                     CLAIM_RELEASED, ORDER_ISSUED, ORDER_REVOKED, ORDER_PROVENANCE)
@@ -10,11 +12,60 @@ class Refusal(Exception):
         super().__init__("%s %s" % (code, detail))
         self.code = code
 
+_IDENT_ARGS = ("subject_key", "request_id", "order_id", "claim_id")
+
+
+def _recorded(op):
+    """R56 (SIFP Durable Coordination Addendum s3: accepted AND rejected transitions are preserved): OPT-IN, SUPPLIED-SINK plumbing. When `rejected_transition_sink` was supplied, an ATTEMPTED transition that is
+    refused (a ClaimService Refusal or a journal StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonical field names, retention/PII policy
+    or custody: the record is INTERNAL (AUTHORITATIVE=False), the carrier/readback/authority are SUPPLIED by the caller, and with no sink nothing changes. `stage` = AT_HEAD when the refusal arose after a HEAD
+    basis was pinned (state-verified attempt), PRE_VALIDATION otherwise (input/lookup gates before any basis)."""
+    def deco(fn):
+        sig = inspect.signature(fn)
+        @functools.wraps(fn)
+        def wrapper(self, *a, **k):
+            if self._rej is None:
+                return fn(self, *a, **k)
+            self._pinned = None
+            try:
+                return fn(self, *a, **k)
+            except Exception as e:
+                if not (isinstance(e, Refusal) or type(e).__name__ == "StaleFence"):
+                    raise
+                try:
+                    bound = sig.bind(self, *a, **k).arguments
+                except TypeError:
+                    bound = {}
+                rec = {"transition": op, "result": "REJECTED", "code": getattr(e, "code", type(e).__name__),
+                       "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
+                       "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "AUTHORITATIVE": False}
+                for n in _IDENT_ARGS:
+                    if n in bound: rec[n] = bound[n]
+                if "order" in bound and hasattr(bound["order"], "order_id"): rec["order_id"] = bound["order"].order_id
+                try:
+                    self._rej(rec)
+                except Exception as sink_err:
+                    raise Refusal("REJECTION_SINK_RAISED", repr(e)) from sink_err
+                raise
+        return wrapper
+    return deco
+
+
+def _epoch_of(journal):
+    try:
+        v = journal.epoch
+        return v() if callable(v) else v
+    except Exception:
+        return None
+
+
 class ClaimService:
     """Authority = journal records verified immediately before each commit
     (compare-and-append on the journal head). No caller-supplied authority."""
-    def __init__(self, journal, anchor: TrustAnchor, max_fence_retries: int = 3):
+    def __init__(self, journal, anchor: TrustAnchor, max_fence_retries: int = 3, rejected_transition_sink=None):
         self._j = journal
+        self._rej = rejected_transition_sink
+        self._pinned = None
         self._anchor = anchor
         self._p = Projection()
         self._max = max_fence_retries
@@ -56,6 +107,7 @@ class ClaimService:
             self._p.sync(self._j)
             head = self._j.head()
             if head.seq == self._p.seq and head.hash == self._p.hash:
+                self._pinned = head.seq
                 return head
         raise Refusal("FENCE_RACE_EXHAUSTED", "projection never matched HEAD")
 
@@ -75,6 +127,7 @@ class ClaimService:
         raise Refusal("FENCE_RACE_EXHAUSTED")
 
     # -- public operations ----------------------------------------------------
+    @_recorded("ISSUE_ORDER")
     def issue_order(self, order: ConstructionOrder):
         """Appends an ORDER_ISSUED record. Who may append is the journal backend's access
         control plus anchor verification at use; issuing is not itself authority."""
@@ -84,6 +137,7 @@ class ClaimService:
             return ORDER_ISSUED, order.to_body()
         return self._commit(build)
 
+    @_recorded("ATTACH_PROVENANCE")
     def attach_provenance(self, order_id: str, entry: dict):
         """Appends ORDER_PROVENANCE: another requester/consumer asked for the same candidate. Never changes the order or its constraints."""
         def build(head):
@@ -106,6 +160,7 @@ class ClaimService:
         """The order if it verifies NOW on the synced journal (anchored issuer, anchored source binding, not revoked, not expired); raises Refusal otherwise. Subject is not checked: the content subject is not yet known at build start."""
         return self._verify_order(order_id, None, self._basis().seq)
 
+    @_recorded("REVOKE_ORDER")
     def revoke_order(self, order_id: str, reason: str):
         def build(head):
             if order_id not in self._p.orders:
@@ -113,6 +168,7 @@ class ClaimService:
             return ORDER_REVOKED, {"order_id": order_id, "reason": reason}
         return self._commit(build)
 
+    @_recorded("RESERVE")
     def reserve(self, *, subject_key: str, request_id: str, order_id: str, lookup_outcome):
         gate = construction_gate(lookup_outcome)
         if gate == INCOMPLETE_LOOKUP:
@@ -147,6 +203,7 @@ class ClaimService:
             return copy.deepcopy(existing)
         return copy.deepcopy(self._p.claims[claim_id])
 
+    @_recorded("CONSUME")
     def consume(self, claim_id: str, identity_ref: str):
         def build(head):
             c = self._p.claims.get(claim_id)
@@ -160,6 +217,7 @@ class ClaimService:
         self._commit(build)
         return copy.deepcopy(self._p.claims[claim_id])
 
+    @_recorded("RELEASE")
     def release(self, claim_id: str, reason: str):
         def build(head):
             c = self._p.claims.get(claim_id)
