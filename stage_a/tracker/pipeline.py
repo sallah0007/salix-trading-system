@@ -79,7 +79,7 @@ class Outcome:
         return self.accepted is not None
 
 class TrackerPipeline:
-    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None):
+    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None):
         self._store, self._claims, self._journals = store, claims, journals
         self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
@@ -93,6 +93,7 @@ class TrackerPipeline:
         if independence_source is not None and (not callable(independence_source) or provenance_source is None): raise Refusal("independence_source", code="PIPELINE_INDEPENDENCE_PORT_INVALID")
         self._independence_source = independence_source        # R56 B17 OPTIONAL SUPPLIED source-defined independence relation readback (UFV4 p70/p71); requires provenance_source
         self._provenance_source = provenance_source           # R56 B17 OPTIONAL SUPPLIED actual-run composer/evaluator provenance readback; None => legacy, unchanged
+        self._permitted_source = permitted_contract_source   # R56 B07 OPTIONAL SUPPLIED ordered-contract readback (None => PERMITTED stays HELD)
         self._fitting_source = fitting_source                # R56 OPTIONAL SUPPLIED fitting-manifest readback (Registry p132 seven duties); None => legacy, unchanged
         self._input_resolver = input_resolver                # R55: SUPPLIED resolver for s28 'every input must resolve' (None => duty stays unverified, named)
         self._ancestry_resolver = ancestry_resolver          # R54: EXPLICIT owner-supplied ancestry resolver (None => learned-derived builds are held as ancestry UNKNOWN)
@@ -141,7 +142,7 @@ class TrackerPipeline:
         return None if c is None else c.get("OUTCOME_INFORMATION_ACCESS")
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
-        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), order_access_of=(None if getattr(self, "_fitting_source", None) is None else self._order_access_of))
+        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), order_access_of=(None if getattr(self, "_fitting_source", None) is None else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None))
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed

@@ -59,6 +59,18 @@ class Fitting(unittest.TestCase):
         self.assertNotIn(("BUILD_CONFORMANCE", "OUTCOME_ACCESS_DECLARATION_CONFLICT"), a.failed)
         b = adm(lambda g, h: rec(), access=PERMIT, both=True); self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), b.failed)   # a not-consulted record does not release it either
         self.assertNotIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), adm(lambda g, h: rec()).failed)                          # restoration: FORBIDDEN both has no such hold
+    def test_BOTH_PERMITTED_with_a_supplied_ordered_contract_readback_for_THIS_order_and_build_is_released_only_by_that_relation(self):
+        def pc(**o): return lambda order_id, gens: dict(dict(order_id=order_id, declaration=PERMIT, fit_generations=gens, contract_ref="OPAQUE-CONTRACT-REF"), **o)
+        bc = lambda a: [x for x in a.failed if x[0] == "BUILD_CONFORMANCE"]
+        ok = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True, permitted_contract_source=pc()); self.assertEqual(bc(ok), []); self.assertEqual(fm(ok), [])                    # genuine ordered contract: released
+        seen = []; adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=lambda o, g: seen.append((o, g)) or pc()(o, g)); self.assertEqual(seen, [("ORD-1", (2,))])       # bound to THIS order and the build's fit generations
+        raising = lambda o, g: (_ for _ in ()).throw(RuntimeError())
+        for src, code in ((lambda o, g: None, "PERMITTED_FITTING_CONTRACT_HELD:NO_RECORD"), (raising, "PERMITTED_FITTING_CONTRACT_SOURCE_RAISED"), (lambda o, g: "x", "PERMITTED_FITTING_CONTRACT_MALFORMED"), (pc(contract_ref=""), "PERMITTED_FITTING_CONTRACT_MALFORMED"), (pc(contract_ref=3), "PERMITTED_FITTING_CONTRACT_MALFORMED"),
+                          (pc(order_id="ORD-OTHER"), "PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD"), (pc(declaration="FORBIDDEN"), "PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD"), (pc(fit_generations=(9,)), "PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD")):
+            a = adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=src); self.assertIn(("BUILD_CONFORMANCE", code), a.failed, code)
+        self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), adm(lambda g, h: rec(), access=PERMIT, both=True).failed)                                 # no relation supplied: the hard hold is unchanged
+        self.assertEqual(bc(adm(lambda g, h: rec(), permitted_contract_source=pc())), [])                                                                                                    # FORBIDDEN both: the relation is never consulted/required (legacy unaffected)
+        self.assertEqual(bc(adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True, permitted_contract_source=pc())), [])                                                # restoration
     def test_a_dict_subclass_record_is_refused_because_it_could_answer_differently_per_call(self):
         class H(dict): pass
         self.assertEqual(fm(adm(lambda g, h: H(rec()))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED")])
