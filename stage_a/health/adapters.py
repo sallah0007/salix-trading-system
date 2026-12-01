@@ -48,6 +48,25 @@ def from_gateway_late_evidence(gateway) -> HealthObservation:
     for e in ev: by[e.classification] = by.get(e.classification, 0) + 1
     return HealthObservation("GATEWAY_BINDING_NON_DELIVERY", {"late_evidence": len(ev), "by_classification": dict(sorted(by.items()))}, "gateway_late_evidence", scope="GLOBAL:GATEWAY_LATE_EVIDENCE")
 
+def from_gateway_late_evidence_for_handoff(gateway, ev, handoff_relation) -> HealthObservation:
+    """OPT-IN, SUBJECT-scoped Health evidence for ONE recorded late/settlement fact (Root193; Contract Health subject class = the exact handoff/delivery instance; a bad delivery is not collapsed into connector-wide failure).
+    The relation event -> existing handoff identity and the CURRENT owning-journal basis are SUPPLIED: `handoff_relation(ev) -> {"subject": ((field, value), ...), "pinned_heads": ((namespace, seq, hash), ...)}`. Nothing is defaulted, derived or invented here:
+    no subject enum, no global attribution, no verdict (facts only) and no claim that the relation is TRUE (the supplier owns that; the B0 producer then live-checks `pinned_heads` against the real journals and refuses stale/foreign).
+    `ev` must be one of THIS gateway's recorded evidence records (a foreign/forged record is refused). Missing/raising/malformed relation -> a refusal BEFORE any observation exists. The existing GLOBAL counts adapter is unchanged."""
+    from ..gateway.contracts import LateEvidence
+    if not isinstance(ev, LateEvidence) or ev not in gateway.late_evidence(ev.request_id, ev.consumer_id): raise Refusal("evidence", code="LATE_EVIDENCE_NOT_RECORDED_BY_THIS_GATEWAY")
+    if not callable(handoff_relation): raise Refusal("relation", code="LATE_EVIDENCE_HANDOFF_RELATION_PORT_MISSING")
+    try: rel = handoff_relation(ev)
+    except Exception: raise Refusal("relation", code="LATE_EVIDENCE_HANDOFF_RELATION_RAISED")
+    ok = isinstance(rel, dict) and set(rel) == {"subject", "pinned_heads"}
+    sub, heads = (rel.get("subject"), rel.get("pinned_heads")) if ok else (None, None)
+    ok = ok and isinstance(sub, tuple) and bool(sub) and all(isinstance(x, tuple) and len(x) == 2 and all(isinstance(y, str) and y for y in x) for x in sub)
+    ok = ok and isinstance(heads, tuple) and bool(heads) and all(isinstance(h, tuple) and len(h) == 3 and isinstance(h[0], str) and h[0] and type(h[1]) is int and h[1] >= 0 and isinstance(h[2], str) and h[2] for h in heads)
+    if not ok: raise Refusal("relation", code="LATE_EVIDENCE_HANDOFF_RELATION_MALFORMED")
+    facts = {"classification": ev.classification, "fence": ev.fence, "available_asof": ev.available_asof, "publish_log_position": ev.publish_log_position, "watermark_position": ev.watermark_position,
+             "request_id": ev.request_id, "consumer_id": ev.consumer_id, "pinned_heads": tuple(sorted(heads))}
+    return HealthObservation("GATEWAY_BINDING_NON_DELIVERY", facts, "gateway_late_evidence:%s:%s" % (ev.consumer_id, ev.request_id), subject=sub, scope="SUBJECT")
+
 def from_fw_association(assoc) -> HealthObservation:
     rets = assoc.all_returns(); by = {}
     for r in rets: by[r.return_class] = by.get(r.return_class, 0) + 1
