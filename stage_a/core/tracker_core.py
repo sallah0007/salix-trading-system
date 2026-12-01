@@ -624,6 +624,10 @@ class TrackerCore:
         if not (isinstance(subject, str) and subject and isinstance(source_ref, str) and source_ref) or not hasattr(binding, "feature_id"): raise Refusal("association", code="SUBJECT_ASSOCIATION_INVALID")
         if not isinstance(binding.feature_id, bytes) or not isinstance(binding.instrument_id, bytes) or not isinstance(binding.timeframe_id, bytes) or not isinstance(binding.feature_version, str): raise Refusal("binding types", code="SUBJECT_ASSOCIATION_INVALID")
         h = self._bhex(binding); self._commit(lambda st: (None, None) if h in st["assoc"].get(subject, []) else (None, ("SUBJECT_ASSOC", {"subject": subject, "binding": h, "source_ref": source_ref, "admission": "CALLER_ASSERTED_UNADMITTED"})))
+    def subject_associated(self, subject: str, binding) -> bool:
+        """R56: pure READ of the caller-asserted, unadmitted subject<->dependency association (`associate_subject`) that `gateway_health` already consults; True only if exactly this (subject, binding) was associated. Invents no mapping and changes no state."""
+        try: return isinstance(subject, str) and self._bhex(binding) in self._replay()["assoc"].get(subject, [])
+        except Exception: return False
     @staticmethod
     def _snapshot_id(subject, version, bhex, ref, resolved_at, acceptable, evidence_class, now, held, ra=False, rt=False, rn=False):
         return domain_hash("TRK/HEALTH_SNAPSHOT", canonical_bytes({"s": subject, "v": version, "b": bhex, "ref": repr(ref), "r": resolved_at, "a": acceptable, "c": evidence_class, "n": now, "h": held, "ra": ra, "rt": rt, "rn": rn}))
