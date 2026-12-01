@@ -7,8 +7,18 @@ from stage_a.schema.encoding import Ref
 from stage_a.tracker import row_acceptance as RA
 from stage_a.tracker.materialization import row_store as RS
 from stage_a.tracker.materialization.state_rows import StateRowBuilder
-from tests.trk_stage_a.test_r53_row_acceptance import T, FX, rig, kw, acc, Time, CP, evidence_for
+from tests.trk_stage_a.test_r53_row_acceptance import T, FX, rig, kw, acc as _acc, Time, CP, evidence_for
 from tests.trk_stage_a.test_r53_state_rows import SCHEMA, enc, dec, step_fn
+
+def dep_check(a):
+    """labelled TEST verification-time relation: the gated row's GATE_DEPENDENCY_HASH names a stored row that has a genuine ROW_ACCEPTED record in its own namespace (no hash equality invented; the source-owned relation is supplied)."""
+    def chk(row):
+        dep = a._rows.load(row.gate_dependency_hash.hex()); j = a._j.journal(RA.row_namespace(dep))
+        return any(json.loads(r.body_json)["row_content_hash"] == row.gate_dependency_hash.hex() for r in (j.read_from(1) if j.head().seq else []))
+    return chk
+def acc(a, h, **k):
+    if a._rows.load(h).speculation_mode == "GATED_ONE_STEP" and "gate_check" not in k: k["gate_check"] = dep_check(a)
+    return _acc(a, h, **k)
 
 def setup(relation="TEST", time=None):
     s, js, rows, out, a0 = rig(time=time)

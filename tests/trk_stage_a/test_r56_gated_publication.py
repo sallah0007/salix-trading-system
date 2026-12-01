@@ -24,7 +24,7 @@ from stage_a.tracker import row_acceptance as RA
 from stage_a.tracker.materialization import row_store as RS
 from stage_a.tracker.materialization.state_rows import StateRowBuilder
 from tests.trk_stage_a import test_r53_row_publication as P53
-from tests.trk_stage_a.test_r53_row_acceptance import T, FX, CP, Time, kw, acc, SCHEMA, enc, dec, step_fn
+from tests.trk_stage_a.test_r53_row_acceptance import T, FX, CP, Time, kw, SCHEMA, enc, dec, step_fn
 from tests.trk_stage_a.test_boundaries import I as BI
 
 def _world():
