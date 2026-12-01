@@ -30,8 +30,8 @@ def admit(candidate: StagedCandidate, known: dict):
         raise Refusal("ONE_HOP without a staged input", code="ONE_HOP_NO_INPUT")
     if c.input_speculation_class == ONE_HOP and len(c.staged_inputs) != 1:
         raise Refusal("ONE_HOP names %d staged sources" % len(c.staged_inputs), code="ONE_HOP_NOT_EXACTLY_ONE_STAGED_SOURCE")        # Parent p25: ONE non-speculative staged candidate (no resource/state counting invented)
-    if not c.all_content_inputs_publishable:
-        raise Refusal(c.candidate_id, code="CANDIDATE_CONTENT_INPUTS_NOT_PUBLISHABLE")                       # Parent p23-28: its own canonical content inputs must be PUBLISHABLE; a false declaration is refused, never rewritten to true
+    if c.input_speculation_class == CANONICAL_ONLY and not c.all_content_inputs_publishable:
+        raise Refusal(c.candidate_id, code="CANDIDATE_CONTENT_INPUTS_NOT_PUBLISHABLE")                       # a CANONICAL_ONLY candidate has no staged input, so the flag False is self-contradictory; never rewritten to true. For ONE_HOP the flag has NO governing carrier meaning here (Parent p23-25 / Annex p27 permit ONE non-canonical staged input); only the SOURCE's own flag/depth0 is enforced below
     for sid in c.staged_inputs:
         src = known.get(sid)
         if src is None:
