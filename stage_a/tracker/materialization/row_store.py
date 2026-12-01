@@ -101,7 +101,7 @@ class CommittedRowChain:
     def __init__(self, builder, rows: PendingRowStore):
         self._b, self._rows = builder, rows
     @staticmethod
-    def _check_staging(row, staging):
+    def _check_staging(row, staging, failed_inputs=None):
         """R56 (Parent p21-29, Annex p20-29): a GATED_ONE_STEP row is a STAGED candidate. With an OPTIONAL SUPPLIED lineage port `staging(row) -> (StagedCandidate, known) | None` the candidate is admitted through the EXISTING `speculation.admit` and its effective depth is independently recomputed BEFORE the row is committed (no candidate exists on refusal). Missing = HELD, raising/malformed/foreign = refused. The port, not this code, owns the relation between the candidate's staged source and the row's GATE_DEPENDENCY_HASH (no source defines an equality). No future accepted transition is required here (it is a post-accept stage). Ungated rows and the absence of a port are legacy, unchanged."""
         if staging is None or row.speculation_mode != "GATED_ONE_STEP": return
         from .. import speculation as SP
@@ -111,17 +111,25 @@ class CommittedRowChain:
         if not (type(got) is tuple and len(got) == 2 and type(got[0]) is SP.StagedCandidate and type(got[1]) is dict): raise Refusal("staging", code="STAGING_LINEAGE_MALFORMED")
         cand, known = got; SP.admit(cand, dict(known))
         if cand.input_speculation_class != SP.ONE_HOP: raise Refusal(cand.candidate_id, code="GATED_ROW_CANDIDATE_NOT_ONE_HOP")
+        if failed_inputs is not None:                                         # Parent V1.2 s1 p29: a failed speculative input stops ONLY its directly dependent staged work proven by lineage, BEFORE the row is committed; optional SUPPLIED readback `failed_inputs(row) -> tuple[str] | None`
+            try: fl = failed_inputs(row)
+            except Exception: raise Refusal(cand.candidate_id, code="STAGING_FAILED_INPUT_PORT_RAISED")
+            if fl is None: raise Refusal(cand.candidate_id, code="STAGING_FAILED_INPUT_LINEAGE_HELD")
+            if not (type(fl) is tuple and all(type(x) is str and x for x in fl)): raise Refusal(cand.candidate_id, code="STAGING_FAILED_INPUT_RESULT_MALFORMED")
+            k3 = dict(known); k3[cand.candidate_id] = cand
+            for fid in fl:
+                if cand.candidate_id == fid or cand.candidate_id in SP.directly_dependent(fid, k3): raise Refusal(cand.candidate_id, code="STAGED_CANDIDATE_DEPENDS_ON_FAILED_INPUT")
         k2 = dict(known); k2[cand.candidate_id] = cand
         if SP.effective_depth(cand.candidate_id, k2) != cand.transitive_speculation_depth or cand.transitive_speculation_depth > 1: raise Refusal(cand.candidate_id, code="EFFECTIVE_DEPTH_DIFFERS_FROM_DECLARED")
-    def step(self, step_fn, predecessor_hash, inputs, staging=None, **row_kw):
+    def step(self, step_fn, predecessor_hash, inputs, staging=None, failed_inputs=None, **row_kw):
         pred = None if predecessor_hash is None else self._rows.load(predecessor_hash)
         row = self._b.step(step_fn, pred, inputs, **row_kw)
-        self._check_staging(row, staging)
+        self._check_staging(row, staging, failed_inputs)
         return row, self._rows.commit(row)
-    def step_typed(self, route, predecessor_hash, inputs, staging=None, **row_kw):
+    def step_typed(self, route, predecessor_hash, inputs, staging=None, failed_inputs=None, **row_kw):
         """R56 OPTIONAL typed route: `route.prepare` certifies and binds BEFORE the predecessor is stepped or anything is committed; the transition is the typed manifest's own program set from the exact LOADED prior tuple; the projection is the declared supplied program. Legacy `step` is unchanged."""
         step_fn, b = route.prepare(self._b)
         pred = None if predecessor_hash is None else self._rows.load(predecessor_hash)
         row = b.step(step_fn, pred, inputs, **row_kw)
-        self._check_staging(row, staging)
+        self._check_staging(row, staging, failed_inputs)
         return row, self._rows.commit(row)
