@@ -329,8 +329,17 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
                            learned_derived=bool(m.data["fit_refs"]))
     except Refusal as e:
         fail("BUILD_OUTPUT_CONTRACT", e.code)
+    pc_held = False
+    _bo = pkg.build_output; _decl = (pkg.request_record or {}).get("OUTCOME_INFORMATION_ACCESS"); _bdecl = _bo.get("OUTCOME_INFORMATION_ACCESS") if isinstance(_bo, dict) else None
+    if permitted_contract_source is not None and "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT" in (_decl, _bdecl):          # R56 B07 (Root #295): a supplied contract echo can never override the ORDER's own stored constraint. Read ONCE BEFORE the contract source is consulted, independent of fitting_source/fit refs.
+        if order_access_of is None: fail("BUILD_CONFORMANCE", "PERMITTED_ORDER_ACCESS_READBACK_NOT_SUPPLIED_HELD"); pc_held = True
+        else:
+            try: _oa = order_access_of(pkg.order_id)
+            except Exception: fail("BUILD_CONFORMANCE", "PERMITTED_ORDER_ACCESS_READBACK_HELD"); pc_held = True
+            else:
+                if not (_oa == _decl == _bdecl == "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT"): fail("BUILD_CONFORMANCE", "PERMITTED_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER"); pc_held = True
     try:
-        pc = None if permitted_contract_source is None else (lambda: permitted_contract_source(pkg.order_id, tuple(sorted(f["generation"] for f in m.data["fit_refs"]))))      # R56 B07 optional supplied readback; None => the hard hold is unchanged
+        pc = None if (permitted_contract_source is None or pc_held) else (lambda: permitted_contract_source(pkg.order_id, tuple(sorted(f["generation"] for f in m.data["fit_refs"]))))      # R56 B07 optional supplied readback; None => the hard hold is unchanged
         check_conformance(pkg.build_output, conformance, (pkg.request_record or {}).get("OUTCOME_INFORMATION_ACCESS"), pc, {"order_id": pkg.order_id, "fit_generations": tuple(sorted(f["generation"] for f in m.data["fit_refs"]))})            # Tracker-originated verification evidence; none supplied => FORBIDDEN is held
         # R18: the declaration compared above comes from the request_record SUPPLIED INSIDE the BuildPackage. The ORDER's own stored OIA constraint (ClaimService.verified_order.constraints) IS readable and is correlated by the optional fitting/order readback (`order_access_of`, R56) when that is supplied;
         # without it this equality is STRUCTURAL only and governed-before-build binding is unverified.

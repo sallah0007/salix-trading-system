@@ -62,15 +62,49 @@ class Fitting(unittest.TestCase):
     def test_BOTH_PERMITTED_with_a_supplied_ordered_contract_readback_for_THIS_order_and_build_is_released_only_by_that_relation(self):
         def pc(**o): return lambda order_id, gens: dict(dict(order_id=order_id, declaration=PERMIT, fit_generations=gens, contract_ref="OPAQUE-CONTRACT-REF"), **o)
         bc = lambda a: [x for x in a.failed if x[0] == "BUILD_CONFORMANCE"]
-        ok = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True, permitted_contract_source=pc()); self.assertEqual(bc(ok), []); self.assertEqual(fm(ok), [])                    # genuine ordered contract: released
-        seen = []; adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=lambda o, g: seen.append((o, g)) or pc()(o, g)); self.assertEqual(seen, [("ORD-1", (2,))])       # bound to THIS order and the build's fit generations
+        ok = adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True, permitted_contract_source=pc(), order_access_of=lambda o: PERMIT); self.assertEqual(bc(ok), []); self.assertEqual(fm(ok), [])                    # genuine ordered contract: released
+        seen = []; adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=lambda o, g: seen.append((o, g)) or pc()(o, g), order_access_of=lambda o: PERMIT); self.assertEqual(seen, [("ORD-1", (2,))])       # bound to THIS order and the build's fit generations
         raising = lambda o, g: (_ for _ in ()).throw(RuntimeError())
         for src, code in ((lambda o, g: None, "PERMITTED_FITTING_CONTRACT_HELD:NO_RECORD"), (raising, "PERMITTED_FITTING_CONTRACT_SOURCE_RAISED"), (lambda o, g: "x", "PERMITTED_FITTING_CONTRACT_MALFORMED"), (pc(contract_ref=""), "PERMITTED_FITTING_CONTRACT_MALFORMED"), (pc(contract_ref=3), "PERMITTED_FITTING_CONTRACT_MALFORMED"),
                           (pc(order_id="ORD-OTHER"), "PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD"), (pc(declaration="FORBIDDEN"), "PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD"), (pc(fit_generations=(9,)), "PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD")):
-            a = adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=src); self.assertIn(("BUILD_CONFORMANCE", code), a.failed, code)
+            a = adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=src, order_access_of=lambda o: PERMIT); self.assertIn(("BUILD_CONFORMANCE", code), a.failed, code)
         self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), adm(lambda g, h: rec(), access=PERMIT, both=True).failed)                                 # no relation supplied: the hard hold is unchanged
-        self.assertEqual(bc(adm(lambda g, h: rec(), permitted_contract_source=pc())), [])                                                                                                    # FORBIDDEN both: the relation is never consulted/required (legacy unaffected)
-        self.assertEqual(bc(adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True, permitted_contract_source=pc())), [])                                                # restoration
+        self.assertEqual(bc(adm(lambda g, h: rec(), permitted_contract_source=pc(), order_access_of=lambda o: PERMIT)), [])                                                                                                    # FORBIDDEN both: the relation is never consulted/required (legacy unaffected)
+        self.assertEqual(bc(adm(lambda g, h: rec(target_outcome_consulted=True), access=PERMIT, both=True, permitted_contract_source=pc(), order_access_of=lambda o: PERMIT)), [])                                                # restoration
+    def test_ACTUAL_PIPELINE_PERMITTED_contract_source_never_overrides_the_stored_order_even_without_a_fitting_source(self):
+        """Root #295: with fitting_source=None a supplied contract echo must not override the ORDER's stored OIA constraint (read through ClaimService.verified_order BEFORE the contract is consulted). SUPPLIED TEST contract; SIM, unqualified, no norm/carrier/principal invented."""
+        from stage_a.composer import order_authority as OA
+        from stage_a.composer.build_gate import accept_build_start as abs_
+        from tests.trk_stage_a.test_r29_intake_order import issue, br, rec as orec
+        PC = lambda o, g: dict(order_id=o, fit_generations=g, declaration=PERMIT, contract_ref="SUPPLIED-TEST-CONTRACT")
+        def run(stored, declared, *, src=PC, ordered=True):
+            rig = Rig(fits=FITS, ancestry_resolver=lambda *a: genuine_resolver(*a)); oid = OA.order_id_for("cand-1"); p0 = package(momentum_manifest(fit_refs=FR), order_id=oid)
+            if src is not None: rig.pipe._permitted_source = src
+            if ordered: sk = admit(p0, accepted_fit_generations=FITS, conformance=SIM_CONF).subject_key; issue(rig.claims, orec(**({} if stored is None else {"OUTCOME_INFORMATION_ACCESS": stored, "RESEARCH_FAMILY_REFERENCE": "fam-1"})), subject_key=sk); abs_(rig.claims, oid, br(OUTCOME_INFORMATION_ACCESS=stored, RESEARCH_FAMILY_REFERENCE="fam-1"))
+            else: rig.issue(p0)
+            p = dataclasses.replace(p0, request_record=dict(p0.request_record or {}, OUTCOME_INFORMATION_ACCESS=declared), build_output=dict(p0.build_output, OUTCOME_INFORMATION_ACCESS=declared))
+            o = rig.pipe.run(p); return o, rig, oid, None
+        o, rig, oid, _ = run("FORBIDDEN", "FORBIDDEN", src=None); self.assertTrue(o.accepted_ok, o.failures)                                                                            # legacy FORBIDDEN restoration
+        o, rig, oid, _ = run("PERMITTED_UNDER_DECLARED_FITTING_CONTRACT", PERMIT); self.assertEqual(rig.claims.verified_order(oid).constraints["OUTCOME_INFORMATION_ACCESS"], PERMIT); self.assertTrue(o.accepted_ok, o.failures)   # genuine matching PERMITTED stored order: positive
+        lin = rig.claims.lineage(oid)
+        o, rig, oid, _ = run("FORBIDDEN", PERMIT); self.assertEqual(rig.claims.verified_order(oid).constraints["OUTCOME_INFORMATION_ACCESS"], "FORBIDDEN")
+        self.assertFalse(o.accepted_ok); self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER"), o.failures); self.assertIsNone(o.accepted); self.assertIsNone(o.materialization)   # contradictory FORBIDDEN order refuses BEFORE materialization/acceptance
+        self.assertEqual(rig.claims.lineage(oid), lin)                                                                                                                     # no claim/lineage effect from the refused run
+        seen = []; o, *_ = run("FORBIDDEN", PERMIT, src=lambda oo, g: seen.append(oo) or PC(oo, g)); self.assertEqual(seen, []); self.assertFalse(o.accepted_ok)                      # the contract source is NOT consulted once the order contradicts
+        o, *_ = run("FORBIDDEN", PERMIT, ordered=False); self.assertFalse(o.accepted_ok); self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER"), o.failures)
+        o, *_ = run("FORBIDDEN", PERMIT, src=None); self.assertFalse(o.accepted_ok); self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE"), o.failures)  # no contract port: the hard hold is unchanged
+        # unreadable / foreign order: the readback raises (no such order) -> HELD, never defaulted
+        rig = Rig(fits=FITS, ancestry_resolver=lambda *a: genuine_resolver(*a)); rig.pipe._permitted_source = PC; p0 = package(momentum_manifest(fit_refs=FR), order_id="ORD-NEVER-ISSUED")
+        p = dataclasses.replace(p0, request_record=dict(p0.request_record or {}, OUTCOME_INFORMATION_ACCESS=PERMIT), build_output=dict(p0.build_output, OUTCOME_INFORMATION_ACCESS=PERMIT)); o = rig.pipe.run(p); self.assertFalse(o.accepted_ok)
+        self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_ORDER_ACCESS_READBACK_HELD"), o.failures)
+        # admit-level: BOTH declarations must equal the stored order value (a half-declared PERMITTED package is refused by the order relation itself, not only by the declaration-conflict check)
+        pcs = lambda o, g: dict(order_id=o, fit_generations=g, declaration=PERMIT, contract_ref="X"); DIFF = ("BUILD_CONFORMANCE", "PERMITTED_PACKAGE_ACCESS_DECLARATION_DIFFERS_FROM_ORDER")
+        self.assertIn(DIFF, adm(lambda g, h: rec(), access=PERMIT, both=False, permitted_contract_source=pcs, order_access_of=lambda o: PERMIT).failed)                                        # request_record PERMITTED, build_output FORBIDDEN
+        p1 = package(momentum_manifest(fit_refs=FR)); p1 = dataclasses.replace(p1, build_output=dict(p1.build_output, OUTCOME_INFORMATION_ACCESS=PERMIT))
+        self.assertIn(DIFF, admit(p1, accepted_fit_generations=FITS, conformance=SIM_CONF, permitted_contract_source=pcs, order_access_of=lambda o: PERMIT).failed)                           # build_output PERMITTED, request_record FORBIDDEN
+        self.assertNotIn(DIFF, adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=pcs, order_access_of=lambda o: PERMIT).failed)                                       # restoration
+        # admit-level: contract source without any order readback port is HELD (no silent skip)
+        a = adm(lambda g, h: rec(), access=PERMIT, both=True, permitted_contract_source=lambda o, g: dict(order_id=o, fit_generations=g, declaration=PERMIT, contract_ref="X")); self.assertIn(("BUILD_CONFORMANCE", "PERMITTED_ORDER_ACCESS_READBACK_NOT_SUPPLIED_HELD"), a.failed)
     def test_a_dict_subclass_record_is_refused_because_it_could_answer_differently_per_call(self):
         class H(dict): pass
         self.assertEqual(fm(adm(lambda g, h: H(rec()))), [("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED")])
