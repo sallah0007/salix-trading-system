@@ -241,15 +241,32 @@ def _check_ancestry(pkg, m, a, resolver):
     a.ancestry = ("PASS_CANDIDATE", "")
 
 UPSTREAM_METADATA_KEYS = ("UPSTREAM_MODEL_ID", "UPSTREAM_MODEL_VERSION", "UPSTREAM_TRAIN_WINDOW", "UPSTREAM_PREDICTION_TS", "UPSTREAM_EVIDENCE_CLASS", "CAUSAL_GENERATION_METHOD")      # field NAMES from MLCore p998 (the last is the source's "causal generation method", label is a CANDIDATE); values are OPAQUE: no codec, domain, enum, time unit or VERSION==GENERATION_ID equality is chosen here
+_TYPED_SCALARS = (str, int, float, bool, type(None), bytes)
+def _typed_eq(x, y):
+    """Recursive TYPED equality of OPAQUE values: exact type at every level (no bool/int/float conflation, no tuple/list conflation). Returns True/False, or None for a shape this check does not support (never coerced by repr/str/hash)."""
+    if type(x) is not type(y): return False if all(type(v) in _TYPED_SCALARS + (tuple, list, dict) for v in (x, y)) else None
+    if type(x) in _TYPED_SCALARS: return x == y
+    if type(x) in (tuple, list):
+        if len(x) != len(y): return False
+        r = [_typed_eq(i, j) for i, j in zip(x, y)]
+        return None if None in r else all(r)
+    if type(x) is dict:
+        if list(sorted(x, key=repr)) != list(sorted(y, key=repr)) or any(type(k) is not str for k in x): return False if all(type(k) is str for k in list(x) + list(y)) else None
+        r = [_typed_eq(x[k], y[k]) for k in x]
+        return None if None in r else all(r)
+    return None
 def _check_upstream_metadata(pkg, m, a, source, fail):
     """R56 BATCH 40 (MLCore p997/p998; Root195): through an OPTIONAL SUPPLIED subject-bound readback `source(feature_key, upstream_model_id, upstream_generation_id) -> dict|None`, a learned-derived build's package metadata must equal the independently supplied record BEFORE any effect. The record must echo THIS subject (`SUBJECT` = instrument, timeframe, feature_id, feature_version, upstream_model_id, upstream_generation_id) and carry each source-named key; the package's `build_output` must carry the same keys with type-exact equal opaque values. Missing basis (no record, key absent either side) is HELD, a foreign/changed/malformed/raising readback FAILS. No receipt presence is a causal proof; whether the Tracker package must carry these at all stays a source-owner decision, so this is opt-in only (no source => legacy admission unchanged). Real metadata instances are HELD."""
     import copy
     if not m.data["fit_refs"]: return
-    bo = pkg.build_output if isinstance(pkg.build_output, dict) else {}
+    live = pkg.build_output if isinstance(pkg.build_output, dict) else {}
+    try: bo = copy.deepcopy(live)                                                            # pinned BEFORE the callback: every comparison below uses THIS snapshot, never the caller-owned alias
+    except Exception: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_MALFORMED")
     mid, gid = bo.get("UPSTREAM_MODEL_ID"), bo.get("UPSTREAM_GENERATION_ID")
     if a.feature_key is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:SUBJECT_IDENTITY_NOT_DERIVED")
     try: rec = source(a.feature_key, mid, gid)
     except Exception: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_SOURCE_RAISED")
+    if _typed_eq(live, bo) is False: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE")      # a callback-driven change to the original package refuses before any further claim
     if rec is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:NO_RECORD")
     if type(rec) is not dict: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_MALFORMED")
     try: rec = copy.deepcopy(rec)
@@ -259,7 +276,9 @@ def _check_upstream_metadata(pkg, m, a, source, fail):
     for key in UPSTREAM_METADATA_KEYS:
         if bo.get(key) in (None, "", (), [], {}): return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:PACKAGE_FIELD_MISSING:" + key)
         if rec.get(key) in (None, "", (), [], {}): return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:READBACK_FIELD_MISSING:" + key)
-        if type(bo[key]) is not type(rec[key]) or bo[key] != rec[key]: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_DIFFERS:" + key)
+        eq = _typed_eq(bo[key], rec[key])
+        if eq is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:UNSUPPORTED_VALUE_SHAPE:" + key)
+        if not eq: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_DIFFERS:" + key)
 
 def _check_inputs(m, resolver, fail):
     """R55 (Composer s28 'Every input must resolve to a Tracker identity or a returned node. Dangling or unresolved input fails'). The EXTERNAL input names are the manifest's declared `inputs` PLUS the `name` of every input-op leaf node; each must resolve through the SUPPLIED `resolver(name) -> True` (a Tracker identity). A node ID never witnesses an input NAME: a leaf named like its own external input (or a computed node given that name) would otherwise self-certify a still-unresolved input by namespace collision, so `returned_nodes` is deliberately EMPTY for leaves (internal node-to-node references are checked at manifest parse as DANGLING_ARG; no key exists for an input that is another build's returned node, so that case is only resolvable if the supplied resolver itself answers True). Anything not exactly True, or a raising resolver, is UNRESOLVED and fails. Returns the unverified-duty reason: a supplied resolver is NOT Tracker-originated duty evidence, so the mandatory duty stays unverified for qualified acceptance (DutyEvidence decides)."""

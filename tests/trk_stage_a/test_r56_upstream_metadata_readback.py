@@ -41,4 +41,22 @@ class UpstreamMetadata(unittest.TestCase):
         self.assertEqual(um(adm(boom)), one("UPSTREAM_METADATA_SOURCE_RAISED"))
     def test_returned_record_is_snapshotted_before_comparison(self):
         r = rec(); a = adm(lambda *a: r); r["UPSTREAM_EVIDENCE_CLASS"] = "later"; self.assertEqual(um(a), [])      # SCOPE: the returned verdict is not changed by a post-return mutation; says nothing about a source that answers differently per call
+    def test_callback_cannot_change_the_original_package_and_pass(self):
+        # Root197 finding 1: the source mutates the caller-owned build_output (model + version) and answers for the new values with the ORIGINAL subject
+        p = package(momentum_manifest(fit_refs=FR)); p = dataclasses.replace(p, build_output=dict(p.build_output, **META)); orig = dict(p.build_output)
+        def src(fk, mid, gid):
+            p.build_output["UPSTREAM_MODEL_ID"] = "FOREIGN-MODEL"; p.build_output["UPSTREAM_MODEL_VERSION"] = "FOREIGN-VERSION"
+            return rec(UPSTREAM_MODEL_ID="FOREIGN-MODEL", UPSTREAM_MODEL_VERSION="FOREIGN-VERSION")
+        a = admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, upstream_metadata_source=src); self.assertEqual(um(a), one("UPSTREAM_METADATA_PACKAGE_CHANGED_BY_SOURCE"))
+        p.build_output.clear(); p.build_output.update(orig)                                              # same package, original dict restored, genuine source: no metadata failure
+        self.assertEqual(um(admit(p, accepted_fit_generations=FITS, conformance=SIM_CONF, upstream_metadata_source=lambda *a: rec())), [])
+    def test_nested_typed_equality_no_bool_int_float_conflation_and_unsupported_is_held(self):
+        for w in ((0.0, 90), (False, 90), (0, 90.0), [0, 90]):
+            self.assertEqual(um(adm(lambda *a, w=w: rec(UPSTREAM_TRAIN_WINDOW=w))), one("UPSTREAM_METADATA_DIFFERS:UPSTREAM_TRAIN_WINDOW"), w)
+        for w in ((0,), (0, 90, 1)): self.assertEqual(um(adm(lambda *a, w=w: rec(UPSTREAM_TRAIN_WINDOW=w))), one("UPSTREAM_METADATA_DIFFERS:UPSTREAM_TRAIN_WINDOW"), w)      # a prefix is not equal (zip would truncate)
+        self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_TRAIN_WINDOW=(0, 90)))), [])
+        nest = {"a": (1, [2.5, "x"])}
+        self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=dict(nest)), bo={"UPSTREAM_EVIDENCE_CLASS": dict(nest)})), [])
+        self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS={"a": (1, [2, "x"])}), bo={"UPSTREAM_EVIDENCE_CLASS": dict(nest)})), one("UPSTREAM_METADATA_DIFFERS:UPSTREAM_EVIDENCE_CLASS"))
+        o = object(); self.assertEqual(um(adm(lambda *a: rec(UPSTREAM_EVIDENCE_CLASS=o), bo={"UPSTREAM_EVIDENCE_CLASS": o})), one("UPSTREAM_METADATA_HELD:UNSUPPORTED_VALUE_SHAPE:UPSTREAM_EVIDENCE_CLASS"))      # never coerced by repr/str: HELD, not a claimed equality
 if __name__ == "__main__": unittest.main()
