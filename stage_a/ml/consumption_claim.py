@@ -21,7 +21,7 @@ class ConsumptionClaim:
 
 class ClaimLedger:
     def __init__(self): self._c = {}; self._order = []
-    def record(self, claim: ConsumptionClaim, *, manifest_feed_era_id: Optional[str] = None) -> ConsumptionClaim:
+    def record(self, claim: ConsumptionClaim, *, manifest_feed_era_id: Optional[str] = None, family_ledger_readback=None) -> ConsumptionClaim:
         c = claim
         if not (isinstance(c, ConsumptionClaim) and _s(c.claim_id) and _s(c.consumer_binding_id) and _s(c.manifest_id) and _i(c.claim_ts) and type(c.authority_bearing) is bool): raise Refusal("claim", code="CONSUMPTION_CLAIM_MALFORMED")
         if c.authority_bearing:
@@ -31,6 +31,15 @@ class ClaimLedger:
         if not _s(c.feed_era_id): raise Refusal(c.claim_id, code="FEED_ERA_ID_MISSING")
         if manifest_feed_era_id is None: raise Refusal(c.claim_id, code="MANIFEST_FEED_ERA_UNSUPPLIED_HELD")                          # era isolation cannot be checked without the manifest's era: held, not assumed equal
         if manifest_feed_era_id != c.feed_era_id: raise Refusal(c.claim_id, code="FEED_ERA_MISMATCH")
+        if family_ledger_readback is not None and c.authority_bearing:
+            # OPT-IN CANDIDATE consultation (s5: the ledger state ref must be the one ACTUALLY consulted): a SUPPLIED readback(state_ref) must return a FamilyLedgerRef EXACTLY equal to the claimed one
+            # (version, hash, AVAILABLE_ASOF). The real governed ledger, its encoding and admission are held; no readback = legacy behaviour (shape/time checks only, NOT proof of consultation).
+            if not callable(family_ledger_readback): raise Refusal(c.claim_id, code="FAMILY_LEDGER_READBACK_PORT_INVALID")
+            try: got = family_ledger_readback(c.family_ledger.state_ref)
+            except Exception: raise Refusal(c.claim_id, code="FAMILY_LEDGER_READBACK_RAISED")
+            if got is None: raise Refusal(c.claim_id, code="FAMILY_LEDGER_STATE_NOT_FOUND")
+            if type(got) is not FamilyLedgerRef: raise Refusal(c.claim_id, code="FAMILY_LEDGER_READBACK_MALFORMED")
+            if got != c.family_ledger: raise Refusal(c.claim_id, code="FAMILY_LEDGER_STATE_DIFFERS_FROM_CLAIMED")
         old = self._c.get(c.claim_id)
         if old is not None:
             if old != c: raise Refusal(c.claim_id, code="CONSUMPTION_CLAIM_IMMUTABLE")           # later exposure/ledger changes never rewrite the historical binding
