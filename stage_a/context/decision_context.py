@@ -64,9 +64,53 @@ def check_envelope(o: dict, control_applicability=None) -> None:
         m = [k for k in HUMAN_MIRROR if o.get(k) is None]
         if m:
             raise Refusal(",".join(m), code="HUMAN_MIRROR_FIELD_MISSING")
+    check_lineage(o)
     basis = copy.deepcopy(o)
     _control_pair(o, o["ORIGIN"], control_applicability)
     if o != basis: raise Refusal("envelope", code="CONTROL_APPLICABILITY_ENVELOPE_CHANGED_DURING_CHECK")          # defensive: the accepted input must be exactly what was validated (readback once)
+
+LINEAGE_FIELDS = ("CORRECTS_CONTEXT_ID", "RESPONDS_TO_CONTEXT_ID", "SUPERSEDES_CONTEXT_ID")
+
+
+def check_lineage(o: dict) -> None:
+    """V4 A0/C: CORRECTS_/RESPONDS_TO_/SUPERSEDES_CONTEXT_ID are conditional lineage references to a PRIOR context. When present they must be non-blank strings and may never name the
+    context itself (a context is immutable and append-only: it cannot correct, answer or replace itself). Whether the referenced prior context exists is the store's check (not here);
+    the source states no further relation, none is invented."""
+    for k in LINEAGE_FIELDS:
+        if k in o and o[k] is not None:
+            if not _present(o[k]): raise Refusal(k, code="CONTEXT_LINEAGE_REF_MALFORMED")
+            if o[k] == o.get("DECISION_CONTEXT_ID"): raise Refusal(k, code="CONTEXT_LINEAGE_SELF_REFERENCE")
+
+
+def verify_drive_mirror(o: dict, read_pinned_revision, content_hash_fn, canonical_object_hash_fn=None) -> dict:
+    """V4 F: DRIVE_MIRROR_DIVERGENCE is evaluated against the EXACT pinned DRIVE_REVISION_ID and its mirrored FULL_DECISION_TEXT / CONTENT_HASH, never a later Drive head. Supplied ports (the
+    Coder may read Drive but never write it): `read_pinned_revision(DRIVE_FILE_ID, DRIVE_REVISION_ID) -> str` (the pinned revision's text), `content_hash_fn(text) -> str` (the SALIX CONTENT_HASH rule is NOT
+    specified by the source, so it is supplied, never defaulted), optional `canonical_object_hash_fn(envelope) -> str`. A pinned-revision text/hash mismatch, a mirror whose own text no longer
+    hashes to its CONTENT_HASH, an unrecoverable pinned revision, or a canonical-object mismatch is FAIL-CLOSED (raises); with no canonical hash rule supplied the canonical check is reported
+    NOT_PERFORMED, never silently passed. A pass is not a gate clearance and creates no authority."""
+    if o.get("ORIGIN") != "HUMAN_GOVERNANCE": raise Refusal(str(o.get("ORIGIN")), code="DRIVE_MIRROR_ONLY_FOR_HUMAN_GOVERNANCE")
+    m = [k for k in HUMAN_MIRROR if o.get(k) is None]
+    if m: raise Refusal(",".join(m), code="HUMAN_MIRROR_FIELD_MISSING")
+    if not (callable(read_pinned_revision) and callable(content_hash_fn)): raise Refusal("ports", code="DRIVE_MIRROR_PORT_INVALID")
+    text, want = o["FULL_DECISION_TEXT"], o["CONTENT_HASH"]
+    try: mirrored_ok = content_hash_fn(text) == want
+    except Exception: raise Refusal("content_hash_fn", code="DRIVE_MIRROR_PORT_RAISED")
+    if not mirrored_ok: raise Refusal("mirror text vs CONTENT_HASH", code="DRIVE_MIRROR_DIVERGENCE")
+    try: pinned = read_pinned_revision(o["DRIVE_FILE_ID"], o["DRIVE_REVISION_ID"])
+    except Exception: raise Refusal("pinned revision", code="DRIVE_PINNED_REVISION_UNRECOVERABLE")
+    if not isinstance(pinned, str): raise Refusal("pinned revision", code="DRIVE_PINNED_REVISION_UNRECOVERABLE")
+    try: pinned_ok = pinned == text and content_hash_fn(pinned) == want
+    except Exception: raise Refusal("content_hash_fn", code="DRIVE_MIRROR_PORT_RAISED")
+    if not pinned_ok: raise Refusal("pinned revision text/hash", code="DRIVE_MIRROR_DIVERGENCE")
+    canon = "NOT_PERFORMED_NO_HASH_RULE_SUPPLIED"
+    if canonical_object_hash_fn is not None:
+        if not callable(canonical_object_hash_fn): raise Refusal("ports", code="DRIVE_MIRROR_PORT_INVALID")
+        try: ok = canonical_object_hash_fn(copy.deepcopy(o)) == o["CANONICAL_CONTEXT_OBJECT_HASH"]
+        except Exception: raise Refusal("canonical_object_hash_fn", code="DRIVE_MIRROR_PORT_RAISED")
+        if not ok: raise Refusal("canonical object", code="DRIVE_MIRROR_DIVERGENCE")
+        canon = "VERIFIED"
+    return {"pinned_revision": "VERIFIED", "canonical_object": canon, "AUTHORITATIVE": False}
+
 
 def check_status_event(e: dict, context_known: bool) -> None:
     """A status event without its DECISION_CONTEXT_ID is refused (STATUS_WITHOUT_REQUIRED_CONTEXT = FAIL_CLOSED) -- except the
