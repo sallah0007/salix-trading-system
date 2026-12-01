@@ -187,6 +187,17 @@ def test_g1_equality_at_fence_excluded_and_ob1_positive_control():
     assert gw.resolve("a", _entry(), I, I, 3, 10, _health()).reason == "NOT_AVAILABLE_BEFORE_FENCE"
     assert isinstance(_gw(avail=9).resolve("b", _entry(), I, I, 3, 10, _health()), G.Binding)     # OB1: eligible is not refused
 
+def test_g1_older_row_delivered_when_fence_equal_row_also_published_either_order():
+    # TR-10 walk gap: the eligible filter must be strict (< fence). With `<=` the fence-equal row joins the
+    # candidates and the resolver returns MULTIPLE_CANDIDATES instead of the causally valid older row.
+    for order in ((9, 10), (10, 9)):
+        gw = _gw(avail=order[0], step=3)
+        gw.publish(_row(avail=order[1], step=3, ver="f1", visible=4))
+        # distinct rows: make the second differ so it is not collapsed as an equal duplicate
+        r = gw.resolve("x", _entry(), I, I, 3, 10, _health())
+        assert isinstance(r, G.Binding), (order, r)
+
+
 def test_g2_late_visibility_is_classified_not_widened():
     assert _gw(avail=4, visible=12).resolve("a", _entry(), I, I, 3, 10, _health()).reason == "LATE_VISIBILITY"
 
