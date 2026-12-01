@@ -142,7 +142,7 @@ class TrackerPipeline:
         return None if c is None else c.get("OUTCOME_INFORMATION_ACCESS")
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
-        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), order_access_of=(None if getattr(self, "_fitting_source", None) is None else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None))
+        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None))
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
