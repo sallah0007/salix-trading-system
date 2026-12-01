@@ -27,7 +27,14 @@ from .test_r26_snapshot import REG
 from .test_r24_core import facts
 from stage_a.tracker import snapshot_carrier as SC
 from .test_r44_snapshot_carrier import HI
-from .test_r56_consumer_request import H
+from .test_r56_consumer_request import H, req
+from .test_r56_response_issue import registry as _registry, issuer as _issuer, CTX as RCTX
+from .r56_consume_world import MLF
+from stage_a.gateway import binding_registry as BR, context_delivery as CD, consumer_request as CRQ, response_issue as RI
+from stage_a.ops.context_delivery_wiring import store_resolver
+from stage_a.context.event_context_store import EventContextStore as ECS
+from .test_r55_stored_context_route import enc as cenc, dec as cdec, ident as cident, cols as ccols, validator as cvalid
+from .test_r55_consumer_context_path import mlh1
 from .test_r56_feature_view_durable import enc, dec
 from .r56_consume_world import GRANTS, summ
 from .test_r53_ml_view_in_consumer_path import ident
@@ -35,6 +42,11 @@ approve_test_adapter(FileObjectStore)
 from .test_r37_sim_publication_path import supplied as _supplied
 FA_ID = _supplied().feature_id
 FKC = FeatureKey(Scope("XAUUSD", "H4"), "mom5", "1"); FC_ID = b"C" * 16        # a third, USABLE separate feature (no required upstream)
+H1_KEY = "TESTREQ/h1/I1"; PKG_KEY = "TESTREQ/package/I1"; FACT_BIND = dict(requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9)
+def ctx_store(fs): return ECS(fs, encode=cenc, decode=cdec, identity_of=cident, columns_of=ccols, semantic_validator=cvalid)       # the EXISTING EventContextStore over the SHARED store (labelled SUPPLIED test codec/validator; stored facts are the TEST evidence)
+def h2_from(fs, h1): return CD.bind_event_context(store_resolver(ctx_store(fs)), h1, **FACT_BIND)["h2"]
+def req_manifests(gw):
+    rm = _registry(); rm._fk = lambda x: (x.feature_id.hex(), int(x.feature_version)); gw.request_manifests = rm; return rm
 PIN_KEY = "TESTREQ/view-pin/fv-1"        # labelled TEST request evidence, not a canonical wire/principal
 FACTS_KEY = "TESTREQ/consume-facts/v1"; FKA = FeatureKey(Scope("XAUUSD", "H4"), "mom3", "1")   # facts are stored per consumed feature under FACTS_KEY + "/" + feature_id.hex(); FKA = the DISTINCT second feature (mom3)     # labelled SUPPLIED TEST request evidence (the join/catalog/health FACT INPUTS); persisting an assertion does not qualify it
 def facts_record(fid=None, ver=None):
@@ -124,8 +136,8 @@ def worker(d, mode):
         if proj_from is not None: e = dc.replace(e, expected_projection=rows.load(proj_from).published_projection_name)
         health = core.gateway_health(FK.key(), ver, 12, R("hl-" + tag), 11, binding=G.HealthBinding(FB, ver, I, I), require_ancestry=True)
         return e, co.gateway.resolve_window("ml-" + tag, FI("ML", bind, "XAUUSD", tag), e, I, I, step, 60 if proj_from is not None else 20, health)
-    def consume(tag, bind, e, o, co_=None, **k):
-        co_ = co_ or co; pth = CP.MLConsumerPath(gateway=co_.gateway, final_store=co_.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB)
+    def consume(tag, bind, e, o, co_=None, iss=None, **k):
+        co_ = co_ or co; pth = CP.MLConsumerPath(gateway=co_.gateway, final_store=co_.gateway.final_store, issuer=iss, authority=auth, generations=reg, writer=wf, tables=GTAB)
         fr = load_facts(fs, e); j = joins_from(fr, e, bind, "G1", reg.manifest_of("G1"), reg)                       # J1/J2/J3/J6 from the PERSISTED fact record; J4/J5 from the recovered generation registry
         kw = dict(row_id="row-" + tag, generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=health_from(fr, e), catalog_snapshot={(e.feature_id.hex(), e.feature_version): tuple(fr["catalog"])})
         kw.update(k)
@@ -157,6 +169,19 @@ def worker(d, mode):
     if exact_ok and o_ex is not None and snap is not None: run("exact_snapshot", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv, snapshot=snap))
     if exact_ok and o_ex is not None: run("exact", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv)); run("exact_again", lambda: consume("E", "BIND-E", e_ex, o_ex, feature_view=fv))
     if o_lg is not None: run("legacy_same_feature_no_view", lambda: consume("B1", "BIND-B1", e_lg, o_lg))
+    # ---- ISSUER / H1 / H2 on THIS recovered chain: H1 (the ORIGINAL requested consumer lane) and the issued ResponsePackage are persisted TEST request evidence; H2 is rebuilt by the EXISTING EventContextStore semantic-use path from the RECOVERED stored facts; FinalBindingRegistry(fs) and ResponseIssuer recover over THIS recovered gateway
+    try:
+        h1g = fs.get(H1_KEY); pkgg = fs.get(PKG_KEY)
+        if h1g is None or pkgg is None: out["issuer_c1"] = {"request_evidence_held": "MISSING:" + ("h1" if h1g is None else "package")}
+        else:
+            h1 = json.loads(h1g[0]); gw = co.gateway; gw.binding_registry = BR.FinalBindingRegistry(fs); h2 = h2_from(fs, h1); ev0 = gw.final_store.evaluations
+            hb = G.HealthBinding(FB, ver, I, I); eC = _entry(fid=FB, ver=ver); hC = core.gateway_health(FK.key(), ver, 12, R("hl-I1"), 11, binding=hb, require_ancestry=True)
+            oC = gw.resolve_window("ml-I1", FI("ML", "BIND-I1", "XAUUSD", "I1"), eC, I, I, 3, 20, hC, consumer_h1=h1, context_h2=h2); out["issuer_c1_window"] = type(oC).__name__; out["issuer_c1_evaluations"] = gw.final_store.evaluations - ev0
+            rm = req_manifests(gw); iss = _issuer(gw, rm, formula_identity_of=MLF, durable=fs); pkg = CRQ.ResponsePackage(**{k: RI._t(v) for k, v in json.loads(pkgg[0]).items()})
+            run("issuer_c1", lambda: consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2))
+            out["h1_final"] = gw.binding_registry.final_payload(h1["CONSUMER_BINDING_ID"]) == json.loads(json.dumps(dict(h1)))
+    except Refusal as e_: out["issuer_c1"] = {"refused": e_.code}
+    except Exception as e_: out["issuer_c1"] = {"exc": type(e_).__name__, "msg": str(e_)[:240]}
     # ---- DISTINCT features through the ACTUAL consume (each: own composition/publication path recovered from the SAME directory, own window, own persisted facts). mom3 (FA) = EXCLUDED/required-upstream-not-delivered non-interference control; mom5 (FC) = a genuinely USABLE separate feature
     for tag, FKX, FX_, key, bind in (("A1", FKA, FA_ID, "distinct_feature", "BIND-A1"), ("C1", FKC, FC_ID, "usable_separate_feature", "BIND-C1")):
         try:

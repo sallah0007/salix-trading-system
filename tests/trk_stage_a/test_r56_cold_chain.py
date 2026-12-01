@@ -43,9 +43,29 @@ class ColdParent(MV.ViewInPath):
         frc = CC.facts_record(CC.FC_ID, "1")
         x = CP.MLConsumerPath(gateway=coc.gateway, final_store=coc.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB).consume("w", dsr.manifest("D1"), ec, oc, "ml-C1", joins=CC.joins_from(frc, ec, "BIND-C1", "G1", reg.manifest_of("G1"), reg), row_id="row-C1", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=CC.health_from(frc, ec), catalog_snapshot={(ec.feature_id.hex(), ec.feature_version): tuple(frc["catalog"])})
         self.usable_sep = summ(x); self.assertEqual(self.usable_sep["blockers"], []); self.assertTrue(self.usable_sep["usable"]); self.assertFalse(self.usable_sep["qualified"])
+    def seed_issuer(self):
+        """The ISSUER/H1/H2 window (I1) on the affected feature: stored Event/Context facts in the SHARED store, the ORIGINAL requested H1 and the issued ResponsePackage persisted as TEST request evidence."""
+        from .test_r41_separated_caller import _entry, R, I
+        from .test_r13_context_resolver import ev as cev, daily
+        from .test_r53_row_route_delivery import GTAB
+        from .test_r43_ml_integration import NONE_, EXCL
+        from .test_r29_generation_lifecycle import ev
+        pt = self.parts; cob, fkb, reg, wf, dsr, auth = (pt[k] for k in ("cob", "fkb", "reg", "wf", "dsr", "auth")); gw = cob.gateway; self.assertTrue(hasattr(gw.final_store, "recover"))
+        s_ = CC.ctx_store(self.fs); s_.put(daily()); s_.put(cev("E1")); h1 = CC.mlh1(); h1.update(REQUEST_ID="ml-I1", MANIFEST_OR_DATASET_BINDING_ID="BIND-I1")
+        gw.binding_registry = CC.BR.FinalBindingRegistry(self.fs); h2 = CC.h2_from(self.fs, h1)
+        hb = CC.G.HealthBinding(CC.FB, fkb.feature_version, I, I); self.c.associate_subject(fkb.key(), hb, "assoc-I1"); e = _entry(fid=CC.FB, ver=fkb.feature_version)
+        hl = self.c.gateway_health(fkb.key(), fkb.feature_version, 12, R("hl-I1"), 11, binding=hb, require_ancestry=True)
+        o = gw.resolve_window("ml-I1", CC.FI("ML", "BIND-I1", "XAUUSD", "I1"), e, I, I, 3, 20, hl, consumer_h1=h1, context_h2=h2); self.assertEqual(type(o).__name__, "Binding")
+        rm = CC.req_manifests(gw); fk = (e.feature_id.hex(), int(e.feature_version)); rm.register("ml-I1", CC.req(consumer="ML", features=((fk[0], fk[1], "REQUIRED"),), timeframes=("H4",)))
+        iss = CC._issuer(gw, rm, formula_identity_of=CC.MLF, durable=self.fs); pkg = iss.issue("ml-I1", {fk: "ml-I1"}, query_asof=15)
+        self.assertTrue(self.fs.put_if_absent(CC.H1_KEY, json.dumps(h1, sort_keys=True).encode())); self.assertTrue(self.fs.put_if_absent(CC.PKG_KEY, json.dumps(dataclasses.asdict(pkg)).encode()))
+        fr = CC.facts_record(CC.FB, "1")
+        from stage_a.ml import consumer_path as CP
+        x = CP.MLConsumerPath(gateway=gw, final_store=gw.final_store, authority=auth, generations=reg, writer=wf, tables=GTAB, issuer=iss).consume("w", dsr.manifest("D1"), e, o, "ml-I1", joins=CC.joins_from(fr, e, "BIND-I1", "G1", reg.manifest_of("G1"), reg), row_id="row-I1", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, health=CC.health_from(fr, e), catalog_snapshot={(e.feature_id.hex(), e.feature_version): tuple(fr["catalog"])}, response_package=pkg, response_context=CC.RCTX, consumer_h1=h1, context_h2=h2)
+        self.issuer_c1 = summ(x); self.h1 = h1; self.pkg = pkg
     def seed(self):
         self._C = self._feature("mom5", 3); self._A = self._feature("mom3", 1)                                                                                  # created BEFORE build(): a later _feature() would fence this one's claims writer
-        go, fv, m, st, res = self.build(); self.go = go; self.seed_distinct(); self.pin = m.replay_identity; self.m = m
+        go, fv, m, st, res = self.build(); self.go = go; self.seed_distinct(); self.seed_issuer(); self.pin = m.replay_identity; self.m = m
         self.assertTrue(self.fs.put_if_absent(CC.PIN_KEY, self.pin.encode()))                                                  # the ORIGINAL requested identity, persisted as labelled TEST request evidence (separately from the view)
         for fid_ in (CC.FB, CC.FA_ID, CC.FC_ID): self.assertTrue(self.fs.put_if_absent(CC.FACTS_KEY + "/" + fid_.hex(), json.dumps(CC.facts_record(fid_, "1"), sort_keys=True).encode()))                                       # labelled SUPPLIED fact inputs (joins/catalog/health), persisted
         self.fv = fv = dict(fv, expected_replay_identity=self.pin); return go, fv, m, st, res
@@ -62,6 +82,7 @@ class ColdParent(MV.ViewInPath):
         self.assertGreater(w["recovered"]["core_head"], 0)
         for n_ in ("exact", "exact_again", "exact_snapshot"): self.assertNotIn("TRACKER_ML_VIEW_IDENTITY_NOT_PINNED_HELD", w[n_]["held"], n_)                  # the ORIGINAL requested identity was read back from the store and fed to the existing expected_replay_identity
         self.assertEqual(w["distinct_window"], "NonDeliveryResolution"); self.assertEqual(w["distinct_feature"], self.distinct); self.assertEqual(self.distinct["blockers"], ["ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED"]); self.assertFalse(self.distinct["usable"])   # a genuinely DISTINCT feature (mom3) through the actual consume: same outcome as the parent
+        self.assertEqual(self.issuer_c1["blockers"], [], self.issuer_c1); self.assertTrue(self.issuer_c1["usable"]); self.assertFalse(self.issuer_c1["qualified"]); self.assertEqual(w["issuer_c1_window"], "Binding"); self.assertEqual(w["issuer_c1_evaluations"], 0); self.assertEqual(w["issuer_c1"], self.issuer_c1); self.assertTrue(w["h1_final"])   # issuer/H1/H2 on the recovered chain: no re-evaluation, equal to the parent
         self.assertEqual(w["usable_separate_feature_window"], "Binding"); self.assertEqual(w["usable_separate_feature"], self.usable_sep)       # a USABLE separate feature delivered through the actual consume in the NEW worker (BEFORE any tampering)
         self.assertEqual(w["snapshot_state"], "RESOLVED"); self.assertEqual(w["snapshot_hash"], self.snap["resolved_manifest_hash"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"]); self.assertEqual(par["exact_snapshot"]["blockers"], [])      # the same composition re-resolved from the REPLAYED snapshot Core
     # ---- negatives/restoration: each runs a SEPARATE OS worker over a COPY of the seeded directory, tampered ONLY through the store's public CAS (or file removal for 'missing')
@@ -149,6 +170,37 @@ class ColdParent(MV.ViewInPath):
             d, fsx, data = deleted("deltx%d" % i, tk); w = child(d)
             for n in ("exact", "exact_snapshot"): self.assertEqual(w[n]["exc"], "IntegrityFailure", (i, n, w)); self.assertIn("HEAD references missing record", w[n]["msg"])
             self.assertTrue(fsx.put_if_absent(tk, data)); w = child(d); self.assertEqual(w["exact"], par["exact"]); self.assertEqual(w["exact_snapshot"], par["exact_snapshot"])
+    def test_ISSUER_H1_H2_missing_foreign_changed_request_evidence_context_facts_and_issued_records_refuse_on_the_owning_check_and_restore(self):
+        par = self.parent(); good = child(self.fs._r); self.assertEqual(good["issuer_c1"], self.issuer_c1); self.assertEqual(good["issuer_c1_evaluations"], 0)
+        def chg(tag, key, f):
+            d = self.copy_of(tag); fx = FileObjectStore(d); g = fx.get(key); self.assertIsNotNone(g, key); self.assertTrue(fx.put_if_match(key, f(g[0]), g[1])); return d, fx, key, g[0]
+        def back(fx, key, orig): g = fx.get(key); self.assertTrue(fx.put_if_match(key, orig, g[1]))
+        def refused(w, code): self.assertEqual(w["issuer_c1"], {"refused": code}, w); self.assertEqual(w["usable_separate_feature"], self.usable_sep); self.assertEqual(w["legacy_same_feature_no_view"], par["legacy_same_feature_no_view"]); self.assertEqual(w["exact"], par["exact"])   # the unrelated/other routes are untouched
+        jl = lambda b, **k: json.dumps({**json.loads(b), **k}, sort_keys=True).encode()
+        # request evidence: the ORIGINAL H1 and the issued package are required; a changed/foreign one is refused by the owning check
+        d, fx, key, orig = chg("pkg", CC.PKG_KEY, lambda b: jl(b, query_asof=16)); refused(child(d), "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE"); back(fx, key, orig); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        d, fx, key, orig = chg("h1chg", CC.H1_KEY, lambda b: jl(b, COVERAGE_BASIS="other")); refused(child(d), "H2_DISAGREES_WITH_H1_CONTEXT"); back(fx, key, orig); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        d, fx, key, orig = chg("h1foreign", CC.H1_KEY, lambda b: jl(b, MANIFEST_OR_DATASET_BINDING_ID="BIND-X")); refused(child(d), "IDENTITY_BINDING_DIFFERS_FROM_BINDING"); back(fx, key, orig); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        d = self.copy_of("pkgmiss"); fx = FileObjectStore(d); orig = fx.get(CC.PKG_KEY)[0]; os.remove(fx._p(CC.PKG_KEY)); w = child(d); self.assertEqual(w["issuer_c1"], {"request_evidence_held": "MISSING:package"}); self.assertEqual(w["usable_separate_feature"], self.usable_sep)
+        self.assertTrue(fx.put_if_absent(CC.PKG_KEY, orig)); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        d = self.copy_of("h1miss"); fx = FileObjectStore(d); orig = fx.get(CC.H1_KEY)[0]; os.remove(fx._p(CC.H1_KEY)); self.assertEqual(child(d)["issuer_c1"], {"request_evidence_held": "MISSING:h1"}); self.assertTrue(fx.put_if_absent(CC.H1_KEY, orig)); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        # the ISSUER's own durable record
+        d = self.copy_of("issued"); fx = FileObjectStore(d); ks = [k for k in fx.list_prefix("issue/package/") if not k.endswith("/HEAD")]; self.assertEqual(len(ks), 1); data = fx.get(ks[0])[0]; os.remove(fx._p(ks[0])); w = child(d); refused(w, "CONSUMER_RESPONSE_NOT_ISSUED")
+        self.assertTrue(fx.put_if_absent(ks[0], data)); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        # stored Event/Context FACTS (the EXISTING EventContextStore semantic-use path): deleted -> named fact absent; unparseable; identity-key mismatch; coverage/presence changed
+        fks = sorted(FileObjectStore(self.fs._r).list_prefix("event-context/fact/")); self.assertEqual(len(fks), 2)
+        for i, k in enumerate(fks):
+            d = self.copy_of("fdel%d" % i); fx = FileObjectStore(d); data = fx.get(k)[0]; os.remove(fx._p(k)); refused(child(d), "CONTEXT_NAMED_FACT_ABSENT"); self.assertTrue(fx.put_if_absent(k, data)); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+            d, fx, key, orig = chg("fflip%d" % i, k, self.flip); w = child(d); self.assertEqual(w["issuer_c1"]["exc"], "JSONDecodeError", w); back(fx, key, orig); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        for tag, a, b, code in (("evid", b'"E1"', b'"E9"', None), ("cov", b"COMPLETE", b"PARTIAL", "REQUIRED_CONTEXT_FAIL_CLOSED"), ("pres", b"EVENTS_PRESENT", b"EVENTS_ABSENT_", "BAD_CONTEXT_DIMENSION")):
+            k = [k for k in fks if a in FileObjectStore(self.fs._r).get(k)[0]][0]; d, fx, key, orig = chg("f" + tag, k, lambda x, a=a, b=b: x.replace(a, b, 1)); w = child(d)
+            if code: refused(w, code)
+            else: self.assertEqual(w["issuer_c1"]["exc"], "IntegrityFailure", w); self.assertIn("does not match its identity key", w["issuer_c1"]["msg"])
+            back(fx, key, orig); self.assertEqual(child(d)["issuer_c1"], self.issuer_c1)
+        # FINDING (recorded, not repaired here): deleting the durable FINAL-RESOLUTION records is NOT detected - the recovered chain simply RE-EVALUATES (evaluations=1) and, with unchanged inputs, yields the same usable result. A missing store is indistinguishable from a first run (no sentinel/tail marker for the final store).
+        d = self.copy_of("finalres"); fx = FileObjectStore(d); ks = [k for k in fx.list_prefix("final-resolution/") if not k.endswith("/HEAD")]; self.assertGreater(len(ks), 0)
+        for k in ks: os.remove(fx._p(k))
+        w = child(d); self.assertEqual(w["issuer_c1_evaluations"], 1, w); self.assertEqual(w["issuer_c1"], self.issuer_c1)
 for _n in dir(MV.ViewInPath):
     if _n.startswith("test_") and _n not in ColdParent.__dict__: setattr(ColdParent, _n, None)
 if __name__ == "__main__": unittest.main()
