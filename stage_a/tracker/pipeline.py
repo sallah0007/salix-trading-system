@@ -217,6 +217,13 @@ class TrackerPipeline:
                 o = self._reject(pkg, adm, "RUN_PROVENANCE", claim_id, [("RUN_PROVENANCE", c) for c in pf])
                 o.certification, o.materialization, o.verification = cert, rec, ver
                 return o
+        if self._upstream_metadata_source is not None and getattr(adm, "upstream_basis", None) is not None:      # R56 BATCH 45 (opted in only): the CHECKED original basis is persisted (existing ObjectStore) BEFORE acceptance; a failed persist refuses before acceptance
+            from . import upstream_basis as UB
+            try: UB.store_basis(self._store, UB.record_of(pkg, rec, ver, adm.upstream_basis))
+            except Refusal as e:
+                o = self._reject(pkg, adm, "UPSTREAM_BASIS", claim_id, [("UPSTREAM_BASIS", e.code)])
+                o.certification, o.materialization, o.verification = cert, rec, ver
+                return o
         if self._baseline is not None:
             problems, terminals = self._register_baseline(pkg, adm, ver)
             if problems:

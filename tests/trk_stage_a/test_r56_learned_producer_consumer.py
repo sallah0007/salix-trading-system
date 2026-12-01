@@ -32,6 +32,13 @@ class LearnedProducerConsumer(_Base):
         return p, fk, CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=self.c, path=path, gateway_factory=lambda proj: _g(proj, self.c), l2_scope_resolver=RES)
     def state(self): p = self.parts; return (dict(p["dsr"]._links), dict(p["reg"]._issued))
     def retained_up(self, symbol): r = self.retained.get((symbol, "1")); return None if r is None else (r["UPSTREAM_MODEL_ID"], r["UPSTREAM_GENERATION_ID"])
+    def stored_up(self, fkey, fresh=True):
+        """Expected upstream read from the STORED original checked basis of the ACCEPTED run, through FRESH journal/store handles over the same files (a new instance, not the producer's objects)."""
+        from stage_a.tracker import upstream_basis as UB
+        from stage_a.tracker.registry import FeatureJournalSet
+        from stage_a.storage.authority_class import SimulationStore
+        st = SimulationStore(FileObjectStore(self.root)) if fresh else self.rig.store; j = FeatureJournalSet(st, "tracker-1").journal(fkey.namespace()) if fresh else self.rig.journals.journal(fkey.namespace())
+        return UB.expected_upstream_from_retained(st, j, fkey)
     def relation(self, fv, entry_symbol_of, *, record_up=None, expected_up=None, fn=None):
         """The relation for the CONSUMED feature: expected upstream and the supplier's record both come from the RETAINED construction binding of the feature the entry maps to (never a hardcoded tuple), unless a negative overrides one side."""
         sym = lambda fid_hex: entry_symbol_of(bytes.fromhex(fid_hex))
@@ -39,26 +46,53 @@ class LearnedProducerConsumer(_Base):
             if fn is not None: return fn(fid, ver, ev)
             up = record_up or self.retained_up(sym(fid))
             return None if up is None else rel_rec(fid, ver, ev, up)
-        return dict(readback=readback, expected_upstream=expected_up or self.retained_up(sym(FB.hex())))
+        fkb = self.parts["fkb"]
+        return dict(readback=readback, expected_upstream=(lambda: expected_up) if expected_up is not None else (lambda: self.stored_up(fkb)))      # EXPECTED = the STORED original checked basis of the accepted run, read through fresh handles
     def test_learned_construction_accepted_by_the_pipeline_then_consumed_with_its_own_retained_upstream_and_every_foreign_or_missing_basis_refuses_before_effects(self):
         go, fv, m, st, res = self.build(); fkb = self.parts["fkb"]; so = fv["symbol_of"]; calls = []
         # the producer side really was LEARNED-derived: fit refs, admitted fit generation, genuine ancestry, and the supplied metadata readback agrees with the retained construction binding
         pk = package(momentum_manifest(feature_id=fkb.feature_id, window=4, fit_refs=FR)); pk = dataclasses.replace(pk, build_output=dict(pk.build_output, **meta("MODEL-A", "GEN-A")))
         a = admit(pk, accepted_fit_generations=FITS, conformance=SIM_CONF, ancestry_resolver=lambda *x: genuine_resolver(*x), upstream_metadata_source=lambda fk, mi, gi: dict(self.retained[(fk.feature_id, fk.feature_version)], SUBJECT=(fk.scope.instrument, fk.scope.timeframe, fk.feature_id, fk.feature_version, mi, gi)))
         self.assertEqual(a.ancestry[0], "PASS_CANDIDATE"); self.assertEqual([x for x in a.failed if x[0] in ("UPSTREAM_METADATA", "ANCESTRY_CLOSURE", "FIT_ANCESTRY")], [])
-        self.assertEqual(self.retained_up(fkb.feature_id), ("MODEL-A", "GEN-A"))
+        self.assertEqual(self.retained_up(fkb.feature_id), ("MODEL-A", "GEN-A")); self.assertEqual(self.stored_up(fkb), ("MODEL-A", "GEN-A")); self.assertEqual(self.stored_up(fkb, fresh=False), ("MODEL-A", "GEN-A"))      # the stored ORIGINAL checked basis, via fresh AND the producer's own handles
         own = self.relation(fv, so); s0 = self.state()
         ok = go("exact", upstream_forecast_relation=own); self.assertEqual(ok.blockers, ()); self.assertFalse(ok.qualified); self.assertNotEqual(self.state(), s0)      # genuine own learned positive creates the effects
         self.assertEqual(go("legacy").blockers, ())                                                                                                              # unrelated legacy: no port, unchanged
         # a SECOND genuine learned construction (different upstream) exists in the same retained store: it must not bless the first
         pB, fkB, coB = self._feature("momO", 3, up=("MODEL-B", "GEN-B")); rB = coB.accept_and_publish(pB, __import__("tests.trk_stage_a.test_r37_sim_publication_path", fromlist=["supplied"]).supplied(feature_id=bytes(range(80, 96))), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=V.AP, accept_fn=None)
-        self.assertEqual(rB.status, "PUBLISHED_SIMULATION"); self.assertEqual(self.retained_up("momO"), ("MODEL-B", "GEN-B"))
+        self.assertEqual(rB.status, "PUBLISHED_SIMULATION"); self.assertEqual(self.stored_up(fkB), ("MODEL-B", "GEN-B")); self.assertNotEqual(self.stored_up(fkB), self.stored_up(fkb))
         negs = {"UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED": (dict(record_up=("MODEL-B", "GEN-B")), "foreign construction's upstream answered for the consumed feature"),
-                "UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED ": (dict(expected_up=("MODEL-B", "GEN-B")), "expected taken from the foreign construction"),
+                "UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED ": (dict(expected_up=self.stored_up(fkB)), "expected taken from the foreign construction's STORED basis"),
                 "UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED  ": (dict(record_up=("MODEL-A", "GEN-A2")), "same model, different generation"),
                 "UPSTREAM_FORECAST_RELATION_HELD:NO_RECORD": (dict(fn=lambda f, v, e: None), "missing"), "UPSTREAM_FORECAST_RELATION_READBACK_RAISED": (dict(fn=lambda f, v, e: 1 / 0), "raising"),
                 "UPSTREAM_FORECAST_RELATION_CAUSAL_NOT_ESTABLISHED": (dict(fn=lambda f, v, e: rel_rec(f, v, e, ("MODEL-A", "GEN-A"), CAUSAL_FOR_EVALUATED_FORECAST=False)), "causal False"),
                 "UPSTREAM_FORECAST_RELATION_FOREIGN_FEATURE": (dict(fn=lambda f, v, e: rel_rec("00" * 16, v, e, ("MODEL-A", "GEN-A"))), "another feature")}
+        self.retained[(fkb.feature_id, "1")] = meta("MODEL-B", "GEN-B")                                       # a CALLER-REWRITTEN retained dict: the record supplier now answers B, but the STORED original basis still says A
+        s1 = self.state(); self.assertEqual(go("outside", upstream_forecast_relation=self.relation(fv, so)).blockers, ("UPSTREAM_FORECAST_RELATION_UPSTREAM_DIFFERS_FROM_EXPECTED",)); self.assertEqual(self.state(), s1)
+        self.retained[(fkb.feature_id, "1")] = meta("MODEL-A", "GEN-A")                                       # restored
+        # loss / corruption / foreign run of the stored basis under the REQUIRED path: HELD before any effect
+        from stage_a.tracker import upstream_basis as UB
+        from stage_a.storage.authority_class import SimulationStore
+        import tempfile, os
+        def scratch(): d = tempfile.mkdtemp(); return SimulationStore(FileObjectStore(os.path.join(d, "s")))
+        lost = scratch(); jr = self.rig.journals.journal(fkb.namespace())
+        for label, store in (("lost", lost),):
+            s1 = self.state(); b = go("outside", upstream_forecast_relation=dict(readback=lambda f, v, e: rel_rec(f, v, e, ("MODEL-A", "GEN-A")), expected_upstream=lambda store=store: UB.expected_upstream_from_retained(store, jr, fkb))); self.assertEqual(b.blockers, ("UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE",), label); self.assertEqual(self.state(), s1)
+        import json as _j
+        ab = [_j.loads(r.body_json) for r in jr.read_from(1) if r.kind == "CANONICAL_ACCEPTED"][0]
+        k = UB.basis_key(ab["verification_hash"], ab["attempt_id"])
+        bad = scratch(); bad.put_if_absent(k, b"not-a-record"); self.assertRaises(Exception, UB.read_basis, bad, ab)                                  # corrupt
+        with self.assertRaises(Exception) as cm: UB.read_basis(bad, ab)
+        self.assertEqual(cm.exception.code, "UPSTREAM_BASIS_CORRUPT")
+        tam = scratch(); good_bytes = self.rig.store.get(k)[0]
+        tampered = _j.loads(good_bytes); tampered["body"]["basis"]["UPSTREAM_MODEL_ID"] = "MODEL-B"; tam.put_if_absent(k, _j.dumps(tampered, sort_keys=True, separators=(",", ":")).encode())     # a rewritten original WITHOUT a matching content check
+        with self.assertRaises(Exception) as cm4: UB.read_basis(tam, ab)
+        self.assertEqual(cm4.exception.code, "UPSTREAM_BASIS_CORRUPT")
+        with self.assertRaises(Exception) as cm2: UB.read_basis(lost, ab)
+        self.assertEqual(cm2.exception.code, "UPSTREAM_BASIS_HELD:NOT_STORED")
+        other = dict(ab, manifest_hash="0" * 64); real = UB.read_basis(self.rig.store, ab); self.assertEqual(real["UPSTREAM_MODEL_ID"], "MODEL-A")
+        with self.assertRaises(Exception) as cm3: UB.read_basis(self.rig.store, other)
+        self.assertEqual(cm3.exception.code, "UPSTREAM_BASIS_NOT_THIS_ACCEPTED_RUN")                                                                  # another run's/manifest's body never reads this record
         for code, (kw, why) in negs.items():
             s1 = self.state(); b = go("outside", upstream_forecast_relation=self.relation(fv, so, **kw)); self.assertEqual(b.blockers, (code.strip(),), why); self.assertEqual(self.state(), s1, why)      # refused BEFORE the dataset link / snapshot
         s1 = self.state(); aff = go("outside", upstream_forecast_relation=self.relation(fv, so)); self.assertEqual(aff.blockers, ()); self.assertNotEqual(self.state(), s1)            # SAME affected window, genuine own relation: restored and effective

@@ -121,6 +121,7 @@ class Admission:
     notes: List[str] = field(default_factory=list)
     ancestry: Tuple[str, str] = ("NOT_REQUIRED", "")                 # R54: whole-ancestry state, separate from the narrow fit-reference currency: NOT_REQUIRED | UNKNOWN:<why> | FAIL:<code> | PASS_CANDIDATE
     unverified: List[Tuple[str, str]] = field(default_factory=list)   # duties the Tracker could NOT determine: labelled, never certified
+    upstream_basis: Optional[dict] = None                            # R56 BATCH 45: the CHECKED upstream basis (pinned snapshot) when an opted-in metadata readback passed; None otherwise
 
     @property
     def admissible(self):
@@ -283,6 +284,7 @@ def _check_upstream_metadata(pkg, m, a, source, fail):
         eq = _typed_eq(bo[key], rec[key])
         if eq is None: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_HELD:UNSUPPORTED_VALUE_SHAPE:" + key)
         if not eq: return fail("UPSTREAM_METADATA", "UPSTREAM_METADATA_DIFFERS:" + key)
+    a.upstream_basis = {k2: copy.deepcopy(bo[k2]) for k2 in UPSTREAM_METADATA_KEYS + ("UPSTREAM_GENERATION_ID",) if k2 in bo}      # the CHECKED original, detached
 
 def _check_inputs(m, resolver, fail):
     """R55 (Composer s28 'Every input must resolve to a Tracker identity or a returned node. Dangling or unresolved input fails'). The EXTERNAL input names are the manifest's declared `inputs` PLUS the `name` of every input-op leaf node; each must resolve through the SUPPLIED `resolver(name) -> True` (a Tracker identity). A node ID never witnesses an input NAME: a leaf named like its own external input (or a computed node given that name) would otherwise self-certify a still-unresolved input by namespace collision, so `returned_nodes` is deliberately EMPTY for leaves (internal node-to-node references are checked at manifest parse as DANGLING_ARG; no key exists for an input that is another build's returned node, so that case is only resolvable if the supplied resolver itself answers True). Anything not exactly True, or a raising resolver, is UNRESOLVED and fails. Returns the unverified-duty reason: a supplied resolver is NOT Tracker-originated duty evidence, so the mandatory duty stays unverified for qualified acceptance (DutyEvidence decides)."""
