@@ -81,15 +81,22 @@ class B0Producer:
         out = self._commit(copy.deepcopy(env)); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
         self._done[key] = (rid, env["HEALTH_EVENT_ID"], label, _canon(env))
         return {"label": LABEL, "policy_label": label, "envelope": copy.deepcopy(env), "receipt": r2, "committed": out, "profile_check": pc}          # detached: the caller's copy is not the object that was committed or retained
-    def restore_from_index(self, index_reader):
+    def restore_from_index(self, index_reader, expected_history=None):
         """OPT-IN restart restoration of the producer-side state (V3 s C: monotonic ordering within producer/subject scope survives only if the owner's own state does; `_ar`, `_seq` and `_done` are memory-only).
         `index_reader() -> iterable of this producer's COMMITTED envelopes` is SUPPLIED (a real index, its custody and any canonical layout are HELD; none is invented). Each envelope is re-validated (`check_envelope`),
         must be this producer's own, must be reproduced EXACTLY by the SINK's own readback (so a forged or stale index row cannot seed state), and per (producer, subject) must arrive in strictly consecutive sequence from 0
         (reordered / gapped / duplicate -> refuse; nothing is sorted or repaired). All-or-nothing: the live state is swapped only after every row passed; any refusal leaves the producer exactly as it was. Only on a FRESH producer.
-        Limit: a TAIL missing from the supplied index (committed in the sink but not listed) is NOT detectable here; it would surface later as B0_SINK_DIFFERENT_PAYLOAD / replay refusal, not as a silent reset."""
+        COMPLETENESS (Root187, finding accepted and REPAIRED FOR COVERED CASES): the index alone cannot show that it is the WHOLE history. A TAIL omitted from the index (committed in the sink but not listed) is NOT detected by the per-row checks, and a producer restored from such a prefix can later re-answer an OLD envelope as current (no automatic refusal exists for that case; the earlier statement that it 'would surface later' was FALSE). `expected_history() -> {"n": int>=0, "last": str|None}` is an OPTIONAL SUPPLIED completeness readback held OUTSIDE the index (same shape/semantics as the existing durable-log expected-head readback; n = total committed envelopes of this producer, last = HEALTH_EVENT_ID of the final row in the index order). Supplied: read ONCE before any state swap; missing/raising/malformed -> HELD refusal; fewer rows (incl. an empty known history) -> B0_RESTORE_EXPECTED_HISTORY_MISSING; more -> B0_RESTORE_EXPECTED_HEAD_STALE_OR_ADVANCED; same n other last -> B0_RESTORE_EXPECTED_HEAD_MISMATCH. NOT supplied: the restore still runs but the result says completeness UNVERIFIED_NO_EXPECTED_HISTORY and must not be read as complete recovery. The supplier's own custody is NOT established here; no canonical tip wire is invented."""
         if self._seq or self._done or self._ar._last: raise Refusal("live", code="B0_RESTORE_ONLY_ON_FRESH_PRODUCER")
         self._held()
         if not callable(index_reader): raise Refusal("index", code="B0_RESTORE_INDEX_PORT_INVALID")
+        exp = None
+        if expected_history is not None:
+            try: exp = expected_history()
+            except Exception: raise Refusal("expected", code="B0_RESTORE_EXPECTED_HISTORY_HELD")
+            if not (type(exp) is dict and set(exp) == {"n", "last"} and type(exp["n"]) is int and exp["n"] >= 0 and (exp["last"] is None or (isinstance(exp["last"], str) and exp["last"])) and ((exp["n"] == 0) == (exp["last"] is None))):
+                raise Refusal("expected", code="B0_RESTORE_EXPECTED_HISTORY_HELD")
+            exp = dict(exp)
         try: rows = list(index_reader())
         except Exception: raise Refusal("index", code="B0_RESTORE_INDEX_UNREADABLE")
         ar, seqs, done, seen = EN.AntiReplay(), {}, {}, set()
@@ -108,8 +115,13 @@ class B0Producer:
             if type(seq) is not int or seq != seqs.get(key, -1) + 1: raise Refusal(eid, code="B0_RESTORE_SEQUENCE_GAP_OR_ORDER")
             ar.admit(env, True); seqs[key] = seq                                    # integrity: the row IS the sink-committed envelope (this producer's own prior output), not a re-verification of its binding
             done[key] = (env["SUBJECT_VERSION_OR_HASH"], eid, "RESTORED_POLICY_LABEL_NOT_RECORDED", _canon(env))
+        if exp is not None:                                                                     # completeness check BEFORE the state swap
+            lastid = rows[-1]["HEALTH_EVENT_ID"] if rows else None
+            if len(rows) < exp["n"]: raise Refusal("index", code="B0_RESTORE_EXPECTED_HISTORY_MISSING")
+            if len(rows) > exp["n"]: raise Refusal("index", code="B0_RESTORE_EXPECTED_HEAD_STALE_OR_ADVANCED")
+            if lastid != exp["last"]: raise Refusal("index", code="B0_RESTORE_EXPECTED_HEAD_MISMATCH")
         self._ar, self._seq, self._done = ar, seqs, done
-        return {"restored_subjects": len(seqs), "restored_envelopes": len(rows), "AUTHORITATIVE": False}
+        return {"restored_subjects": len(seqs), "restored_envelopes": len(rows), "COMPLETENESS": "VERIFIED_AGAINST_SUPPLIED_EXPECTED_HISTORY" if exp is not None else "UNVERIFIED_NO_EXPECTED_HISTORY", "AUTHORITATIVE": False}
     def _profile_check(self, env):
         """The envelope's OWN HEALTH_PROFILE_ID/VERSION must resolve, through the SUPPLIED pinned readback, to a record for exactly that id/version. Missing / foreign / same-id body drift / malformed answer -> refusal BEFORE the sink. No resolver supplied -> labelled unadmitted legacy candidate (never 'qualified')."""
         if self._pr is None: return "PROFILE_UNADMITTED_LEGACY_CANDIDATE"
