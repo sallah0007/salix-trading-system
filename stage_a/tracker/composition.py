@@ -210,6 +210,7 @@ class Composition:
         """Gateway resolution for ONE FW window under the composed Core Health. Returns the Binding after the FW verified receive; a non-delivery raises `NON_DELIVERY`. Optional `health` (health.impact_supplier) adds the consumer-closure carried-upstream check BEFORE resolution; omitted => only the Core ancestry check applies (named in closeout 27)."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")
         fk = self._owning_subject(result, entry, binding)                   # R56: the EXISTING exact-publication/subject guard runs BEFORE the supplier and any evidence sink (a refused request emits no carried-evidence record)
+        if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
         if health is not None:                                               # R49: the SAME supplier/relations as the ML path; requiredness derives from `entry`; the FW consumer manifest id is caller-named but must exist in the supplier's governed registry with kind FW
             use, _imp = health.decide(consumer_manifest_id, "FW", entry)
@@ -228,6 +229,7 @@ class Composition:
         """R53: the ML twin of `deliver`: the SAME composed Core Health (require_ancestry=True), the SAME Gateway window path (ML's OWN consumer-local outcome under the durable final store) and then `ml.receiver.build_row`. A required non-delivery needs the caller's explicit tagged exclusion reason (build_row refuses without); the returned row is `included` only for a delivered Binding. The ML closure check (optional `health`) uses the ML consumer kind. Nothing here fabricates a generation, dataset or manifest: `generation_ref`/`vintage_mode`/`omissions` are supplied."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")
         fk = self._owning_subject(result, entry, binding)                   # R56: same ordering as `deliver`
+        if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
         if health is not None:
             use, _imp = health.decide(consumer_manifest_id, "ML", entry)

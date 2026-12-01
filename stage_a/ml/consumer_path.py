@@ -33,12 +33,18 @@ class MLConsumerPath:
         self._g, self._f, self._a, self._gr, self._w, self._t = gateway, final_store, authority, generations, writer, tables; self._cur = currentness; self._iss = issuer
         if issuer is not None and not issuer.bound_to(gateway): raise Refusal("issuer", code="ML_ISSUER_NOT_BOUND_TO_THIS_ROUTES_GATEWAY")
         if currentness is not None and not currentness.bound_to(authority._d, generations): raise Refusal("currentness", code="REVOCATION_CURRENTNESS_GATE_NOT_BOUND_TO_THIS_ROUTES_LEDGERS")      # the gate must read THIS route's authority dataset registry and generation registry; a foreign gate cannot certify itself     # R56: optional SUPPLIED RevocationCurrentnessGate
-    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, currentness_observation=None, currentness_use=None, response_package=None, response_context=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None, alias_of_request_id=None):
+    def consume(self, caller, dataset_manifest, entry, outcome, request_id, *, row_id, generation_ref, generation_manifest_id, event, request_start_ts, joins, fence, vintage_mode="ORIGINAL_AS_OBSERVED", eligibility_reason, exclusion_reason_for_missing, catalog_snapshot=None, family_map=None, hypothesis_family_id=None, health=None, currentness_observation=None, currentness_use=None, response_package=None, response_context=None, feature_view=None, snapshot=None, consumer_h1=None, context_h2=None, alias_of_request_id=None, carried_evidence_sink=None):
+        if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")      # R56: opted-in recording needs the supplier (checked before any effect)
         if self._iss is not None: self._iss.readback(request_id, "ML", response_package, response_context, outcome)      # R56: issued-package readback BEFORE any effect
         bh = self._a.request_binding(caller, dataset_manifest, outcome, gateway=self._g, final_store=self._f, request_id=request_id)           # refuses foreign / forged / unissued / re-linked
         row = MLR.build_row(row_id, generation_ref, [entry], [outcome], self._g, vintage_mode, eligibility_reason, exclusion_reason_for_missing, tables=self._t, expected_request_ids={(entry.feature_id, entry.feature_version): getattr(outcome, "request_id", None)})
         if not row.included: return MLConsumption(row, bh, None, None, None, None, ("ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED",), HELD)
         if bh is None: return MLConsumption(row, None, None, None, None, None, ("NO_DATASET_BINDING_LINK",), HELD)
+        decision = None
+        if health is not None:                                                                                  # R56 (BuildPlan s14A): decide ONCE, after issuance/subject validation and BEFORE the snapshot/any later effect; the optional SUPPLIED sink gets the SAME decision as candidate carried evidence
+            decision = health.decide(dataset_manifest.dataset_manifest_id, "ML", entry)         # CANDIDATE relation: the ML consumer manifest id is the consumed dataset manifest id (unbound otherwise)
+            if carried_evidence_sink is not None:
+                from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "ML", dataset_manifest.dataset_manifest_id, entry, decision[0], decision[1])
         blockers = []
         if self._a._d.is_revoked(dataset_manifest.dataset_manifest_id): blockers.append("DATASET_REVOKED")                    # the ancestry gate looks at ANCESTORS; the consumed dataset itself being revoked is checked here
         gate = self._a.gate(dataset_manifest.dataset_manifest_id)
@@ -75,7 +81,7 @@ class MLConsumerPath:
             if required: blockers.append("HEALTH_IMPACT_NOT_EVALUATED_FOR_REQUIRED_USE")          # a required use is never allowed by omission (R49)
             else: held = held + ("HEALTH_CARRIED_UPSTREAM_IMPACT_NOT_EVALUATED",)
         else:
-            use, _imp = health.decide(dataset_manifest.dataset_manifest_id, "ML", entry)         # CANDIDATE relation: the ML consumer manifest id is the consumed dataset manifest id (unbound otherwise)
+            use, _imp = decision
             if use == "BLOCK_PROVEN_DEPENDENCY": blockers.append("HEALTH_PROVEN_DEPENDENCY_ON_FAILED_SUBJECT")
             elif use == "REFUSE_UNPROVEN_INDEPENDENCE": blockers.append("HEALTH_REQUIRED_ANCESTRY_UNPROVEN:" + str(getattr(_imp, "reason", "")))
             elif use.startswith("REFUSE_"): blockers.append("HEALTH_" + use)
