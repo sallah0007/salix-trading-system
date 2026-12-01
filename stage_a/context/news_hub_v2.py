@@ -36,8 +36,11 @@ def actual_available_asof(actual_present: bool, publicly_available_at: Optional[
 
 def check_dimensions(req, src, cov, pres, coverage_basis=None, optional_degraded_policy_ref=None,
                      prior_coverage_contains_window: Optional[bool] = None, prior_coverage_issued_at: Optional[int] = None,
-                     decision_cutoff: Optional[int] = None) -> str:
-    """Returns USABLE or raises. Encodes the section-2 LEGALITY lines and the section-9.3 test matrix."""
+                     decision_cutoff: Optional[int] = None, cutoff_kind=None) -> str:
+    """Returns USABLE or raises. Encodes the section-2 LEGALITY lines and the section-9.3 test matrix.
+    `cutoff_kind` (R56 Root153) selects the prior-coverage comparator: DECISION_CUTOFF => prior ISSUED_AT <= cutoff (section 2 'ISSUED_AT <= decision cutoff');
+    SNAPSHOT_FENCE => strictly before; None => the legacy direct-helper default (strict), unchanged. Any other value refuses CUTOFF_KIND_UNDECLARED."""
+    if cutoff_kind is not None and cutoff_kind not in CUTOFF_KINDS: raise Refusal(str(cutoff_kind), code="CUTOFF_KIND_UNDECLARED")
     for v, dom in ((req, REQ), (src, SRC), (cov, COV), (pres, PRES)):
         if v not in dom:
             raise Refusal(str(v), code="BAD_CONTEXT_DIMENSION")
@@ -47,7 +50,7 @@ def check_dimensions(req, src, cov, pres, coverage_basis=None, optional_degraded
         raise Refusal("COMPLETE requires exact COVERAGE_BASIS", code="COMPLETE_WITHOUT_BASIS")
     if src == "UNAVAILABLE" and cov == "COMPLETE":
         ok = prior_coverage_contains_window is True and prior_coverage_issued_at is not None and decision_cutoff is not None \
-             and prior_coverage_issued_at < decision_cutoff
+             and (prior_coverage_issued_at <= decision_cutoff if cutoff_kind == "DECISION_CUTOFF" else prior_coverage_issued_at < decision_cutoff)
         if not ok:
             raise Refusal("UNAVAILABLE+COMPLETE needs a prior immutable coverage object containing the window",
                           code="UNAVAILABLE_COMPLETE_INVALID")
@@ -65,10 +68,12 @@ def check_dimensions(req, src, cov, pres, coverage_basis=None, optional_degraded
         raise Refusal("OPTIONAL alone is not permission to degrade", code="OPTIONAL_DEGRADED_WITHOUT_POLICY")
     return "USABLE"
 
-def daily_record_joinable(issued_at: int, bar_or_decision_time: int) -> bool:
-    """NEWS-03: the record's ISSUED_AT-derived availability must be STRICTLY before the fence; a record issued exactly at the fence is excluded (half-open)."""
+def daily_record_joinable(issued_at: int, bar_or_decision_time: int, cutoff_kind=None) -> bool:
+    """NEWS-03: default (cutoff_kind None) = the record's ISSUED_AT must be STRICTLY before the fence; issued exactly at the fence is excluded (half-open, legacy contract unchanged).
+    R56 Root153: with the declared kind DECISION_CUTOFF the source rule is 'may not join EARLIER than ISSUED_AT' (9.2A) => joinable when ISSUED_AT <= cutoff; SNAPSHOT_FENCE stays strict."""
     if not all(is_ts(x) for x in (issued_at, bar_or_decision_time)): raise Refusal("daily record times", code="DAILY_RECORD_TIME_MALFORMED")
-    return bar_or_decision_time > issued_at
+    if cutoff_kind not in (None,) + CUTOFF_KINDS: raise Refusal(str(cutoff_kind), code="CUTOFF_KIND_UNDECLARED")
+    return bar_or_decision_time >= issued_at if cutoff_kind == "DECISION_CUTOFF" else bar_or_decision_time > issued_at
 
 def missing_daily_record() -> str:
     """A missing DAILY_EVENT_STATE_RECORD is UNKNOWN / alarm, never a quiet-day inference."""
@@ -211,13 +216,13 @@ def resolve_context(requirement: str, daily_record, event_records, decision_cuto
             raise Refusal("daily record missing", code="REQUIRED_CONTEXT_FAIL_CLOSED")
         raise Refusal("OPTIONAL with no joinable daily record", code="OPTIONAL_DEGRADED_WITHOUT_POLICY")     # UNKNOWN is never quiet-day inference
     check_daily_record(daily_record)
-    if not daily_record_joinable(daily_record["ISSUED_AT"], decision_cutoff):
+    if not daily_record_joinable(daily_record["ISSUED_AT"], decision_cutoff, cutoff_kind):
         if requirement == "REQUIRED":
             raise Refusal("daily record not yet issued", code="REQUIRED_CONTEXT_FAIL_CLOSED")
         raise Refusal("OPTIONAL with no joinable daily record", code="OPTIONAL_DEGRADED_WITHOUT_POLICY")
     check_dimensions(requirement, daily_record["SOURCE_AVAILABILITY_STATE"], daily_record["COVERAGE_STATE"], daily_record["EVENT_PRESENCE_STATE"],
                      daily_record.get("COVERAGE_BASIS"), daily_record.get("OPTIONAL_DEGRADED_POLICY_REF"),
-                     daily_record.get("PRIOR_COVERAGE_OBJECT_REF") is not None, daily_record.get("PRIOR_COVERAGE_ISSUED_AT"), decision_cutoff)
+                     daily_record.get("PRIOR_COVERAGE_OBJECT_REF") is not None, daily_record.get("PRIOR_COVERAGE_ISSUED_AT"), decision_cutoff, cutoff_kind)
     by_id = {}
     for ev in event_records:
         check_event_record(ev)
