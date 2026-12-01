@@ -205,6 +205,15 @@ class ColdParent(MV.ViewInPath):
         for k in [k for k in fx.list_prefix("final-resolution/") if not k.endswith("/HEAD")]: os.remove(fx._p(k))             # the fresh unrelated feature legitimately re-committed ITS OWN records; reset to the pre-deletion bytes
         for k, b in saved.items(): self.assertTrue(fx.put_if_absent(k, b))                                                    # exact restoration
         w = child(d); self.assertEqual(w["issuer_c1_evaluations"], 0); self.assertEqual(w["issuer_c1"], self.issuer_c1)
+    def test_CARRIED_EVIDENCE_RECORDER_through_the_same_recovered_issuer_H1_H2_currentness_chain(self):
+        par = self.parent(); w = child(self.copy_of("evid0")); self.assertNotIn("fatal", w, w)
+        self.assertEqual(w["evid_ok"], w["cur_ok"], "opting in to the recorder does not change the consumption outcome through the recovered chain")
+        self.assertTrue(w["evid_ok"]["usable"] and w["evid_ok"]["included"] and w["evid_ok"]["snapshot"] and w["evid_ok"]["joins"])                       # the full chain ran (issuer readback, H1/H2, currentness gate, six joins)
+        (r,) = w["evid_ok_records"]
+        self.assertEqual((r["consumer_kind"], r["consumer_manifest_id"], r["use"], r["verdict"], r["reason"]), ("ML", "D1", "ALLOW_PROVEN_INDEPENDENT", "NOT_AFFECTED_NO_PROVEN_DEPENDENCY", "NO_FAILED_SUBJECT_KNOWN"))
+        self.assertEqual(w["evid_sink_raises"], {"refused": "CARRIED_EVIDENCE_SINK_RAISED"})                                                          # an opted-in sink failure refuses; the record is an internal candidate (AUTHORITATIVE=False), not custody or admitted Health
+        self.assertEqual(w["evid_restored"], w["cur_ok"])                                                                                           # the same call without a sink afterwards equals the baseline
+        self.assertEqual(child(self.copy_of("evid1"))["evid_ok_records"], w["evid_ok_records"])                                                     # deterministic across a second cold process
     def test_CURRENTNESS_and_CONSUMPTION_CLAIMS_through_the_same_recovered_issuer_H1_H2_chain(self):
         par = self.parent(); w = child(self.copy_of("cur0")); self.assertNotIn("fatal", w, w)
         self.assertEqual(w["cur_ok"]["blockers"], [], w["cur_ok"]); self.assertTrue(w["cur_ok"]["usable"]); self.assertEqual(w["cur_ok"]["held"], [h for h in w["issuer_c1"]["held"] if h != "REVOCATION_CURRENTNESS_GATE_NOT_SUPPLIED_HELD"])      # a gate-supplied route with a current required-use observation on the recovered chain is usable; the gate-not-supplied hold is gone

@@ -30,7 +30,7 @@ class TruthAndRegistry(unittest.TestCase):
         for bad in (["e"], ("e", ""), ("e", 3)):
             self.assertEqual(code(T37.man(external_enrichment_ids=bad).validate), "SNAPSHOT_MANIFEST_FIELD_INVALID", repr(bad))
         m = {"f1": "ORIGINAL_AS_OBSERVED"}
-        self.assertEqual(RS.check_mixed_vintage(m, None, None), RS.check_mixed_vintage(m, None, None))
+        self.assertEqual(RS.check_mixed_vintage(m, None, None), "ORIGINAL_AS_OBSERVED")                # homogeneous modes resolve to that one mode
         for bad in ({}, {"f1": "BOGUS"}, ["f1"], None):
             self.assertEqual(code(RS.check_mixed_vintage, bad, None, None), "SNAPSHOT_VINTAGE_MODE_UNKNOWN", repr(bad))
 

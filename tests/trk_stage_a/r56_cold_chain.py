@@ -185,6 +185,12 @@ def worker(d, mode):
             clock = [50]; gate = RCG.RevocationCurrentnessGate(datasets=auth._d, generations=reg, clock=lambda: clock[0], policy=RCG.CurrentnessPolicy(100, frozenset({"USE-REQ"}), frozenset({"USE-STALE"}), "SUPPLIED-TEST-POLICY-NOT-SOURCE-VALUES"))
             def icons(name, **k): run(name, lambda: consume("I1", "BIND-I1", eC, oC, iss=iss, response_package=pkg, response_context=RCTX, consumer_h1=h1, context_h2=h2, cur=gate, **k))
             obs = gate.observe("w", "USE-REQ", "D1", "G1"); icons("cur_ok", currentness_observation=obs, currentness_use="USE-REQ")
+            # ---- R56 carried-evidence RECORDER through THIS recovered chain (issuer readback + H1/H2 pin + currentness gate + six joins over the recovered stores): sink records the decision; a raising sink refuses opted-in consumption with nothing consumed; the same call without a sink afterwards equals cur_ok (no local mutation)
+            recs = []; icons("evid_ok", currentness_observation=obs, currentness_use="USE-REQ", carried_evidence_sink=recs.append)
+            out["evid_ok_records"] = [json.loads(json.dumps(dc.asdict(r), default=lambda v: v.hex() if isinstance(v, bytes) else list(v))) for r in recs]
+            def _down(r): raise RuntimeError("sink down")
+            icons("evid_sink_raises", currentness_observation=obs, currentness_use="USE-REQ", carried_evidence_sink=_down)
+            icons("evid_restored", currentness_observation=obs, currentness_use="USE-REQ")
             icons("cur_missing", currentness_observation=None, currentness_use="USE-REQ")
             icons("cur_foreign_use", currentness_observation=gate.observe("w", "USE-STALE", "D1", "G1"), currentness_use="USE-REQ")
             icons("cur_foreign_subject", currentness_observation=gate.observe("w", "USE-REQ", "D1", None), currentness_use="USE-REQ")
