@@ -38,6 +38,8 @@ class BuildRowRefusals(unittest.TestCase):
         nd = gw.resolve("n", e, I, I, 3, 101, _health())        # fence beyond the 100 watermark: issued STALE_WATERMARK non-delivery
         self.assertIsInstance(nd, G.NonDeliveryResolution)
         self.assertEqual(code(row, [e], [nd], gw), "OPTIONAL_NON_DELIVERY")
+        ok = gw.resolve("a", _entry(opt=True, fid=J), I, I, 3, 10, _health())      # same-rig positive: the governed absence rule resolves to AbsenceApplied
+        self.assertTrue(row([_entry(opt=True, fid=J)], [ok], gw).included)
 
 
 if __name__ == "__main__": unittest.main()
