@@ -78,7 +78,7 @@ class Outcome:
         return self.accepted is not None
 
 class TrackerPipeline:
-    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None):
+    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None):
         self._store, self._claims, self._journals = store, claims, journals
         self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
@@ -88,6 +88,8 @@ class TrackerPipeline:
         self._typed_cert = typed_certification          # OPTIONAL SUPPLIED typed certification (`typed_certification.typed_certification_port`); absent = legacy SIM route, explicitly NOT typed-certified (limits), never a global denial
         if attempt_time_port is not None: AT.port_ok(attempt_time_port)          # R52 E03-F1: SUPPLIED candidate acceptance-time port (None => no time field is written; historical/untimed records stay UNKNOWN). A plain supplied port is NOT an admitted clock: nothing here qualifies.
         self._attempt_time_port = attempt_time_port
+        if provenance_source is not None and not callable(provenance_source): raise Refusal("provenance_source", code="PIPELINE_PROVENANCE_PORT_INVALID")
+        self._provenance_source = provenance_source           # R56 B17 OPTIONAL SUPPLIED actual-run composer/evaluator provenance readback; None => legacy, unchanged
         self._fitting_source = fitting_source                # R56 OPTIONAL SUPPLIED fitting-manifest readback (Registry p132 seven duties); None => legacy, unchanged
         self._input_resolver = input_resolver                # R55: SUPPLIED resolver for s28 'every input must resolve' (None => duty stays unverified, named)
         self._ancestry_resolver = ancestry_resolver          # R54: EXPLICIT owner-supplied ancestry resolver (None => learned-derived builds are held as ancestry UNKNOWN)
@@ -198,6 +200,13 @@ class TrackerPipeline:
             o.certification, o.materialization, o.verification = cert, rec, ver
             return o
 
+        if self._provenance_source is not None:                # R56 B17 (opted in only): the supplied record must relate to THIS run; missing = HELD, foreign/malformed/raising = refused BEFORE baseline registration and acceptance
+            from .run_provenance import check_run_provenance, subject_of
+            pf = check_run_provenance(subject_of(pkg, rec, ver), self._provenance_source)
+            if pf:
+                o = self._reject(pkg, adm, "RUN_PROVENANCE", claim_id, [("RUN_PROVENANCE", c) for c in pf])
+                o.certification, o.materialization, o.verification = cert, rec, ver
+                return o
         if self._baseline is not None:
             problems, terminals = self._register_baseline(pkg, adm, ver)
             if problems:
