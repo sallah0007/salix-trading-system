@@ -164,7 +164,7 @@ def check_daily_record(rec: dict) -> None:
     # Record legality only (section 2 lines + conditional OPTIONAL_DEGRADED_POLICY_REF). 'Is this usable for a REQUIRED consumer' is a consumer decision (resolve_context).
     check_dimensions("OPTIONAL" if req == "OPTIONAL" else "NOT_REQUESTED", rec["SOURCE_AVAILABILITY_STATE"], rec["COVERAGE_STATE"], rec["EVENT_PRESENCE_STATE"],
                      rec["COVERAGE_BASIS"], rec.get("OPTIONAL_DEGRADED_POLICY_REF"), rec.get("PRIOR_COVERAGE_OBJECT_REF") is not None,
-                     rec.get("PRIOR_COVERAGE_ISSUED_AT"), rec["ISSUED_AT"])
+                     rec.get("PRIOR_COVERAGE_ISSUED_AT"), rec["ISSUED_AT"], "DECISION_CUTOFF")   # R56 Root157: prior coverage may not be issued AFTER this record (<=); the source states no strict prior < record relation, none invented
 
 def event_consumable(ev: dict, cutoff: int, cutoff_kind=None):
     """(consumable: bool, reason). Every causal stamp must be a verified integer that is NOT past the cutoff under the DECLARED `cutoff_kind`: DECISION_CUTOFF => stamp <= cutoff (NewsHub V2 p146/185/187/231); SNAPSHOT_FENCE => stamp < cutoff (Tracker half-open,

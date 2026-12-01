@@ -51,3 +51,31 @@ class PriorCoverageByKind(unittest.TestCase):
             a = dict(coverage_basis="b", prior_coverage_contains_window=True, prior_coverage_issued_at=10, decision_cutoff=10, cutoff_kind="DECISION_CUTOFF"); a.update(kw)
             self.assertEqual(code(N.check_dimensions, *self.base, **a), "UNAVAILABLE_COMPLETE_INVALID", kw)
         self.assertEqual(code(N.check_dimensions, *self.base, coverage_basis="b", prior_coverage_contains_window=True, prior_coverage_issued_at=9, decision_cutoff=10, cutoff_kind="BOGUS"), "CUTOFF_KIND_UNDECLARED")
+
+
+def unavail(issued, prior):
+    return T13.daily(ISSUED_AT=issued, SOURCE_AVAILABILITY_STATE="UNAVAILABLE", EVENT_PRESENCE_STATE="NO_EVENT_RECORDED",
+                     PRIOR_COVERAGE_OBJECT_REF="TEST-PRIOR", PRIOR_COVERAGE_ISSUED_AT=prior)
+
+
+def uverdict(issued, prior, kind, cutoff=10):
+    try: return N.resolve_context("REQUIRED", unavail(issued, prior), [], cutoff, None, kind)["verdict"]
+    except Refusal as e: return e.code
+
+
+class UnavailableCompleteThroughOwningResolver(unittest.TestCase):
+    """Root157: the owning resolver path (record legality + consumer check) for UNAVAILABLE+COMPLETE with a supplied TEST prior-coverage ref."""
+    def test_decision_cutoff_before_equal_after_with_prior_equal_to_record(self):
+        self.assertEqual([uverdict(i, i, "DECISION_CUTOFF") for i in (9, 10, 11)], ["USABLE", "USABLE", "REQUIRED_CONTEXT_FAIL_CLOSED"])
+    def test_snapshot_fence_equality_stays_strict(self):
+        self.assertEqual([uverdict(i, i, "SNAPSHOT_FENCE") for i in (9, 10, 11)], ["USABLE", "REQUIRED_CONTEXT_FAIL_CLOSED", "REQUIRED_CONTEXT_FAIL_CLOSED"])
+    def test_prior_issued_after_the_record_or_after_cutoff_is_still_refused(self):
+        self.assertEqual(uverdict(9, 10, "DECISION_CUTOFF"), "UNAVAILABLE_COMPLETE_INVALID")           # prior later than the record itself: future information
+        self.assertEqual(uverdict(10, 11, "DECISION_CUTOFF"), "UNAVAILABLE_COMPLETE_INVALID")
+        self.assertEqual(uverdict(9, 9, "DECISION_CUTOFF", cutoff=8), "REQUIRED_CONTEXT_FAIL_CLOSED")    # record not yet issued at an earlier cutoff
+        r = unavail(10, 9); r.pop("PRIOR_COVERAGE_OBJECT_REF")
+        self.assertEqual(code(N.resolve_context, "REQUIRED", r, [], 10, None, "DECISION_CUTOFF"), "UNAVAILABLE_COMPLETE_INVALID")     # no prior object at all
+    def test_same_record_restoration_and_direct_record_check(self):
+        self.assertEqual(uverdict(10, 9, "DECISION_CUTOFF"), "USABLE")
+        N.check_daily_record(unavail(10, 10))                                                            # equality legal at record level
+        self.assertEqual(code(N.check_daily_record, unavail(10, 11)), "UNAVAILABLE_COMPLETE_INVALID")
