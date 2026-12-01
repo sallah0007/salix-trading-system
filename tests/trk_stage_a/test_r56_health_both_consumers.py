@@ -46,7 +46,7 @@ class HealthBothConsumers(unittest.TestCase):
         self.assertIsInstance(fw("B"), G.Binding); self.assertTrue(ml("B").included)                                                                                     # BASE still delivers to both
         c2, o2, fw2, ml2 = self.world({FA: (), FB: ()}, [], reads=lambda: 1 / 0)
         for t in ("A", "B"): self.assertEqual(code(fw2, t), "HEALTH_IMPACT_REFUSE_HEALTH_UNREADABLE"); self.assertEqual(code(ml2, t), "HEALTH_IMPACT_REFUSE_HEALTH_UNREADABLE")   # source unreadable: nobody delivers
-        c3, o3, fw3, ml3 = self.world({FA: (), FB: ()}, []); self.assertIsInstance(fw3("A"), G.Binding); self.assertTrue(ml3("A").included)                           # same rig, readable and empty: delivers (control)
+        c3, o3, fw3, ml3 = self.world({FA: (), FB: ()}, []); self.assertIsInstance(fw3("A"), G.Binding); self.assertTrue(ml3("A").included)                           # NEW world (not same-world restoration), readable and empty: delivers (control)
 
     def test_a_malformed_failed_subject_in_the_read_never_lets_either_body_deliver(self):
         for bad in ("not-bytes", 7, None):
