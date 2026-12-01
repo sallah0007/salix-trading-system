@@ -55,3 +55,16 @@ def effective_depth(candidate_id, known):
         seen.discard(i)
         return d
     return go(candidate_id)
+
+def directly_dependent(failed_id, known):
+    """Parent V1.2 s1: 'Rejected/failed speculative input invalidates only directly dependent staged work PROVEN BY LINEAGE; it does not authorize recursive speculative fan-out.'
+    Returns the sorted tuple of candidate ids whose OWN declared `staged_inputs` name `failed_id` - ONE hop, never transitive. `known` must be a dict of exact StagedCandidate values keyed by their own id; an unknown failed id is HELD (STAGED_INPUT_UNKNOWN), a malformed entry is refused, and if any dependent is itself a staged source of another candidate the closure is depth > 1 (already forbidden by `admit`) and is REFUSED (SPECULATIVE_CLOSURE_DEPTH_EXCEEDED) rather than silently followed or silently truncated.
+    A pure lineage read: it invalidates nothing itself and no production caller exists (the owning invalidation action/record is not defined by the source read, so none is invented)."""
+    if type(failed_id) is not str or not failed_id or type(known) is not dict: raise Refusal("failed input", code="STAGED_INVALIDATION_INPUT_MALFORMED")
+    for k, c in known.items():
+        if type(c) is not StagedCandidate or c.candidate_id != k or type(c.staged_inputs) is not tuple or any(type(x) is not str or not x for x in c.staged_inputs): raise Refusal(str(k), code="STAGED_CANDIDATE_MALFORMED")
+    if failed_id not in known: raise Refusal(failed_id, code="STAGED_INPUT_UNKNOWN")
+    deps = tuple(sorted(i for i, c in known.items() if failed_id in c.staged_inputs))
+    for d in deps:
+        if any(d in c.staged_inputs for c in known.values()): raise Refusal(d, code="SPECULATIVE_CLOSURE_DEPTH_EXCEEDED")
+    return deps

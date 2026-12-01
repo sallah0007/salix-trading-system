@@ -61,3 +61,27 @@ def test_an_unrelated_candidate_is_unaffected_ungated_rows_never_consult_the_por
     s3, rows3, ch3, dep3 = gated_chain(); row3, rc3 = ch3.step(step_fn, None, {"x": 1.0}, gate_dependency_hash=dep3, **kw(0, origin=True)); assert rows3.load(rc3.row_hash) is not None                # legacy: no port = unchanged (a gated row still commits; the ACCEPTOR holds it)
     s4, js4, rows4, out4, a4 = rig(); off = RS.CommittedRowChain(StateRowBuilder(SCHEMA, T, enc, dec, dict(FX, materialization_version="off-m")), rows4); seen = []
     r4, c4 = off.step(step_fn, None, {"x": 1.0}, staging=lambda r: seen.append(r), **kw(0, origin=True)); assert seen == [] and rows4.load(c4.row_hash) is not None                          # an UNGATED row never consults the port
+
+
+def test_failed_speculative_input_invalidates_only_directly_dependent_staged_work_proven_by_lineage_and_never_fans_out():
+    """Parent V1.2 s1 (rejected/failed speculative input invalidates only directly dependent staged work proven by lineage; no recursive fan-out). Pure lineage read; no production caller; the invalidation record/action itself is not source-defined here."""
+    import pytest
+    from stage_a.errors import Refusal
+    from stage_a.tracker import speculation as SP
+    SC = SP.StagedCandidate
+    known = {"A": SC("A", SP.CANONICAL_ONLY, 0), "E": SC("E", SP.CANONICAL_ONLY, 0), "C": SC("C", SP.CANONICAL_ONLY, 0),
+             "B2": SC("B2", SP.ONE_HOP, 1, ("A",)), "B1": SC("B1", SP.ONE_HOP, 1, ("A",)), "D": SC("D", SP.ONE_HOP, 1, ("E",))}
+    assert SP.directly_dependent("A", known) == ("B1", "B2")                                   # exactly the lineage-proven dependents, deterministic
+    assert SP.directly_dependent("E", known) == ("D",) and SP.directly_dependent("C", known) == () and SP.directly_dependent("B1", known) == ()    # unrelated / leaf: nothing
+    snap = dict(known); SP.directly_dependent("A", known); assert known == snap                  # pure read
+    def code(f, *a):
+        with pytest.raises(Refusal) as e: f(*a)
+        return e.value.code
+    assert code(SP.directly_dependent, "ZZ", known) == "STAGED_INPUT_UNKNOWN"                   # fail closed on the unread
+    for bad in ("", 3, None): assert code(SP.directly_dependent, bad, known) == "STAGED_INVALIDATION_INPUT_MALFORMED"
+    assert code(SP.directly_dependent, "A", [known]) == "STAGED_INVALIDATION_INPUT_MALFORMED"
+    assert code(SP.directly_dependent, "A", dict(known, X=object())) == "STAGED_CANDIDATE_MALFORMED" and code(SP.directly_dependent, "A", dict(known, Q=SC("R", SP.CANONICAL_ONLY, 0))) == "STAGED_CANDIDATE_MALFORMED"
+    deep = dict(known, X=SC("X", SP.ONE_HOP, 2, ("B1",)))                                       # a depth-2 closure (forbidden by admit) is refused, NOT followed to X and NOT silently truncated
+    assert code(SP.directly_dependent, "A", deep) == "SPECULATIVE_CLOSURE_DEPTH_EXCEEDED"
+    assert SP.directly_dependent("E", deep) == ("D",)                                           # the unrelated branch is unaffected
+    assert SP.directly_dependent("A", known) == ("B1", "B2")                                    # restoration
