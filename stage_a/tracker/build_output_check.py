@@ -107,9 +107,23 @@ class ConformanceEvidence:
         if not _present(self.evidence_ref):
             raise Refusal("evidence_ref", code="CONFORMANCE_EVIDENCE_WITHOUT_REF")
 
-def check_conformance(bo, evidence, order_declaration) -> None:
-    """Connects check_outcome_access to the intake. The `order_declaration` argument is the request_record SUPPLIED INSIDE the BuildPackage (R18: ConstructionOrder carries no declaration, so this is
-    supplied-record STRUCTURAL equality, NOT issued-order evidence; governed-before-build binding stays OPEN and is labelled unverified at intake). The returned BUILD_OUTPUT_PACKAGE must carry the same declaration (missing => refused; different => conflict). FORBIDDEN additionally needs Tracker-originated
+def check_permitted_contract(source, expected, declaration):
+    """R56 B07 (Registry p132): OPTIONAL SUPPLIED readback `source() -> dict|None` of the ORDERED declared fitting contract for THIS order and THIS build's fit generations. The record must be an exact dict echoing the order id, the PERMITTED declaration and the build's fit generations plus a non-blank `contract_ref`;
+    missing = HELD, malformed/foreign/raising = refused. NOT a governed contract/carrier/principal: the contract ref is opaque, and the real fitting-contract INSTANCES and their owner stay HELD. Flags or presence of the seven duties never release the hold."""
+    import copy
+    try: rec = source()
+    except Exception: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_SOURCE_RAISED")
+    if rec is None: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_HELD:NO_RECORD")
+    if type(rec) is not dict: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
+    try: rec = copy.deepcopy(rec)
+    except Exception: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
+    if not (isinstance(rec.get("contract_ref"), str) and rec["contract_ref"].strip()): raise Refusal("contract_ref", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
+    if not isinstance(expected, dict): raise Refusal("expected", code="PERMITTED_FITTING_CONTRACT_HELD:NO_EXPECTED_BINDING")
+    foreign = [k for k in ("order_id", "fit_generations") if rec.get(k) != expected.get(k)] + (["declaration"] if rec.get("declaration") != declaration else [])
+    if foreign: raise Refusal(",".join(foreign), code="PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD")
+
+def check_conformance(bo, evidence, order_declaration, permitted_contract=None, expected=None) -> None:
+    """Connects check_outcome_access to the intake. The `order_declaration` argument is the request_record SUPPLIED INSIDE the BuildPackage (the ORDER's own stored OIA constraint can be read back through the pipeline's optional fitting/order readback, ClaimService.verified_order.constraints; this check itself is still supplied-record STRUCTURAL equality, NOT issued-order evidence). The returned BUILD_OUTPUT_PACKAGE must carry the same declaration (missing => refused; different => conflict). FORBIDDEN additionally needs Tracker-originated
     verification evidence (none/undetermined => HELD). PERMITTED_UNDER_DECLARED_FITTING_CONTRACT is HELD: no source-defined reference to the declared fitting contract exists
     to verify, so the Tracker cannot certify it (named input). Nothing is defaulted to FORBIDDEN."""
     if not isinstance(bo, dict):
@@ -124,5 +138,6 @@ def check_conformance(bo, evidence, order_declaration) -> None:
     if evidence is not None and not isinstance(evidence, ConformanceEvidence):
         raise Refusal(type(evidence).__name__, code="CONFORMANCE_EVIDENCE_MALFORMED")
     if order_declaration != "FORBIDDEN":
-        raise Refusal(order_declaration, code="PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE")
+        if permitted_contract is None: raise Refusal(order_declaration, code="PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE")           # unchanged default: no supplied relation => HELD
+        check_permitted_contract(permitted_contract, expected, order_declaration); return
     check_outcome_access("FORBIDDEN", None if evidence is None else evidence.outcome_access_consulted)

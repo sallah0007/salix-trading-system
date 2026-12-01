@@ -279,7 +279,7 @@ def _check_fitting_manifests(pkg, m, source, fail, order_access_of=None):
         if m.instrument not in iset: fail("FITTING_MANIFEST", "FITTING_MANIFEST_INSTRUMENT_NOT_IN_FITTING_SET"); continue
         if not all(isinstance(rec[k], str) for k in ("attempt_identity", "code_formula_hash")): fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:identity"); continue
 
-def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, order_access_of=None) -> Admission:
+def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, order_access_of=None, permitted_contract_source=None) -> Admission:
     """Pure admissibility + identification (no journal effects)."""
     if not pkg.quant_feature_requested:
         # Explicit NO_QUANT_FEATURE only when no quant build was requested AND none was supplied.
@@ -330,9 +330,10 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
     except Refusal as e:
         fail("BUILD_OUTPUT_CONTRACT", e.code)
     try:
-        check_conformance(pkg.build_output, conformance, (pkg.request_record or {}).get("OUTCOME_INFORMATION_ACCESS"))            # Tracker-originated verification evidence; none supplied => FORBIDDEN is held
-        # R18: the declaration compared above comes from the request_record SUPPLIED INSIDE the BuildPackage, not from issued-order evidence (ConstructionOrder carries no declaration;
-        # ClaimService verifies order_id/subject_key/source_binding_hash/issued_by/validity only). Equality is therefore STRUCTURAL; governed-before-build binding is unverified.
+        pc = None if permitted_contract_source is None else (lambda: permitted_contract_source(pkg.order_id, tuple(sorted(f["generation"] for f in m.data["fit_refs"]))))      # R56 B07 optional supplied readback; None => the hard hold is unchanged
+        check_conformance(pkg.build_output, conformance, (pkg.request_record or {}).get("OUTCOME_INFORMATION_ACCESS"), pc, {"order_id": pkg.order_id, "fit_generations": tuple(sorted(f["generation"] for f in m.data["fit_refs"]))})            # Tracker-originated verification evidence; none supplied => FORBIDDEN is held
+        # R18: the declaration compared above comes from the request_record SUPPLIED INSIDE the BuildPackage. The ORDER's own stored OIA constraint (ClaimService.verified_order.constraints) IS readable and is correlated by the optional fitting/order readback (`order_access_of`, R56) when that is supplied;
+        # without it this equality is STRUCTURAL only and governed-before-build binding is unverified.
         a.unverified.append(("OUTCOME_ACCESS_DECLARATION_GOVERNED_BEFORE_BUILD", "NOT_VERIFIED_SUPPLIED_RECORD_STRUCTURAL_EQUALITY"))
         # Composer s28 duties the Tracker cannot determine here (R19): exact input ids are prose-only (no key; check_inputs_resolve is never called), the pipeline's hash recomputation is
         # domain-limited (not a build-output reproduction claim), and full s28 conformance is a boundary the Tracker did not assess.
