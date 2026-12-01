@@ -53,7 +53,9 @@ class Provenance(unittest.TestCase):
             j = qualified_journal_from_simulated(rig); n = j.head().seq
             try: publication.publish(j, fk, o.verification, provenance_store=store, **k); return None, j.head().seq - n
             except Refusal as e: return e.code, j.head().seq - n
-        self.assertEqual(attempt(rig.store, require_independence=True), (None, 1))                                                          # genuine: published
+        self.assertEqual(attempt(rig.store, require_independence=True), ("RUN_PROVENANCE_ANCHOR_REQUIRED_HELD", 0))                         # independence demanded with NO original anchor: HELD (self-consistency alone is never original authority)
+        self.assertEqual(attempt(rig.store, require_independence=True, provenance_anchor=lambda b: o.provenance_evidence_digest), (None, 1))   # genuine original + anchor: published
+        self.assertEqual(attempt(rig.store), (None, 1))                                                                                     # explicitly UNANCHORED self-consistency mode (no require_independence): a named, unqualified legacy check
         from stage_a.storage.object_store import InMemoryObjectStore as M
         self.assertEqual(attempt(M()), ("RUN_PROVENANCE_EVIDENCE_HELD:NOT_STORED", 0))                                                      # missing evidence: HELD, nothing published
         d = json.loads(good); d["body"]["subject"]["attempt_id"] = "OTHER"; d["check"] = __import__("hashlib").sha256(json.dumps(d["body"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -62,7 +64,7 @@ class Provenance(unittest.TestCase):
         g = M(); g.put_if_absent(key, b"{not json"); self.assertEqual(attempt(g), ("RUN_PROVENANCE_EVIDENCE_CORRUPT", 0))
         e, rig2, _ = run(genuine); self.assertEqual(RP.read_evidence(rig2.store, rig2.journals.journal("XAUUSD/H4/mom3").read_from(1)[0].body())["independence"], None)
         j2 = qualified_journal_from_simulated(rig2); n = j2.head().seq
-        with self.assertRaises(Refusal) as x: publication.publish(j2, e.admission.feature_key, e.verification, provenance_store=rig2.store, require_independence=True)
+        with self.assertRaises(Refusal) as x: publication.publish(j2, e.admission.feature_key, e.verification, provenance_store=rig2.store, require_independence=True, provenance_anchor=lambda b: e.provenance_evidence_digest)
         self.assertEqual((x.exception.code, j2.head().seq - n), ("RUN_INDEPENDENCE_EVIDENCE_HELD:NOT_STORED", 0))                          # independence demanded but never established: HELD
         publication.publish(j2, e.admission.feature_key, e.verification, provenance_store=rig2.store)                                        # not demanded: publishes (provenance only)
         self.assertEqual(attempt(rig.store), (None, 1))                                                                                     # exact restoration
