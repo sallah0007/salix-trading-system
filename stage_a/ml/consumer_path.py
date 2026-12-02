@@ -54,8 +54,9 @@ class MLConsumerPath:
         if upstream_forecast_relation is not None:                                                            # R56 BATCH 43 (MLCore p997; Root195/205): OPTIONAL SUPPLIED causal relation of the CONSUMED feature's upstream generation to THIS evaluated forecast event, validated BEFORE the first effect (dataset register / reverse link / snapshot)
             bl = self._upstream_forecast_blockers(entry, event, upstream_forecast_relation)
             if bl: return MLConsumption(None, None, None, None, None, None, tuple(bl), HELD)
-        bh = self._a.request_binding(caller, dataset_manifest, outcome, gateway=self._g, final_store=self._f, request_id=request_id)           # refuses foreign / forged / unissued / re-linked
+        self._a.check_binding_request(caller, outcome, gateway=self._g, final_store=self._f, request_id=request_id)      # R56 Root233/235: issuer/identity refusals first (no effect), then the intrinsic row/build validation, and only then the authority writes
         row = MLR.build_row(row_id, generation_ref, [entry], [outcome], self._g, vintage_mode, eligibility_reason, exclusion_reason_for_missing, tables=self._t, expected_request_ids={(entry.feature_id, entry.feature_version): getattr(outcome, "request_id", None)})
+        bh = self._a.request_binding(caller, dataset_manifest, outcome, gateway=self._g, final_store=self._f, request_id=request_id)           # refuses foreign / forged / unissued / re-linked
         if not row.included: return MLConsumption(row, bh, None, None, None, None, ("ROW_EXCLUDED_REQUIRED_DEPENDENCY_NOT_DELIVERED",), HELD)
         if bh is None: return MLConsumption(row, None, None, None, None, None, ("NO_DATASET_BINDING_LINK",), HELD)
         decision = None
