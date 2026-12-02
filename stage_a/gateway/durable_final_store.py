@@ -77,6 +77,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if not had: self._pins.pop(identity, None); self._facts.pop(identity, None)
                 raise
     def resolve(self, request_id, identity, evaluate):
+        if type(request_id) is not str or type(identity) is not V.FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: before any held-set / expected-commit lookup
         with self._lock:
             self._check_held(identity)
             if self._expected is not None and identity not in self._by_identity:
