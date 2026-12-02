@@ -9,7 +9,8 @@ def _s(x): return type(x) is str and bool(x)
 class DatasetAuthority:
     def __init__(self, datasets: DM.DatasetRegistry, generations=None, claims=None):
         self._d = datasets; self._g = generations; self._claims = claims if claims is not None else CC.ClaimLedger(); self._union = {}
-    def request_binding(self, caller, manifest, outcome, *, gateway, final_store, request_id):
+    def check_binding_request(self, caller, outcome, *, gateway, final_store, request_id):
+        """R56 Root233/235: the issuer/identity/currentness refusals of request_binding, with NO effect. Returns the issued identity (None for a non-Binding outcome, which links nothing)."""
         self._d._need(caller)
         from ..gateway.contracts import Binding
         if not isinstance(outcome, Binding): return None                                       # a non-Binding outcome links nothing (no inference)
@@ -17,6 +18,10 @@ class DatasetAuthority:
         if ident is None or ident.consumer_id != "ML" or not _s(ident.manifest_or_dataset_binding_id): raise Refusal(str(request_id), code="DATASET_REQUEST_NOT_ISSUED_FOR_ML_BINDING")
         if final_store.outcome_for(ident) != outcome: raise Refusal(request_id, code="DATASET_BINDING_OUTCOME_NOT_THE_STORED_FINAL_OUTCOME")
         if gateway.outcome(outcome.request_id, "ML") is not outcome: raise Refusal(outcome.request_id, code="DATASET_BINDING_OUTCOME_NOT_GATEWAY_ISSUED")
+        return ident
+    def request_binding(self, caller, manifest, outcome, *, gateway, final_store, request_id):
+        ident = self.check_binding_request(caller, outcome, gateway=gateway, final_store=final_store, request_id=request_id)
+        if ident is None: return None
         bid = ident.manifest_or_dataset_binding_id
         self._d.register(caller, manifest)                                                      # immutable; identical retry idempotent; different bytes refuse BEFORE the link is written
         self._d.link_binding(caller, bid, manifest.dataset_manifest_id)

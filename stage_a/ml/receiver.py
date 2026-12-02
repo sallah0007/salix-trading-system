@@ -9,6 +9,12 @@ from ..gateway.contracts import Binding, NonDeliveryResolution, AbsenceApplied, 
 from ..schema.encoding import Ref
 from ..fw.lanes import ConsumerManifest, classify, BASELINE
 
+def _reason_encodes(v, tables):
+    """R56 Root235: with the supplied code tables, a REF reason must pass the EXISTING Annex nested-REF encoder (primitive widths: HASH256 is 32 raw bytes, ID/VERSION widths). Raises the encoder's own refusal (e.g. BAD_HASH256). No tables -> not claimed."""
+    if tables is not None and type(v) is tuple and len(v) == 2:
+        from ..schema.encoding import tagged_enum_or_ref
+        tagged_enum_or_ref(tables, v)
+
 def _tagged_reason(v):
     """Structural TAGGED_ENUM_OR_REF check only (the shape `schema.encoding.tagged_enum_or_ref` encodes); the enum vocabulary is NOT invented here. None, a non-tuple, an unknown tag or a malformed payload is NOT a reason."""
     if type(v) is tuple and len(v) == 3 and type(v[0]) is str and str.__eq__(v[0], "ENUM"): return all(type(x) is str and x for x in v[1:])     # R56: exact types, so a str subclass with a forged __eq__ is not a tag
@@ -36,6 +42,7 @@ def build_row(row_id, generation_binding_ref, entries, outcomes, gateway, reques
         raise Refusal("ML row building needs the issuing Gateway", code="GATEWAY_REQUIRED_FOR_VERIFIED_ML_ROW")
     if not _tagged_reason(eligibility_reason):
         raise Refusal(repr(eligibility_reason)[:60], code="ROW_ELIGIBILITY_REASON_INVALID")      # R56 Root231: Annex V1.2 p541-543 ROW_ELIGIBILITY_REASON is TAGGED_ENUM_OR_REF; None/malformed is not a reason (shape only, no vocabulary added)
+    _reason_encodes(eligibility_reason, tables)
     if len(entries) != len(outcomes):
         raise Refusal("one outcome per declared dependency", code="OUTCOME_COUNT_MISMATCH")
     bindings, absences, keys = [], [], set()
@@ -68,7 +75,8 @@ def build_row(row_id, generation_binding_ref, entries, outcomes, gateway, reques
             if e.requirement_class == REQUIRED:
                 if not callable(exclusion_reason_for_missing): raise Refusal("exclusion reason source", code="EXCLUSION_REASON_REQUIRED_FOR_REQUIRED_NON_DELIVERY")
                 why = exclusion_reason_for_missing(o)
-                if not _tagged_reason(why): raise Refusal(repr(why)[:60], code="EXCLUSION_REASON_REQUIRED_FOR_REQUIRED_NON_DELIVERY")   # R37: None/malformed reason can never make `included` True with an absent REQUIRED dependency
+                if not _tagged_reason(why): raise Refusal(repr(why)[:60], code="EXCLUSION_REASON_REQUIRED_FOR_REQUIRED_NON_DELIVERY")
+                _reason_encodes(why, tables)   # R37: None/malformed reason can never make `included` True with an absent REQUIRED dependency
                 return MLRow(row_id, generation_binding_ref, eligibility_reason, why, tuple(bindings), tuple(absences))
             raise Refusal("optional dependency non-delivery must resolve to AbsenceApplied", code="OPTIONAL_NON_DELIVERY")
         else:

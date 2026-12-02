@@ -1,0 +1,56 @@
+"""R56 Root233: MLConsumerPath.consume refuses a malformed ROW_ELIGIBILITY_REASON BEFORE request_binding, so a refused call leaves no dataset-manifest or B0/B1 reverse-link authority write behind. Simulated in-memory ML authority only (no real ML integration, no caller-proof beyond this path)."""
+import unittest
+from . import health_fixtures as HF
+from stage_a.errors import Refusal
+from stage_a.schema.encoding import Ref
+from stage_a.gateway import contracts as G
+from stage_a.ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF
+from .test_r41_separated_caller import Caller as _Caller, FB, supplied, AP, I, T, R, ver
+from .test_r35_dataset_manifest import ds
+from .test_r29_generation_lifecycle import man, ev
+from .test_r43_ml_integration import MLIntegration, NONE_, EXCL, code
+
+class ConsumeReasonNoEffects(_Caller):
+    _ml = MLIntegration._ml; joins = MLIntegration.joins
+    def _world(self):
+        pb, fkb, cob = self._feature("mom4", 2)
+        rb = cob.accept_and_publish(pb, supplied(feature_id=FB), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=AP, accept_fn=self.acc); self.assertEqual(rb.status, "PUBLISHED_SIMULATION"); self.c.declare_ancestry_complete(fkb.key(), "src")
+        reg = GL.GenerationRegistry(); wf = WF.GenerationAuthority(reg, {"MANIFEST_WRITER": {"w1"}, "FINALIZER": {"f1"}}, "TEST-LABELS-NOT-PRINCIPALS")
+        for g in ("G1",): wf.write_manifest("w1", man(g)); wf.finalize("f1", g, 10, "cert")
+        dsr = DM.DatasetRegistry({"w"}, "TEST-GRANT-LABEL"); auth = DA.DatasetAuthority(dsr, reg)
+        for d in ("D1",): dsr.register("w", ds(d)); auth.declare_union("w", d, ())
+        eb, ob = self._ml(cob, fkb, rb, "B1", FB, "BIND-B1"); self.assertIsInstance(ob, G.Binding)
+        cat = {(eb.feature_id.hex(), eb.feature_version): ("d", "f", "g")}
+        def go(reason, vintage="ORIGINAL_AS_OBSERVED"):
+            p = CP.MLConsumerPath(gateway=cob.gateway, final_store=cob.gateway.final_store, authority=auth, generations=reg, writer=wf, tables=T)
+            j = self.joins(eb, "BIND-B1", "D1", "G1", reg.manifest_of("G1"), reg)
+            return p.consume("w", ds("D1"), eb, ob, "ml-B1", row_id="row-B1", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=reason, exclusion_reason_for_missing=lambda x: EXCL, catalog_snapshot=cat, health=HF.ml_supplier(eb, "D1"), joins=j, vintage_mode=vintage)
+        snap = lambda: (dict(dsr.manifest_index()), dsr.binding_index(), dsr.manifest("D1"))
+        return go, snap
+    def test_malformed_reasons_are_refused_with_exact_registry_snapshots_unchanged_and_restoration_works(self):
+        go, snap = self._world(); before = snap(); self.assertEqual(before[1], {})
+        for bad in (None, ("BOGUS",), ("ENUM", "A"), ("REF", "x"), "ENUM"):
+            self.assertEqual(code(go, bad), "ROW_ELIGIBILITY_REASON_INVALID", repr(bad)); self.assertEqual(snap(), before, repr(bad))
+        r = go(NONE_); self.assertTrue(r.row.included); self.assertEqual(r.row.row_eligibility_reason, NONE_); self.assertNotEqual(snap(), before)       # a legitimate reason in the SAME world writes and returns an included row
+    def test_vintage_mismatch_is_refused_before_any_authority_write_and_exact_restoration_works(self):
+        go, snap = self._world(); before = snap()
+        self.assertEqual(code(go, NONE_, "EVENTUAL"), "VINTAGE_MODE_MIXED_OR_SUBSTITUTED"); self.assertEqual(snap(), before)
+        r = go(NONE_); self.assertTrue(r.row.included); self.assertNotEqual(snap(), before)
+    def test_ref_reason_must_pass_the_existing_encoder_widths_before_any_row_or_write(self):
+        go, snap = self._world(); before = snap()
+        bad = ("REF", Ref("R", b"target", b"v", b"x"))                  # 1-byte hash: the existing encoder refuses BAD_HASH256
+        self.assertEqual(code(go, bad), "BAD_HASH256"); self.assertEqual(snap(), before)
+        good = ("REF", Ref("R", b"target", b"v", b"x" * 32))             # the one-byte-of-width control: 32 raw bytes
+        r = go(good); self.assertTrue(r.row.included); self.assertEqual(r.row.row_eligibility_reason, good)
+    def test_ref_width_is_enforced_on_the_actual_required_non_delivery_exclusion_reason(self):
+        from stage_a.gateway.v038 import FinalResolutionIdentity as FI
+        from stage_a.ml import receiver as MLR
+        from . import test_r36_composed_window_path as W
+        from .test_boundaries import _entry, I
+        c, key, F2, b1, b2, raw, gw, hs = W.WindowPath().build(); e1 = _entry(ver="1")
+        nd = gw.resolve_window("ml-nd", FI("ML", "DS-B1", "XAUUSD", "WIN-1"), e1, I, I, 3, 20, hs(key, b1)); self.assertEqual(type(nd).__name__, "NonDeliveryResolution")
+        build = lambda why, elig=NONE_: MLR.build_row("r-nd", R("gen"), [e1], [nd], gw, "ORIGINAL_AS_OBSERVED", elig, lambda o: why, tables=gw.t)
+        self.assertEqual(code(build, ("REF", Ref("R", b"target", b"v", b"x"))), "BAD_HASH256")                      # exclusion reason, bad width
+        self.assertEqual(code(build, NONE_, ("REF", Ref("R", b"target", b"v", b"x"))), "BAD_HASH256")                 # eligibility reason, bad width, same non-delivery world
+        good = ("REF", Ref("R", b"target", b"v", b"x" * 32)); ex = build(good); self.assertFalse(ex.included); self.assertEqual(ex.row_exclusion_reason, good)      # exact restoration
+if __name__ == "__main__": unittest.main()
