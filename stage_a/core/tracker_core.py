@@ -674,8 +674,9 @@ class TrackerCore:
 
     # ---- reviewer / write-plane boundary ------------------------------------------------------------
     FINDING_FIELDS = ("finding_id", "task_origin", "summary", "author")
+    # R56 BATCH 51 (Coder finding): the review/finding carriers compare str fields with `==` and set membership, so a str SUBCLASS with a forged __eq__/__hash__ made a DIFFERENT finding under a reused id look idempotent (silently not recorded) and could present forbidden evidence text as permitted. Every string here must be EXACTLY `str` (and lists exactly `list`).
     def accept_finding(self, finding: dict):
-        if not isinstance(finding, dict) or set(finding) != set(self.FINDING_FIELDS) or any(not isinstance(finding[k], str) or not finding[k] for k in self.FINDING_FIELDS):
+        if type(finding) is not dict or set(finding) != set(self.FINDING_FIELDS) or any(type(finding[k]) is not str or not finding[k] for k in self.FINDING_FIELDS):
             raise Refusal("finding carries non-finding fields or lacks task origin", code="REVIEW_INPUT_NOT_FINDING_ONLY")
         def d(st):
             for f in st["findings"]:
@@ -691,10 +692,10 @@ class TrackerCore:
                              "evidence_refs", "affected_scope", "proposed_investigation", "forbidden_inputs", "author", "model_version")
     _LISTS = ("evidence_refs", "forbidden_inputs")
     @staticmethod
-    def _strs(v): return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+    def _strs(v): return type(v) is list and all(type(x) is str and x for x in v)
     def bind_review_task(self, task: dict):
         """Binds a review task (origin, framing hash, context hash, forbidden-input denylist) BEFORE any finding may cite it. The framing/denylist are supplied by the task owner, never by the reviewer."""
-        if not isinstance(task, dict) or set(task) != set(self.REVIEW_TASK_FIELDS) or not all(isinstance(task[k], str) and task[k] for k in ("task_origin", "framing_hash", "context_hash")) or not self._strs(task["forbidden_inputs"]) or not self._strs(task["permitted_evidence_refs"]) or not task["permitted_evidence_refs"]:
+        if type(task) is not dict or set(task) != set(self.REVIEW_TASK_FIELDS) or not all(type(task[k]) is str and task[k] for k in ("task_origin", "framing_hash", "context_hash")) or not self._strs(task["forbidden_inputs"]) or not self._strs(task["permitted_evidence_refs"]) or not task["permitted_evidence_refs"]:
             raise Refusal("review task shape", code="REVIEW_TASK_INVALID")
         def d(st):
             old = st["tasks"].get(task["task_origin"])
@@ -704,13 +705,13 @@ class TrackerCore:
             return None, ("REVIEW_TASK", dict(task))
         self._commit(d)
     def accept_review_finding(self, c: dict):
-        if not isinstance(c, dict) or set(c) != set(self.REVIEW_CARRIER_FIELDS): raise Refusal("carrier fields", code="REVIEW_CARRIER_FIELDS_INVALID")
-        if any(not isinstance(c[k], str) or not c[k] for k in self.REVIEW_CARRIER_FIELDS if k not in self._LISTS and k != "model_version") or not all(self._strs(c[k]) for k in self._LISTS) or not c["evidence_refs"]:
+        if type(c) is not dict or set(c) != set(self.REVIEW_CARRIER_FIELDS): raise Refusal("carrier fields", code="REVIEW_CARRIER_FIELDS_INVALID")
+        if any(type(c[k]) is not str or not c[k] for k in self.REVIEW_CARRIER_FIELDS if k not in self._LISTS and k != "model_version") or not all(self._strs(c[k]) for k in self._LISTS) or not c["evidence_refs"]:
             raise Refusal("carrier values", code="REVIEW_CARRIER_VALUES_INVALID")
         mv = c["model_version"]                    # s15: 'model/version where applicable'. Applicability is NOT asserted by the reviewer: only a HUMAN topology may omit it; every other topology must name it (the topology vocabulary beyond HUMAN is not source-defined).
         if c["topology"] == "HUMAN":
             if mv is not None: raise Refusal("human with model", code="REVIEW_MODEL_VERSION_NOT_APPLICABLE_TO_HUMAN")
-        elif not (isinstance(mv, str) and mv): raise Refusal("model_version", code="REVIEW_MODEL_VERSION_REQUIRED")
+        elif not (type(mv) is str and mv): raise Refusal("model_version", code="REVIEW_MODEL_VERSION_REQUIRED")
         def d(st):
             t = st["tasks"].get(c["task_origin"])
             if t is None: raise Refusal(c["task_origin"], code="REVIEW_TASK_NOT_BOUND")
