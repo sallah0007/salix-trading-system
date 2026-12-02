@@ -75,3 +75,28 @@ class PinnedReasonBytes(unittest.TestCase):
             self.assertEqual(len(before), 51)
             plain = MLR.build_row("r", R("gen"), [e1], [nd], gw, "ORIGINAL_AS_OBSERVED", NONE_, lambda o: mk(b"x" * 32), tables=gw.t) if kind == "exclusion" else None
             if plain is not None: self.assertEqual(tagged_enum_or_ref(gw.t, plain.row_exclusion_reason), before)           # exact plain-bytes control encodes identically
+
+    def test_moving_or_raising_hash_snapshot_refuses_and_never_becomes_an_absent_hash(self):
+        from stage_a.ml import receiver as MLR
+        from stage_a.schema.encoding import tagged_enum_or_ref
+        from stage_a.gateway.v038 import FinalResolutionIdentity as FI
+        from . import test_r36_composed_window_path as W
+        from .test_boundaries import _entry, I
+        class Moving(bytearray):
+            n = 0
+            def __bytes__(self):
+                Moving.n += 1
+                if Moving.n > 1: raise RuntimeError("second snapshot")
+                return b"x" * 32
+        c, key, F2, b1, b2, raw, gw, hs = W.WindowPath().build(); e1 = _entry(ver="1")
+        nd = gw.resolve_window("ml-nd", FI("ML", "DS-B1", "XAUUSD", "WIN-1"), e1, I, I, 3, 20, hs(key, b1))
+        base = gw.resolve_window("ml-b1", FI("ML", "DS-BASE", "XAUUSD", "WIN-1"), _entry(fid=F2, ver="1"), I, I, 3, 20, hs("BASE", b2))
+        mk = lambda h: ("REF", Ref("R", b"target", b"v", h))
+        ex = lambda why: MLR.build_row("r", R("gen"), [e1], [nd], gw, "ORIGINAL_AS_OBSERVED", NONE_, lambda o: why, tables=gw.t)
+        el = lambda why: MLR.build_row("r", R("gen"), [_entry(fid=F2, ver="1")], [base], gw, "ORIGINAL_AS_OBSERVED", why, lambda o: None, tables=gw.t)
+        for f, get in ((ex, lambda r: r.row_exclusion_reason), (el, lambda r: r.row_eligibility_reason)):
+            Moving.n = 0; r = f(mk(Moving(b"x" * 32)))                                                                       # snapshotted exactly once: accepted, pinned, 51 bytes, hash present
+            self.assertEqual(get(r)[1].target_hash, b"x" * 32); self.assertEqual(len(tagged_enum_or_ref(gw.t, get(r))), 51)
+            Moving.n = 1; self.assertEqual(code(f, mk(Moving(b"x" * 32))), "BAD_HASH256")                                    # a present hash whose snapshot raises refuses, it never becomes None
+            self.assertEqual(len(tagged_enum_or_ref(gw.t, get(f(mk(None))))), 19)                                            # a truly absent optional hash stays absent (19 bytes)
+            ba = bytearray(b"x" * 32); r = f(mk(ba)); ba[:] = b"y"; self.assertEqual(len(tagged_enum_or_ref(gw.t, get(r))), 51)  # ordinary bytearray + restoration control

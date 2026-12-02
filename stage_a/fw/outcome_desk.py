@@ -26,7 +26,6 @@ class OutcomeSeriesDesk:
         fs = getattr(self._g, "final_store", None)
         if not (isinstance(rec, ConsumerBindingRecord) and all(isinstance(x, str) and x for x in (rec.consumer_binding_id, rec.consumer_id, rec.request_id, rec.manifest_or_dataset_binding_id))): raise Refusal("record", code="CONSUMER_BINDING_RECORD_MALFORMED")
         if fs is None or rec.consumer_id != "FW" or fs.identity_of("FW", rec.request_id) != identity or getattr(identity, "consumer_id", None) != "FW" or identity.manifest_or_dataset_binding_id != rec.manifest_or_dataset_binding_id: raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
-        if not isinstance(fs.outcome_for(identity), Binding): raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY")      # R56 Root237: only an actual issued delivery (the stored final outcome for this window) may produce/confirm a CBID correlation or final H1; a non-delivery or unresolved window refuses before any effect
         old = self._cb.get(rec.consumer_binding_id)
         if old is not None and old != rec: raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_IMMUTABLE")
         other = self._by_req.get(rec.request_id)
@@ -51,6 +50,7 @@ class OutcomeSeriesDesk:
         if h1.fields["CONSUMER_ID"] != "FW": raise Refusal(h1.fields["CONSUMER_ID"], code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
         rec = h1.correlation(identity); cbid = h1.fields["CONSUMER_BINDING_ID"]
         self._check_binding(rec, identity)                                                                          # E09-M1 ORDER: every validation (issued window identity, correlation, CBID/request immutability, desk H1 immutability, pin readback) happens BEFORE any final-registry effect
+        if not isinstance(self._g.final_store.outcome_for(identity), Binding): raise Refusal(cbid, code="CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY")      # R56 Root237/243: ONLY the final typed H1 record (and its registry effect) needs an actual issued delivery; the legacy loose in-memory register_consumer_binding association is unchanged (a later request still refuses a non-Binding)
         old = self._h1.get(cbid)
         if old is not None and old != h1: raise Refusal(cbid, code="CONSUMER_BINDING_H1_CONTENT_IMMUTABLE")           # one final immutable binding per CBID in this desk; a second payload is refused unless identical
         pin = getattr(self._g, "final_store", None) and self._g.final_store.pin_of(identity)

@@ -31,9 +31,10 @@ def test_non_delivery_commits_and_correlates_but_lands_no_final_h1_and_retry_res
 def test_fw_desk_refuses_to_produce_or_confirm_a_final_h1_or_correlation_for_a_non_delivery_with_no_effects():
     r, s, h1, h2, fin, reg, g, w = world(wm=1); win(g, w, h1, h2); d = OD.OutcomeSeriesDesk(g)
     assert code(d.register_h1, TypedH1(h1), identity=w) == "CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY"
-    assert reg.get(binding_key("B1")) is None and d._cb == {} and d._h1 == {} and d._by_req == {}
-    rec = OD.ConsumerBindingRecord("B1", "FW", "rq1", w.manifest_or_dataset_binding_id); assert code(d.register_consumer_binding, rec, identity=w) == "CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY" and d._cb == {}
-    assert code(d.request, "rq1", __import__("tests.trk_stage_a.test_r28_h3", fromlist=["pkg"]).pkg(), __import__("tests.trk_stage_a.test_r28_h3", fromlist=["ctx"]).ctx(), identity=w) == "OUTCOME_REQUEST_CONSUMER_BINDING_NOT_CORRELATED"      # no usable series path
+    assert reg.get(binding_key("B1")) is None and d._cb == {} and d._h1 == {} and d._by_req == {}      # the typed-H1 refusal leaves the desk and registry untouched
+    rec = OD.ConsumerBindingRecord("B1", "FW", "rq1", w.manifest_or_dataset_binding_id); assert d.register_consumer_binding(rec, identity=w) is rec            # legacy loose in-memory association is unchanged (Root243) ...
+    P = __import__("tests.trk_stage_a.test_r28_h3", fromlist=["pkg", "ctx"])
+    assert code(d.request, "rq1", P.pkg(), P.ctx(), identity=w) == "OUTCOME_REQUEST_WINDOW_OUTCOME_NOT_A_BINDING" and reg.get(binding_key("B1")) is None      # ... and a later request still refuses a non-Binding: no usable series
     g_abs = _gw(); g_abs.final_store = DS(fin); g_abs.final_store.recover(); d2 = OD.OutcomeSeriesDesk(g_abs)                                          # registry port ABSENT, then attached empty: still refused
     assert getattr(g_abs, "binding_registry", None) is None and code(d2.register_h1, TypedH1(h1), identity=w) == "CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY"
     g_abs.binding_registry = FBR(InMemoryObjectStore()); assert code(d2.register_h1, TypedH1(h1), identity=w) == "CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY" and g_abs.binding_registry.final_payload("B1") is None
