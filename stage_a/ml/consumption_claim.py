@@ -31,6 +31,11 @@ class ClaimLedger:
         if not _s(c.feed_era_id): raise Refusal(c.claim_id, code="FEED_ERA_ID_MISSING")
         if manifest_feed_era_id is None: raise Refusal(c.claim_id, code="MANIFEST_FEED_ERA_UNSUPPLIED_HELD")                          # era isolation cannot be checked without the manifest's era: held, not assumed equal
         if manifest_feed_era_id != c.feed_era_id: raise Refusal(c.claim_id, code="FEED_ERA_MISMATCH")
+        # R56 BATCH 51 (Root221): the supplied holdout relation's ports and this claim's identity are PINNED (and the port shape validated) BEFORE the FIRST callback of any kind, including the family-ledger readback below. EXECUTED before repair (Root221): a family readback that replaced the PUBLIC blockers entry made the same exploratory claim record; the pin used to happen only after that callback.
+        h_rb = h_bl = h_cid = h_mid = None
+        if holdout_relation is not None and c.authority_bearing:
+            if not (isinstance(holdout_relation, dict) and callable(holdout_relation.get("readback")) and callable(holdout_relation.get("blockers"))): raise Refusal(c.claim_id, code="HOLDOUT_RELATION_PORT_INVALID")
+            h_rb, h_bl, h_cid, h_mid = holdout_relation["readback"], holdout_relation["blockers"], c.claim_id, c.manifest_id
         if family_ledger_readback is not None and c.authority_bearing:
             # OPT-IN CANDIDATE consultation (s5: the ledger state ref must be the one ACTUALLY consulted): a SUPPLIED readback(state_ref) must return a FamilyLedgerRef EXACTLY equal to the claimed one
             # (version, hash, AVAILABLE_ASOF). The real governed ledger, its encoding and admission are held; no readback = legacy behaviour (shape/time checks only, NOT proof of consultation).
@@ -40,11 +45,11 @@ class ClaimLedger:
             if got is None: raise Refusal(c.claim_id, code="FAMILY_LEDGER_STATE_NOT_FOUND")
             if type(got) is not FamilyLedgerRef: raise Refusal(c.claim_id, code="FAMILY_LEDGER_READBACK_MALFORMED")
             if got != c.family_ledger: raise Refusal(c.claim_id, code="FAMILY_LEDGER_STATE_DIFFERS_FROM_CLAIMED")
-        if holdout_relation is not None and c.authority_bearing:
+        if h_rb is not None:
             # R56 BATCH 48 (MLCore p276-p281; Root219): OPT-IN SUPPLIED holdout/generation/use relation for an AUTHORITY-BEARING (confirmatory) claim. `holdout_relation` = {"readback": callable(claim_id, manifest_id) -> {"CLAIM_ID","MANIFEST_ID","HOLDOUT_ID","GENERATION_ID"}, "blockers": callable(holdout_id, generation_id) -> list (e.g. `HoldoutLedger.confirmatory_blockers`)}.
-            # The claim's own identity is PINNED before any callback; the record must echo THIS claim and manifest; a non-empty blocker list (consumed holdout, or the generation exploratory for that holdout) refuses; missing/raising/malformed/foreign = HELD/refused BEFORE the claim is recorded. EXPOSED alone is not forbidden (no transition table is invented). The generation binding is SUPPLIED (no source-defined dataset->generation key exists); an empty blocker list is ledger-local, never proof that the holdout is untouched in the world or independent of cross-program exposure (p281).
-            if not (isinstance(holdout_relation, dict) and callable(holdout_relation.get("readback")) and callable(holdout_relation.get("blockers"))): raise Refusal(c.claim_id, code="HOLDOUT_RELATION_PORT_INVALID")
-            rb, bl = holdout_relation["readback"], holdout_relation["blockers"]; cid, mid = c.claim_id, c.manifest_id
+            # The ports and claim identity were pinned BEFORE any callback (above); a port replaced/disabled by an EARLIER callback (family readback) or by the holdout readback itself refuses; the record must echo THIS claim and manifest; a non-empty blocker list (consumed holdout, or the generation exploratory for that holdout) refuses; missing/raising/malformed/foreign = HELD/refused BEFORE the claim is recorded. EXPOSED alone is not forbidden. The generation binding is SUPPLIED (no source-defined dataset->generation key); an empty blocker list is ledger-local, never proof the holdout is untouched in the world or independent of cross-program exposure (p281).
+            rb, bl, cid, mid = h_rb, h_bl, h_cid, h_mid
+            if holdout_relation.get("readback") is not rb or holdout_relation.get("blockers") is not bl: raise Refusal(cid, code="HOLDOUT_RELATION_PORT_CHANGED_BY_READBACK")
             try: rec = rb(cid, mid)
             except Exception: raise Refusal(cid, code="HOLDOUT_RELATION_READBACK_RAISED")
             if rec is None: raise Refusal(cid, code="HOLDOUT_RELATION_HELD:NO_RECORD")
