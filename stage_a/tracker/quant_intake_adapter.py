@@ -333,7 +333,10 @@ def _check_order_local_contract(pkg, source, fail):
     except Exception: fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_READBACK_HELD"); return
     if type(oc) is not dict: fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_READBACK_MALFORMED"); return
     rr = pkg.request_record
-    if type(rr) is not dict: return                                                              # a missing/malformed record already fails REQUEST_RECORD; nothing further to compare
+    if type(rr) is not dict:
+        # Root251: check_request_record accepts isinstance(dict); a dict SUBCLASS could carry the compared values yet is not the checked plain snapshot. The opted-in comparison refuses any non-exact-dict record that carries a local field or faces an order that bound one; a non-dict (already failed REQUEST_RECORD) or a subclass with no local field on either side is legacy-unchanged
+        if isinstance(rr, dict) and (any(type(k) is str and local_family(k) for k in rr) or any(type(k) is str and local_family(k) for k in oc)): fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_RECORD_SHAPE_UNSUPPORTED")
+        return
     def same(x, y):
         try: return canonical_bytes(x) == canonical_bytes(y)
         except Exception: return False
