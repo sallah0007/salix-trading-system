@@ -8,16 +8,16 @@ from .envelope import EXPECTATION, derive_silence
 class ExpectationAssertion:
     subject: str; state: str; valid_from: int; valid_until: int; admitted_ref: str
     def __post_init__(self):
-        if not (isinstance(self.subject, str) and self.subject and self.state in EXPECTATION and is_ts(self.valid_from) and is_ts(self.valid_until) and self.valid_from < self.valid_until and isinstance(self.admitted_ref, str) and self.admitted_ref): raise Refusal("assertion", code="EXPECTATION_ASSERTION_INVALID")
+        if not (type(self.subject) is str and self.subject and type(self.state) is str and self.state in EXPECTATION and is_ts(self.valid_from) and is_ts(self.valid_until) and self.valid_from < self.valid_until and type(self.admitted_ref) is str and self.admitted_ref): raise Refusal("assertion", code="EXPECTATION_ASSERTION_INVALID")
 @dataclass(frozen=True)
 class ResolvedExpectation:
     """What the admitted-instance owner's resolver returns for an `admitted_ref`: the instance's OWN payload plus its admission/currentness/revocation state. (R42) The supplied assertion is accepted only if it equals this payload field for field; a known ref is not authority."""
     admitted_ref: str; subject: str; state: str; valid_from: int; valid_until: int; admitted: bool; current: bool; revoked: bool
 def _matches(a, r):
-    return (isinstance(r, ResolvedExpectation) and (r.admitted_ref, r.subject, r.state, r.valid_from, r.valid_until) == (a.admitted_ref, a.subject, a.state, a.valid_from, a.valid_until) and r.admitted is True and r.current is True and r.revoked is False)
+    return (isinstance(r, ResolvedExpectation) and all(type(x) is str for x in (r.admitted_ref, r.subject, r.state)) and (r.admitted_ref, r.subject, r.state, r.valid_from, r.valid_until) == (a.admitted_ref, a.subject, a.state, a.valid_from, a.valid_until) and r.admitted is True and r.current is True and r.revoked is False)
 def expectation_for(assertions, subject, at, resolver):
     """-> (state, reason). `resolver(admitted_ref) -> ResolvedExpectation | None` (R42: the instance itself; a bool or any other value is never usable)."""
-    if not is_ts(at) or not isinstance(subject, str) or not subject: raise Refusal("input", code="EXPECTATION_INPUT_INVALID")
+    if not is_ts(at) or type(subject) is not str or not subject: raise Refusal("input", code="EXPECTATION_INPUT_INVALID")
     usable = []
     for a in assertions or ():
         if not isinstance(a, ExpectationAssertion) or a.subject != subject or not (a.valid_from <= at < a.valid_until): continue

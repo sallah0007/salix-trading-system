@@ -41,9 +41,9 @@ class HealthProfileRegistry:
         return ProfileAdmission("ADMITTED_AGAINST_SUPPLIED_AUTHORITY", "", h, self._ref)
     def resolve(self, profile_id, profile_version, expected_hash=None):
         """Readback is PINNED: `expected_hash` (SUPPLIED) or the hash this instance admitted for exactly this (id, version) must exist, else HELD (a version identity must never become a different unadmitted body merely because a hash is recomputed from whatever bytes are read). A supplied pin that differs from this instance's own admitted hash is refused."""
-        if not (isinstance(profile_id, str) and profile_id and isinstance(profile_version, str) and profile_version): raise Refusal("key", code="HEALTH_PROFILE_KEY_MALFORMED")
+        if not (type(profile_id) is str and profile_id and type(profile_version) is str and profile_version): raise Refusal("key", code="HEALTH_PROFILE_KEY_MALFORMED")
         own = self._pin.get((profile_id, profile_version))
-        if expected_hash is not None and not (isinstance(expected_hash, str) and len(expected_hash) == 64): raise Refusal("pin", code="HEALTH_PROFILE_PIN_MALFORMED")
+        if expected_hash is not None and not (type(expected_hash) is str and len(expected_hash) == 64): raise Refusal("pin", code="HEALTH_PROFILE_PIN_MALFORMED")
         if expected_hash is not None and own is not None and expected_hash != own: raise Refusal(profile_id, code="HEALTH_PROFILE_HASH_MISMATCH")
         pin = expected_hash if expected_hash is not None else own
         if pin is None: raise Refusal(profile_id, code="HEALTH_PROFILE_PIN_REQUIRED_HELD")
