@@ -159,8 +159,8 @@ class SimulatedGateway:
             return nd("NO_STATUS_AUTHORITY_FACT")                    # fail closed on the unread
         if require_current and st.status != CURRENT:
             return nd("CHAIN_STATUS_NOT_CURRENT:" + st.status)       # CATCHING_UP where CURRENT required
-        if not isinstance(health, HealthSnapshot) or type(health.acceptable) is not bool or not is_ts(health.resolved_at) or health.resolved_at < 0 or type(health.resolution_ref) is not Ref:
-            return nd("HEALTH_SNAPSHOT_MALFORMED")                   # R56 Stage 2: truthy non-bool 'acceptable', bool/NaN/negative stamp, non-Ref ref or a non-snapshot object is never Health evidence; typed refusal, not a raw crash or a Binding
+        if not isinstance(health, HealthSnapshot) or type(health.acceptable) is not bool or not is_ts(health.resolved_at) or type(health.resolution_ref) is not Ref:
+            return nd("HEALTH_SNAPSHOT_MALFORMED")                   # R56 Stage 2: truthy non-bool 'acceptable', bool/NaN/non-INT64 stamp, non-Ref ref or a non-snapshot object is never Health evidence; typed refusal, not a raw crash or a Binding
         from ..core.tracker_core import CoreHealthSnapshot
         if type(health) is CoreHealthSnapshot:                       # decided by TYPE, never by an optional marker field: Core snapshot must be journal-confirmed and bound to exactly this dependency
             if self.health_source is None or not self.health_source.confirm_snapshot(health): return nd("HEALTH_SNAPSHOT_NOT_CONFIRMED")

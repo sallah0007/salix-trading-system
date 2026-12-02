@@ -351,6 +351,8 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
         a.classification = FAILED_REQUESTED_BUILD      # TR-06: never silently baseline-only / NONE
         return a
     a.manifest = m
+    if type((pkg.identity_fields or {}).get("completion_semantics")) is str and pkg.identity_fields["completion_semantics"] == "COMPLETED_CONTAINING_T":
+        fail("BUILD_CONFORMANCE", "COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT")      # Composer Binding V1 s8 (p92): COMPLETED_CONTAINING_T may not be used as causal decision input. Only that exact named token is refused; the full completion_semantics vocabulary is source-owned and not invented here.
     # s7A request record (stage ORDER: the package carries an order_id). Missing record fails closed; UNKNOWN target -> REVIEW_REQUIRED, not admitted.
     if pkg.request_record is None:
         fail("REQUEST_RECORD", "REQUEST_RECORD_MISSING")
@@ -476,7 +478,7 @@ def build_safe_intake_report(pkg: BuildPackage, adm: Admission, *, clock, verdic
         "OUTCOME_INFORMATION_ACCESS_VERDICT": oia,
         "LEARNED_OR_FITTED_ANCESTRY_VERDICT": ("PASS_REFS_CURRENT" if fit_refs and not any(d == "FIT_ANCESTRY" for d, _ in failed)
                                                else ("FAIL" if any(d == "FIT_ANCESTRY" for d, _ in failed) else "NONE_DECLARED")),
-        "COMPLETION_SEMANTICS_VERDICT": "DECLARED:" + str(pkg.identity_fields.get("completion_semantics")),
+        "COMPLETION_SEMANTICS_VERDICT": ("FAIL:COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT" if ("BUILD_CONFORMANCE", "COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT") in failed else "DECLARED:" + str(pkg.identity_fields.get("completion_semantics"))),
         "CURRENTNESS_HEALTH_ELIGIBILITY_INITIAL_STATE": "CANDIDATE_NOT_CURRENT",
         "OMISSIONS_EXCLUSIONS_REASONS": omissions + (["ANCESTRY_CLOSURE_" + adm.ancestry[0] + (":" + adm.ancestry[1] if adm.ancestry[1] else "")] if adm.ancestry[0] != "NOT_REQUIRED" else []),
         "SAFE_INTAKE_TS": clock.now_iso(), "TRACKER_VERIFIER_ID": VERIFIER_ID,

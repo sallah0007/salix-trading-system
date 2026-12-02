@@ -14,7 +14,7 @@ class ResolvedExpectation:
     """What the admitted-instance owner's resolver returns for an `admitted_ref`: the instance's OWN payload plus its admission/currentness/revocation state. (R42) The supplied assertion is accepted only if it equals this payload field for field; a known ref is not authority."""
     admitted_ref: str; subject: str; state: str; valid_from: int; valid_until: int; admitted: bool; current: bool; revoked: bool
 def _matches(a, r):
-    return (isinstance(r, ResolvedExpectation) and all(type(x) is str for x in (r.admitted_ref, r.subject, r.state)) and (r.admitted_ref, r.subject, r.state, r.valid_from, r.valid_until) == (a.admitted_ref, a.subject, a.state, a.valid_from, a.valid_until) and r.admitted is True and r.current is True and r.revoked is False)
+    return (isinstance(r, ResolvedExpectation) and all(type(x) is str for x in (r.admitted_ref, r.subject, r.state)) and is_ts(r.valid_from) and is_ts(r.valid_until) and (r.admitted_ref, r.subject, r.state, r.valid_from, r.valid_until) == (a.admitted_ref, a.subject, a.state, a.valid_from, a.valid_until) and r.admitted is True and r.current is True and r.revoked is False)
 def expectation_for(assertions, subject, at, resolver):
     """-> (state, reason). `resolver(admitted_ref) -> ResolvedExpectation | None` (R42: the instance itself; a bool or any other value is never usable)."""
     if not is_ts(at) or type(subject) is not str or not subject: raise Refusal("input", code="EXPECTATION_INPUT_INVALID")

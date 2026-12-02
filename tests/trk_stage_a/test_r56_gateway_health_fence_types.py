@@ -20,7 +20,8 @@ class GatewayHealthFenceTypes(unittest.TestCase):
                         ("acceptable_int", HealthSnapshot(ok.resolution_ref, ok.resolved_at, 1)),
                         ("resolved_bool", HealthSnapshot(ok.resolution_ref, True, True)),
                         ("resolved_nan", HealthSnapshot(ok.resolution_ref, float("nan"), True)),
-                        ("resolved_neg", HealthSnapshot(ok.resolution_ref, -5, True)),
+                        ("resolved_i64_over", HealthSnapshot(ok.resolution_ref, 2**63, True)),
+                        ("resolved_float", HealthSnapshot(ok.resolution_ref, 4.0, True)),
                         ("ref_list", HealthSnapshot([1], ok.resolved_at, True)),
                         ("ref_none", HealthSnapshot(None, ok.resolved_at, True)),
                         ("none", None), ("dict", {"acceptable": True})):
@@ -32,6 +33,10 @@ class GatewayHealthFenceTypes(unittest.TestCase):
             with self.subTest(name):
                 r = _res(B._health(), fence=f, rid="f-" + name)
                 self.assertIsInstance(r, G.NonDeliveryResolution); self.assertEqual(r.reason, "FENCE_MALFORMED")
+    def test_valid_signed_timestamp_binds(self):
+        # Root225: Annex V1.2 defines a signed INT64 TIMESTAMP_UTC; a negative in-range stamp (before the fence) is a valid timestamp, not malformed.
+        ok = B._health(); self.assertIsInstance(_res(HealthSnapshot(ok.resolution_ref, -5, True), rid="neg"), G.Binding)
+        self.assertIsInstance(_res(HealthSnapshot(ok.resolution_ref, 4, True), rid="pos"), G.Binding)
     def test_unacceptable_bool_still_reports_unacceptable(self):
         ok = B._health(); r = _res(HealthSnapshot(ok.resolution_ref, ok.resolved_at, False))
         self.assertEqual(r.reason, "HEALTH_UNACCEPTABLE")
