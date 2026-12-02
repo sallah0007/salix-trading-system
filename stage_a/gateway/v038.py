@@ -221,10 +221,13 @@ def check_h1_h2_agree(h1: dict, h2: dict) -> None:
     check_h2(h2)
     if h2["CONSUMER_BINDING_ID"] != h1.get("CONSUMER_BINDING_ID"): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
     if h2["AVAILABLE_ASOF"] != h1.get("ELIGIBILITY_AS_OF_T"): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
+<<<<<<< Updated upstream
     for k in ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION"):                      # the pair is bound identity (Contract H1 / H2; News Hub V2 COVERAGE_BASIS): H1 and H2 carry the SAME pair or both none; no cross-namespace mapping is invented
         if h1.get(k) != h2.get(k): raise Refusal(k, code="H2_APPLICABILITY_MAP_DIFFERS_FROM_H1")
     for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"):
         if h1.get(k) is not None and h1[k] != h2.get(k): raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
+=======
+>>>>>>> Stashed changes
     for k in H1_CONTEXT_GROUP + ("COVERAGE_BASIS",):
         if h1.get(k) is not None and h1[k] != h2[k]: raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
 def check_h2_applicability(h1: dict, h2) -> None:

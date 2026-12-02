@@ -226,3 +226,14 @@ class PublishBodyDetached(unittest.TestCase):
         self.assertEqual(g2.compare_and_publish(s, {"p": [1, 2], "n": {"q": [3]}}).reason, "ALREADY_PUBLISHED_IDEMPOTENT"); n = len(st.d)
         self.assertEqual(code(g2.compare_and_publish, g2.snapshot("q2", ev(101), "G1", 101), {"x": {1, 2}}), "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"); self.assertEqual(len(st.d), n + 1)       # the snapshot event only (HEAD updated in place); the refused publish wrote nothing and published nothing
         self.assertIsNone(g2.published(ev(101)))
+class PublishTypeBoundary(unittest.TestCase):
+    def test_unsupported_original_shapes_refuse_with_the_parents_code_before_normalisation_and_string_key_nesting_stays_equal(self):
+        d, st = PublishBodyDetached()._reg(H); sn = d.snapshot("x", ev(101), "G1", 100); plain = GL.GenerationRegistry(); plain.register_manifest(man("G1")); plain.append_lifecycle("G1", "COMPLETE_CERTIFIED", 10, "cert", "A"); ps = plain.snapshot("x", ev(101), "G1", 100); n = len(st.d)
+        for bad in ({1: "integer-key"}, {"nested": {1: "integer-key"}}, {False: "boolean-key"}, {"s": {2, 3}}, {"b": b"raw"}):
+            self.assertEqual(code(plain.compare_and_publish, ps, bad), "ML_RESULT_PAYLOAD_TYPE_HELD") if not isinstance(bad.get("s", bad.get("b")), (set, bytes)) else None
+            c = code(d.compare_and_publish, sn, bad); self.assertIn(c, ("ML_RESULT_PAYLOAD_TYPE_HELD", "DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE"), bad)
+            if any(isinstance(k, (int, bool)) for k in bad) or "nested" in bad: self.assertEqual(c, "ML_RESULT_PAYLOAD_TYPE_HELD")      # same code as the plain registry
+        self.assertEqual(len(st.d), n); self.assertIsNone(d.published(sn.event))                                                          # nothing written or published
+        ok = {"a": {"b": [1, {"c": "d"}]}}; self.assertEqual(d.compare_and_publish(sn, ok).status, "PUBLISHED"); self.assertEqual(plain.compare_and_publish(ps, ok).status, "PUBLISHED")
+        self.assertEqual(d.published(sn.event)[1], plain.published(ps.event)[1])
+from stage_a.ml import generation_lifecycle as GL

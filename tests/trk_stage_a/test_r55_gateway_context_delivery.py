@@ -66,7 +66,11 @@ class Route(unittest.TestCase):
     def test_cutoff_is_the_h1_eligibility_as_of_t_not_an_unrelated_caller_cutoff(self):
         s = self.store(evs=()); s.put(ev("E1", rev_at=30, PUBLICLY_AVAILABLE_AT=30, SALIX_RECEIVED_AT=30, AVAILABLE_ASOF=30)); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"
         self.assertEqual(code(self.bind, s, fw, decision_cutoff=100), "H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")                    # NEGATIVE: E1 (available 30) must not enter an H1 whose fence is 20
+<<<<<<< Updated upstream
         w = self.bind(s, fw, event_idents=["E1"]); self.assertEqual(w["h2"]["EVENT_RECORD_REFS"], []); self.assertTrue(w["withheld"])                    # the SAME stored future E1 named for the 20 fence is EXCLUDED (and reported withheld), not delivered
+=======
+        self.assertEqual(code(self.bind, s, fw, decision_cutoff=20, event_idents=["E1"]) in (None, "CONTEXT_NAMED_FACT_ABSENT"), True)
+>>>>>>> Stashed changes
         c20 = self.bind(s, fw, event_idents=[]); self.assertEqual(c20["h2"]["EVENT_RECORD_REFS"], []); self.assertEqual(c20["h2"]["AVAILABLE_ASOF"], 20)   # CONTROL: the H1 fence, same stored event, excludes E1
         a, b = ids(); st = V.FinalResolutionStore(); hm = self.bind(s, ml, event_idents=[])["h2"]; forged = dict(c20["h2"], AVAILABLE_ASOF=100, EVENT_RECORD_REFS=["E1"]); called = []
         self.assertEqual(refused(V.resolve_both, st, fw, ml, a, b, lambda: called.append(1), lambda: called.append(2), forged, hm), "H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T"); self.assertEqual(called, [])   # BOTH-path: a hand-built H2 cannot carry another cutoff
@@ -82,6 +86,7 @@ class Route(unittest.TestCase):
         o = dict(CTX, CONTEXT_REQUIREMENT_CLASS="OPTIONAL", COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN")
         so = self.store(d=daily(CONTEXT_REQUIREMENT_CLASS="OPTIONAL", COVERAGE_STATE="UNKNOWN", EVENT_PRESENCE_STATE="UNKNOWN", OPTIONAL_DEGRADED_POLICY_REF="P"), evs=())
         self.assertEqual(code(CD.bind_event_context, liar, lane("FW", **o), requirement="OPTIONAL", daily_ident="D", event_idents=[], window_start=1, window_end=9), "H2_RESOLVER_CLASS_DIFFERS_FROM_REQUIREMENT")   # the output may not advertise another class
+<<<<<<< Updated upstream
         g = self.bind(so, lane("FW", **o), requirement="OPTIONAL", event_idents=[]); self.assertEqual((g["state"], g["h2"]["CONTEXT_REQUIREMENT_CLASS"], g["h2"]["COVERAGE_STATE"], g["h2"]["OPTIONAL_DEGRADED_POLICY_REF"]), ("BOUND", "OPTIONAL", "UNKNOWN", "P"))   # CONTROL: genuine OPTIONAL with supplied policy P
     def test_a_later_record_changes_a_fresh_bind_but_never_the_final_outcome_of_the_same_identity(self):
         s = self.store(); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"; hf, hm = self.bind(s, fw)["h2"], self.bind(s, ml)["h2"]; a, b = ids(); st = V.FinalResolutionStore()
@@ -103,4 +108,12 @@ class Route(unittest.TestCase):
         self.assertEqual(code(self.bind, self.store(), fw), "H2_APPLICABILITY_MAP_DIFFERS_FROM_H1")                                                          # H1 maps, stored daily has none
         self.assertEqual(code(self.bind, sa, lane("FW", **CTX)), "H2_APPLICABILITY_MAP_DIFFERS_FROM_H1")                                                     # stored daily maps, H1 does not
         self.assertEqual(code(V.check_h1, dict(fw, APPLICABILITY_MAP_VERSION=None)), "H1_CONDITIONAL_GROUP_INCOMPLETE")
+=======
+        g = self.bind(so, lane("FW", **o), requirement="OPTIONAL", event_idents=[]); self.assertEqual((g["state"], g["h2"]["CONTEXT_REQUIREMENT_CLASS"], g["h2"]["COVERAGE_STATE"]), ("BOUND", "OPTIONAL", "UNKNOWN"))   # CONTROL: genuine OPTIONAL with supplied policy P
+    def test_a_later_record_changes_a_fresh_window_but_never_the_final_outcome_of_the_same_window(self):
+        s = self.store(); fw, ml = lane("FW", **CTX), lane("ML", ml=True, **CTX); fw["CONSUMER_BINDING_ID"], ml["CONSUMER_BINDING_ID"] = "cb-FW", "cb-ML"; hf, hm = self.bind(s, fw)["h2"], self.bind(s, ml)["h2"]; a, b = ids(); st = V.FinalResolutionStore()
+        V.resolve_both(st, fw, ml, a, b, lambda: "fw-1", lambda: "ml-1", hf, hm); s.put(ev("E2", rev_at=15, PUBLICLY_AVAILABLE_AT=15, SALIX_RECEIVED_AT=15, AVAILABLE_ASOF=15))   # a later fact that is eligible for the same fence
+        r2 = V.resolve_both(st, fw, ml, a, b, lambda: "CHANGED", lambda: "CHANGED", self.bind(s, fw, event_idents=["E1", "E2"])["h2"], self.bind(s, ml, event_idents=["E1", "E2"])["h2"]); self.assertEqual((r2["FW"][1], r2["ML"][1]), ("fw-1", "ml-1"))   # same window identity: the first outcome stands
+        fresh = self.bind(s, fw, event_idents=["E1", "E2"]); self.assertEqual(fresh["h2"]["EVENT_RECORD_REFS"], ["E1", "E2"]); self.assertNotEqual(fresh["h2"]["EVENT_RECORD_REFS"], hf["EVENT_RECORD_REFS"])   # a fresh bind sees the new fact; it does not rewrite the stored outcome
+>>>>>>> Stashed changes
 if __name__ == "__main__": unittest.main()

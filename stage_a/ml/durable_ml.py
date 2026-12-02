@@ -122,6 +122,7 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
         return snap
     def compare_and_publish(self, snap, result):
         if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
+        GL._freeze(result)      # the parent's own supported-type boundary FIRST, on the ORIGINAL shape (unsupported keys/types refuse with its code before any normalisation, detachment or effect)
         try: body = json.loads(_enc(result))      # the supported serialisable body is pinned/detached ONCE, before any callback or effect; the owning publication and the log use exactly this body
         except Exception: raise Refusal("result", code="DURABLE_ML_PUBLISH_RESULT_NOT_SERIALISABLE")      # refused BEFORE any effect: no canonical bytes are invented for a non-JSON payload
         ev = getattr(snap, "event", None); before = (ev in self._published, self._events.get(ev)); out = super().compare_and_publish(snap, json.loads(_enc(body)))
