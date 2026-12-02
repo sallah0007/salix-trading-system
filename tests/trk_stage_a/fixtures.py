@@ -71,7 +71,9 @@ def build_output_for(m, order_id="ORD-1", request_id="REQ-1"):
     return bo
 REQUEST_RECORD = {"REQUEST_SCHEMA_VERSION": "1", "REQUESTER_ID": "fixture-requester", "REQUESTER_TYPE": "MANAGER",
                   "REQUEST_CLASS": "GOVERNED_INTAKE_REQUEST", "TARGET_CONSUMER": "FORWARD_WALK",
-                  "REQUEST_CONTEXT": "FW_MANIFEST_NEED", "PURPOSE_STATEMENT": "fixture purpose", "OUTCOME_INFORMATION_ACCESS": "FORBIDDEN"}
+                  "REQUEST_CONTEXT": "FW_MANIFEST_NEED", "PURPOSE_STATEMENT": "fixture purpose", "OUTCOME_INFORMATION_ACCESS": "FORBIDDEN",
+                  # Root253: the seven consumer-local fields as the modern governed record carries them (values equal the R29 `rec()` order); a legacy ConstructionOrder (constraints=None) does not compare them
+                  **{f: "x" for f in ("CAUSAL_BOUNDARY_DECISION_T", "SCOPE", "TEMPORAL_EVIDENCE_CONTRACT", "VINTAGE_MODE", "CAUSAL_FEATURE_AVAILABILITY", "ALLOWED_INPUTS", "FORBIDDEN_INPUTS")}}
 
 from stage_a.tracker.build_output_check import ConformanceEvidence
 from stage_a.tracker.quant_intake_adapter import DutyEvidence, MANDATORY_UNVERIFIED_DUTIES
