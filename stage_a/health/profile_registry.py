@@ -13,12 +13,12 @@ class ProfileAdmission:
     status: str; reason: str; record_hash: str = ""; authority_source_ref: str = ""; qualified: bool = False
 def _key(i, v): return "health-profile/%s/%s" % (i.encode().hex(), v.encode().hex())
 def _shape(rec):
-    if not (isinstance(rec, dict) and isinstance(rec.get(ID), str) and rec[ID].strip() and isinstance(rec.get(VER), str) and rec[VER].strip()): raise Refusal("record", code="HEALTH_PROFILE_RECORD_SHAPE")
+    if not (type(rec) is dict and type(rec.get(ID)) is str and rec[ID].strip() and type(rec.get(VER)) is str and rec[VER].strip()): raise Refusal("record", code="HEALTH_PROFILE_RECORD_SHAPE")      # R56 Stage 2: exact types only; a str subclass's own encode() would otherwise choose the store key the record is admitted under
     try: return canonical_bytes(rec)
     except ValueError: raise Refusal("record", code="HEALTH_PROFILE_RECORD_NOT_CANONICAL_JSON")        # floats / non-str keys / foreign types are never silently coerced
 class HealthProfileRegistry:
     def __init__(self, store, authority, authority_source_ref):
-        if store is None or not callable(authority) or not (isinstance(authority_source_ref, str) and authority_source_ref.strip()): raise Refusal("ports", code="HEALTH_PROFILE_REGISTRY_PORT_MISSING")
+        if store is None or not callable(authority) or not (type(authority_source_ref) is str and authority_source_ref.strip()): raise Refusal("ports", code="HEALTH_PROFILE_REGISTRY_PORT_MISSING")
         self._st, self._auth, self._ref = store, authority, authority_source_ref
         self._pin = {}                                                           # (id, version) -> hash THIS instance admitted against the supplied authority
     def admit(self, rec) -> ProfileAdmission:

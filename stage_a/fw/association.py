@@ -11,7 +11,7 @@ from ..errors import Refusal
 from .return_lineage import check_fw_return_classes, RETURN_CLASSES
 HELD_PAYLOAD = "FW_RETURN_PAYLOAD_FIELDS_UNBOUND"
 FW = "FW"
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)      # R56 Stage 2: exact str; a forged-__eq__ subclass could make a different return look idempotent
 
 @dataclass(frozen=True)
 class FwReturn:
@@ -31,7 +31,9 @@ class FwAssociation:
     def record_return(self, return_id, request_id, return_class, lineage_ref=None, payload=None):
         if payload is not None: raise Refusal(HELD_PAYLOAD, code="FW_RETURN_PAYLOAD_NOT_ACCEPTED_UNBOUND")        # no source defines the fields: nothing is parsed or stored
         if not _s(return_id) or not _s(request_id): raise Refusal("ids", code="FW_RETURN_ID_INVALID")
+        if type(return_class) is not str: raise Refusal("class", code="FW_RETURN_CLASS_INVALID")
         check_fw_return_classes([return_class])
+        if lineage_ref is not None and not _s(lineage_ref): raise Refusal(return_id, code="FW_LINEAGE_REF_INVALID")
         ident = self._store.identity_of(FW, request_id)
         if ident is None or self._store.outcome_for(ident) is None: raise Refusal(request_id, code="FW_RETURN_FOR_UNASSOCIATED_REQUEST")
         if return_class == "LINEAGE" and not _s(lineage_ref): raise Refusal(return_id, code="FW_LINEAGE_RETURN_WITHOUT_LINEAGE_REF")
