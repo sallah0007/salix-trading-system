@@ -1,5 +1,5 @@
 """R54 E-03 module-map audit: every path of the Build Plan E-03 FINAL REPOSITORY MODULE MAP (57 paths, re-read from the live Build Plan in the R54 resume) is checked against the CURRENT tree. For a path that exists the first docstring line is shown; for an absent path the responsibility's actual home is a HAND mapping whose every named symbol is VERIFIED to exist by this generator (the run fails if one does not), plus its class (EQ behaviour exists elsewhere; LATER counterpart-owned; MISSING genuinely absent). Filename equality is NOT closure. Run: python tools/r54_e03_audit.py > docs/closeout/TRK-STAGE-A-R54-E03-AUDIT.md"""
-import ast, pathlib, re, sys, subprocess
+import ast, hashlib, pathlib, re, sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PATHS = """authority.py identifiers.py errors.py clocks.py currentness.py replay.py observability.py
 composer/request_classification.py composer/governed_order_adapter.py composer/build_executor.py composer/refit_executor.py composer/build_output.py composer/expression/manifest.py composer/expression/schema.py composer/expression/canonical_encoding.py composer/expression/hashing.py composer/expression/opcodes.py composer/expression/capability.py composer/expression/evaluator.py composer/expression/fit_generation.py composer/expression/artifacts.py
@@ -43,6 +43,15 @@ def exists_sym(f, s):
 def first_doc(p):
     try: return (ast.get_docstring(ast.parse(p.read_text())) or "(no docstring)").split("\n")[0][:140]
     except SyntaxError: return "PARSE ERROR"
+def blob(rel):
+    d = (ROOT / "stage_a" / rel).read_bytes(); return hashlib.sha1(b"blob %d\0" % len(d) + d).hexdigest()[:12]
+FUNC = {
+ "composer/governed_order_adapter.py": "absent by that filename; `composer/order_authority.py::issue_order` (blob %s) validates intake, derives the applicable constraints and calls the existing ClaimService order journal; unchecked constraints=None coalescing is refused. Bodies: `test_r29_intake_order`, `test_r31_order_lifecycle`, `test_r56_order_local_contract_readback` / `_pipeline` (matching build start, omission, restoration, separate genuine legacy; #388/#390). Composer V9 p364-384. Counterpart qualifications and real principals HELD" % blob("composer/order_authority.py"),
+ "context/resolver.py": "News Hub V2 9.0/9.2A/9.3: `ops/context_delivery_wiring.py::store_resolver` (blob %s) -> News Hub store reads -> `gateway/context_delivery.py::bind_event_context` (blob %s). Bodies: `test_r55_gateway_context_delivery`, `test_r55_stored_context_route` (genuine store/H1 gives H2 for FW and ML; missing port/fact/unusable context refuses). TEST evaluators and an explicitly SUPPLIED resolver: no automatic Composition.deliver wiring, no real provider / semantic validator / input applicability evidence" % (blob("ops/context_delivery_wiring.py"), blob("gateway/context_delivery.py")),
+ "ml/standalone_ancestry.py": "V0.38 X.1 p616-637 closure object: `ml/closure.py::derive` (blob %s) + `ml/receiver.py::check_standalone_with_closure` (blob %s) bind manifest id/version; body `test_r28_closure` (PASS, missing edge and wrong subject refuse; qualification needs the unadmitted completeness witness). Supersedes the R54 note 'closure record consumption absent' FOR THIS HELPER; live input/edge completeness, scope/authority and hash layout HELD; distinct from the FW linear closure walk" % (blob("ml/closure.py"), blob("ml/receiver.py")),
+ "ml/fw_augmented_rebind.py": "Build Plan p1622-1634, V0.38 p217-218/p614/643: `ml/augmented_desk.py::AugmentedDesk.rebind/associate` (blob %s) uses an explicit typed reverse-H1 and checks the issued ML final-store identity; body `test_r50_h1_augmented` (HELD->BOUND with distinct CBID and manifest binding and replay; foreign identity / absent binding stay HELD). The mapping is explicitly SUPPLIED in those cases; real mapping/custody HELD" % blob("ml/augmented_desk.py"),
+ "ml/dataset_binding.py": "candidate path: `MLConsumerPath.consume` runs `check_binding_request` and row validation before `DatasetAuthority.request_binding`; #390/#391 controls cover assessed writes only (no orphan manifest, structural refusal first); no qualification",
+}
 TESTS = sorted((ROOT / "tests").rglob("*.py")); TEXT = {t: t.read_text(errors="replace") for t in TESTS}
 def refs(fl):
     """STATIC import-reference scan: tests whose text names this module stem (word-bounded). It shows that a body REACHES the module, NOT that it asserts positive and negative behaviour (no adequacy claim)."""
@@ -50,9 +59,6 @@ def refs(fl):
     pat = re.compile(r"^\s*(?:from|import)\s[^\n]*\b" + re.escape(stem) + r"\b|\." + re.escape(stem) + r"\b", re.M)          # an import line naming the stem, or a dotted module reference
     hit = [t.name for t, x in TEXT.items() if t.name.startswith("test_") and pat.search(x)]          # test_*.py files only (helpers and mutation sweeps excluded)
     return hit
-def last_commit(fl):          # NOT emitted into the generated table: git history depth differs between a local clone and CI, so a commit column would make the generated output environment-dependent; use `git log -1 -- stage_a/<path>`
-    try: return subprocess.run(["git", "log", "-1", "--format=%h", "--", "stage_a/" + fl], cwd=ROOT, capture_output=True, text=True).stdout.strip() or "-"
-    except Exception: return "-"
 LIMIT = {
  "composer/request_classification.py": "source-owned classification mapping for the QUALIFIED route unbound (pipeline holds CLASSIFICATION_UNRESOLVED)",
  "composer/expression/opcodes.py": "opcode/value/qualification open (B07); typed operators exercised on the state-row path only, not the manifest DAG",
@@ -73,15 +79,16 @@ print("# R54 E-03 module-map audit (57 paths; NOT a gate; nothing adopted)\n")
 print("DERIVATION_CLASS = INDEPENDENTLY_DERIVED. EXACT_INPUTS = Build Plan 1CVUUPJ4GSOqQiDxZgsFjzu6_R0dKZU9Tn_nEnaBHyRo, section 'E-03 FINAL REPOSITORY MODULE MAP' (re-read live; the tree lists 57 .py paths) and the current tree. METHOD = compare each path with `stage_a/<path>`; absent paths are mapped by hand to the symbols that implement the responsibility, and this generator FAILS if a named symbol is missing. Filename equality is not closure: 'exists' rows show the module's own first docstring line only; whether the content discharges the E-03 responsibility is the Coder reading in the last column of the manual audit (TRK-STAGE-A-R54-MANUAL-AUDIT.md).\n")
 ex = [p for p in PATHS if (ROOT / "stage_a" / p).exists()]; ab = [p for p in PATHS if p not in ex]
 print("Result: %d exist, %d absent (R11 had 32/25). Every absent path has a verified mapping or a LATER/counterpart class.\n" % (len(ex), len(ab)))
-print("| E-03 path | State | Where the responsibility lives (verified symbols) / first docstring line | Class | Test bodies reaching it (STATIC name reference; count / first 3) | Limit / owner |\n|---|---|---|---|---|---|")
+print("| E-03 path | State | Where the responsibility lives (verified symbols) / first docstring line | Class | Test files with matching module stems (file-stem HEURISTIC: not a direct-import proof, not test-body evidence; count / first 3) | Limit / owner | Functional link (documentary, Root265; actual bodies, not generated evidence; blob = git blob SHA1 of the owning file at generation) |\n|---|---|---|---|---|---|---|")
 bad = []
 for p in PATHS:
     f = ROOT / "stage_a" / p
     if f.exists():
-        h = refs(p); print("| %s | EXISTS | %s | FILE | %d / %s | %s |" % (p, first_doc(f).replace("|", "/"), len(h), ", ".join(h[:3]) or "none", LIMIT.get(p, "none recorded by this tool (see closeout / reconciliation table)"))); continue
+        h = refs(p); print("| %s | EXISTS | %s | FILE | %d / %s | %s | %s |" % (p, first_doc(f).replace("|", "/"), len(h), ", ".join(h[:3]) or "none", LIMIT.get(p, "none recorded by this tool (see closeout / reconciliation table)"), FUNC.get(p, "-"))); continue
     cls, syms, note = M[p]
     for fl, s in syms:
         if not exists_sym(fl, s): bad.append((p, fl, s))
-    h = sorted({x for fl, _ in syms for x in refs(fl)}); lc = ",".join(sorted({last_commit(fl) for fl, _ in syms})) or "-"
-    print("| %s | ABSENT | %s %s| %s | %d / %s | %s |" % (p, "; ".join("%s%s" % (fl, ("::" + s) if s else "") for fl, s in syms) or "none (counterpart)", "- " + note + " ", cls, len(h), ", ".join(h[:3]) or "none", note))
+    h = sorted({x for fl, _ in syms for x in refs(fl)})
+    tcol = "n/a (no mapped symbol: the heuristic has no input; NOT a claim of no tests)" if not syms else "%d / %s" % (len(h), ", ".join(h[:3]) or "none")
+    print("| %s | ABSENT | %s %s| %s | %s | %s | %s |" % (p, "; ".join("%s%s" % (fl, ("::" + s) if s else "") for fl, s in syms) or "none (counterpart)", "- " + note + " ", cls, tcol, note, FUNC.get(p, "-")))
 if bad: sys.stderr.write("UNVERIFIED MAPPING: %r\n" % bad); sys.exit(2)
