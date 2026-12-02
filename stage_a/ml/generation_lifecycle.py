@@ -84,6 +84,7 @@ class GenerationRegistry:
         return last
     def eligible(self, manifest_id, as_of_ts=None) -> bool:
         """BOTH: a registered complete manifest AND the latest valid ledger state (at as_of_ts if given) COMPLETE_CERTIFIED."""
+        if not _s(manifest_id) or (as_of_ts is not None and not _i(as_of_ts)): raise Refusal("eligible", code="ML_ELIGIBILITY_QUERY_MALFORMED")      # R56 BATCH 53: a list id crashed with TypeError and a bool as-of acted as timestamp 1
         with self._lock:
             m = self._manifests.get(manifest_id); l = self._latest(manifest_id, as_of_ts)
             return m is not None and l is not None and l.manifest_hash == m.manifest_hash and l.state == "COMPLETE_CERTIFIED"
@@ -92,6 +93,7 @@ class GenerationRegistry:
         with self._lock: return self._manifests.get(manifest_id)
     def read_class(self, manifest_id, as_of_ts=None) -> dict:
         """Source-known read distinction (current MLCore): SUPERSEDED = historical-readable, never new-serving; REVOKED = forensic-only. `later_revoked` is the append-only trust annotation (the ledger now says REVOKED though the as-of state was not). No other transition semantics are claimed."""
+        if not _s(manifest_id) or (as_of_ts is not None and not _i(as_of_ts)): raise Refusal("read_class", code="ML_ELIGIBILITY_QUERY_MALFORMED")
         with self._lock:
             l = self._latest(manifest_id, as_of_ts); now = self._latest(manifest_id)
             cls = {"COMPLETE_CERTIFIED": "SERVING_ELIGIBLE", "SUPERSEDED": "HISTORICAL_READABLE", "REVOKED": "FORENSIC_ONLY"}.get(l.state if l else None, "NOT_READABLE")
