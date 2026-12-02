@@ -118,6 +118,9 @@ class SimulatedGateway:
         """Pure evaluation of one dependency at a fence. `_sink(request_id, outcome)` is the ONLY place an outcome is published: `resolve` passes the request-id cache; `resolve_window` passes an identity function so a provisional outcome is NOT visible to any consumer until the durable final store has confirmed it (R36)."""
         def nd(reason):
             return _sink(request_id, NonDeliveryResolution(request_id, entry.feature_id, entry.feature_version, reason, fence))
+        from ..timestamps import is_ts
+        if not is_ts(fence):                                          # R56 Stage 2: a bool/float/NaN fence is not a timestamp; it must never select rows or admit a binding (fail closed, typed)
+            return nd("FENCE_MALFORMED")
         if target_instrument is not None and target_instrument != instrument_id and not (self.cross_instrument is not None and self.cross_instrument.allows(consumer_id, target_instrument, instrument_id)):
             return nd("CROSS_INSTRUMENT_DENIED")                       # DOCX s7A: default cross-instrument access = DENY; explicit grant only
         if self.watermark < fence:                                   # G7: stale currentness/revocation watermark
@@ -156,6 +159,8 @@ class SimulatedGateway:
             return nd("NO_STATUS_AUTHORITY_FACT")                    # fail closed on the unread
         if require_current and st.status != CURRENT:
             return nd("CHAIN_STATUS_NOT_CURRENT:" + st.status)       # CATCHING_UP where CURRENT required
+        if not isinstance(health, HealthSnapshot) or type(health.acceptable) is not bool or not is_ts(health.resolved_at) or health.resolved_at < 0 or type(health.resolution_ref) is not Ref:
+            return nd("HEALTH_SNAPSHOT_MALFORMED")                   # R56 Stage 2: truthy non-bool 'acceptable', bool/NaN/negative stamp, non-Ref ref or a non-snapshot object is never Health evidence; typed refusal, not a raw crash or a Binding
         from ..core.tracker_core import CoreHealthSnapshot
         if type(health) is CoreHealthSnapshot:                       # decided by TYPE, never by an optional marker field: Core snapshot must be journal-confirmed and bound to exactly this dependency
             if self.health_source is None or not self.health_source.confirm_snapshot(health): return nd("HEALTH_SNAPSHOT_NOT_CONFIRMED")
