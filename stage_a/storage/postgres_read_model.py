@@ -4,6 +4,7 @@ the journal head is refused (stale sidecar)."""
 import sqlite3
 from ..errors import Refusal, IntegrityFailure
 from ..replay import replay
+from tracker_component.journal_port import GENESIS_HEAD
 from .authority_class import require_qualified
 
 class ReadModel:
@@ -17,13 +18,17 @@ class ReadModel:
         require_qualified(journal, "read-model rebuild")
         recs = journal.read_from(1)
         states = replay(namespace, recs)
-        head = journal.head()
+        # Root261 (E01-H1): the recorded basis is the chain ACTUALLY REPLAYED (its last record, covering genesis), never a separately read later HEAD. The chain must start at seq 1 and be contiguous; the journal's CURRENT head must still equal that basis, otherwise the journal advanced during the rebuild and the attempt is refused STALE with NO fresh metadata and no row change (the previous coherent state, if any, stays and stays checked by status()).
+        if recs and (recs[0].seq != 1 or any(b.seq != a.seq + 1 or b.prev_hash != a.record_hash for a, b in zip(recs, recs[1:]))): raise IntegrityFailure("replayed chain does not cover genesis contiguously")
+        basis = (recs[-1].seq, recs[-1].record_hash) if recs else (GENESIS_HEAD.seq, GENESIS_HEAD.hash)
+        h = journal.head()
+        if (h.seq, h.hash) != basis: raise Refusal("replayed chain ends at %s, journal at %s" % (basis, (h.seq, h.hash)), code="STALE_READ_MODEL")
         with self._c:
             self._c.execute("DELETE FROM status WHERE namespace=?", (namespace,))
             for s in states.values():
                 self._c.execute("INSERT INTO status VALUES(?,?,?,?,?)",
                                 (namespace, s.version, s.status, s.accepted_seq, s.publishable_seq))
-            self._c.execute("INSERT OR REPLACE INTO meta VALUES(?,?,?)", (namespace, head.seq, head.hash))
+            self._c.execute("INSERT OR REPLACE INTO meta VALUES(?,?,?)", (namespace, basis[0], basis[1]))
 
     def _require_fresh(self, namespace, journal):
         row = self._c.execute("SELECT seq,hash FROM meta WHERE namespace=?", (namespace,)).fetchone()
