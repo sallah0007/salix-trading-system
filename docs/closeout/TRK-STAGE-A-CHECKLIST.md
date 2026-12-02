@@ -38,6 +38,8 @@ Historical checkpoint (Batch 52, based on #365; superseded by the resume point b
 
 ## Next resume point (CURRENT)
 
+[SUPERSEDED in place 2 Dec 02:52Z, history kept: the pointer text that began 'Start from the consolidated §28.16 closeout and inventory (#373)'. It still stands for what it says; the newest entries are R56 BATCH 59 (#374: Root225 fixes, Composer Binding 6-10 walk, COMPLETED_CONTAINING_T refusal with the §28 verdict, Root227 addendum) and R56 BATCH 60 (D4 Annex vectors for transition / status event / delivered hash, inventory 02:52:23Z). Row 55 anchors (MLCore p1166 historical conditional; p203 retained status; p459 controlling-versus-history) are retained exactly as recorded in the Manager disposition below at checklist commit 5927dda.]
+
 Start from the [consolidated §28.16 closeout and inventory](https://github.com/sallah0007/salix-trading-system/pull/373). Item 12 has its combined closeout. The [documentary readback](https://github.com/sallah0007/salix-trading-system/pull/369) completed all 45 A07 partial-row comparisons, including the final 19, and recorded the four source-head reads. PRs #370–#372 delivered the Gateway, Composer and Health candidate fixes.
 
 **Manager disposition, A07 row 55 (§28.16 D):** [ML Core](https://docs.google.com/document/d/1cf1uR0wJLPVsWitIy9aVLM9CZPk2fyd4bP_3tFyLKrw/edit) nonempty paragraph 203 records `FORWARD_WALK_REOPEN_REQUIRED = NO`. Retained V0.6 paragraph 1166 supplies the historical conditional: if an XAUUSD-only assumption prevents another instrument from being represented correctly, an explicit Owner-governed reopen is required. Record both anchors for the documentary comparison. The historical condition establishes neither a current defect nor an award.
