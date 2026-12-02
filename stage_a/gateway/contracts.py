@@ -242,7 +242,7 @@ class SimulatedGateway:
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
         out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
-        if reg is not None: reg.register(consumer_h1)                                     # the final binding object lands only AFTER the window outcome is durably resolved (a request rejected earlier mints nothing); a retry reconciles idempotently
+        if reg is not None and isinstance(out, Binding): reg.register(consumer_h1)        # R56 Root237: ONLY an actual issued delivery lands a final H1; a committed non-delivery keeps its H1/H2 correlation and pin but mints no CBID object. The final binding object lands only AFTER the window outcome is durably resolved (a request rejected earlier mints nothing); a retry reconciles idempotently
         canon = self._window_outcome.get(identity)
         if canon is None: canon = self._window_outcome[identity] = out                  # first confirmation (or restart: adopt the STORED outcome, the store is the authority)
         elif canon != out: raise Refusal(request_id, code="WINDOW_OUTCOME_STORE_DISAGREES")

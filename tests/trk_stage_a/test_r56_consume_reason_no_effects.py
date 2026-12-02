@@ -54,3 +54,24 @@ class ConsumeReasonNoEffects(_Caller):
         self.assertEqual(code(build, NONE_, ("REF", Ref("R", b"target", b"v", b"x"))), "BAD_HASH256")                 # eligibility reason, bad width, same non-delivery world
         good = ("REF", Ref("R", b"target", b"v", b"x" * 32)); ex = build(good); self.assertFalse(ex.included); self.assertEqual(ex.row_exclusion_reason, good)      # exact restoration
 if __name__ == "__main__": unittest.main()
+
+class PinnedReasonBytes(unittest.TestCase):
+    """Root239: the row carries exactly the checked REF bytes; a caller-owned bytearray cannot change a returned row afterwards."""
+    def test_bytearray_hash_is_pinned_in_both_reasons_and_plain_controls_are_stable(self):
+        from stage_a.ml import receiver as MLR
+        from stage_a.schema.encoding import tagged_enum_or_ref
+        from stage_a.gateway.v038 import FinalResolutionIdentity as FI
+        from . import test_r36_composed_window_path as W
+        from .test_boundaries import _entry, I
+        c, key, F2, b1, b2, raw, gw, hs = W.WindowPath().build(); e1 = _entry(ver="1")
+        nd = gw.resolve_window("ml-nd", FI("ML", "DS-B1", "XAUUSD", "WIN-1"), e1, I, I, 3, 20, hs(key, b1))
+        base = gw.resolve_window("ml-b1", FI("ML", "DS-BASE", "XAUUSD", "WIN-1"), _entry(fid=F2, ver="1"), I, I, 3, 20, hs("BASE", b2))
+        for kind in ("exclusion", "eligibility"):
+            ba = bytearray(b"x" * 32); mk = lambda h: ("REF", Ref("R", b"target", b"v", h))
+            if kind == "exclusion": row = MLR.build_row("r", R("gen"), [e1], [nd], gw, "ORIGINAL_AS_OBSERVED", NONE_, lambda o: mk(ba), tables=gw.t); got = lambda r: r.row_exclusion_reason
+            else: row = MLR.build_row("r", R("gen"), [_entry(fid=F2, ver="1")], [base], gw, "ORIGINAL_AS_OBSERVED", mk(ba), lambda o: None, tables=gw.t); got = lambda r: r.row_eligibility_reason
+            before = tagged_enum_or_ref(gw.t, got(row)); ba[:] = b"y"                                                       # caller shrinks/mutates its own buffer AFTER the row was returned
+            self.assertEqual(tagged_enum_or_ref(gw.t, got(row)), before); self.assertEqual(got(row)[1].target_hash, b"x" * 32); self.assertIs(type(got(row)[1].target_hash), bytes)
+            self.assertEqual(len(before), 51)
+            plain = MLR.build_row("r", R("gen"), [e1], [nd], gw, "ORIGINAL_AS_OBSERVED", NONE_, lambda o: mk(b"x" * 32), tables=gw.t) if kind == "exclusion" else None
+            if plain is not None: self.assertEqual(tagged_enum_or_ref(gw.t, plain.row_exclusion_reason), before)           # exact plain-bytes control encodes identically

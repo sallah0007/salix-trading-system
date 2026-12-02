@@ -24,7 +24,10 @@ class Desk(unittest.TestCase):
         g, w, b = self.rig(); d = self.desk(g, w); self.assertEqual(d.request("rq1", pkg(dependency_interval_end=40), ctx(), identity=w).decision.status, H.WITHHELD)
         g2 = _gw(); g2.final_store = FinalResolutionStore(); w2 = FI("ML", "M1", "XAUUSD", "W1"); g2.resolve_window("rq1", w2, _entry(), I, I, 3, 10, _health()); self.assertEqual(code(OD.OutcomeSeriesDesk(g2).request, "rq1", pkg(), ctx(), identity=w2), "OUTCOME_REQUEST_NOT_ISSUED_TO_FW_WINDOW")
         g3 = _gw(); g3.final_store = FinalResolutionStore(); g3.set_watermark(1); w3 = FI("FW", "M1", "XAUUSD", "W1"); nd = g3.resolve_window("rq1", w3, _entry(), I, I, 3, 10, _health()); self.assertEqual(type(nd).__name__, "NonDeliveryResolution")
-        self.assertEqual(code(self.desk(g3, w3).request, "rq1", pkg(), ctx(), identity=w3), "OUTCOME_REQUEST_WINDOW_OUTCOME_NOT_A_BINDING")
+        self.assertEqual(code(self.desk, g3, w3), "CONSUMER_BINDING_REQUIRES_AN_ISSUED_DELIVERY")                       # R56 Root237: a non-delivery window can no longer be correlated at all
+        d3 = OD.OutcomeSeriesDesk(g3); self.assertEqual(code(d3.request, "rq1", pkg(), ctx(), identity=w3), "OUTCOME_REQUEST_CONSUMER_BINDING_NOT_CORRELATED")
+        rec = OD.ConsumerBindingRecord("B1", "FW", "rq1", w3.manifest_or_dataset_binding_id); d3._cb["B1"] = rec; d3._by_req["rq1"] = "B1"             # defence in depth only: a correlation injected past the public API still cannot carry a series
+        self.assertEqual(code(d3.request, "rq1", pkg(), ctx(), identity=w3), "OUTCOME_REQUEST_WINDOW_OUTCOME_NOT_A_BINDING")
     def test_r37_cbid_and_manifest_binding_id_are_distinct_fields_correlated_only_through_a_registered_record(self):
         g, w, b = self.rig(); d = OD.OutcomeSeriesDesk(g); self.assertNotEqual(w.manifest_or_dataset_binding_id, "B1")
         self.assertEqual(code(d.request, "rq1", pkg(), ctx(), identity=w), "OUTCOME_REQUEST_CONSUMER_BINDING_NOT_CORRELATED")                                              # no H1 CBID relation: HELD, nothing derived from M1
