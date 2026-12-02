@@ -11,8 +11,8 @@ from ..fw.lanes import ConsumerManifest, classify, BASELINE
 
 def _tagged_reason(v):
     """Structural TAGGED_ENUM_OR_REF check only (the shape `schema.encoding.tagged_enum_or_ref` encodes); the enum vocabulary is NOT invented here. None, a non-tuple, an unknown tag or a malformed payload is NOT a reason."""
-    if isinstance(v, tuple) and len(v) == 3 and v[0] == "ENUM": return all(isinstance(x, str) and x for x in v[1:])
-    if isinstance(v, tuple) and len(v) == 2 and v[0] == "REF": return isinstance(v[1], Ref)
+    if type(v) is tuple and len(v) == 3 and type(v[0]) is str and str.__eq__(v[0], "ENUM"): return all(type(x) is str and x for x in v[1:])     # R56: exact types, so a str subclass with a forged __eq__ is not a tag
+    if type(v) is tuple and len(v) == 2 and type(v[0]) is str and str.__eq__(v[0], "REF"): return type(v[1]) is Ref
     return False
 
 @dataclass(frozen=True)
@@ -34,6 +34,8 @@ def build_row(row_id, generation_binding_ref, entries, outcomes, gateway, reques
     defines that association (request/resolution/generation) is UNBOUND, so without it only 'issued by this Gateway' is claimed, never 'issued for THIS consumer request'."""
     if gateway is None:
         raise Refusal("ML row building needs the issuing Gateway", code="GATEWAY_REQUIRED_FOR_VERIFIED_ML_ROW")
+    if not _tagged_reason(eligibility_reason):
+        raise Refusal(repr(eligibility_reason)[:60], code="ROW_ELIGIBILITY_REASON_INVALID")      # R56 Root231: Annex V1.2 p541-543 ROW_ELIGIBILITY_REASON is TAGGED_ENUM_OR_REF; None/malformed is not a reason (shape only, no vocabulary added)
     if len(entries) != len(outcomes):
         raise Refusal("one outcome per declared dependency", code="OUTCOME_COUNT_MISMATCH")
     bindings, absences, keys = [], [], set()

@@ -7,7 +7,8 @@ from ..errors import Refusal
 def assert_declared(declared_edges, used_edges):
     """Both are iterables of (feature_id, context_ref_id). Any used edge not declared is refused; nothing is inferred."""
     d = set(declared_edges)
-    undeclared = [u for u in used_edges if u not in d]
+    used = tuple(used_edges)                                  # R56 Root231: consume the (possibly one-shot) iterable exactly once; membership and the returned value use the same tuple
+    undeclared = [u for u in used if u not in d]
     if undeclared:
         raise Refusal(repr(undeclared[0]), code="UNDECLARED_CONTEXT_EDGE")
-    return tuple(used_edges)
+    return used
