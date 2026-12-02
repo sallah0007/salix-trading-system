@@ -22,9 +22,13 @@ class DatasetRegistry:
     def _need(self, caller):
         if self._grants is None: raise Refusal("grants", code="ML_PRINCIPAL_GRANTS_UNBOUND_HELD")
         if not _s(caller) or caller not in self._grants: raise Refusal("caller", code="ML_CALLER_NOT_GRANTED")
+    @staticmethod
+    def check_manifest_shape(m):
+        """The ONE structural validation `register` applies (factored, no effect); `DatasetAuthority.request_binding` calls it BEFORE comparing competing link identity so a malformed manifest always gets this reason."""
+        if not (isinstance(m, DatasetProvenanceManifest) and _s(m.dataset_manifest_id) and _s(m.manifest_hash) and _s(m.dataset_hash) and _t(m.source_contracts) and _t(m.source_identities) and _s(m.row_provenance) and _t(m.instrument_scope) and _s(m.construction_code_version) and _t(m.transformation_lineage) and _s(m.feed_era_id)): raise Refusal("manifest", code="DATASET_MANIFEST_MALFORMED")
     def register(self, caller, m):
         self._need(caller)
-        if not (isinstance(m, DatasetProvenanceManifest) and _s(m.dataset_manifest_id) and _s(m.manifest_hash) and _s(m.dataset_hash) and _t(m.source_contracts) and _t(m.source_identities) and _s(m.row_provenance) and _t(m.instrument_scope) and _s(m.construction_code_version) and _t(m.transformation_lineage) and _s(m.feed_era_id)): raise Refusal("manifest", code="DATASET_MANIFEST_MALFORMED")
+        self.check_manifest_shape(m)
         old = self._m.get(m.dataset_manifest_id)
         if old is not None:
             if old[1] != m: raise Refusal(m.dataset_manifest_id, code="DATASET_MANIFEST_IMMUTABLE")
