@@ -59,6 +59,11 @@ class VisibilityWatermark:
 @dataclass(frozen=True)
 class FinalResolutionIdentity:
     consumer_id: str; manifest_or_dataset_binding_id: Optional[str]; scope: str; window_fence_id: str
+    def __post_init__(self):
+        # Root273 sweep: the identity IS the one-outcome key of the final store. Exact types only: a str subclass with a forged __eq__/__hash__ made a second window collapse onto the first window's final outcome (reproduced), and a non-str field was accepted.
+        for n in ("consumer_id", "scope", "window_fence_id"):
+            if type(getattr(self, n)) is not str: raise Refusal(n, code="FINAL_RESOLUTION_IDENTITY_FIELD_NOT_EXACT_STR")
+        if self.manifest_or_dataset_binding_id is not None and type(self.manifest_or_dataset_binding_id) is not str: raise Refusal("manifest_or_dataset_binding_id", code="FINAL_RESOLUTION_IDENTITY_FIELD_NOT_EXACT_STR")
 
 @dataclass(frozen=True)
 class NonDeliveryResolutionV038:
@@ -120,6 +125,7 @@ class FinalResolutionStore:
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
     def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate):
+        if type(request_id) is not str or type(identity) is not FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: exact request id and identity types before any lookup/reservation
         with self._lock:
             rk = (identity.consumer_id, request_id)
             bound = self._req_ids.get(rk)               # includes reservations held by in-flight evaluations
