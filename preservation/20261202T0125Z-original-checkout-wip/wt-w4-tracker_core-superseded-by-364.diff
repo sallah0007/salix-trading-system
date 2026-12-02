@@ -1,0 +1,37 @@
+diff --git a/stage_a/core/tracker_core.py b/stage_a/core/tracker_core.py
+index 415fbe9..789b67f 100644
+--- a/stage_a/core/tracker_core.py
++++ b/stage_a/core/tracker_core.py
+@@ -31,6 +31,7 @@ QUALIFIED_PREREQS_UNBOUND = ("OBSERVATION_ADMISSION_SCHEMA_UNBOUND", "VERIFIER_B
+ 
+ def _s(x): return json.loads(canonical_bytes(x).decode("ascii"))
+ def _int(x): return isinstance(x, int) and not isinstance(x, bool)
++def _nes(x): return type(x) is str and bool(x.strip())
+ 
+ def _scope_key(*parts) -> str:
+     """Unambiguous replay key: a JSON array of typed parts (strings stay strings, the dependency sequence stays a nested array, order preserved). No delimiter or forbidden-character assumption: a value containing
+@@ -305,6 +306,7 @@ class TrackerCore:
+         return False
+ 
+     def advance_epoch(self, key: str, epoch: int):
++        if not _nes(key): raise Refusal("epoch key", code="EPOCH_KEY_INVALID")      # R56 BATCH 50: an unhashable key crashed with TypeError; None/"" were committed as a real key
+         def decide(st):
+             if not _int(epoch) or epoch <= st["epoch"].get(key, 0): raise Refusal(key, code="EPOCH_NOT_ADVANCING")
+             return None, ("EPOCH", {"key": key, "epoch": epoch})
+@@ -331,6 +333,8 @@ class TrackerCore:
+ 
+     # ---- quarantine: multi-reason, retry suppression, reopen != reactivation ------------------------
+     def quarantine(self, subject: str, reason: str):
++        # R56 BATCH 50 (Coder finding): subject/reason are journal identity strings. EXECUTED before repair: a list/tuple reason was COMMITTED and then every replay raised TypeError (unhashable), poisoning the journal; None/""/int subjects and reasons were committed as real quarantine reasons. Refused BEFORE the commit (no vocabulary of reasons is introduced).
++        if not (_nes(subject) and _nes(reason)): raise Refusal("quarantine", code="QUARANTINE_INPUT_INVALID")
+         self._commit(lambda st: (None, ("Q_REASON", {"subject": subject, "reason": reason})))
+     REASON_CONTEXT_DOMAIN_METADATA_MISSING = "CONTEXT_DOMAIN_METADATA_MISSING"
+     def fail_closed_missing_context_metadata(self, subject: str, *, subject_kind: str = "TRACKER", mv=None, fence: int = None) -> "FailClosedResult":
+@@ -341,6 +345,7 @@ class TrackerCore:
+         by subject string, and no source-bound subject->mv mapping or status-kind choice (DEGRADED_NOT_CURRENT vs HALTED, the latter terminal) is supplied, so none is invented. When a bound chain and an
+         mv are supplied the result REPORTS whether the chain still reads CURRENT; it is never reported as applied."""
+         if subject_kind not in SUBJECT_DOMAIN: raise Refusal(subject_kind, code="UNKNOWN_SUBJECT_KIND")
++        if not _nes(subject): raise Refusal("subject", code="QUARANTINE_INPUT_INVALID")      # R56 BATCH 50: same identity-string guard as `quarantine` (this path opens a quarantine reason too)
+         decision = fail_closed_transition(subject_kind, True, False)               # the source rule: apply=True, review raised, restoration prohibited
+         self._commit(lambda st: (None, ("Q_REASON_WITH_REVIEW", {"subject": subject, "reason": self.REASON_CONTEXT_DOMAIN_METADATA_MISSING, "review": decision["review"]})))
+         chain = "NO_CHAIN_BOUND_OR_MV_NOT_SUPPLIED"
