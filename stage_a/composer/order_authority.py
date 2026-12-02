@@ -34,7 +34,8 @@ def order_id_for(candidate_identity) -> str:
 def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_binding_hash: str, issued_by: str, valid_until_seq=None) -> dict:
     from tracker_component.order import ConstructionOrder
     for n, v in (("subject_key", subject_key), ("source_binding_hash", source_binding_hash), ("issued_by", issued_by)):
-        if not (isinstance(v, str) and v): raise Refusal(n, code="ORDER_AUTHORITY_INPUT_MISSING")
+        if not (type(v) is str and v): raise Refusal(n, code="ORDER_AUTHORITY_INPUT_MISSING")          # Root269-sweep: EXACT str (a str subclass with a forged __bool__/__len__ could write an empty or forged identity into the one-per-candidate order slot and poison it)
+    if valid_until_seq is not None and not (type(valid_until_seq) is int and valid_until_seq >= 0): raise Refusal("valid_until_seq", code="ORDER_AUTHORITY_INPUT_INVALID")          # a non-int / bool / negative bound would be journaled and later make the order read raise instead of refuse
     d = evaluate_intake(rec, "ORDER", lookups)
     if d.disposition != PROCEED: return {"status": d.disposition, "reasons": list(d.reasons), "order_id": None}
     amb = ambiguous_local(rec)
