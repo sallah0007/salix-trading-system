@@ -24,9 +24,15 @@ class JournalEvidenceStore:
     def head(self): return self._j.head()
     def put(self, rec: EvidenceRecord):
         if not isinstance(rec, EvidenceRecord) or rec.revoked is not False: raise Refusal("record", code="EVIDENCE_RECORD_INVALID")
+        # R56 BATCH 53 (B19, Coder finding): EXECUTED before repair: a list/dict `ref` was committed and then EVERY `snapshot` raised TypeError (unhashable), taking down all resolution; available_at=True and NaN were accepted/crashed. Exact types BEFORE the append (no value range or schema is introduced).
+        from ..timestamps import is_ts
+        if not all(type(getattr(rec, k)) is str and getattr(rec, k) for k in ("ref", "subject", "version_or_hash", "instrument", "timeframe", "battery", "vintage", "result")) or not isinstance(rec.dependencies, (tuple, list)) or not all(type(d) is str and d for d in rec.dependencies) or not is_ts(rec.available_at) or type(rec.max_age) is not int or rec.max_age < 0:
+            raise Refusal("record fields", code="EVIDENCE_RECORD_INVALID")
         body = {k: (list(getattr(rec, k)) if k == "dependencies" else getattr(rec, k)) for k in _FIELDS}; body["content_hash"] = content_hash(body)
         return self._j.append(self._j.head(), REC_KIND, body)
-    def revoke(self, ref: str, reason: str): return self._j.append(self._j.head(), REV_KIND, {"ref": ref, "reason": reason})
+    def revoke(self, ref: str, reason: str):
+        if type(ref) is not str or not ref or type(reason) is not str or not reason: raise Refusal("revocation", code="EVIDENCE_REVOCATION_INVALID")      # R56 BATCH 53: a non-str ref poisoned every later snapshot
+        return self._j.append(self._j.head(), REV_KIND, {"ref": ref, "reason": reason})
     def snapshot(self):
         """(head, {ref: (EvidenceRecord, content_hash) | AMBIGUOUS | ALTERED}, revoked refs) read at ONE head."""
         head = self._j.head(); recs = {}; revoked = set()

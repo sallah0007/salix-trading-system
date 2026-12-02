@@ -19,7 +19,7 @@ class ShadowLedger:
     @staticmethod
     def _str(**kw):
         for k, v in kw.items():
-            if not isinstance(v, str) or not v: raise Refusal(k, code="SHADOW_FIELD_INVALID")
+            if type(v) is not str or not v: raise Refusal(k, code="SHADOW_FIELD_INVALID")      # R56 BATCH 53: EXACT str (a subclass with a forged __eq__ was admitted as an outcome and then broke `counters` with KeyError)
 
     def expect(self, logical_key, trigger_id):
         """Register one governed logical trigger BEFORE any disposition (idempotent; never counted twice). Refused after the key is sealed (no retroactive denominators)."""
@@ -46,7 +46,8 @@ class ShadowLedger:
     def _check_record(self, logical_key, trigger_id, prediction_event_id, outcome, detail=""):
         """Every constraint of `record`, with NO write: returns ("DUPLICATE_NOOP"|"WRITE", slot, row) or raises the same refusals `record` raises."""
         self._slot(logical_key, trigger_id, prediction_event_id)
-        if outcome not in OUTCOMES: raise Refusal(str(outcome), code="SHADOW_OUTCOME_NOT_ADMITTED")
+        if type(outcome) is not str or outcome not in OUTCOMES: raise Refusal(repr(outcome)[:40], code="SHADOW_OUTCOME_NOT_ADMITTED")
+        if type(detail) is not str: raise Refusal("detail", code="SHADOW_FIELD_INVALID")
         slot = (logical_key, trigger_id); cur = self._expected[slot]; row = (prediction_event_id, outcome, detail)
         if cur is not None:
             if cur == row: return "DUPLICATE_NOOP", slot, row
