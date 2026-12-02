@@ -3,7 +3,7 @@ CANDIDATE / UNADMITTED: in-memory, no durable carrier, no principal grants, no w
 import threading
 from ..errors import Refusal
 UNTOUCHED, EXPOSED, CONSUMED = "UNTOUCHED", "EXPOSED", "CONSUMED"
-def _s(x): return isinstance(x, str) and bool(x.strip())
+def _s(x): return type(x) is str and bool(x.strip())
 class HoldoutLedger:
     def __init__(self): self._lock = threading.Lock(); self._state = {}; self._log = []; self._exploratory = {}
     def register(self, holdout_id):

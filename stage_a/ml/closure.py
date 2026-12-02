@@ -16,7 +16,7 @@ EDGE_CLASSES = ("FEATURE_DEPENDENCY", "LEARNED_DERIVED_MODEL_EDGE", "MODEL_GENER
 VERDICTS = ("PASS", "FAIL_CLOSED", "REVIEW_REQUIRED")
 WITNESS_UNADMITTED = "COMPLETENESS_WITNESS_UNADMITTED_NO_ACCEPTED_PROVIDER"
 
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 
 @dataclass(frozen=True)
 class ClosureNode:

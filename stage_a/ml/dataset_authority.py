@@ -5,7 +5,7 @@ What it adds to the registry: (1) `request_binding` links a dataset manifest to 
 Write authority is the registry's SUPPLIED grant slot (none => HELD); nothing is appointed. NOT built / NOT invented: the dataset->generation key (no source defines how a generation's training_data_identity equals a dataset hash: reported PRESENT_UNVERIFIED, never correlated by guess), the family-ledger encoding, any forward CONSUMER_BINDING field on the manifest (NOT_YET_NATIVE)."""
 from ..errors import Refusal
 from . import dataset_manifest as DM, consumption_claim as CC
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 class DatasetAuthority:
     def __init__(self, datasets: DM.DatasetRegistry, generations=None, claims=None):
         self._d = datasets; self._g = generations; self._claims = claims if claims is not None else CC.ClaimLedger(); self._union = {}

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from ..errors import Refusal
 from . import consumption_claim as CC
 FIELDS = ("dataset_hash", "source_contracts", "source_identities", "row_provenance", "instrument_scope", "construction_code_version", "transformation_lineage", "feed_era_id")
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _t(x): return isinstance(x, tuple) and bool(x) and all(_s(i) for i in x) and len(set(x)) == len(x)
 
 @dataclass(frozen=True)

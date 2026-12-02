@@ -38,7 +38,7 @@ class H3Decision:
     @property
     def structurally_passes(self): return self.status == PASS_STRUCTURAL
 
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _i(x): return type(x) is int and x >= 0
 def _ivs(xs):
     out = []

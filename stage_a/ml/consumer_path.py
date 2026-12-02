@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from ..errors import Refusal
 from . import receiver as MLR, six_joins as SJ
 from ..gateway.contracts import REQUIRED
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 @dataclass(frozen=True)
 class MLConsumption:
     row: object

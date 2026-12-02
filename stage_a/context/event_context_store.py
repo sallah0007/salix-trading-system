@@ -4,7 +4,7 @@ No canonical database, no Core write permission, no principal/admission: writes 
 import hashlib
 from ..errors import Refusal, IntegrityFailure
 FACT, CORR, INTENT = "event-context/fact/", "event-context/corr/", "event-context/intent/"
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _k(prefix, ident): return prefix + hashlib.sha256(ident.encode("utf-8")).hexdigest()
 class EventContextStore:
     def __init__(self, store, *, encode, decode, identity_of, columns_of, semantic_validator=None):

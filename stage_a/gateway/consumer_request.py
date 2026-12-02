@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ..errors import Refusal
 REQ_CLASSES = ("REQUIRED", "PREFERRED", "OPTIONAL", "EXPERIMENTAL")           # source-given four classes
 FIELDS = ("consumer", "build", "policy", "purpose", "run", "attempt", "instrument", "timeframes", "horizon", "asof_interval", "features", "vintage_requirements", "event_context_request", "source_provider_constraints", "missingness_behavior", "cross_instrument_permission", "label_access_class", "raw_semantic_requirements")
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 @dataclass(frozen=True)
 class ConsumerRequestManifest:
     consumer: str; build: str; policy: str; purpose: str; run: str; attempt: str; instrument: str; timeframes: tuple; horizon: str; asof_interval: tuple

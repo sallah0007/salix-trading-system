@@ -10,7 +10,7 @@ from .generation_lifecycle import MIN_COMPONENTS
 
 JOINS = ("J1_DATASET_MANIFEST", "J2_INCLUDED_FEATURES", "J3_BIND_TIME_HEALTH", "J4_GENERATION_COMPONENTS", "J5_LIFECYCLE_LEDGER", "J6_RESEARCH_FAMILY_EXPOSURE")
 VERIFIED_AGAINST_REGISTRY, PRESENT_UNVERIFIED, MISSING, MISMATCH = "VERIFIED_AGAINST_ML_REGISTRY", "PRESENT_UNVERIFIED_INSTANCE_UNBOUND", "MISSING", "MISMATCH"
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _i(x): return type(x) is int and x >= 0
 
 @dataclass(frozen=True)

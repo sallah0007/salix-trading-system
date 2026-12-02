@@ -9,7 +9,7 @@ NOT invented: the age threshold, the use classes, the clock, the watermark wire 
 supplied the gate. A route that supplied NO gate is only NAMED held (never a global denial of unrelated BASE). A pass here is never a gate/acceptance clearance."""
 from dataclasses import dataclass
 from ..errors import Refusal
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _i(x): return type(x) is int and x >= 0
 REQUIRED_USE, STALE_ALLOWED_USE = "CURRENTNESS_REQUIRED", "STALE_ALLOWED_EXPLICIT"
 @dataclass(frozen=True)

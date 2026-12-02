@@ -28,7 +28,7 @@ def domain_for_event(event_class: str) -> str:
     return d
 
 CONTROL_PAIR = ("CONTROL_ID", "CONTROL_VERSION")
-def _present(v): return isinstance(v, str) and bool(v.strip())
+def _present(v): return type(v) is str and bool(v.strip())
 def _control_pair(o, origin, applicability):
     """Decision Context V4 A0 lists CONTROL_ID / CONTROL_VERSION; the retained V3 applicability (Drive 1dwGRh2E..., 'V3 COMMON ENVELOPE APPLICABILITY', still current via V4) says: REQUIRED when ORIGIN = SYSTEM and a governed control/policy produced the context, otherwise NOT_APPLICABLE with reason; human contexts do not invent them.
     The envelope has NO carrier for 'a governed control produced this' or for the N/A reason, and none is invented: `applicability(o)` is an OPTIONAL SUPPLIED readback returning True (a governed control/policy produced it: BOTH required) or ("NOT_APPLICABLE", non-blank reason: BOTH must be absent). Without it: a partial pair is refused, a complete pair on a SYSTEM context is accepted as supplied (its governed provenance is NOT verified here), and a SYSTEM context with neither is HELD (applicability unstated), never defaulted. HUMAN_GOVERNANCE never requires the pair; a partial pair is refused. Presence of a value proves no control exists."""
@@ -46,7 +46,7 @@ def _control_pair(o, origin, applicability):
     except Exception: raise Refusal("applicability", code="CONTROL_APPLICABILITY_PORT_RAISED")
     if a is True:
         if not both: raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_PAIR_REQUIRED_FOR_GOVERNED_SYSTEM_CONTEXT")
-    elif isinstance(a, tuple) and len(a) == 2 and a[0] == "NOT_APPLICABLE" and _present(a[1]):
+    elif type(a) is tuple and len(a) == 2 and type(a[0]) is str and str.__eq__(a[0], "NOT_APPLICABLE") and _present(a[1]):
         if any(pres): raise Refusal("CONTROL_ID/CONTROL_VERSION", code="CONTROL_PAIR_PRESENT_FOR_NOT_APPLICABLE_CONTEXT")      # contradictory branch
     else: raise Refusal("applicability", code="CONTROL_APPLICABILITY_RESULT_MALFORMED_HELD")
 
