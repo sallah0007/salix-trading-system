@@ -22,7 +22,7 @@ def check_request_record(rec: dict, stage: str) -> str:
     if not isinstance(rec, dict): raise Refusal(type(rec).__name__, code="REQUEST_NOT_A_RECORD")
     for k, allowed in (("REQUESTER_TYPE", REQUESTER_TYPES), ("REQUEST_CLASS", REQUEST_CLASSES),
                        ("TARGET_CONSUMER", TARGET_CONSUMERS), ("REQUEST_CONTEXT", REQUEST_CONTEXTS)):
-        if rec.get(k) not in allowed: raise Refusal("%s=%r" % (k, rec.get(k)), code="REQUEST_ENUM_VALUE_NOT_IN_SOURCE_LIST")
+        if type(rec.get(k)) is not str or rec.get(k) not in allowed: raise Refusal("%s=%r" % (k, rec.get(k)), code="REQUEST_ENUM_VALUE_NOT_IN_SOURCE_LIST")
     _text(rec, "REQUEST_SCHEMA_VERSION", "REQUEST_FIELD_MISSING")
     _text(rec, "REQUESTER_ID", "REQUEST_FIELD_MISSING")                    # free text is not an identity; resolution is NOT performed here
     if rec["REQUEST_CLASS"] == "STREAM_B_EXPLORATION_REQUEST" and rec.get("REQUEST_ORIGIN") != "FORWARD_WALK":
@@ -34,6 +34,6 @@ def check_request_record(rec: dict, stage: str) -> str:
     if stage == "ORDER":
         _text(rec, "PURPOSE_STATEMENT", "REQUEST_PURPOSE_STATEMENT_MISSING")
         if rec.get("OUTCOME_INFORMATION_ACCESS") is None: raise Refusal("OUTCOME_INFORMATION_ACCESS", code="ORDER_OUTCOME_ACCESS_DECLARATION_MISSING")
-        if rec["OUTCOME_INFORMATION_ACCESS"] not in OUTCOME_ACCESS_VALUES: raise Refusal(repr(rec["OUTCOME_INFORMATION_ACCESS"]), code="ORDER_OUTCOME_ACCESS_DECLARATION_UNKNOWN")
+        if type(rec["OUTCOME_INFORMATION_ACCESS"]) is not str or rec["OUTCOME_INFORMATION_ACCESS"] not in OUTCOME_ACCESS_VALUES: raise Refusal(repr(rec["OUTCOME_INFORMATION_ACCESS"]), code="ORDER_OUTCOME_ACCESS_DECLARATION_UNKNOWN")
         if rec["TARGET_CONSUMER"] == "UNKNOWN": return "REVIEW_REQUIRED"
     return "OK"

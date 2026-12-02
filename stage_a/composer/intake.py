@@ -19,7 +19,7 @@ FW_ML_ADOPTION_FIELDS = ("PACKAGE_LOCK", "FRESHNESS", "ASSEMBLY_COMPLETENESS", "
 class IntakeDecision:
     disposition: str; reasons: tuple; field_applicability: dict; stage: str; order_authority: bool = False
 
-def _ok_text(v): return isinstance(v, str) and bool(v.strip())
+def _ok_text(v): return type(v) is str and bool(v.strip())      # R56 Stage 2: exact str; a str subclass with a forged __eq__/strip is never a governed text value
 
 def derive_applicability(rec: dict) -> dict:
     """FIELD_APPLICABILITY from REQUEST_CLASS and TARGET_CONSUMER ONLY. UNKNOWN consumer => FW and ML consumer-local fields NOT_APPLICABLE."""
@@ -44,13 +44,13 @@ def evaluate_intake(rec, stage: str, lookups: dict = None) -> IntakeDecision:
             if not _ok_text(rec.get(f)): fail = True; reasons.append("COMMON_REQUIRED_MISSING:" + f)
         for l in COMMON_LOOKUPS:
             v = lookups.get(l)
-            if not (isinstance(v, dict) and v.get("state") == "DONE" and _ok_text(v.get("ref"))): fail = True; reasons.append("COMMON_GATE_MISSING:" + l)
-        if rec.get("OUTCOME_INFORMATION_ACCESS") == "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT" and not _ok_text(rec.get("RESEARCH_FAMILY_REFERENCE")): fail = True; reasons.append("COMMON_REQUIRED_MISSING:RESEARCH_FAMILY_REFERENCE")
+            if not (type(v) is dict and type(v.get("state")) is str and v["state"] == "DONE" and _ok_text(v.get("ref"))): fail = True; reasons.append("COMMON_GATE_MISSING:" + l)      # R56 Stage 2: exact types; a forged-__eq__ state never reads as DONE
+        if type(rec.get("OUTCOME_INFORMATION_ACCESS")) is str and rec.get("OUTCOME_INFORMATION_ACCESS") == "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT" and not _ok_text(rec.get("RESEARCH_FAMILY_REFERENCE")): fail = True; reasons.append("COMMON_REQUIRED_MISSING:RESEARCH_FAMILY_REFERENCE")
         for side in ("FW_LOCAL", "ML_LOCAL"):
             if app[side] == "CONSUMER_LOCAL_REQUIRED":
                 for f in CONSUMER_LOCAL_ORDER_FIELDS:
                     if not _ok_text(rec.get(side + ":" + f)) and not _ok_text(rec.get(f)): review = True; reasons.append("CONSUMER_LOCAL_REQUIRED_MISSING:%s:%s" % (side, f))
         ap = lookups.get("ACTIVE_PENDING_REQUEST_LOOKUP")
-        if isinstance(ap, dict) and ap.get("collision") not in (None, "NONE", "ATTACH_AS_PROVENANCE"): review = True; reasons.append("REQUEST_COLLISION_NEEDS_REVIEW")
+        if type(ap) is dict and not (ap.get("collision") is None or (type(ap.get("collision")) is str and ap["collision"] in ("NONE", "ATTACH_AS_PROVENANCE"))): review = True; reasons.append("REQUEST_COLLISION_NEEDS_REVIEW")
     disp = FAIL_CLOSED if fail else REVIEW_REQUIRED if review else PROCEED
     return IntakeDecision(disp, tuple(sorted(set(reasons))), app, stage)
