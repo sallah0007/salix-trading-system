@@ -38,12 +38,20 @@ class Chain(unittest.TestCase):
         d = admit(pk(oid, D(r, ALLOWED_INPUTS="unrelated")), accepted_fit_generations={}, conformance=SIM_CONF, order_contract_of=lambda o: rig.claims.verified_order(o).constraints)
         self.assertIn(("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_RECORD_SHAPE_UNSUPPORTED"), d.failed); self.assertFalse(d.admissible)           # direct admit, Root251
         o = rig.pipe.run(pk(oid, copy.deepcopy(r))); self.assertTrue(o.accepted_ok, o.failures)                                                  # exact plain restoration
-    def test_legacy_record_without_any_local_field_is_unchanged(self):
-        rig = Rig(); p = package(order_id="ORD-1"); self.assertFalse([k for k in p.request_record if k in LOCAL])
-        sk = admit(p, accepted_fit_generations=rig.fits, conformance=SIM_CONF).subject_key
-        issue(rig.claims, subject_key=sk, r=rec()); o = rig.pipe.run(p); self.assertEqual(fails(o), [])           # no local field on the record => not compared (the whole-section omission residual is the build-start gate's, named)
-        class D(dict): pass
-        self.assertEqual(fails(rig.pipe.run(package(order_id="ORD-1", request_id="R2", attempt_id="A2", request_record=D(p.request_record)))), [])
+    def test_all_seven_local_fields_removed_after_a_successful_matching_build_start_is_refused_before_any_effect_and_exact_restoration_accepts(self):
+        rig, oid, r = world(); before = dict(rig.raw_store._d)
+        stripped = {k: v for k, v in r.items() if k not in LOCAL}; self.assertFalse([k for k in stripped if k in LOCAL])
+        o = rig.pipe.run(pk(oid, stripped)); self.assertFalse(o.accepted_ok); self.assertEqual(fails(o), sorted("ORDER_LOCAL_CONTRACT_OMITS:" + f for f in LOCAL))
+        self.assertEqual(rig.raw_store._d, before); self.assertIsNone(rig.claims.claim("CLAIM:REQ-1")); self.assertEqual(rig.claims.lineage(oid, "REQ-1"), ["ORDER_ISSUED"])      # no claim, materialization or store effect
+        abs_(rig.claims, oid, br())                                                                                                                                                # the build start itself still verifies the SAME order
+        o = rig.pipe.run(pk(oid, copy.deepcopy(r))); self.assertTrue(o.accepted_ok, o.failures)                                                                                    # exact same-world restoration
+    def test_genuine_legacy_order_without_a_declared_contract_still_accepts_and_an_unverifiable_order_is_left_to_the_authority_check(self):
+        rig = Rig(); p = package(); sk = admit(p, accepted_fit_generations=rig.fits, conformance=SIM_CONF).subject_key
+        rig.issue(p)                                                                       # fixture Rig.issue: ConstructionOrder with constraints=None, the exact package order
+        self.assertIsNone(rig.claims.verified_order(p.order_id).constraints)
+        o = rig.pipe.run(p); self.assertTrue(o.accepted_ok, o.failures); self.assertEqual(fails(o), [])                    # positive ISSUED legacy path
+        rig2 = Rig(); before = dict(rig2.raw_store._d); o2 = rig2.pipe.run(package(order_id="NEVER-ISSUED"))
+        self.assertFalse(o2.accepted_ok); self.assertEqual(fails(o2), []); self.assertIn("CONSTRUCTION_AUTHORITY", [d for d, _ in o2.failures]); self.assertEqual(rig2.raw_store._d, before)
     def test_build_start_gate_separately_rejects_the_changed_build_field(self):
         rig, oid, r = world(); from stage_a.errors import Refusal
         with self.assertRaises(Refusal) as e: abs_(rig.claims, oid, br(ALLOWED_INPUTS="unrelated"))

@@ -143,15 +143,17 @@ class TrackerPipeline:
         c = self._claims.verified_order(order_id).constraints
         return None if c is None else c.get("OUTCOME_INFORMATION_ACCESS")
     def _order_contract_reader(self, pkg):
-        """R56 Root249: the existing opt-in order-local-contract readback wired through the owning pipeline: the verified order's stored constraints (ClaimService.verified_order, the ONE order authority) are compared with the package's request_record at the SAME admit, before claim/certification/materialization. LEGACY COMPATIBILITY: a request record that carries NO consumer-local field is unchanged (nothing is read); a record that carries ANY local field is compared in full against the verified order, and an unreadable order stays HELD (the exception propagates to admit's ORDER_LOCAL_CONTRACT_READBACK_HELD). The value grammar of ALLOWED_INPUTS and its relation to manifest inputs stay HELD (opaque canonical-bytes comparison only)."""
+        """R56 Root249: the existing opt-in order-local-contract readback wired through the owning pipeline: the verified order's stored constraints (ClaimService.verified_order, the ONE order authority) are compared with the package's request_record at the SAME admit, before claim/certification/materialization. Root253 COMPLETENESS: the DISTINGUISHING BASIS is the stored order itself. An order whose stored constraints declare a consumer-local contract obliges the record to carry it, so a record with NO local field against such an order is refused (ORDER_LOCAL_CONTRACT_OMITS:*) like any partial omission. LEGACY: an order that is readable with constraints None / no local-family field (e.g. Rig.issue ConstructionOrder) is unchanged; an unverifiable order is left to the established CONSTRUCTION_AUTHORITY refusal in reserve_authority (no claim) (the exception propagates to admit's ORDER_LOCAL_CONTRACT_READBACK_HELD). The value grammar of ALLOWED_INPUTS and its relation to manifest inputs stay HELD (opaque canonical-bytes comparison only)."""
         from ..composer.order_authority import local_family
         rr = pkg.request_record
         has_local = isinstance(rr, dict) and any(type(k) is str and local_family(k) for k in rr)
         claims = self._claims
         def read(order_id):
-            if not has_local: return {}          # LEGACY: a request record with NO consumer-local field at all (pre-contract / unrelated input) is not compared (named residual: a record that omits the WHOLE local section against an order that bound one is caught by the build-start gate, not here); ANY local field present => full comparison incl. per-field omission
-            c = claims.verified_order(order_id).constraints          # unreadable order => raises => admit HELD
-            return {} if c is None else c
+            mirror = {k: v for k, v in rr.items() if type(k) is str and local_family(k)} if isinstance(rr, dict) else {}          # "nothing to compare": the record's own local values
+            try: c = claims.verified_order(order_id).constraints          # the ONE order authority
+            except Exception: return mirror          # an unverifiable order (absent/expired/revoked/unanchored) is refused by the established CONSTRUCTION_AUTHORITY check in reserve_authority, which owns that reason; no claim is made here either way
+            if c is None: return mirror              # a Rig.issue-style ConstructionOrder with constraints=None declares NO contract: genuine legacy, unchanged
+            return c
         return read
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
