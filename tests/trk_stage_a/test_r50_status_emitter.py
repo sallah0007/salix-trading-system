@@ -130,3 +130,16 @@ class Races(unittest.TestCase):
         def append(h, k, b): raise HeadMismatch(h, h)
         sj.append = append
         self.assertEqual(code(em.emit, fk, supplied(), **kw()), "STATUS_EMIT_RACE_EXHAUSTED"); sj.append = orig_append; self.assertEqual(path.records(), [])
+
+
+# ---- R56 BATCH 49: typed boundary inputs at the owning emitter (SIMULATION, TEST mapping; Coder finding, clears no gate) -------------------------------------------------------
+class TypedBoundary(unittest.TestCase):
+    def test_truthy_context_flag_and_non_int64_stamps_are_refused_before_any_status_effect_and_the_same_emit_is_restored(self):
+        rig, fk, fj, path, body = build(); em = StatusEmitter(path, kind_to_token=MAP); n = path._sj.head()
+        for flag in ("yes", 1, "", 0, None): self.assertEqual(code(em.emit, fk, supplied(), **kw(context_known=flag)), "STATUS_CONTEXT_FLAG_MALFORMED", flag)
+        for f in ("CREATED_AT", "AVAILABLE_ASOF", "EFFECTIVE_AT"):
+            for bad in (True, 1.5, float("nan"), "5", 2 ** 63):
+                self.assertEqual(code(em.emit, fk, supplied(), **kw(boundary_evidence=boundary(**{f: bad}))), "STATUS_EVENT_TIMESTAMP_MALFORMED", (f, bad)); self.assertEqual(path._sj.head(), n); self.assertEqual(path.records(), [])
+        self.assertEqual(code(em.emit, fk, supplied(), **kw(context_known=False)), "STATUS_WITHOUT_REQUIRED_CONTEXT")                  # a real False is still the context refusal, not the flag refusal
+        r = em.emit(fk, supplied(), **kw()); self.assertFalse(r["replay"]); self.assertEqual(len(path.records()), 1)                    # SAME world/feature: genuine inputs restore
+        rig2, fk2, fj2, path2, body2 = build(); self.assertEqual(code(StatusEmitter(path2, kind_to_token=MAP).emit, fk2, supplied(), **kw(boundary_evidence=boundary(CREATED_AT=-5))), None)    # unrelated control: a negative INT64 stamp is a valid TIMESTAMP_UTC (no epoch floor)

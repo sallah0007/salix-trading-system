@@ -121,6 +121,13 @@ def check_status_event(e: dict, context_known: bool) -> None:
     missing = [k for k in STATUS_EVENT_REQUIRED if e.get(k) is None]
     if missing:
         raise Refusal(",".join(missing), code="STATUS_EVENT_FIELD_MISSING")
+    # R56 BATCH 49 (Coder finding): `context_known` is a flag, not a truthiness test (a str/1 passed as "known"), and the three stamps are TIMESTAMP_UTC (signed INT64; stage_a/timestamps.py), so bool/float/NaN/str are refused BEFORE the status event is built or written (as_of_visible would otherwise refuse them only at read time). EFFECTIVE_AT is typed by the same name convention (a type check only; no value range or epoch floor is introduced).
+    if type(context_known) is not bool:
+        raise Refusal("context_known", code="STATUS_CONTEXT_FLAG_MALFORMED")
+    from ..timestamps import is_ts
+    for k in ("CREATED_AT", "AVAILABLE_ASOF", "EFFECTIVE_AT"):
+        if k in e and e[k] is not None and not is_ts(e[k]):
+            raise Refusal(k, code="STATUS_EVENT_TIMESTAMP_MALFORMED")
     if not context_known:
         raise Refusal(e["DECISION_CONTEXT_ID"], code="STATUS_WITHOUT_REQUIRED_CONTEXT")
 
