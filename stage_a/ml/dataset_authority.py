@@ -23,6 +23,8 @@ class DatasetAuthority:
         ident = self.check_binding_request(caller, outcome, gateway=gateway, final_store=final_store, request_id=request_id)
         if ident is None: return None
         bid = ident.manifest_or_dataset_binding_id
+        mid = getattr(manifest, "dataset_manifest_id", None); old = self._d._links.get(bid)
+        if old is not None and type(mid) is str and old != mid: raise Refusal(bid, code="DATASET_LINK_IMMUTABLE")       # Root257 ML write boundary: the link-immutability refusal fires BEFORE register, so a refused request leaves no orphan manifest behind (a malformed manifest still gets register's own refusal)
         self._d.register(caller, manifest)                                                      # immutable; identical retry idempotent; different bytes refuse BEFORE the link is written
         self._d.link_binding(caller, bid, manifest.dataset_manifest_id)
         return self._d.bind_time_health(bid, outcome, gateway=gateway, final_store=final_store, request_id=request_id)

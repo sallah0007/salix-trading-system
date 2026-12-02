@@ -155,7 +155,7 @@ class TrackerPipeline:
             except ClaimRefusal as e:
                 code = getattr(e, "code", None) or (e.args[0] if e.args else None)
                 if code in PERMANENT_ORDER_REFUSALS: return mirror          # permanent facts about the order (revoked / expired / issuer or source binding not anchored): reserve_authority necessarily refuses the same way, and keeps the established CONSTRUCTION_AUTHORITY reason
-                if code == "NO_ORDER": state["no_order"] = True; return mirror          # not permanent (an order could be issued between the reads): mirrored only to keep the established refusal, and run() REFUSES CLOSED if a claim is then granted
+                if code == "NO_ORDER": state["no_order"] = True; return mirror          # not permanent: run() refuses directly from THIS basis with the established CONSTRUCTION_AUTHORITY:NO_ORDER before duty/reserve
                 raise                                         # any other typed refusal (e.g. FENCE_RACE_EXHAUSTED: basis never stabilised) => admit HELD
             # any non-ClaimRefusal exception (journal/store failure) propagates => admit ORDER_LOCAL_CONTRACT_READBACK_HELD, before duty/claim/materialization
             if c is None: return mirror              # a Rig.issue-style ConstructionOrder with constraints=None declares NO contract: genuine legacy, unchanged
@@ -183,6 +183,9 @@ class TrackerPipeline:
             return Outcome("CLASSIFICATION", NO_QUANT_FEATURE, admission=adm, simulation=self._simulation)
         if not adm.admissible:
             return self._reject(pkg, adm, "ADMISSIBILITY")
+        if _rd.state["no_order"]:                            # Root257: the ORIGINAL basis read NO_ORDER: keep the established reason directly, BEFORE duty, reserve (no CLAIM_BOUND/CLAIM_RELEASED) and materialization; a later caller obtains a new verified, compared basis through this same entry point
+            adm.failed.append(("CONSTRUCTION_AUTHORITY", "NO_ORDER")); adm.classification = FAILED_REQUESTED_BUILD
+            return self._reject(pkg, adm, "ADMISSIBILITY")
         duty_ev = None if self._duty_source is None else self._duty_source(pkg, adm)
         held = unresolved_mandatory(adm, duty_ev, simulation=self._simulation, baseline_connected=self._baseline is not None)
         if held:                                              # Parent capability-class/structure firewall + governed-before-build binding: held BEFORE claim, certify, materialize, accept
@@ -193,7 +196,6 @@ class TrackerPipeline:
         if claim is None:
             return self._reject(pkg, adm, "ADMISSIBILITY")
         claim_id = claim["claim_id"]
-        if _rd.state["no_order"]: return self._reject(pkg, adm, "ADMISSIBILITY", claim_id, [("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_ORDER_APPEARED_AFTER_READBACK_HELD")])          # Root255: the readback saw NO order, a claim was then granted => the local contract was never compared; refuse closed (claim released)
         fk, manifest = adm.feature_key, adm.manifest
 
         probe = probe_for(encode_manifest(manifest))      # verifier-authored probe, derived from the stored bytes
