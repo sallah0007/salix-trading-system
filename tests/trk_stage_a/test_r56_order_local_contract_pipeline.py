@@ -69,18 +69,24 @@ class Chain(unittest.TestCase):
     def test_permanent_typed_order_refusals_keep_the_established_authority_reason_and_make_no_claim(self):
         rig, oid, r = world(); rig.claims.revoke_order(oid, "x"); before = dict(rig.raw_store._d)
         o = rig.pipe.run(pk(oid, copy.deepcopy(r))); self.assertFalse(o.accepted_ok); self.assertEqual(fails(o), []); self.assertIn("CONSTRUCTION_AUTHORITY", [d for d, _ in o.failures]); self.assertEqual(rig.raw_store._d, before)
-    def test_no_order_at_readback_then_an_order_appearing_before_reserve_refuses_closed_with_the_claim_released(self):
+    def test_no_order_keeps_the_authority_reason_from_the_original_basis_with_no_reserve_release_claim_or_store_change_then_own_acceptance(self):
+        from unittest import mock
+        rig = Rig(); oid = OA.order_id_for("cand-1"); r = rec(); p = package(order_id=oid, request_record=copy.deepcopy(r)); sk = admit(p, accepted_fit_generations=rig.fits, conformance=SIM_CONF).subject_key
+        before = dict(rig.raw_store._d)
+        with mock.patch.object(rig.claims, "reserve", wraps=rig.claims.reserve) as rs, mock.patch.object(rig.claims, "release", wraps=rig.claims.release) as rl:
+            o = rig.pipe.run(p)
+        self.assertFalse(o.accepted_ok); self.assertIn(("CONSTRUCTION_AUTHORITY", "NO_ORDER"), o.failures); self.assertEqual(fails(o), [])
+        self.assertEqual((rs.call_count, rl.call_count), (0, 0)); self.assertEqual(rig.raw_store._d, before); self.assertIsNone(rig.claims.claim("CLAIM:REQ-1")); self.assertEqual(rig.claims.lineage(oid, "REQ-1"), [])
+        issue(rig.claims, subject_key=sk); abs_(rig.claims, oid, br())                       # the normal entry point later: a genuine verified, compared basis
+        o = rig.pipe.run(pk(oid, copy.deepcopy(r))); self.assertTrue(o.accepted_ok, o.failures); self.assertEqual(rig.claims.claim("CLAIM:REQ-1")["state"], "CONSUMED")
+    def test_a_no_order_read_on_an_issued_order_is_refused_from_that_read_not_reserved(self):
         from unittest import mock
         from tracker_component.claims import Refusal as CR
-        rig, oid, r = world(); real = rig.claims.verified_order; n = {"i": 0}
-        def flaky(o):
-            n["i"] += 1
-            if n["i"] == 1: raise CR("NO_ORDER", o)
-            return real(o)
-        with mock.patch.object(rig.claims, "verified_order", side_effect=flaky):
+        rig, oid, r = world(); before = dict(rig.raw_store._d)
+        with mock.patch.object(rig.claims, "verified_order", side_effect=CR("NO_ORDER", oid)), mock.patch.object(rig.claims, "reserve", wraps=rig.claims.reserve) as rs:
             o = rig.pipe.run(pk(oid, copy.deepcopy(r)))
-        self.assertFalse(o.accepted_ok); self.assertIn(("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_ORDER_APPEARED_AFTER_READBACK_HELD"), o.failures)
-        self.assertNotEqual(rig.claims.claim("CLAIM:REQ-1")["state"], "CONSUMED"); self.assertFalse([k for k in rig.raw_store._d if "canonical" in k.lower() and "accept" in k.lower()])
+        self.assertIn(("CONSTRUCTION_AUTHORITY", "NO_ORDER"), o.failures); self.assertEqual(rs.call_count, 0); self.assertEqual(rig.raw_store._d, before); self.assertIsNone(rig.claims.claim("CLAIM:REQ-1"))
+        o = rig.pipe.run(pk(oid, copy.deepcopy(r))); self.assertTrue(o.accepted_ok, o.failures)
     def test_build_start_gate_separately_rejects_the_changed_build_field(self):
         rig, oid, r = world(); from stage_a.errors import Refusal
         with self.assertRaises(Refusal) as e: abs_(rig.claims, oid, br(ALLOWED_INPUTS="unrelated"))
