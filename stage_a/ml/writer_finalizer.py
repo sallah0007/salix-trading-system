@@ -6,7 +6,7 @@ enforced (no source rule found for ML here), `writer_equals_finalizer` is report
 from ..errors import Refusal
 ROLES = ("MANIFEST_WRITER", "FINALIZER")
 CERTIFIED = "COMPLETE_CERTIFIED"
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 
 class GenerationAuthority:
     def __init__(self, registry, grants=None, grant_source_ref=None):

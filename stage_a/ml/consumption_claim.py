@@ -6,7 +6,7 @@ Not source-defined, so NOT invented: the family-ledger content/hash encoding, wh
 from dataclasses import dataclass
 from typing import Optional
 from ..errors import Refusal
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _i(x): return type(x) is int and x >= 0
 
 @dataclass(frozen=True)

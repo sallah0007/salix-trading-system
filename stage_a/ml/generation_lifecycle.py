@@ -26,7 +26,7 @@ def _freeze(x, _depth=0):
         return MappingProxyType({k: _freeze(v, _depth + 1) for k, v in x.items()})
     if type(x) in (set, frozenset): return frozenset(_freeze(i, _depth + 1) for i in x)
     raise Refusal(type(x).__name__, code="ML_RESULT_PAYLOAD_TYPE_HELD")
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _i(x): return type(x) is int and x >= 0
 
 @dataclass(frozen=True)

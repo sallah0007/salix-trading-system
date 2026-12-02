@@ -7,7 +7,7 @@ from ..errors import Refusal
 from tracker_component.journal_port import GENESIS_HEAD, Head, HeadMismatch
 BAT, ATT, SEL = "BATTERY_REGISTERED", "ATTEMPT", "SELECTION"
 STATUSES = ("COMPLETED", "FAILED", "REJECTED", "ABANDONED")             # rejected/failed work stays in the count
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 MAX_CAS_ATTEMPTS = 8
 class ResearchLineage:
     def __init__(self, journal): self._j = journal

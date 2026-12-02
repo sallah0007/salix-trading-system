@@ -21,7 +21,7 @@ from ..errors import Refusal
 PASS, FAIL, HELD = "PASS", "FAIL", "HELD"
 DUTIES = (("p337", "IMMUTABLE_MANIFEST"), ("p338", "EXACT_FEATURE_IDS_VERSIONS_HASHES"), ("p339", "SOURCE_IDENTITIES_AND_VINTAGE"), ("p340", "TARGET_HORIZON_IDENTITY"), ("p341", "LABEL_OUTCOME_SEPARATION"), ("p342", "TRAIN_VALIDATION_TEST_SEPARATION"),
           ("p343", "FITTING_WINDOWS_HOLDOUT_EXPOSURE"), ("p344", "TRANSFORM_IDENTITIES_FITTING_LINEAGE"), ("p345", "CAUSAL_AVAILABILITY"), ("p346", "INSTRUMENT_TIMEFRAME_SCOPE"), ("p347", "ELIGIBILITY_AS_OF_T"), ("p348", "LEARNED_FEATURE_LINEAGE"), ("p349", "REPLAYABLE_DATASET_IDENTITY"))
-def _s(x): return isinstance(x, str) and bool(x)
+def _s(x): return type(x) is str and bool(x)
 def _freeze(x):
     """Recursively detach a load-bearing value into immutable shapes: list/tuple -> tuple; str/int/bool/None unchanged. Anything else (dict, set, bytearray, objects...) is an UNSUPPORTED mutable/opaque shape and refuses: no silent aliasing of caller containers."""
     if isinstance(x, (list, tuple)): return tuple(_freeze(i) for i in x)
