@@ -32,6 +32,7 @@ REQUIRED_IDENTITY_FIELDS = ("scope", "lifecycle_state", "is_current", "declared_
                             "source_provider")
 
 QUANT_FEATURE = "QUANT_FEATURE"
+COMPLETION_CAUSAL_CODE = "COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT"
 NO_QUANT_FEATURE = "NO_QUANT_FEATURE"
 CLASSIFICATION_UNRESOLVED = "CLASSIFICATION_UNRESOLVED_HELD"   # qualified route: the caller flag says no-quant but no source-owned mapping can confirm it; neither no-quant nor a failed build
 FAILED_REQUESTED_BUILD = "FAILED_REQUESTED_BUILD"
@@ -352,7 +353,7 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
         return a
     a.manifest = m
     if type((pkg.identity_fields or {}).get("completion_semantics")) is str and pkg.identity_fields["completion_semantics"] == "COMPLETED_CONTAINING_T":
-        fail("BUILD_CONFORMANCE", "COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT")      # Composer Binding V1 s8 (p92): COMPLETED_CONTAINING_T may not be used as causal decision input. Only that exact named token is refused; the full completion_semantics vocabulary is source-owned and not invented here.
+        fail("BUILD_CONFORMANCE", COMPLETION_CAUSAL_CODE)      # Composer Binding V1 s8 (p92): COMPLETED_CONTAINING_T may not be used as causal decision input. Only that exact named token is refused; the full completion_semantics vocabulary is source-owned and not invented here.
     # s7A request record (stage ORDER: the package carries an order_id). Missing record fails closed; UNKNOWN target -> REVIEW_REQUIRED, not admitted.
     if pkg.request_record is None:
         fail("REQUEST_RECORD", "REQUEST_RECORD_MISSING")
@@ -454,7 +455,7 @@ def build_safe_intake_report(pkg: BuildPackage, adm: Admission, *, clock, verdic
     st = getattr(adm, "ancestry", ("NOT_REQUIRED", ""))[0]
     hard = adm.manifest is None or any(d in ("SCHEMA", "FIT_ANCESTRY", "HASH_BINDING") or c in _ANC_CODES or (d == "ANCESTRY_CLOSURE" and not c.endswith("UNRESOLVED_HELD")) for d, c in failed)
     ancestry = "FAIL" if (hard and failed) else ("UNKNOWN" if (st == "UNKNOWN" or adm.manifest is None) else ("PASS" if st in ("NOT_REQUIRED", "PASS_CANDIDATE") else "FAIL"))
-    oia_fail = [c for d, c in failed if d == "BUILD_CONFORMANCE"]
+    oia_fail = [c for d, c in failed if d == "BUILD_CONFORMANCE" and c != COMPLETION_CAUSAL_CODE]      # R56 Root229: the completion-semantics refusal is its own s28 verdict and must not be reported as an outcome-information-access failure
     oia = ("FAIL:" + oia_fail[0]) if oia_fail else ("PASS_ON_SUPPLIED_CONFORMANCE_EVIDENCE" if pkg.build_output is not None and adm.manifest is not None and not any(d == "BUILD_OUTPUT_CONTRACT" for d, _ in failed) else "NOT_ASSESSED")
     from .build_output_check import section27_status
     g27 = section27_status(pkg.build_output, learned_derived=bool(fit_refs), manifest_verified=adm.manifest is not None and not any(d in ("SCHEMA", "HASH_BINDING") for d, _ in failed))
@@ -478,7 +479,7 @@ def build_safe_intake_report(pkg: BuildPackage, adm: Admission, *, clock, verdic
         "OUTCOME_INFORMATION_ACCESS_VERDICT": oia,
         "LEARNED_OR_FITTED_ANCESTRY_VERDICT": ("PASS_REFS_CURRENT" if fit_refs and not any(d == "FIT_ANCESTRY" for d, _ in failed)
                                                else ("FAIL" if any(d == "FIT_ANCESTRY" for d, _ in failed) else "NONE_DECLARED")),
-        "COMPLETION_SEMANTICS_VERDICT": ("FAIL:COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT" if ("BUILD_CONFORMANCE", "COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT") in failed else "DECLARED:" + str(pkg.identity_fields.get("completion_semantics"))),
+        "COMPLETION_SEMANTICS_VERDICT": ("FAIL:COMPLETED_CONTAINING_T_NOT_CAUSAL_INPUT" if ("BUILD_CONFORMANCE", COMPLETION_CAUSAL_CODE) in failed else "DECLARED:" + str(pkg.identity_fields.get("completion_semantics"))),
         "CURRENTNESS_HEALTH_ELIGIBILITY_INITIAL_STATE": "CANDIDATE_NOT_CURRENT",
         "OMISSIONS_EXCLUSIONS_REASONS": omissions + (["ANCESTRY_CLOSURE_" + adm.ancestry[0] + (":" + adm.ancestry[1] if adm.ancestry[1] else "")] if adm.ancestry[0] != "NOT_REQUIRED" else []),
         "SAFE_INTAKE_TS": clock.now_iso(), "TRACKER_VERIFIER_ID": VERIFIER_ID,
