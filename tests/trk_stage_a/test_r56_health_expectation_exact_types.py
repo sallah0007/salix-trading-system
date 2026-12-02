@@ -25,4 +25,15 @@ class ExpectationExactTypes(unittest.TestCase):
         bad = lambda ref: X.ResolvedExpectation("ref", Forged("anything"), "EXPECTED", 1, 100, True, True, False)
         self.assertEqual(X.expectation_for([a], "sub", 50, bad)[0], "EXPECTATION_UNKNOWN")
 
+    def test_resolved_window_must_be_integer_timestamps(self):
+        # Root225: True/1.0 compare equal to 1 but are not timestamps; pre-fix these matched and returned EXPECTED.
+        a = X.ExpectationAssertion("sub", "EXPECTED", 1, 100, "ref")
+        for vf, vu in ((True, 100), (1, 100.0), (1.0, 100.0)):
+            with self.subTest((vf, vu)):
+                r = lambda ref, vf=vf, vu=vu: X.ResolvedExpectation("ref", "sub", "EXPECTED", vf, vu, True, True, False)
+                self.assertEqual(X.expectation_for([a], "sub", 50, r)[0], "EXPECTATION_UNKNOWN")
+        diff = lambda ref: X.ResolvedExpectation("ref", "sub", "EXPECTED", 2, 100, True, True, False)
+        self.assertEqual(X.expectation_for([a], "sub", 50, diff)[0], "EXPECTATION_UNKNOWN")          # genuine different window
+        self.assertEqual(X.expectation_for([a], "sub", 50, resolved())[0], "EXPECTED")                   # restoration
+
 if __name__ == "__main__": unittest.main()
