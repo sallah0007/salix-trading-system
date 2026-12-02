@@ -79,6 +79,7 @@ class Outcome:
     def accepted_ok(self):
         return self.accepted is not None
 
+PERMANENT_ORDER_REFUSALS = frozenset(("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT", "ORDER_EXPIRED", "ISSUER_NOT_ANCHORED", "SOURCE_BINDING_MISMATCH"))          # Root255: outcomes of ClaimService._verify_order that no later read of the same order can undo
 class TrackerPipeline:
     def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None, upstream_metadata_source=None):
         self._store, self._claims, self._journals = store, claims, journals
@@ -147,17 +148,24 @@ class TrackerPipeline:
         from ..composer.order_authority import local_family
         rr = pkg.request_record
         has_local = isinstance(rr, dict) and any(type(k) is str and local_family(k) for k in rr)
-        claims = self._claims
+        claims = self._claims; state = {"no_order": False}
         def read(order_id):
             mirror = {k: v for k, v in rr.items() if type(k) is str and local_family(k)} if isinstance(rr, dict) else {}          # "nothing to compare": the record's own local values
             try: c = claims.verified_order(order_id).constraints          # the ONE order authority
-            except Exception: return mirror          # an unverifiable order (absent/expired/revoked/unanchored) is refused by the established CONSTRUCTION_AUTHORITY check in reserve_authority, which owns that reason; no claim is made here either way
+            except ClaimRefusal as e:
+                code = getattr(e, "code", None) or (e.args[0] if e.args else None)
+                if code in PERMANENT_ORDER_REFUSALS: return mirror          # permanent facts about the order (revoked / expired / issuer or source binding not anchored): reserve_authority necessarily refuses the same way, and keeps the established CONSTRUCTION_AUTHORITY reason
+                if code == "NO_ORDER": state["no_order"] = True; return mirror          # not permanent (an order could be issued between the reads): mirrored only to keep the established refusal, and run() REFUSES CLOSED if a claim is then granted
+                raise                                         # any other typed refusal (e.g. FENCE_RACE_EXHAUSTED: basis never stabilised) => admit HELD
+            # any non-ClaimRefusal exception (journal/store failure) propagates => admit ORDER_LOCAL_CONTRACT_READBACK_HELD, before duty/claim/materialization
             if c is None: return mirror              # a Rig.issue-style ConstructionOrder with constraints=None declares NO contract: genuine legacy, unchanged
             return c
+        read.state = state
         return read
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
-        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=self._order_contract_reader(pkg))
+        _rd = self._order_contract_reader(pkg)
+        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd)
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
@@ -185,6 +193,7 @@ class TrackerPipeline:
         if claim is None:
             return self._reject(pkg, adm, "ADMISSIBILITY")
         claim_id = claim["claim_id"]
+        if _rd.state["no_order"]: return self._reject(pkg, adm, "ADMISSIBILITY", claim_id, [("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_ORDER_APPEARED_AFTER_READBACK_HELD")])          # Root255: the readback saw NO order, a claim was then granted => the local contract was never compared; refuse closed (claim released)
         fk, manifest = adm.feature_key, adm.manifest
 
         probe = probe_for(encode_manifest(manifest))      # verifier-authored probe, derived from the stored bytes
