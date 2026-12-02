@@ -326,7 +326,23 @@ def _check_fitting_manifests(pkg, m, source, fail, order_access_of=None):
         if m.instrument not in iset: fail("FITTING_MANIFEST", "FITTING_MANIFEST_INSTRUMENT_NOT_IN_FITTING_SET"); continue
         if not all(isinstance(rec[k], str) for k in ("attempt_identity", "code_formula_hash")): fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:identity"); continue
 
-def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, upstream_metadata_source=None, order_access_of=None, permitted_contract_source=None) -> Admission:
+def _check_order_local_contract(pkg, source, fail):
+    """R56 Root247 (Binding p97-99 / News Hub V2 p80-89 at the normal Tracker->Composer dependency): through an OPTIONAL SUPPLIED readback `source(order_id) -> dict` (the ORDER's own stored constraints, e.g. ClaimService.verified_order(order_id).constraints), the applicable consumer-local contract fields carried by the package's request record (TEMPORAL_EVIDENCE_CONTRACT, VINTAGE_MODE, ALLOWED_INPUTS, FORBIDDEN_INPUTS, CAUSAL_FEATURE_AVAILABILITY, SCOPE, CAUSAL_BOUNDARY_DECISION_T, in whatever plain / FW_LOCAL: / ML_LOCAL: shape the order stored them) must equal the ORDER's by canonical bytes. The ORDER is authoritative: a stored field the record omits, differs on, or a local field the order never bound is a REQUEST_RECORD failure; an unreadable/malformed readback HOLDS (fail closed). No field value grammar is invented: ALLOWED_INPUTS etc. are compared as opaque supplied values; relating ALLOWED_INPUTS to the manifest's input identities needs the source-owned value grammar and stays held."""
+    from ..composer.order_authority import local_family
+    try: oc = source(pkg.order_id)
+    except Exception: fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_READBACK_HELD"); return
+    if type(oc) is not dict: fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_READBACK_MALFORMED"); return
+    rr = pkg.request_record
+    if type(rr) is not dict: return                                                              # a missing/malformed record already fails REQUEST_RECORD; nothing further to compare
+    def same(x, y):
+        try: return canonical_bytes(x) == canonical_bytes(y)
+        except Exception: return False
+    for k in sorted(k for k in oc if type(k) is str and local_family(k)):
+        if k not in rr: fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_OMITS:" + k)
+        elif not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_DIFFERS:" + k)
+    for k in sorted(k for k in rr if type(k) is str and local_family(k) and k not in oc): fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_DIFFERS:" + k)      # a local field (or another consumer's) the order never bound
+
+def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, upstream_metadata_source=None, order_access_of=None, permitted_contract_source=None, order_contract_of=None) -> Admission:
     """Pure admissibility + identification (no journal effects)."""
     if not pkg.quant_feature_requested:
         # Explicit NO_QUANT_FEATURE only when no quant build was requested AND none was supplied.
@@ -363,6 +379,7 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
                 fail("REQUEST_RECORD", "REQUEST_REVIEW_REQUIRED_TARGET_CONSUMER_UNKNOWN")
         except Refusal as e:
             fail("REQUEST_RECORD", e.code)
+    if order_contract_of is not None: _check_order_local_contract(pkg, order_contract_of, fail)      # R56 Root247 optional supplied readback; legacy admission is unchanged without it
     _check_producer_binding(pkg, producer_authority, a)
     a.hashes = (manifest_hash(m), graph_hash(m), program_hash(m))
     if (pkg.declared_manifest_hash, pkg.declared_graph_hash, pkg.declared_program_hash) != a.hashes:
