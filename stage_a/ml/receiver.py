@@ -14,8 +14,13 @@ def _pin_reason(v, tables):
     """R56 Root235/239: returns the reason VALUE the row will carry. With supplied tables a REF reason has its byte fields pinned ONCE to plain immutable bytes (a caller-owned bytearray can no longer change the returned row), the pinned value is run through the EXISTING Annex nested-REF encoder (primitive widths: HASH256 32 raw bytes ...) and that encoder's own refusal propagates (e.g. BAD_HASH256). The returned row holds exactly the checked value. No tables -> unchanged, not claimed."""
     if tables is not None and type(v) is tuple and len(v) == 2 and type(v[1]) is Ref:
         from ..schema.encoding import tagged_enum_or_ref, _snap_bytes
-        r = v[1]; pin = lambda b: b if b is None else (_snap_bytes(b) if _snap_bytes(b) is not None else b)
-        v = (v[0], dataclasses.replace(r, target_id=pin(r.target_id), target_version=pin(r.target_version), target_hash=pin(r.target_hash)))
+        r = v[1]
+        def pin(b, code):                                                       # each supplied field is snapshotted EXACTLY ONCE and that very result is what is checked, encoded and returned
+            if b is None or not isinstance(b, (bytes, bytearray)): return b       # truly absent optional stays None; a non-bytes value is left for the existing encoder to refuse with its own code
+            p = _snap_bytes(b)
+            if p is None: raise Refusal("unpinnable", code=code)                    # a present bytes-like value that cannot be pinned refuses; it never becomes absent
+            return p
+        v = (v[0], dataclasses.replace(r, target_id=pin(r.target_id, "BAD_ID"), target_version=pin(r.target_version, "BAD_VERSION"), target_hash=pin(r.target_hash, "BAD_HASH256")))
         tagged_enum_or_ref(tables, v)
     return v
 
