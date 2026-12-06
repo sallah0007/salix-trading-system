@@ -96,7 +96,7 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
             dfn = getattr(typed_manifest_check, "declared_invariants", None)
             try: got_d = dfn(row) if callable(dfn) else None
             except Exception as e: got_d = None; reasons.append("typed_declared_invariants:%s" % type(e).__name__)
-            if isinstance(got_d, tuple) and len(got_d) == 2 and got_d[0] == th_a and isinstance(got_d[1], tuple): typed_decl = got_d[1]
+            if type(got_d) is tuple and len(got_d) == 2 and type(got_d[0]) is str and got_d[0] == th_a and type(got_d[1]) is tuple: typed_decl = got_d[1]
             else: held.add("typed_invariant_declarations_enumerated"); subject["typed_invariant_declarations"] = "NOT_ENUMERABLE_HELD"
         chk("typed_manifest_bound", tm_ok, tm_why); subject["typed_manifest_binding"] = "BOUND" if tm_ok else "REFUSED_OR_HELD"
     if typed_certification is not None:                                  # R56: OPTIONAL supplied s27 typed certification of the row's OWN typed manifest (step cover, golden vectors, ...) via the SAME expression->typed relation; absent = legacy route, not typed-certified
@@ -151,7 +151,7 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     mh = getattr(reference_step, "manifest_hash", None)                    # R56: a reference step built from a typed manifest's OWN programs declares that manifest's hash; it must be the manifest this row is bound to (Parent p622 exact QUANT_MANIFEST_HASH). A plain callable declares nothing: the legacy SIM route is unchanged.
     if mh is not None:
         pid = getattr(reference_step, "program_identities", None)
-        chk("reference_programs_bound_to_row_manifest", isinstance(mh, str) and mh == row.quant_manifest_hash.hex() and (typed_manifest_check is None or mh == th_a), "program manifest %s" % (mh if isinstance(mh, str) else "?")[:16])
+        chk("reference_programs_bound_to_row_manifest", type(mh) is str and mh == row.quant_manifest_hash.hex() and (typed_manifest_check is None or mh == th_a), "program manifest %s" % (mh if type(mh) is str else "?")[:16])
         subject["reference_program_manifest_hash"] = str(mh); subject["reference_program_identities"] = ",".join("%s=%s" % kv for kv in sorted(pid.items())) if isinstance(pid, dict) else "NOT_DECLARED"
     exp, ok_state, ok_proj = None, False, False
     if bound and vals is not None and pc and ok:
@@ -162,7 +162,7 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
             ok_proj = len(pub) == 1 and pub[0]["COMPONENT_TYPE"] == "BINARY64_SCALAR" and row.published_projection_name == pub[0]["COMPONENT_NAME"] and row.published_projection_bits == struct.pack(">d", exp[pub[0]["COMPONENT_NAME"]])
             if typed_projection is not None:                                  # R56: OPTIONAL supplied typed PROJECTION evaluator (an independent implementation of the manifest's declared projection program, bound to the row's typed manifest). It must reproduce the row's EXISTING single name/bits (and replaces the schema single-scalar name rule, since PROJECTION_NAME is manifest-declared). Absent = legacy rule only.
                 mhp = getattr(typed_projection, "manifest_hash", None)
-                if not isinstance(mhp, str): held.update(("typed_projection_bound_to_row_manifest", "projection_equals_reference")); chk("typed_projection_bound_to_row_manifest", False, "evaluator declares no manifest hash"); ok_proj = False
+                if type(mhp) is not str: held.update(("typed_projection_bound_to_row_manifest", "projection_equals_reference")); chk("typed_projection_bound_to_row_manifest", False, "evaluator declares no manifest hash"); ok_proj = False
                 else:
                     chk("typed_projection_bound_to_row_manifest", mhp == row.quant_manifest_hash.hex() and (typed_manifest_check is None or mhp == th_a), "projection manifest %s" % mhp[:16])
                     try: got = typed_projection(_snap(exp))
