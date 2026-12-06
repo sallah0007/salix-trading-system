@@ -59,14 +59,16 @@ def check_identity_capabilities(permanent: dict, break_glass=(), now: int = 0) -
     """R3 E06-L1 (live para 1090-1093): no human administrator, CI, deployment or bootstrap identity may PERMANENTLY hold a prohibited combination of runtime capabilities. `permanent`: identity -> set(capabilities).
     Break-glass grants are (identity, capability, expires_at, authorization_ref, log_ref): time-bounded (`now` < expires_at), explicitly authorized and logged; a break-glass grant may never confer `accept` or `publish_feature` (it cannot create acceptance/currentness/publication authority outside the normal path) and, combined with the permanent set, may not form a prohibited combination.
     The identities and capabilities are SUPPLIED; nothing here appoints anyone."""
+    # exact input shapes (E06-L1: a prohibited combination must not be invisible to the check): exact dict of exact-str identity -> exact set/frozenset/list/tuple of exact-str capabilities
+    if type(permanent) is not dict or type(break_glass) not in (list, tuple) or type(now) is not int or not all(type(i) is str and i and type(c) in (set, frozenset, list, tuple) and all(type(x) is str for x in c) for i, c in permanent.items()): raise Refusal("capabilities", code="CAPABILITY_INPUT_INVALID")
     for ident, caps in permanent.items():
         caps = set(caps)
         if not caps <= set(CAPABILITIES): raise Refusal(ident, code="CAPABILITY_UNKNOWN")
         if any(c <= caps for c in PROHIBITED_COMBOS): raise Refusal(ident, code="PERMANENT_PROHIBITED_CAPABILITY_COMBINATION")
     for g in break_glass:
-        if not (isinstance(g, tuple) and len(g) == 5): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
+        if not (type(g) is tuple and len(g) == 5): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
         ident, cap, exp, auth, log = g
-        if cap not in CAPABILITIES or type(exp) is not int or not all(type(x) is str and x for x in (ident, auth, log)): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
+        if type(cap) is not str or cap not in CAPABILITIES or type(exp) is not int or not all(type(x) is str and x for x in (ident, auth, log)): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
         if exp <= now: raise Refusal(ident, code="BREAK_GLASS_EXPIRED")
         if cap in ("accept", "publish_feature"): raise Refusal(ident, code="BREAK_GLASS_CANNOT_CONFER_ACCEPTANCE_OR_PUBLICATION")
         if any(c <= (set(permanent.get(ident, ())) | {cap}) for c in PROHIBITED_COMBOS): raise Refusal(ident, code="BREAK_GLASS_FORMS_PROHIBITED_COMBINATION")
