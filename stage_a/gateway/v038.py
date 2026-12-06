@@ -29,6 +29,8 @@ class ExpectedDependencyKey:
     """FEATURE_VERSION + expected EVENT_TIME or STEP_INDEX + DATA_VINTAGE_MODE + scope where not inherited."""
     feature_version: str; time_kind: str; time_value: int; data_vintage_mode: str; scope: Optional[Ref] = None
     def __post_init__(self):
+        if type(self.feature_version) is not str or type(self.time_kind) is not str or type(self.data_vintage_mode) is not str: raise Refusal("expected key text fields", code="EXPECTED_KEY_FIELD_NOT_EXACT_STR")      # R56 s36: exact str (forged __eq__ passed the vocabulary check)
+        if not (is_nonneg(self.time_value) if self.time_kind == "STEP_INDEX" else is_ts(self.time_value)) and self.time_kind in ("EVENT_TIME", "STEP_INDEX"): raise Refusal("time_value", code="EXPECTED_KEY_TIME_VALUE_MALFORMED")
         if self.time_kind not in ("EVENT_TIME", "STEP_INDEX"):
             raise Refusal(self.time_kind, code="BAD_EXPECTED_KEY_TIME_KIND")
         if not self.feature_version or not self.data_vintage_mode:
@@ -40,9 +42,12 @@ class StructuredOmission:
     feature_id: bytes; feature_version: str; reason_code: str; expected_key: ExpectedDependencyKey
     observed_state: Optional[str] = None; observed_available_asof: Optional[int] = None; dependency_ref: Optional[Ref] = None
     def __post_init__(self):
+        if type(self.feature_id) is not bytes or type(self.feature_version) is not str or type(self.reason_code) is not str: raise Refusal("omission field types", code="OMISSION_FIELD_NOT_EXACT")      # R56 s36
+        if self.observed_state is not None and type(self.observed_state) is not str: raise Refusal("observed_state", code="OMISSION_FIELD_NOT_EXACT")
+        if self.observed_available_asof is not None and not is_ts(self.observed_available_asof): raise Refusal("observed_available_asof", code="OMISSION_FIELD_NOT_EXACT")
         if not self.feature_id or not self.feature_version or not self.reason_code:
             raise Refusal("omission needs feature id/version/reason", code="OMISSION_NOT_STRUCTURED")
-        if not isinstance(self.expected_key, ExpectedDependencyKey):
+        if type(self.expected_key) is not ExpectedDependencyKey:
             raise Refusal("EXPECTED_DEPENDENCY_KEY required", code="OMISSION_NO_EXPECTED_KEY")
         if self.expected_key.feature_version != self.feature_version:
             raise Refusal("key/feature version mismatch", code="OMISSION_KEY_MISMATCH")
@@ -73,6 +78,15 @@ class NonDeliveryResolutionV038:
     issuer: str = "TRACKER_CONSUMER_GATEWAY"
     bound_health_resolution_ref: Optional[Ref] = None; bound_health_resolved_at: Optional[int] = None
     def __post_init__(self):
+        for n in ("request_id", "status", "target_consumer", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "issuer"):      # R56 s36 (Contract V0.38 NON_DELIVERY_RESOLUTION field list): exact non-empty str
+            v = getattr(self, n)
+            if type(v) is not str or not v: raise Refusal(n, code="NON_DELIVERY_FIELD_NOT_EXACT_STR")
+        if type(self.identity) is not FinalResolutionIdentity: raise Refusal("identity", code="NON_DELIVERY_IDENTITY_NOT_EXACT")
+        if type(self.watermark) is not VisibilityWatermark: raise Refusal("RESOLUTION_VISIBILITY_WATERMARK", code="NON_DELIVERY_WATERMARK_REQUIRED")      # "REQUIRED for decision-window resolutions"
+        if not (is_ts(self.created_ts) and is_ts(self.eligibility_as_of_t)): raise Refusal("timestamps", code="NON_DELIVERY_TIMESTAMP_MALFORMED")
+        if type(self.omissions) is not tuple or any(type(o) is not StructuredOmission for o in self.omissions): raise Refusal("omissions", code="NON_DELIVERY_OMISSIONS_NOT_STRUCTURED")      # "Free-form omission text alone is insufficient"
+        if type(self.reason_codes) is not tuple or not self.reason_codes or any(type(c) is not str or not c for c in self.reason_codes): raise Refusal("reason_codes", code="NON_DELIVERY_REASON_CODES_MALFORMED")
+        if self.bound_health_resolved_at is not None and not is_ts(self.bound_health_resolved_at): raise Refusal("bound_health_resolved_at", code="NON_DELIVERY_TIMESTAMP_MALFORMED")
         if self.status not in NON_DELIVERY_STATUSES:
             raise Refusal(self.status, code="BAD_NON_DELIVERY_STATUS")
         if self.issuer != "TRACKER_CONSUMER_GATEWAY":
@@ -180,6 +194,7 @@ H1_REQUIRED = ("CONSUMER_BINDING_ID", "CONSUMER_ID", "TARGET_CONSUMER", "REQUEST
                "ELIGIBILITY_AS_OF_T", "SOURCE_VINTAGE_CAUSAL_POLICY_ID", "RESOLVER_POLICY_ID", "OMISSIONS_EXCLUSIONS_REASON_CODES",
                "FINAL_PACKAGE_HASH", "CREATED_TS", "ISSUER", "BOUND_HEALTH_RESOLUTION_REF", "BOUND_HEALTH_RESOLVED_AT")
 H1_CONTEXT_GROUP = ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE")
+AUTHORIZED_NEUTRAL_PACKAGE_CLASSES: tuple = ()      # populated only by a governed successor that explicitly enumerates a neutral package class (Contract V0.38 H1 / V0.37 H1); empty = refuse
 ML_MANIFEST_CLASSES = ("OFFICIAL_ML_TRAINING_MANIFEST", "ML_SIMULATION_MANIFEST", "RESEARCH_MANIFEST")      # Contract V0.38 T-ML (Composer Contract section 11 classes)
 GENERATION_AUTHORITY_CLASSES = ("ML_STANDALONE", "ML_FW_AUGMENTED")                                              # Contract V0.38 T-ML (ML Core)
 def h1_is_ml(fields: dict) -> bool:
@@ -205,6 +220,8 @@ def check_h1(fields: dict, decision_window: bool = True) -> None:
         raise Refusal(fields["ISSUER"], code="BAD_ISSUER")
     if fields["PACKAGE_CLASS"] not in ("FW_PACKAGE", "ML_PACKAGE", "NEUTRAL_GOVERNED_PACKAGE"):
         raise Refusal(fields["PACKAGE_CLASS"], code="BAD_PACKAGE_CLASS")   # lane names are not PACKAGE_CLASS values (V0.38)
+    if fields["PACKAGE_CLASS"] == "NEUTRAL_GOVERNED_PACKAGE" and "NEUTRAL_GOVERNED_PACKAGE" not in AUTHORIZED_NEUTRAL_PACKAGE_CLASSES:
+        raise Refusal("NEUTRAL_GOVERNED_PACKAGE", code="NEUTRAL_PACKAGE_NOT_AUTHORIZED")   # H1: "where explicitly authorized"; contract: no implicit exemption, a separately governed neutral class must permit it. No governed enumeration exists in any source read, so it fails closed (D11 open input)
     if (fields["CONSUMER_ID"] == "FW" and fields["PACKAGE_CLASS"] == "ML_PACKAGE") or (fields["CONSUMER_ID"] == "ML" and fields["PACKAGE_CLASS"] == "FW_PACKAGE"):
         raise Refusal("%s/%s" % (fields["CONSUMER_ID"], fields["PACKAGE_CLASS"]), code="H1_CONSUMER_PACKAGE_CLASS_MISMATCH")      # ML_PACKAGE != FW_PACKAGE; one binding, one consumer
     # R54 (S6 H1 CONDITIONAL groups, re-read from the live Contract): the source ties several conditional fields to ONE condition. Event/Context: CONTEXT_REQUIREMENT_CLASS, SOURCE_AVAILABILITY_STATE, COVERAGE_STATE, EVENT_PRESENCE_STATE are all "when Event/Context is requested/evaluated"; COVERAGE_BASIS "when coverage is evaluated"; the slash pairs APPLICABILITY_MAP_ID/VERSION and REVOCATION_WATERMARK_REF/OBSERVED_AT are each one field group. A partially present group cannot satisfy its condition and is refused (no value is invented; absence of a whole group stays legal because applicability is the Gateway's fact).
