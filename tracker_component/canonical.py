@@ -4,17 +4,19 @@ class CanonicalError(ValueError):
     pass
 
 def _check(o, path="$"):
-    if o is None or isinstance(o, (str, bool, int)):
+    # EXACT types only: a subclass can answer the check differently from how it later serializes (stateful items()/__iter__), so it is refused, not coerced
+    t = type(o)
+    if o is None or t in (str, bool, int):
         return
-    if isinstance(o, float):
+    if t is float:
         raise CanonicalError("float not permitted at %s" % path)
-    if isinstance(o, (list, tuple)):
+    if t in (list, tuple):
         for i, v in enumerate(o):
             _check(v, "%s[%d]" % (path, i))
         return
-    if isinstance(o, dict):
+    if t is dict:
         for k, v in o.items():
-            if not isinstance(k, str):
+            if type(k) is not str:
                 raise CanonicalError("non-string key at %s" % path)
             _check(v, "%s.%s" % (path, k))
         return

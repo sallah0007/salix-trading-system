@@ -9,7 +9,7 @@ WATERMARK_HELD = "PER_TIMEFRAME_WATERMARK_SOURCE_UNBOUND_HELD"
 HELD_INPUTS = ("tracker_snapshot_id", "broker_server_time_identity", "utc_identity", "tracker_schema_calculation_family_version", "data_quality_missingness_staleness", "creation_effective_available_asof_identities", "fence_read_boundary_identity")
 def resolve_and_bind(core, *, instrument, query_asof, fence, member_keys, parents_by_tf, watermark_source, timeframe, held_inputs, enrichment_ids=(), segmentation=None):
     if not callable(watermark_source): raise Refusal("watermark_source", code=WATERMARK_HELD)
-    if not (isinstance(held_inputs, dict) and set(held_inputs) == set(HELD_INPUTS) and all(isinstance(v, str) and v for v in held_inputs.values())): raise Refusal("held_inputs", code="SNAPSHOT_CARRIER_HELD_INPUTS_INCOMPLETE")
+    if not (type(held_inputs) is dict and set(held_inputs) == set(HELD_INPUTS) and all(type(v) is str and v for v in held_inputs.values())): raise Refusal("held_inputs", code="SNAPSHOT_CARRIER_HELD_INPUTS_INCOMPLETE")
     if not isinstance(parents_by_tf, dict) or not parents_by_tf: raise Refusal("streams", code="SNAPSHOT_STREAMS_INVALID")
     wm = {}
     for tf in sorted(parents_by_tf):

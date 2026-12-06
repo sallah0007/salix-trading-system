@@ -3,17 +3,18 @@ import hashlib, json
 
 def canonical_bytes(obj) -> bytes:
     def chk(o, p="$"):
-        if o is None or isinstance(o, (str, bool, int)):
+        t = type(o)   # EXACT types only: a subclass may answer this check differently from how json later serializes it
+        if o is None or t in (str, bool, int):
             return
-        if isinstance(o, float):
+        if t is float:
             raise ValueError("float not permitted at %s" % p)
-        if isinstance(o, (list, tuple)):
+        if t in (list, tuple):
             for i, v in enumerate(o):
                 chk(v, "%s[%d]" % (p, i))
             return
-        if isinstance(o, dict):
+        if t is dict:
             for k, v in o.items():
-                if not isinstance(k, str):
+                if type(k) is not str:
                     raise ValueError("non-string key at %s" % p)
                 chk(v, p + "." + k)
             return

@@ -74,7 +74,7 @@ def _read_expected(expected_head):
     if expected_head is None: return None
     try: exp = expected_head()
     except Exception: raise Refusal("log", code="DURABLE_ML_EXPECTED_HEAD_HELD")
-    if not (type(exp) is dict and set(exp) == {"n", "last"} and type(exp["n"]) is int and exp["n"] >= 0 and (exp["last"] is None or (isinstance(exp["last"], str) and exp["last"])) and ((exp["n"] == 0) == (exp["last"] is None))): raise Refusal("log", code="DURABLE_ML_EXPECTED_HEAD_HELD")
+    if not (type(exp) is dict and set(exp) == {"n", "last"} and type(exp["n"]) is int and exp["n"] >= 0 and (exp["last"] is None or (type(exp["last"]) is str and exp["last"])) and ((exp["n"] == 0) == (exp["last"] is None))): raise Refusal("log", code="DURABLE_ML_EXPECTED_HEAD_HELD")
     return dict(exp)
 
 
@@ -136,7 +136,7 @@ class DurableGenerationRegistry(_Poison, GL.GenerationRegistry):
         return e
     def snapshot(self, request_id, event, manifest_id, request_start_ts=None):
         if self._poisoned: raise Refusal("poisoned", code="DURABLE_ML_INSTANCE_POISONED")
-        had = self._issued.get(request_id) if isinstance(request_id, str) else None; snap = super().snapshot(request_id, event, manifest_id, request_start_ts)
+        had = self._issued.get(request_id) if type(request_id) is str else None; snap = super().snapshot(request_id, event, manifest_id, request_start_ts)
         if not self._replaying and had is None: self._durable({"op": "snapshot", "rid": request_id, "ev": dict(event.__dict__), "mid": manifest_id, "start": request_start_ts})      # the ISSUE of a request snapshot survives a cold start
         return snap
     def compare_and_publish(self, snap, result):

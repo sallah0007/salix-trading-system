@@ -35,7 +35,7 @@ class LifecycleFramework:
         self._need(); return self._replay()[1].get(subject)
     def apply(self, subject, transition_id, from_state, to_state, evidence_ref, *, expected_head=None):
         p = self._need()
-        if not all(isinstance(x, str) and x for x in (subject, transition_id, evidence_ref)) or from_state not in (None,) + p.states or to_state not in p.states: raise Refusal("transition", code="LIFECYCLE_INPUT_INVALID")
+        if not all(type(x) is str and x for x in (subject, transition_id, evidence_ref)) or from_state not in (None,) + p.states or to_state not in p.states: raise Refusal("transition", code="LIFECYCLE_INPUT_INVALID")
         head, cur, ids = self._replay(); body = {"subject": subject, "transition_id": transition_id, "from": from_state, "to": to_state, "evidence_ref": evidence_ref, "policy_ref": p.policy_ref}
         if transition_id in ids:
             if ids[transition_id] != body: raise Refusal(transition_id, code="LIFECYCLE_TRANSITION_ID_REUSED_DIFFERENTLY")

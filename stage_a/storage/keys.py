@@ -9,8 +9,10 @@ def _ns(ns: str) -> str:
 
 def head_key(ns): return "head/%s" % _ns(ns)
 def journal_prefix(ns): return "journal/%s/" % _ns(ns)
+def _exact_hex64(h): return type(h) is str and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 def journal_key(ns, seq, rec_hash):
-    if not isinstance(seq, int) or seq < 1 or len(rec_hash) != 64:
+    # exact int (a bool or int subclass is not a sequence number) and an exact lowercase 64-hex hash: a 64-character text with '/' would otherwise alter the key layout
+    if type(seq) is not int or seq < 1 or not _exact_hex64(rec_hash):
         raise Refusal("%r %r" % (seq, rec_hash), code="BAD_JOURNAL_KEY")
     return "%s%020d/%s" % (journal_prefix(ns), seq, rec_hash)
 def accepted_materialization_key(materialization_hash):
