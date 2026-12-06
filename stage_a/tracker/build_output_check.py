@@ -17,7 +17,7 @@ KNOWN_TOKEN_FIELDS = frozenset({
 FORBIDDEN_FIELDS = frozenset({"PACKAGE_CLASS", "CONSUMER_BINDING_ID", "CONSUMER_ID", "BOUND_PAYLOAD_OR_PACKAGE_ID", "REGISTRY_ENTRY_REF", "REGISTRY_ENTRY_ID"})
 LEARNED_DERIVED_REQUIRED = ("UPSTREAM_MODEL_ID", "UPSTREAM_GENERATION_ID", "GENERATION_AUTHORITY_CLASS")
 
-def _present(v): return isinstance(v, str) and bool(v.strip())
+def _present(v): return type(v) is str and bool(v.strip())      # exact str: a subclass with an overridden strip()/__ne__ is not presence
 
 # R54: Composer V9 s27 "must include, where applicable" groups IN SOURCE ORDER (33 semicolon groups; the earlier "35" count is withdrawn - it is not the source grouping).
 # kind: TOKEN = the source names the field key(s); MANIFEST = carried by the verified manifest/BuildPackage hashes (not by a bo key); PROSE = the source names no key (no key is invented).
@@ -38,7 +38,7 @@ assert len(SECTION27_GROUPS) == 33 and [g[0] for g in SECTION27_GROUPS] == list(
 
 def section27_status(bo, *, learned_derived: bool, manifest_verified: bool):
     """Per-group presence/applicability: [(n, status)] with status in PRESENT | ABSENT_TOKEN:<keys> | CARRIED_BY_VERIFIED_MANIFEST | MANIFEST_NOT_VERIFIED | NOT_APPLICABLE_NOT_LEARNED_DERIVED | NO_SOURCE_KEY. CLAIM_ID is optional (the claim may not exist before intake). Presence only: values are not judged here. Never refuses."""
-    bo = bo if isinstance(bo, dict) else {}; out = []
+    bo = bo if type(bo) is dict else {}; out = []
     for n, _name, kind, keys in SECTION27_GROUPS:
         if kind == "PROSE": out.append((n, "NO_SOURCE_KEY")); continue
         if kind == "MANIFEST": out.append((n, "CARRIED_BY_VERIFIED_MANIFEST" if manifest_verified else "MANIFEST_NOT_VERIFIED")); continue
@@ -49,7 +49,7 @@ def section27_status(bo, *, learned_derived: bool, manifest_verified: bool):
 
 def check_build_output(bo, *, order_id: str, creation_request_id: str, learned_derived: bool) -> None:
     """Refuses (first defect). learned_derived is DERIVED by the caller from the verified manifest (fit_refs), never taken from the package."""
-    if not isinstance(bo, dict):
+    if type(bo) is not dict:
         raise Refusal(type(bo).__name__, code="BUILD_OUTPUT_PACKAGE_MISSING")
     bad = sorted(set(bo) & FORBIDDEN_FIELDS)
     if bad:
@@ -102,7 +102,7 @@ class ConformanceEvidence:
     outcome_access_consulted: Optional[bool]
     evidence_ref: str
     def __post_init__(self):
-        if self.outcome_access_consulted is not None and not isinstance(self.outcome_access_consulted, bool):
+        if self.outcome_access_consulted is not None and type(self.outcome_access_consulted) is not bool:
             raise Refusal(repr(self.outcome_access_consulted), code="CONFORMANCE_EVIDENCE_MALFORMED")
         if not _present(self.evidence_ref):
             raise Refusal("evidence_ref", code="CONFORMANCE_EVIDENCE_WITHOUT_REF")
@@ -117,8 +117,11 @@ def check_permitted_contract(source, expected, declaration):
     if type(rec) is not dict: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
     try: rec = copy.deepcopy(rec)
     except Exception: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
-    if not (isinstance(rec.get("contract_ref"), str) and rec["contract_ref"].strip()): raise Refusal("contract_ref", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
-    if not isinstance(expected, dict): raise Refusal("expected", code="PERMITTED_FITTING_CONTRACT_HELD:NO_EXPECTED_BINDING")
+    try:
+        from tracker_component.canonical import canonical_json; canonical_json(rec)             # exact JSON types only (no str/dict/list subclass with forged comparisons)
+    except Exception: raise Refusal("source", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
+    if not (type(rec.get("contract_ref")) is str and rec["contract_ref"].strip()): raise Refusal("contract_ref", code="PERMITTED_FITTING_CONTRACT_MALFORMED")
+    if type(expected) is not dict: raise Refusal("expected", code="PERMITTED_FITTING_CONTRACT_HELD:NO_EXPECTED_BINDING")
     foreign = [k for k in ("order_id", "fit_generations") if rec.get(k) != expected.get(k)] + (["declaration"] if rec.get("declaration") != declaration else [])
     if foreign: raise Refusal(",".join(foreign), code="PERMITTED_FITTING_CONTRACT_FOREIGN_TO_THIS_ORDER_OR_BUILD")
 
@@ -126,16 +129,16 @@ def check_conformance(bo, evidence, order_declaration, permitted_contract=None, 
     """Connects check_outcome_access to the intake. The `order_declaration` argument is the request_record SUPPLIED INSIDE the BuildPackage (the ORDER's own stored OIA constraint can be read back through the pipeline's optional fitting/order readback, ClaimService.verified_order.constraints; this check itself is still supplied-record STRUCTURAL equality, NOT issued-order evidence). The returned BUILD_OUTPUT_PACKAGE must carry the same declaration (missing => refused; different => conflict). FORBIDDEN additionally needs Tracker-originated
     verification evidence (none/undetermined => HELD). PERMITTED_UNDER_DECLARED_FITTING_CONTRACT is HELD: no source-defined reference to the declared fitting contract exists
     to verify, so the Tracker cannot certify it (named input). Nothing is defaulted to FORBIDDEN."""
-    if not isinstance(bo, dict):
+    if type(bo) is not dict:
         return                                                      # already refused by check_build_output
     if order_declaration not in ("FORBIDDEN", "PERMITTED_UNDER_DECLARED_FITTING_CONTRACT"):
         raise Refusal(repr(order_declaration), code="ORDER_OUTCOME_ACCESS_DECLARATION_UNKNOWN")
     d = bo.get("OUTCOME_INFORMATION_ACCESS")
     if d is None:
         raise Refusal("OUTCOME_INFORMATION_ACCESS", code="BUILD_OUTPUT_OUTCOME_ACCESS_DECLARATION_MISSING")
-    if d != order_declaration:
+    if type(d) is not str or d != order_declaration:
         raise Refusal("%r != order %r" % (d, order_declaration), code="OUTCOME_ACCESS_DECLARATION_CONFLICT")
-    if evidence is not None and not isinstance(evidence, ConformanceEvidence):
+    if evidence is not None and type(evidence) is not ConformanceEvidence:
         raise Refusal(type(evidence).__name__, code="CONFORMANCE_EVIDENCE_MALFORMED")
     if order_declaration != "FORBIDDEN":
         if permitted_contract is None: raise Refusal(order_declaration, code="PERMITTED_FITTING_CONTRACT_NOT_VERIFIABLE")           # unchanged default: no supplied relation => HELD
