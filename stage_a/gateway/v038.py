@@ -184,11 +184,16 @@ ML_MANIFEST_CLASSES = ("OFFICIAL_ML_TRAINING_MANIFEST", "ML_SIMULATION_MANIFEST"
 GENERATION_AUTHORITY_CLASSES = ("ML_STANDALONE", "ML_FW_AUGMENTED")                                              # Contract V0.38 T-ML (ML Core)
 def h1_is_ml(fields: dict) -> bool:
     """ML applicability is DERIVED from the bound consumer/package classes, never from a caller flag: CONSUMER_ID == ML or PACKAGE_CLASS == ML_PACKAGE."""
-    return fields.get("CONSUMER_ID") == "ML" or fields.get("PACKAGE_CLASS") == "ML_PACKAGE"
+    c, k = fields.get("CONSUMER_ID"), fields.get("PACKAGE_CLASS")
+    if (c is not None and type(c) is not str) or (k is not None and type(k) is not str): return True      # a non-exact class value cannot waive the ML-only requirements: fail toward the stricter set (check_h1 then refuses it by name)
+    return c == "ML" or k == "ML_PACKAGE"
 def check_h1(fields: dict, decision_window: bool = True) -> None:
     """Field-PRESENCE check of the Connected Contract V0.37 H1 CONSUMER_BINDING list (as carried by V0.38). ML_MANIFEST_CLASS / GENERATION_AUTHORITY_CLASS are REQUIRED WHEN CONSUMER_ID = ML (H1); applicability is derived from the
     record (`h1_is_ml`) and cannot be waived by a caller flag (R29). Values must come from the source vocabularies; whether they are the classes of the ACTUAL bound manifest/generation is a source-owned binding checked by
     `check_h1_ml_binding` (T-ML: applicability and classes derive from the bound manifest and generation, never from the receiver). Byte encoding of PACKAGE_HASH / FINAL_PACKAGE_HASH is not defined by any source read (D13)."""
+    if type(fields) is not dict: raise Refusal(type(fields).__name__, code="H1_FIELDS_NOT_EXACT_DICT")
+    for _k in ("CONSUMER_ID", "PACKAGE_CLASS", "ISSUER", "COVERAGE_STATE", "ML_MANIFEST_CLASS", "GENERATION_AUTHORITY_CLASS"):
+        if fields.get(_k) is not None and type(fields[_k]) is not str: raise Refusal(_k, code="H1_FIELD_NOT_EXACT_STR")      # exact str: these are compared with ==/in to derive applicability and vocabulary
     need = list(H1_REQUIRED)
     if decision_window: need.append("RESOLUTION_VISIBILITY_WATERMARK")
     ml = h1_is_ml(fields)
