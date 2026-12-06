@@ -8,10 +8,10 @@ from ..errors import Refusal
 _H = re.compile(r"[0-9a-f]{64}\Z"); _ID = re.compile(r"[A-Za-z0-9_.\-]{1,128}\Z")
 LEGACY_KEY_FAMILIES = ("head/", "journal/", "artifact/", "accepted-materialization/", "final-resolution/")
 def _h(x): 
-    if not isinstance(x, str) or not _H.match(x): raise Refusal(repr(x), code="KEY_HASH_INVALID")
+    if type(x) is not str or not _H.match(x): raise Refusal(repr(x), code="KEY_HASH_INVALID")
     return x
 def _i(x):
-    if not isinstance(x, str) or not _ID.match(x) or x in (".", ".."): raise Refusal(repr(x), code="KEY_COMPONENT_INVALID")
+    if type(x) is not str or not _ID.match(x) or x in (".", ".."): raise Refusal(repr(x), code="KEY_COMPONENT_INVALID")
     return x
 def artifact_key(kind, sha): return "stage-a/v1/artifacts/%s/%s/%s.bin" % (_i(kind), _h(sha)[:2], sha)
 def golden_key(set_id, sha): return "stage-a/v1/goldens/%s/%s.bin" % (_i(set_id), _h(sha))

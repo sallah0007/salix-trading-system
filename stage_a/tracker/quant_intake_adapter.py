@@ -81,6 +81,12 @@ class BuildPackage:
         if self.capability_declaration is not None: d["capability_declaration"] = self.capability_declaration
         return domain_hash("SALIX_BUILD_PACKAGE_V1", canonical_bytes(d))
 
+PACKAGE_HASH_NOT_CANONICAL = "NOT_CANONICAL_PACKAGE_NO_CONTENT_HASH"
+def _package_hash_or_sentinel(pkg):
+    """The canonical encoder admits exact types only (R56 s29), so a package carrying a dict/list/str subclass cannot be content-hashed. The refusal report must still be produced: it carries this non-hex sentinel (a reader expecting a 64-hex hash fails closed on it)."""
+    try: return pkg.content_hash()
+    except ValueError: return PACKAGE_HASH_NOT_CANONICAL
+
 # Duties the Tracker cannot determine from anything it reads. They are MANDATORY: an admission carrying one cannot proceed to certification/acceptance unless a Tracker-originated
 # DutyEvidence names it (pipeline.run). No such evidence provider exists in this repository; only tests construct it (ref labelled SIMULATED). No algorithm is invented.
 MANDATORY_UNVERIFIED_DUTIES = ("CAPABILITY_CLASS_STRUCTURE", "OUTCOME_ACCESS_DECLARATION_GOVERNED_BEFORE_BUILD", "S28_INPUTS_RESOLVE", "S28_REPRODUCTION", "S28_FULL_CONFORMANCE")
@@ -484,7 +490,7 @@ def build_safe_intake_report(pkg: BuildPackage, adm: Admission, *, clock, verdic
         + ["S27_PROSE_GROUPS_NO_SOURCE_KEY_NOT_ASSESSED=" + ",".join(str(n) for n, st in g27 if st == "NO_SOURCE_KEY")]
     body = {
         "SAFE_INTAKE_REPORT_ID": "TSIR:" + pkg.attempt_id,
-        "BUILD_OUTPUT_PACKAGE": {"ID": pkg.package_id, "HASH": pkg.content_hash()},
+        "BUILD_OUTPUT_PACKAGE": {"ID": pkg.package_id, "HASH": _package_hash_or_sentinel(pkg)},
         "REQUEST": {"REQUEST_ID": pkg.request_id, "CREATION_REQUEST_ID": pkg.creation_request_id or pkg.request_id},
         "INTAKE_VERDICT": verdict, "FAILED_DIMENSIONS": [d for d, _ in failed],
         "FAILED_DIMENSION_REASON_CODES": [c for _, c in failed],

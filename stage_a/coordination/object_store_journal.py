@@ -37,9 +37,12 @@ class ObjectStoreJournal:
         data, etag = got
         try:
             doc = json.loads(data.decode("ascii"))
-            assert set(doc) == {"seq", "hash", "epoch"} and isinstance(doc["seq"], int) \
-                and isinstance(doc["epoch"], int) and isinstance(doc["hash"], str)
         except Exception:
+            raise IntegrityFailure("malformed HEAD doc for %s" % self._ns)
+        # explicit checks, not `assert` (stripped under python -O): exact types, no bool, bounded values, 64-hex hash
+        if not (type(doc) is dict and set(doc) == {"seq", "hash", "epoch"} and type(doc["seq"]) is int and doc["seq"] >= 0
+                and type(doc["epoch"]) is int and doc["epoch"] >= 1 and type(doc["hash"]) is str and len(doc["hash"]) == 64
+                and all(c in "0123456789abcdef" for c in doc["hash"])):
             raise IntegrityFailure("malformed HEAD doc for %s" % self._ns)
         return doc, etag
 

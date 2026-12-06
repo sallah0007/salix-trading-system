@@ -32,7 +32,7 @@ class JobQueue:
     """Non-canonical in-memory queue. An identical job (same idempotency key AND same governing refs) is a no-op; the same key with different refs is refused (a different decision must not hide behind one key)."""
     def __init__(self): self._jobs = {}; self._done = set()
     def submit(self, job: Job):
-        if not isinstance(job, Job) or not all(isinstance(x, str) and x for x in (job.job_id, job.kind, job.idempotency_key)) or not job.governing_refs or not all(isinstance(r, tuple) and len(r) == 2 and all(isinstance(x, str) and x for x in r) for r in job.governing_refs): raise Refusal("job", code="JOB_MALFORMED")
+        if type(job) is not Job or not all(type(x) is str and x for x in (job.job_id, job.kind, job.idempotency_key)) or type(job.governing_refs) is not tuple or not job.governing_refs or not all(type(r) is tuple and len(r) == 2 and all(type(x) is str and x for x in r) for r in job.governing_refs): raise Refusal("job", code="JOB_MALFORMED")
         old = self._jobs.get(job.idempotency_key)
         if old is not None:
             if old != job: raise Refusal(job.idempotency_key, code="JOB_IDEMPOTENCY_KEY_REUSED_DIFFERENTLY")
@@ -66,7 +66,7 @@ def check_identity_capabilities(permanent: dict, break_glass=(), now: int = 0) -
     for g in break_glass:
         if not (isinstance(g, tuple) and len(g) == 5): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
         ident, cap, exp, auth, log = g
-        if cap not in CAPABILITIES or not isinstance(exp, int) or not all(isinstance(x, str) and x for x in (ident, auth, log)): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
+        if cap not in CAPABILITIES or type(exp) is not int or not all(type(x) is str and x for x in (ident, auth, log)): raise Refusal("grant", code="BREAK_GLASS_MALFORMED")
         if exp <= now: raise Refusal(ident, code="BREAK_GLASS_EXPIRED")
         if cap in ("accept", "publish_feature"): raise Refusal(ident, code="BREAK_GLASS_CANNOT_CONFER_ACCEPTANCE_OR_PUBLICATION")
         if any(c <= (set(permanent.get(ident, ())) | {cap}) for c in PROHIBITED_COMBOS): raise Refusal(ident, code="BREAK_GLASS_FORMS_PROHIBITED_COMBINATION")
