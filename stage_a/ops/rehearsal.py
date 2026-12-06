@@ -10,8 +10,8 @@ class MigrationPlan:
     def __init__(self): self._done = []
     def record_phase(self, phase: str, evidence_ref: str):
         i = len(self._done)
-        if i >= len(PHASES) or phase != PHASES[i]: raise Refusal(phase, code="MIGRATION_PHASE_OUT_OF_ORDER")
-        if not isinstance(evidence_ref, str) or not evidence_ref: raise Refusal(phase, code="MIGRATION_PHASE_EVIDENCE_MISSING")
+        if i >= len(PHASES) or type(phase) is not str or phase != PHASES[i]: raise Refusal(phase, code="MIGRATION_PHASE_OUT_OF_ORDER")
+        if type(evidence_ref) is not str or not evidence_ref: raise Refusal(phase, code="MIGRATION_PHASE_EVIDENCE_MISSING")
         self._done.append((phase, evidence_ref))
     def completed(self): return tuple(self._done)
     def next_phase(self): return PHASES[len(self._done)] if len(self._done) < len(PHASES) else None
@@ -21,8 +21,8 @@ class RollbackRun:
     def __init__(self): self._done = []
     def record(self, action: str, evidence_ref: str):
         i = len(self._done)
-        if i >= len(ROLLBACK) or action != ROLLBACK[i]: raise Refusal(action, code="ROLLBACK_ACTION_OUT_OF_ORDER")
-        if not isinstance(evidence_ref, str) or not evidence_ref: raise Refusal(action, code="ROLLBACK_EVIDENCE_MISSING")
+        if i >= len(ROLLBACK) or type(action) is not str or action != ROLLBACK[i]: raise Refusal(action, code="ROLLBACK_ACTION_OUT_OF_ORDER")
+        if type(evidence_ref) is not str or not evidence_ref: raise Refusal(action, code="ROLLBACK_EVIDENCE_MISSING")
         self._done.append((action, evidence_ref))
     def completed(self): return tuple(self._done)
     def epoch_fenced(self): return any(a == ROLLBACK[1] for a, _ in self._done)
