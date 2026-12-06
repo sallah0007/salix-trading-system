@@ -353,6 +353,8 @@ def _check_order_local_contract(pkg, source, fail):
 
 def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, upstream_metadata_source=None, order_access_of=None, permitted_contract_source=None, order_contract_of=None) -> Admission:
     """Pure admissibility + identification (no journal effects)."""
+    if type(pkg.quant_feature_requested) is not bool:      # R56 s35 (TR-06): the request flag decides NO_QUANT_FEATURE vs a requested build; a non-bool (0/None/""/forged __bool__) is an unreadable request, never "no build requested"
+        a0 = Admission(FAILED_REQUESTED_BUILD); a0.failed.append(("CLASSIFICATION", "QUANT_REQUEST_FLAG_NOT_EXACT_BOOL")); return a0
     if not pkg.quant_feature_requested:
         # Explicit NO_QUANT_FEATURE only when no quant build was requested AND none was supplied.
         if pkg.manifest is not None:
