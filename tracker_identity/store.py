@@ -263,7 +263,7 @@ def _make_issuance_authority():
         Expiry is never caller-invocable: only expire_due assigns EXPIRED, and
         only when a claim is genuinely due at store time.
         """
-        if not isinstance(reason,str) or not reason.strip():
+        if type(reason) is not str or not reason.strip():
             return False
         if (reason.strip() in RESERVED_LIFECYCLE_REASONS
                 or _reason_fold(reason) in _RESERVED_REASON_FOLDS):
@@ -306,7 +306,7 @@ def _make_issuance_authority():
 
     def _ttl_error(ttl_seconds):
         # bool is an int subclass; True must not pass as a one-second lifetime.
-        if isinstance(ttl_seconds,bool) or not isinstance(ttl_seconds,int):
+        if type(ttl_seconds) is not int:   # exact int: bool and int subclasses (forged comparisons) are refused
             return "CLAIM_TTL_INVALID_TYPE"
         if ttl_seconds<CLAIM_TTL_MIN_SECONDS:
             return "CLAIM_TTL_NOT_POSITIVE"

@@ -1585,6 +1585,27 @@ class WeakrefAndStoreOwnedTime004(unittest.TestCase):
             self.assertEqual(error,expected,repr(value))
             self.assertEqual(store.claims,[],repr(value))
 
+    def test_W07c_int_subclass_with_forged_comparisons_cannot_bypass_the_governed_ttl_maximum(self):
+        """R56 s30: an int subclass whose < and > always answer False passed both bound checks while the real value (10**9) fed the expiry arithmetic."""
+        class Forged(int):
+            def __lt__(s,o): return False
+            def __gt__(s,o): return False
+            def __le__(s,o): return False
+            def __ge__(s,o): return False
+        store=verified_store()
+        p=patch_store_source(self,"_governed_claim_ttl_seconds",lambda: Forged(10**9))
+        rec,error=self._reserve(store)
+        p.stop()
+        self.assertIsNone(rec); self.assertEqual(error,"CLAIM_TTL_INVALID_TYPE"); self.assertEqual(store.claims,[])
+
+    def test_W07d_str_subclass_release_reason_with_forged_strip_is_not_a_reason(self):
+        """R56 s30: a blank reason whose .strip() was overridden to answer non-blank used to pass the non-blank requirement."""
+        class Forged(str):
+            def strip(self,*a): return "looks-fine"
+        store,genuine=self._genuine(request_id="REQ-W07D")
+        self.assertFalse(store.release_claim(claim_id=genuine.claim_id,reason=Forged("   ")))
+        self.assertTrue(store.release_claim(claim_id=genuine.claim_id,reason="DONE"))
+
     def test_W08b_expiry_overflow_near_datetime_max_is_structured(self):
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         store=verified_store()
