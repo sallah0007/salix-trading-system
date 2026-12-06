@@ -127,7 +127,7 @@ class R29H1MlApplicability(unittest.TestCase):
         only_consumer = dict(ml, PACKAGE_CLASS="NEUTRAL_GOVERNED_PACKAGE"); del only_consumer["GENERATION_AUTHORITY_CLASS"]
         with self.assertRaises(Refusal): V.check_h1(only_consumer)                   # CONSUMER_ID = ML alone triggers it
         V.check_h1(fw)                                                               # positive control: FW needs neither
-        V.check_h1(dict(fw, CONSUMER_ID="OTHER", PACKAGE_CLASS="NEUTRAL_GOVERNED_PACKAGE"))
+        V.check_h1(dict(fw, CONSUMER_ID="OTHER"))                                    # positive control: another authorized consumer with a lane class needs no ML fields
     def test_caller_flag_is_gone_and_vocabulary_and_consumer_package_pairing_enforced(self):
         from stage_a.gateway import v038 as V
         fw, ml = pair()
