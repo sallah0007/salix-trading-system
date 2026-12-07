@@ -41,6 +41,7 @@ class PublishedRow:
     published_projection_name: str; published_projection_bits: bytes; published_projection_hash: bytes
     fit_generation_ref: Optional[Ref]; data_vintage_mode: str; available_asof: int; visible_at: int
     source_or_causal_policy_ref: Ref; canonical_transition_ref: Ref
+    era: Optional[str] = None      # Contract V0.38 'Backfill / Live Era Disclosure': the per-row lineage/era marking (labelled FIXTURE vocabulary ERAS); None = not marked (the earlier rows). It is carried onto the Binding for the aggregate/ML mixed-era rules.
 
 @dataclass(frozen=True)
 class HealthSnapshot:
@@ -154,6 +155,9 @@ class Binding:
     request_id: str; entry: O.DeliveredFeatureEntry; delivered_feature_hash: bytes; fence: int
     resolver_policy_ref: Optional[Ref] = None      # P6: as for AbsenceApplied; it is NOT part of the delivered entry and does not enter delivered_feature_hash
     request_semantics: Optional["RequestBasisFacts"] = None      # STEP 1 G4: the exact request basis (mode, source/vintage basis) the delivered row was selected under; NOT part of the delivered entry and not of delivered_feature_hash. Records written before it decode with None and keep their original interpretation
+    era: Optional[str] = None      # the delivered row's era marking (Contract V0.38 Backfill/Live Era Disclosure); NOT part of the delivered entry or its hash; records written before it decode with None
+
+ERAS = ("LIVE", "BACKFILL")      # labelled FIXTURE vocabulary of the per-row era marking (the Contract names backfill-era and live-era values; it defines no enum)
 
 class SimulatedGateway:
     """Resolves dependencies at a consumer fence and stores each outcome ONCE (G4 idempotent, G5/G6 immutable)."""
@@ -292,7 +296,10 @@ class SimulatedGateway:
         so a consumer other than FW/ML is refused BEFORE any outcome lookup, pin, evaluation or binding, whether or not its request is registered. FW, ML and the unlabelled legacy path (consumer_id None) are unchanged."""
         if consumer_id is not None and consumer_id not in ("FW", "ML"):
             raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_GOVERNED_GRANT")
-        if self.request_manifests is not None: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)      # the governed request manifest (None where the registry holds none for this request): the owning source of the target consumer on routes without an H1
+        if self.request_manifests is not None:
+            try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
+            except Refusal: raise      # a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
+            except Exception as _le: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_LOOKUP_UNAVAILABLE_HELD") from _le      # O-24 (Manager 8 Dec): a registry that could not ANSWER is a TECHNICAL hold (typed, retryable, nothing committed); it is never a rejection, an absence or a purpose      # the governed request manifest (None where the registry holds none for this request): the owning source of the target consumer on routes without an H1
 
     def _status_head(self):
         """(position, reference) of the Tracker status log the resolver can see, only from an AUTHORITATIVE committed-journal projection that exposes its built head; otherwise None (explicitly absent). Not the currentness watermark."""
@@ -332,11 +339,16 @@ class SimulatedGateway:
             return nd("CROSS_INSTRUMENT_DENIED")                       # DOCX s7A: default cross-instrument access = DENY; explicit grant only
         if self.watermark < fence:                                   # G7: stale currentness/revocation watermark
             return nd("STALE_WATERMARK")
-        cands = [r for r in self.rows.get((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), [])
-                 if r.step_index == step_index and r.published_projection_name == entry.expected_projection]
+        try:
+            cands = [r for r in self.rows.get((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), [])
+                     if r.step_index == step_index and r.published_projection_name == entry.expected_projection]
+        except Exception as _re:
+            if settle is None: raise
+            raise Refusal(request_id, code="REQUIRED_DEPENDENCY_POPULATION_UNREADABLE_HELD") from _re      # an unreadable population is never an empty one
         if not cands:
             if entry.requirement_class == OPTIONAL:                  # G9: only via the exact governed absence rule
                 return _sink(request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref, _x(resolver_policy_ref, Ref)))
+            if settle is not None and self._status_head() is None: raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ABSENCE_POPULATION_UNPROVEN_HELD")      # Manager 8 Dec (population proof): on the settled route a DEFINITIVE absence is recorded only when the owning source proves the population complete for this dependency/scope/fence under the certified visibility rule (S certified at admission + the resolver's status-log visibility at T from an AUTHORITATIVE committed-journal projection). An empty or unreadable result alone is not that proof: a TECHNICAL hold (no final record, retryable), never a permanent absence claim
             return nd("REQUIRED_DEPENDENCY_ABSENT")                  # G3
         eligible = [r for r in cands if r.available_asof < fence]     # R36 (DOCX s7A RESOLVER DETERMINISM): select among the CAUSALLY VALID candidates, never by registration order; the last-published row may be a later (excluded) one
         distinct = list(dict.fromkeys(eligible))
@@ -410,7 +422,7 @@ class SimulatedGateway:
         except _Outage: return self._health_outage(nd, settle, request_id, consumer_id, fence)
         if _r is not None: return _r
         d = B.build_delivered_entry(row, st.status, health.resolution_ref, health.resolved_at)
-        return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence, _x(resolver_policy_ref, Ref), ev.get("request_semantics")))
+        return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence, _x(resolver_policy_ref, Ref), ev.get("request_semantics"), getattr(row, "era", None)))
 
     @staticmethod
     def _context_pin(request_id, identity, fence, h1, h2, alias_of=None):

@@ -90,14 +90,16 @@ def _vintage_of(o):
     else: return None
     if type(mode) is not str or not mode: return None
     return (mode, sem.source_vintage_ref if sem is not None else None)
-def _lineage_enc(vint): return sorted([[k[0], k[1], v[0], _ref_enc(v[1])] for k, v in vint.items()], key=lambda x: (str(x[0]), str(x[1])))
+def _lineage_enc(vint, era=None):
+    """Per-feature lineage [feature, version, mode, source/vintage basis]; when ANY delivered row carries an era marking (Contract V0.38 Backfill/Live Era Disclosure) each element gains the row's ERA as a fifth item. Unmarked packages keep the earlier four-item bytes exactly."""
+    return sorted([[k[0], k[1], v[0], _ref_enc(v[1])] + ([era.get(k)] if era is not None else []) for k, v in vint.items()], key=lambda x: (str(x[0]), str(x[1])))
 def _decl_enc(d):
     if d is None: return None
-    if type(d) is not MixedViewDeclaration or not isinstance(d.lineage, tuple) or not all(isinstance(e, tuple) and len(e) == 4 for e in d.lineage): raise Refusal("declaration", code="MIXED_VINTAGE_DECLARATION_MALFORMED")
+    if type(d) is not MixedViewDeclaration or not isinstance(d.lineage, tuple) or not all(isinstance(e, tuple) and len(e) in (4, 5) for e in d.lineage): raise Refusal("declaration", code="MIXED_VINTAGE_DECLARATION_MALFORMED")
     from ..schema.encoding import Ref
     if d.policy_ref is not None and type(d.policy_ref) is not Ref: raise Refusal("declaration", code="MIXED_VINTAGE_DECLARATION_MALFORMED")
     if any(e[3] is not None and type(e[3]) is not Ref for e in d.lineage): raise Refusal("declaration", code="MIXED_VINTAGE_DECLARATION_MALFORMED")
-    return {"declared": d.declared_mode, "policy_ref": _ref_enc(d.policy_ref), "lineage": sorted([[e[0], e[1], e[2], _ref_enc(e[3])] for e in d.lineage], key=lambda x: (str(x[0]), str(x[1])))}
+    return {"declared": d.declared_mode, "policy_ref": _ref_enc(d.policy_ref), "lineage": sorted([[e[0], e[1], e[2], _ref_enc(e[3])] + ([e[4]] if len(e) == 5 else []) for e in d.lineage], key=lambda x: (str(x[0]), str(x[1])))}
 class ResponseIssuer:
     def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None, mixed_view_registry=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
@@ -200,19 +202,27 @@ class ResponseIssuer:
             if sem is not None and sem.purpose is not None and m.purpose in RB.KNOWN_PURPOSES and sem.purpose != m.purpose: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST")
             v = _vintage_of(o)
             if m.purpose == RB.PURPOSE_AS_KNOWN and v is not None and v[0] in (RB.MODES[1], RB.MODES[2]): raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST")
+    def _era_class(self, pins):
+        """Contract V0.38 'Backfill / Live Era Disclosure' (Tracker side): the per-row era marking of the DELIVERED rows (Bindings; a refused dependency supplies no row). None = no row is marked (the historical behaviour, untouched). Otherwise EVERY delivered row must carry a known marking: a partially marked or unknown-marked package cannot be classified, so its use is HELD (`ERA_LINEAGE_MISSING_HELD`)."""
+        from . import contracts as _C
+        eras = {k: getattr(o, "era", None) for k, o in pins.items() if isinstance(o, G.Binding)}
+        marked = {k: e for k, e in eras.items() if e is not None}
+        if not marked: return None
+        if len(marked) != len(eras) or any(e not in _C.ERAS for e in marked.values()): raise Refusal("era", code="ERA_LINEAGE_MISSING_HELD")
+        return marked
     def _view(self, pins):
         return {k: v for k, o in pins.items() for v in [_vintage_of(o)] if v is not None}
     def _check_view(self, m, pins, decl, fresh):
         """G4 at the AGGREGATE boundary. Homogeneous view (every dependency with a mode decided under ONE mode): no declaration may claim mixing. A view whose dependencies were decided under DIFFERENT modes is issued only with an explicit declaration that names the exact per-feature lineage and (at fresh issuance) the allow-policy the registry binds to THIS consumer as CURRENT; no registry, no declaration, an unbound/revoked/wrong-role policy or lineage that does not equal the stored outcomes' own all refuse. Returns the encoded declaration (None for a homogeneous view). `fresh=False` (recovery/readback) verifies the RECORDED declaration against the pinned outcomes only: a policy revoked AFTER a legitimate issue never rewrites history."""
         from . import request_basis as RB, resolver_policy as RP
-        vint = self._view(pins); modes = {v[0] for v in vint.values()}
+        vint = self._view(pins); modes = {v[0] for v in vint.values()}; era = self._era_class(pins); eras_mixed = era is not None and len(set(era.values())) > 1
         enc = _decl_enc(decl)
-        if len(modes) <= 1:
+        if len(modes) <= 1 and not eras_mixed:
             if enc is not None: raise Refusal(str(enc["declared"]), code="CLAIMED_MODE_NOT_HOMOGENEOUS_MODE")
             return None
         if not all(x in RB.MODES for x in modes): raise Refusal("modes", code="SNAPSHOT_VINTAGE_MODE_UNKNOWN")
         if enc is None or enc["declared"] != MIXED: raise Refusal("mixed", code="MIXED_VINTAGE_NOT_DECLARED")
-        want = _lineage_enc(vint)
+        want = _lineage_enc(vint, era)
         if not enc["lineage"] or len({(e[0], e[1]) for e in enc["lineage"]}) != len(enc["lineage"]) or {(e[0], e[1]) for e in enc["lineage"]} != {(e[0], e[1]) for e in want}: raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISSING")
         if enc["lineage"] != want: raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISMATCH")
         if fresh:
@@ -223,12 +233,12 @@ class ResponseIssuer:
         return enc
     def _check_recorded(self, m, pins, recorded):
         """Recovery/readback: the recorded declaration (as persisted/held) must still describe exactly the pinned outcomes' own vintage lineage; the registry is NOT consulted (history is immutable)."""
-        vint = self._view(pins); modes = {v[0] for v in vint.values()}
-        if len(modes) <= 1:
+        vint = self._view(pins); modes = {v[0] for v in vint.values()}; era = self._era_class(pins); eras_mixed = era is not None and len(set(era.values())) > 1
+        if len(modes) <= 1 and not eras_mixed:
             if recorded is not None: raise Refusal("homogeneous", code="CLAIMED_MODE_NOT_HOMOGENEOUS_MODE")
             return None
         if recorded is None: raise Refusal("mixed", code="MIXED_VINTAGE_NOT_DECLARED")
-        if not (isinstance(recorded, dict) and recorded.get("declared") == MIXED and recorded.get("lineage") == _lineage_enc(vint)): raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISMATCH")
+        if not (isinstance(recorded, dict) and recorded.get("declared") == MIXED and recorded.get("lineage") == _lineage_enc(vint, era)): raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISMATCH")
         return recorded
     def issue(self, request_id, sub_ids, *, query_asof, mixed_declaration=None):
         if request_id not in self._issued and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id)      # a durable record exists: never re-derive; rebuild and compare

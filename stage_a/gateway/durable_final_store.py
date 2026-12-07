@@ -27,7 +27,8 @@ _V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_poli
 _BIND_V0 = frozenset(("request_id", "entry", "delivered_feature_hash", "fence"))      # delivered Binding before the retained policy reference
 _BIND_V1 = _BIND_V0 | frozenset(("resolver_policy_ref",))      # layout before `request_semantics` (STEP 1 G4): decodes with it NOT RECORDED, bytes untouched
 _ABS_V0 = frozenset(("request_id", "feature_id", "feature_version", "absence_handling_applied_ref"))      # absence before the retained policy reference
-_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0, _BIND_V1), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4, _ND_V5, _ND_V6, _ND_V7), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_BIND_V2 = _BIND_V1 | frozenset(("request_semantics",))      # layout before `era` (Contract V0.38 Backfill/Live Era Disclosure): decodes with era NOT MARKED, bytes untouched
+_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0, _BIND_V1, _BIND_V2), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4, _ND_V5, _ND_V6, _ND_V7), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x

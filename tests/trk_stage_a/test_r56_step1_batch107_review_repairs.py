@@ -108,3 +108,50 @@ class Repairs(unittest.TestCase):
             rg.mr._m["rr1"] = dataclasses.replace(rg.mr._m["rr1"], purpose="odd-purpose")      # the admitted purpose is now one this component cannot classify (as for a window decided before the hold existed)
             self.assertEqual(go(rg, which, "rr1", "R1")[0], "DELIVERED", which); self.assertIsInstance(stored(rg, kind, "R1"), G.Binding)      # REPLAY of the stored outcome, never PARAMETERS_DIFFER
             fresh = wire(Rig103()); self.assertNotEqual(timely(fresh, which, "rr2", "R2", mpurpose="odd-purpose")[0], "DELIVERED", which)      # control: a FRESH window under that purpose still holds
+    def _absent_rig(self, *, head, unreadable=False, rows="none"):
+        import types
+        rg = wire(Rig103()); gw = rg.co.gateway; orig = {k: list(v) for k, v in gw.rows.items()}
+        if not head:
+            class NoHead:
+                def __init__(s, inner): s._i = inner; s.authoritative = False; s.built_head = None
+                def __getattr__(s, k): return getattr(s._i, k)
+            gw.status = NoHead(gw.status)
+        if unreadable:
+            class Boom(dict):
+                def get(self, *a, **k): raise OSError("population store unreadable")
+            gw.rows = Boom()
+        elif rows == "none": gw.rows = {}
+        elif rows == "late": gw.rows = {k: [dataclasses.replace(r, available_asof=FENCE + 50, visible_at=FENCE + 50) for r in v] for k, v in orig.items()}
+        elif rows == "other": gw.rows = {("OTHER-DEPENDENCY",) + k[1:]: v for k, v in orig.items()}      # a row of ANOTHER dependency only
+        return rg
+    def test_O24a_a_definitive_absence_needs_the_population_proof_on_both_consumers(self):      # Manager 8 Dec: proven empty / incomplete / unreadable
+        for which, kind in CALLS:
+            rg = self._absent_rig(head=True); got = timely(rg, which, "ra1", "A1")      # PROVEN EMPTY: settled, certified S, authoritative status-log head at T
+            st = stored(rg, kind, "A1"); self.assertIsInstance(st, G.NonDeliveryResolution, which); self.assertEqual(st.reason, "REQUIRED_DEPENDENCY_ABSENT", which); self.assertIsNotNone(st.status_log_position, which)      # the store commits the FINAL claim with its visibility watermark
+            self.assertNotEqual(got[0], "DELIVERED", which)      # FW receives a non-delivery; ML excludes the row
+            rg = self._absent_rig(head=False); rg.clock.t = FENCE - 1; go(rg, which, "ra2", "A2"); rg.clock.t = DUE
+            self.assertEqual(go(rg, which, "ra2", "A2")[0], "REQUIRED_DEPENDENCY_ABSENCE_POPULATION_UNPROVEN_HELD", which); self.assertIsNone(stored(rg, kind, "A2"), which)      # INCOMPLETE proof: a technical hold, NOTHING committed (a diagnostic, not a claim)
+            rg.co.gateway.status = rg.co.gateway.status._i; go(rg, which, "ra2", "A2"); self.assertEqual(stored(rg, kind, "A2").reason, "REQUIRED_DEPENDENCY_ABSENT", which)      # retry once the proof exists: the final claim
+            rg = self._absent_rig(head=True, unreadable=True); rg.clock.t = FENCE - 1; go(rg, which, "ra3", "A3"); rg.clock.t = DUE
+            self.assertEqual(go(rg, which, "ra3", "A3")[0], "REQUIRED_DEPENDENCY_POPULATION_UNREADABLE_HELD", which); self.assertIsNone(stored(rg, kind, "A3"), which)      # an UNREADABLE population is never an empty one
+    def test_O24a_an_unrelated_or_late_row_is_not_an_absence_claim_and_never_fills_the_request(self):
+        for which, kind in CALLS:
+            rg = self._absent_rig(head=True, rows="other"); got = timely(rg, which, "ra4", "A4")      # only ANOTHER dependency has a row: nothing fills THIS request
+            self.assertNotEqual(got[0], "DELIVERED", which); self.assertEqual(stored(rg, kind, "A4").reason, "REQUIRED_DEPENDENCY_ABSENT", which)
+            rg = self._absent_rig(head=True, rows="late"); got = timely(rg, which, "ra5", "A5")      # the row became available AFTER the fence
+            self.assertNotEqual(got[0], "DELIVERED", which); self.assertNotEqual(stored(rg, kind, "A5").reason, "REQUIRED_DEPENDENCY_ABSENT", which)      # not-yet-available is not absence
+            rg = self._absent_rig(head=False, rows="late"); rg.clock.t = FENCE - 1; go(rg, which, "ra6", "A6"); rg.clock.t = DUE; go(rg, which, "ra6", "A6"); self.assertNotEqual(getattr(stored(rg, kind, "A6"), "reason", None), "REQUIRED_DEPENDENCY_ABSENT", which)      # and without the proof it is still never an absence claim
+    def test_O24b_a_transient_manifest_lookup_is_a_typed_retryable_hold_a_definitive_rejection_is_final_and_a_missing_manifest_is_distinct(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "M1", ref=R("pol")); reg = rg.mr; orig = reg.check; down = {"on": True}
+            def flaky(*a, **k):
+                if down["on"]: raise OSError("manifest registry down")
+                return orig(*a, **k)
+            reg.check = flaky; rg.clock.t = FENCE - 1
+            self.assertEqual(go(rg, which, "rm1", "M1")[0], "CONSUMER_REQUEST_MANIFEST_LOOKUP_UNAVAILABLE_HELD", which); self.assertIsNone(stored(rg, kind, "M1"), which)      # typed technical hold on BOTH consumers; nothing committed, no absence/purpose claim
+            down["on"] = False; self.assertEqual(go(rg, which, "rm1", "M1")[0], "RESOLUTION_BEFORE_SETTLEMENT", which); rg.clock.t = DUE      # the retry is decided normally (the hold was not permanent)
+            self.assertEqual(go(rg, which, "rm1", "M1")[0], "DELIVERED", which)
+            rg = wire(Rig103()); rg.reg.bind(kind, "M2", ref=R("pol")); rg.clock.t = FENCE - 1; go(rg, which, "rm2", "M2"); rg.mr._m["rm2"] = dataclasses.replace(rg.mr._m["rm2"], features=(("OTHER", 1, "REQUIRED"),))
+            self.assertEqual(go(rg, which, "rm2", "M2")[0], "CONSUMER_REQUEST_FEATURE_NOT_IN_MANIFEST", which); self.assertIsNone(stored(rg, kind, "M2"), which)      # DEFINITIVE rejection by valid authority: a refusal before any pin/outcome (never an ML absence row)
+            rg = wire(Rig103()); rg.mr._req = True; reg2 = rg.mr; rg.mr = None; rg.clock.t = FENCE - 1      # ordinary missing-manifest wiring: the registry REQUIRES a manifest and none is registered
+            self.assertEqual(go(rg, which, "rm3", "M3")[0], "CONSUMER_REQUEST_MANIFEST_MISSING", which); self.assertIsNone(stored(rg, kind, "M3"), which)

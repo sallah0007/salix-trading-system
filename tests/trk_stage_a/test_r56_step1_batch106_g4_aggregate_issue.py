@@ -28,10 +28,13 @@ def tables():
 
 class Agg:
     """One governed parent manifest with two REQUIRED dependencies (I, J), each resolved through its own sub-request window under the REAL Gateway; the J row is published under `j_mode`."""
-    def __init__(self, kind, i_mode=ORIG, j_mode=CORR, *, sv=False, durable=None, mx=True, structured=False):
+    def __init__(self, kind, i_mode=ORIG, j_mode=CORR, *, sv=False, durable=None, mx=True, structured=False, eras=(None, None)):
         self.kind = kind; g = TB._gw(vint=i_mode); self.g = g; g.t = tables()
         g.status.append(TB.C.StatusFact((TB.J, "f1", TB.I, TB.I, "m1"), 1, TB.C.CURRENT, 1, False))      # the J dependency's own status fact
         g.publish(TB._row(fid=TB.J, vint=j_mode)); g.final_store = FinalResolutionStore()
+        for _fid, _era in ((TB.I, eras[0]), (TB.J, eras[1])):      # per-row ERA marking (Contract V0.38 Backfill / Live Era Disclosure); None = unmarked (the earlier rows)
+            for _k, _v in list(g.rows.items()):
+                if _k[0] == _fid: g.rows[_k] = [dataclasses.replace(_r, era=_era) for _r in _v]
         self.reg = registry(); g.request_manifests = self.reg; self.pr = AggReg(); self.mixreg = AggReg() if mx else None
         subs = {"a": (TB.I, "Wa"), "b": (TB.J, "Wb")}; self.subjects = {n: RP.causal_subject(kind, f.hex(), "f1", "XAUUSD", w, "M1") for n, (f, w) in subs.items()}
         self.pr.entries = [RP.GovernedEntry(POL, "tracker.gateway.resolver", RP.CURRENT), RP.GovernedEntry(R("tc"), "temporal-fixture", RP.CURRENT), RP.GovernedEntry(R("pol"), "causal-fixture", RP.CURRENT, role=RP.CAUSAL_POLICY_ROLE, binds=frozenset(self.subjects.values()))]      # one SHARED causal policy bound explicitly to each affected request (O-12)
@@ -169,6 +172,40 @@ class AggregateG4(unittest.TestCase):
             self.assertIs(e.readback("rqM", kind, p, CTX) is not None, True); self.assertEqual(e.readback("rqM-a", kind, p, CTX).package_hash, p.package_hash, kind)
             self.assertIs(e.readback("rqM-a", kind, p, CTX, fresh.out["a"]), e._issued["rqM"][0]); self.assertEqual(code(e.readback, "rqM-a", kind, p, CTX, fresh.out["b"]), "CONSUMER_RESPONSE_OUTCOME_NOT_THIS_WINDOWS", kind)      # the recovered process's own window outcome is accepted, its sibling is not
             self.assertEqual(code(Agg(kind, i_mode=ORIG, j_mode=CORR).issuer().readback, "rqM-a", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", kind)      # no durable store at all: unchanged historical answer
+    def test_era_disclosure_allowed_denied_missing_lineage_and_single_era_controls_on_both_consumers(self):      # Manager 9 Dec: Contract V0.38 Backfill / Live Era Disclosure
+        L, B = "LIVE", "BACKFILL"
+        for kind in KINDS:
+            lin = lambda ea, eb: ((KI[0], 1, ORIG, None, ea), (KJ[0], 1, ORIG, None, eb))
+            a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=(L, B)); self.assertEqual((a.out["a"].era, a.out["b"].era), (L, B), kind)      # the era travels onto each stored Binding
+            iss = a.issuer(); self.assertEqual(code(a.issue, iss), "MIXED_VINTAGE_NOT_DECLARED", kind)      # DENIED: backfill + live without a declaration (modes alone are homogeneous)
+            self.assertEqual(code(a.issue, iss, a.decl(lineage=((KI[0], 1, ORIG, None), (KJ[0], 1, ORIG, None)))), "MIXED_VINTAGE_LINEAGE_MISMATCH", kind)      # DENIED: a declaration whose lineage omits the per-row era
+            self.assertEqual(code(a.issue, iss, a.decl(lineage=lin(L, L))), "MIXED_VINTAGE_LINEAGE_MISMATCH", kind)      # DENIED: wrong era for a feature
+            self.assertEqual(code(a.issue, a.issuer(mixed_view_registry=AggReg()), a.decl(lineage=lin(L, B))), "MIXED_VINTAGE_POLICY_NOT_CURRENT_FOR_CONSUMER", kind)      # DENIED: no current allow-policy for this consumer
+            p = a.issue(iss, a.decl(lineage=lin(L, B))); self.assertIs(iss.readback("rqM", kind, p, CTX), p, kind)      # ALLOWED: exact declaration + current allow-policy
+            self.assertIs(iss.readback("rqM-a", kind, p, CTX, a.out["a"]), p, kind)
+            m = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=(L, None)); self.assertEqual(code(m.issue, m.issuer(), m.decl(lineage=lin(L, None))), "ERA_LINEAGE_MISSING_HELD", kind)      # MISSING LINEAGE: one row marked, one not: held
+            u = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=(L, "UNKNOWN-ERA")); self.assertEqual(code(u.issue, u.issuer()), "ERA_LINEAGE_MISSING_HELD", kind)      # an unknown marking cannot be classified
+            for same in (L, B):      # SINGLE ERA: homogeneous, no declaration needed, none may claim mixing
+                h = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=(same, same)); hi = h.issuer(mixed_view_registry=None); hp = h.issue(hi); self.assertIs(hi.readback("rqM", kind, hp, CTX), hp, (kind, same))
+                self.assertEqual(code(h.issue, h.issuer(), h.decl(lineage=lin(same, same))), "CLAIMED_MODE_NOT_HOMOGENEOUS_MODE", (kind, same))
+            n = Agg(kind, i_mode=ORIG, j_mode=ORIG); ni = n.issuer(mixed_view_registry=None); np_ = n.issue(ni); self.assertIs(ni.readback("rqM", kind, np_, CTX), np_, kind)      # unmarked rows: the historical behaviour, unchanged
+    def test_era_mixed_package_survives_a_fresh_durable_issuer_and_its_historical_bytes_are_four_item_lineage(self):
+        L, B = "LIVE", "BACKFILL"
+        for kind in KINDS:
+            store = InMemoryObjectStore(); a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=(L, B), durable=store); p = a.issue(a.issuer(), a.decl(lineage=((KI[0], 1, ORIG, None, L), (KJ[0], 1, ORIG, None, B))))
+            self.assertEqual(a.issuer().recover("rqM").package_hash, p.package_hash, kind)      # a fresh issuer recovers the era-declared package
+            old = Agg(kind, i_mode=ORIG, j_mode=CORR); self.assertEqual(RI._lineage_enc(old.issuer()._view({KI: old.out["a"], KJ: old.out["b"]})), [[KI[0], 1, ORIG, None], [KJ[0], 1, CORR, None]], kind)      # no era => the earlier four-item lineage bytes exactly
+    def test_an_ml_row_spanning_eras_or_partly_marked_is_refused_and_an_unmarked_or_single_era_row_is_unchanged(self):
+        from stage_a.ml import receiver as RX
+        from .test_r43_ml_integration import NONE_, EXCL
+        class GwShim:
+            def __init__(s, outs): s._o = {o.request_id: o for o in outs}
+            def outcome(s, rid, c): return s._o.get(rid)
+        for eras, want in (((("LIVE", "BACKFILL")), "ERA_MIXED_ROW_NOT_DECLARED"), (("LIVE", None), "ERA_LINEAGE_MISSING_HELD"), (("LIVE", "X"), "ERA_LINEAGE_MISSING_HELD"), (("LIVE", "LIVE"), None), (("BACKFILL", "BACKFILL"), None), ((None, None), None)):
+            a = Agg("ML", i_mode=ORIG, j_mode=ORIG, eras=eras); outs = [a.out["a"], a.out["b"]]; ents = [TB._entry(fid=TB.I), TB._entry(fid=TB.J)]
+            def build(): return RX.build_row("row", R("gen"), ents, outs, GwShim(outs), ORIG, NONE_, lambda x: EXCL, allow_unverified_hash=True)
+            if want: self.assertEqual(code(build), want, eras)
+            else: self.assertTrue(build().included, eras)
     def test_the_stored_outcomes_themselves_carry_each_dependencys_mode_and_basis(self):
         a = Agg("FW", sv=True)
         self.assertEqual((a.out["a"].request_semantics.mode, a.out["b"].request_semantics.mode, a.out["b"].request_semantics.source_vintage_ref, a.out["a"].request_semantics.source_vintage_ref), (ORIG, CORR, SV, None))
