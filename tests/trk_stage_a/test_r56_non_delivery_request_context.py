@@ -147,3 +147,52 @@ def test_owning_caller_completes_a_stored_refusal_from_replay_with_supplied_synt
     ok = _gw(avail=4); assert isinstance(ok.resolve("ok", _entry(), I, I, 3, 10, _health(), consumer_id="FW"), G.Binding)
     with pytest.raises(Refusal) as e2: ok.complete_non_delivery("ok", "FW", target_consumer="FW", **OK)
     assert e2.value.code == "NO_STORED_NON_DELIVERY_FOR_REQUEST"                                              # a Binding is not completed as a refusal
+
+# ---- Manager readback of 2af0defd: manifest preservation, consumer-qualified durable lookup, synthetic-input labelling ----
+def test_a_supplied_identity_that_omits_the_stored_manifest_cannot_erase_it():
+    g, nd = _stored(); assert nd.manifest_or_dataset_binding_id == "MAN-1"
+    bare = V.FinalResolutionIdentity("FW", None, "EURUSD", "WIN-9")
+    out = V.to_v038(nd, identity=bare, target_consumer="FW", **OK)
+    assert out.identity == IDF and out.identity.manifest_or_dataset_binding_id == "MAN-1"                       # rebuilt from checked parts: the known manifest survives
+    assert _refused(nd, identity=V.FinalResolutionIdentity("FW", "OTHER-MAN", "EURUSD", "WIN-9"))[0] == "TO_V038_EVIDENCE_CONFLICT"
+    g2, nd2 = _stored(window=False); assert nd2.manifest_or_dataset_binding_id is None
+    assert V.to_v038(nd2, identity=IDF, target_consumer="FW", **OK).identity.manifest_or_dataset_binding_id == "MAN-1"      # not held: the supplied one completes it (and is labelled unbound)
+
+def test_completion_labels_every_caller_supplied_value_as_unbound_input():
+    g, nd = _stored()
+    out = V.to_v038(nd, target_consumer="FW", **OK)
+    assert set(out.unbound_inputs) == {"causal_policy_id", "resolver_policy_id", "temporal_contract_id", "created_ts", "target_consumer"}      # identity, key, watermark came from held facts
+    g2, nd2 = _stored(window=False)
+    o2 = V.to_v038(nd2, identity=IDF, target_consumer="FW", **OK)
+    assert {"identity.manifest_or_dataset_binding_id", "identity.scope", "identity.window_fence_id"} <= set(o2.unbound_inputs) and "identity.consumer_id" not in o2.unbound_inputs
+    assert "SYNTHETIC" in G.SimulatedGateway.complete_non_delivery.__doc__ and "UNBOUND" in G.SimulatedGateway.complete_non_delivery.__doc__
+
+WM11 = V.VisibilityWatermark(1, 11)                                                                                 # a bare in-memory status authority exposes no log position: supplied (unbound) here
+
+def _restart(raw):
+    gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw); gw.final_store.recover(); return gw       # empty window cache: no resolve_window call has run in this process
+
+def test_completion_after_durable_restart_uses_the_consumer_qualified_store_with_no_warmup_or_reevaluation():
+    raw = InMemoryObjectStore(); gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    first = gw.resolve_window("w1", IDF, _entry(), I, I, 3, 10, _health(ok=False), observed_at=11, data_vintage_mode="ORIGINAL_AS_OBSERVED")
+    fresh = _restart(raw); assert fresh.outcome("w1", "FW") is None                                              # the in-memory path would find nothing
+    out = fresh.complete_non_delivery("w1", "FW", wm=WM11, target_consumer="FW", **OK)
+    assert out.identity == IDF and out.request_id == first.request_id and fresh.final_store.evaluations == 0
+    for who in ("ML", "THIRD"):                                                                                   # another consumer cannot substitute for the requested window
+        with pytest.raises(Refusal): fresh.complete_non_delivery("w1", who, wm=WM11, target_consumer="FW", **OK)
+
+def test_a_same_named_legacy_request_or_another_consumers_window_cannot_substitute():
+    raw = InMemoryObjectStore(); gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    gw.resolve_window("w1", IDF, _entry(), I, I, 3, 10, _health(ok=False), observed_at=11, data_vintage_mode="ORIGINAL_AS_OBSERVED")
+    gw.resolve_window("w1", V.FinalResolutionIdentity("ML", "MAN-ML", "EURUSD", "WIN-9"), _entry(), I, I, 3, 10, _health(ok=False), observed_at=11, data_vintage_mode="ORIGINAL_AS_OBSERVED")
+    gw.resolve("q", _entry(), I, I, 4, 7, _health(ok=False), True, consumer_id="ML")                              # legacy request-id route, stored consumer ML
+    gw.resolve("w1x", _entry(), I, I, 4, 7, _health(ok=False), True, consumer_id=None)                            # unlabelled legacy route
+    fresh = _restart(raw)
+    a = fresh.complete_non_delivery("w1", "FW", wm=WM11, target_consumer="FW", **OK); b = fresh.complete_non_delivery("w1", "ML", wm=WM11, target_consumer="ML", **OK)
+    assert (a.identity.manifest_or_dataset_binding_id, b.identity.manifest_or_dataset_binding_id) == ("MAN-1", "MAN-ML")      # each consumer gets only its own window
+    fresh._outcomes["w1"] = gw.outcome("q")                                                                       # a legacy outcome under the SAME request name does not displace the window
+    assert fresh.complete_non_delivery("w1", "FW", wm=WM11, target_consumer="FW", **OK).identity == IDF
+    with pytest.raises(Refusal) as e: gw.complete_non_delivery("q", "FW", identity=IDF, wm=WM11, target_consumer="FW", **OK)
+    assert e.value.code == "NON_DELIVERY_CONSUMER_MISMATCH"                                                       # explicit consumer checked against the stored record's consumer
+    un = gw.complete_non_delivery("w1x", None, identity=IDF, key=V.ExpectedDependencyKey("f1", "STEP_INDEX", 4, "ORIGINAL_AS_OBSERVED"), wm=V.VisibilityWatermark(1, 7), target_consumer="FW", **OK)
+    assert un.request_id == "w1x"                                                                                 # the old unlabelled route still works

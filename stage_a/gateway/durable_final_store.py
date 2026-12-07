@@ -17,7 +17,8 @@ _ND_V0 = frozenset(("request_id", "feature_id", "feature_version", "reason", "fe
 _ND_V1 = _ND_V0 | frozenset(("observed_state", "observed_available_asof", "dependency_ref", "bound_health_resolution_ref", "bound_health_resolved_at"))      # BATCH 86 layout
 _ND_V2 = _ND_V1 | frozenset(("consumer_id", "target_consumer", "manifest_or_dataset_binding_id", "scope", "window_fence_id", "step_index", "data_vintage_mode", "vintage_ref", "instrument_id", "timeframe_id", "status_log_position", "status_log_ref", "resolver_observed_time"))      # layout of #407 at 11be3522
 _V038_V0 = frozenset(("request_id", "identity", "status", "target_consumer", "eligibility_as_of_t", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "watermark", "omissions", "reason_codes", "created_ts", "issuer", "bound_health_resolution_ref", "bound_health_resolved_at"))      # before the two retained policy Refs
-_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2), V.NonDeliveryResolutionV038: (_V038_V0,), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_V038_V1 = _V038_V0 | frozenset(("causal_policy_ref", "temporal_contract_ref"))      # with the retained Refs, before `unbound_inputs`
+_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
@@ -40,6 +41,22 @@ def decode(j):
                 raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")
             return cls(**{k: decode(v) for k, v in j["f"].items()})
     raise Refusal("tag", code="FINAL_OUTCOME_CODEC_UNKNOWN_TAG")
+def _expand_historical(j):
+    """Expand ONLY the documented historical layout defaults of an ENCODED record: a tagged class whose field set is exactly one of its known historical layouts gains each missing field at its declared default (encoded). Everything else is returned
+    unchanged, so a record that is merely missing fields (any other set) is never completed. Works on the encoded JSON tree; no object equality is involved."""
+    if isinstance(j, list): return [_expand_historical(i) for i in j]
+    if isinstance(j, dict):
+        if set(j) == {"$tu"} and isinstance(j["$tu"], list): return {"$tu": [_expand_historical(i) for i in j["$tu"]]}
+        if set(j) == {"$t", "f"} and j["$t"] in _CLASSES and isinstance(j["f"], dict):
+            cls = _CLASSES[j["$t"]]; f = {k: _expand_historical(v) for k, v in j["f"].items()}
+            if frozenset(f) in _LEGACY_FIELD_SETS.get(cls, ()):
+                for fld in dataclasses.fields(cls):
+                    if fld.name not in f:
+                        if fld.default is dataclasses.MISSING: raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")
+                        f[fld.name] = encode(fld.default)
+            return {"$t": j["$t"], "f": f}
+    return j
+
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _ident_key(identity): return "final-resolution/id/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _pin_key(identity): return "final-resolution/pin/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
@@ -73,7 +90,9 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             self._check_held(identity); had = identity in self._pins
             super().set_pin(identity, pin, facts)
             rec = _dump({"identity": encode(identity), "pin": self._pins[identity], "facts": self._facts[identity]}); k = _pin_key(identity)
-            def same(b): d = json.loads(b); return d["identity"] == encode(identity) and d["pin"] == pin
+            def same(b):
+                try: d = json.loads(b); return _dump(d["identity"]) == _dump(encode(identity)) and _dump(d["pin"]) == _dump(pin)      # type-preserving
+                except Exception: return False
             try: self._put(k, rec, same)
             except FinalResolutionWriteNotCommitted as e:
                 if not had: self._pins.pop(identity, None); self._facts.pop(identity, None)
@@ -102,8 +121,8 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             def same_final(b, _id=identity, _out=out):
                 """REPLAY, not byte equality of a re-encoding: the stored record is the original immutable outcome and is NEVER rewritten. A record committed under an earlier known layout decodes to the same outcome (new optional fields None) and is the SAME decision; a different outcome, a different identity or an unreadable record is a conflict (IntegrityFailure)."""
                 try:
-                    d = json.loads(b)
-                    return d["identity"] == encode(_id) and decode(d["outcome"]) == _out
+                    d = json.loads(b)      # TYPE-PRESERVING: compare canonical JSON text (true != 1, 1 != 1.0) after expanding only documented historical-layout defaults; decoded Python equality would treat them as equal
+                    return _dump(d["identity"]) == _dump(encode(_id)) and _dump(_expand_historical(d["outcome"])) == _dump(encode(_out))
                 except Exception: return False
             try: self._put(k, rec, same_final)
             except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)

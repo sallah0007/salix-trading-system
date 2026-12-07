@@ -79,6 +79,7 @@ class NonDeliveryResolutionV038:
     omissions: Tuple[StructuredOmission, ...]; reason_codes: Tuple[str, ...]; created_ts: int
     issuer: str = "TRACKER_CONSUMER_GATEWAY"
     bound_health_resolution_ref: Optional[Ref] = None; bound_health_resolved_at: Optional[int] = None
+    unbound_inputs: Tuple[str, ...] = ()      # names of values supplied by the CALLER that the Gateway did not hold (never bound to a governed source); empty only for a record built entirely from held facts
     causal_policy_ref: Optional[Ref] = None; temporal_contract_ref: Optional[Ref] = None      # the Refs the Gateway held behind SOURCE/VINTAGE/CAUSAL_POLICY_ID and TEMPORAL_CONTRACT_ID (evidence; the ID strings are supplied and unverifiable against them: no source defines the mapping)
     def __post_init__(self):
         for n in ("request_id", "status", "target_consumer", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "issuer"):      # R56 s36 (Contract V0.38 NON_DELIVERY_RESOLUTION field list): exact non-empty str
@@ -90,6 +91,7 @@ class NonDeliveryResolutionV038:
         if type(self.omissions) is not tuple or any(type(o) is not StructuredOmission for o in self.omissions): raise Refusal("omissions", code="NON_DELIVERY_OMISSIONS_NOT_STRUCTURED")      # "Free-form omission text alone is insufficient"
         if type(self.reason_codes) is not tuple or not self.reason_codes or any(type(c) is not str or not c for c in self.reason_codes): raise Refusal("reason_codes", code="NON_DELIVERY_REASON_CODES_MALFORMED")
         if self.bound_health_resolved_at is not None and not is_ts(self.bound_health_resolved_at): raise Refusal("bound_health_resolved_at", code="NON_DELIVERY_TIMESTAMP_MALFORMED")
+        if type(self.unbound_inputs) is not tuple or any(type(n) is not str or not n for n in self.unbound_inputs): raise Refusal("unbound_inputs", code="NON_DELIVERY_UNBOUND_INPUTS_MALFORMED")
         for _n in ("causal_policy_ref", "temporal_contract_ref"):
             if getattr(self, _n) is not None and type(getattr(self, _n)) is not Ref: raise Refusal(_n, code="NON_DELIVERY_POLICY_REF_MALFORMED")
         if self.bound_health_resolution_ref is not None and type(self.bound_health_resolution_ref) is not Ref: raise Refusal("bound_health_resolution_ref", code="NON_DELIVERY_HEALTH_EVIDENCE_MALFORMED")
@@ -288,17 +290,19 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
             observed_state: Optional[str] = None, observed_asof: Optional[int] = None) -> NonDeliveryResolutionV038:
     """Convert a stored compact outcome. Every value the Gateway HELD is taken from `nd`; a caller argument may supply a value the Gateway did not hold, never contradict one it did. Values that no source-backed input yields
     (policy ids, temporal contract id, created_ts) have NO default: absent => refusal naming them. Health fields come only from nd."""
+    unbound = ["causal_policy_id", "resolver_policy_id", "temporal_contract_id", "created_ts"]      # never held by the Gateway: always caller-supplied
     def pick(name, held, arg):
         if held is not None and arg is not None and held != arg: raise Refusal(name, code="TO_V038_EVIDENCE_CONFLICT")
+        if held is None and arg is not None: unbound.append(name)
         return held if held is not None else arg
     for n, v in (("causal_policy_id", causal_policy_id), ("resolver_policy_id", resolver_policy_id), ("temporal_contract_id", temporal_contract_id), ("created_ts", created_ts)):
         if v is None: raise Refusal(n, code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
     g = lambda n: getattr(nd, n, None)
     # identity: EACH held part is compared to the supplied identity even when the held group is incomplete (e.g. `resolve` holds the consumer but no window); the supplied identity completes what is not held
     if identity is not None:
-        for n, held, got in (("identity.consumer_id", g("consumer_id"), identity.consumer_id), ("identity.manifest_or_dataset_binding_id", g("manifest_or_dataset_binding_id"), identity.manifest_or_dataset_binding_id),
-                             ("identity.scope", g("scope"), identity.scope), ("identity.window_fence_id", g("window_fence_id"), identity.window_fence_id)):
-            pick(n, held, got)
+        # rebuilt from CHECKED parts: a known stored part (e.g. the manifest/dataset binding id) survives a supplied identity that omits it
+        identity = FinalResolutionIdentity(pick("identity.consumer_id", g("consumer_id"), identity.consumer_id), pick("identity.manifest_or_dataset_binding_id", g("manifest_or_dataset_binding_id"), identity.manifest_or_dataset_binding_id),
+                                           pick("identity.scope", g("scope"), identity.scope), pick("identity.window_fence_id", g("window_fence_id"), identity.window_fence_id))
     else:
         miss = [n for n in ("consumer_id", "scope", "window_fence_id") if not g(n)]
         if miss: raise Refusal("identity parts not held and not supplied: " + ",".join(miss), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
@@ -314,6 +318,7 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
     kind, val = ("STEP_INDEX", hs) if hs is not None else ((key.time_kind, key.time_value) if key is not None else (None, None))
     vint = hv if hv is not None else (key.data_vintage_mode if key is not None else None)
     if val is None or vint is None: raise Refusal("expected_key " + ("step_index " if val is None else "") + ("data_vintage_mode" if vint is None else ""), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")      # not held and not supplied
+    if key is not None: unbound += [n for n, held in (("expected_key.step_index", hs), ("expected_key.data_vintage_mode", hv)) if held is None]
     key = ExpectedDependencyKey(nd.feature_version, kind, val, vint, key.scope if key is not None else None)
     # watermark: position, observed time and log reference each compared; held parts are never replaced
     hp, ho, hr = g("status_log_position"), g("resolver_observed_time"), g("status_log_ref")
@@ -324,13 +329,14 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
     pos = hp if hp is not None else (wm.status_log_position if wm is not None else None); obs = ho if ho is not None else (wm.observed_time if wm is not None else None)
     ref = hr if hr is not None else (wm.status_log_ref if wm is not None else None)
     if pos is None or obs is None: raise Refusal("RESOLUTION_VISIBILITY_WATERMARK " + ("status_log_position " if pos is None else "") + ("observed_time" if obs is None else ""), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    if wm is not None and hr is None and wm.status_log_ref is not None: unbound.append("watermark.status_log_ref")
     wm = VisibilityWatermark(pos, obs, ref)
     observed_state = pick("observed_state", g("observed_state"), observed_state); observed_asof = pick("observed_available_asof", g("observed_available_asof"), observed_asof)
     om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, observed_state, observed_asof, g("dependency_ref"))
     return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason), target_consumer, nd.fence,
                                      causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts,
                                      bound_health_resolution_ref=g("bound_health_resolution_ref"), bound_health_resolved_at=g("bound_health_resolved_at"),
-                                     causal_policy_ref=g("source_or_causal_policy_ref"), temporal_contract_ref=g("temporal_ref"))
+                                     causal_policy_ref=g("source_or_causal_policy_ref"), temporal_contract_ref=g("temporal_ref"), unbound_inputs=tuple(dict.fromkeys(unbound)))
 
 # ---- BOTH: one request, two consumers -> two separate packages, bindings and final resolutions -------------------------------
 # Connected Contract V0.37 H1: CONSUMER_ID = FW | ML | other authorized consumer; PACKAGE_CLASS = FW_PACKAGE | ML_PACKAGE | NEUTRAL...;

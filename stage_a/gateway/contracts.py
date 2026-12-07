@@ -292,11 +292,22 @@ class SimulatedGateway:
         return self._window_issued.setdefault((cid, request_id), canon)
 
     def complete_non_delivery(self, request_id: str, consumer_id: Optional[str] = None, **completion):
-        """OWNING CALLER for the V0.38 form of a STORED ordinary refusal: reads the stored outcome (replay/readback, never re-evaluates) and completes it with `v038.to_v038`. `completion` carries only values the Gateway does not hold
-        (policy ids, temporal contract id, created_ts and any identity/target/key/watermark part not held); each is checked against the stored facts. Nothing is minted here and a supplied value is NOT an authority: qualification of those inputs stays held."""
+        """OWNING CALLER for the V0.38 SYNTHETIC PROJECTION of a STORED ordinary refusal. It reads the stored outcome (replay/readback, never re-evaluates) and completes it with `v038.to_v038`.
+        LIMIT (explicit): every value in `completion` that the Gateway did not itself hold is an UNBOUND caller input (policy ids, temporal contract id, created_ts, any identity/target/key/watermark part not held). Each is
+        checked against the stored facts and listed in the result's `unbound_inputs`, but none is an admitted source or an authority; nothing is minted and the projection is not a qualified NON_DELIVERY_RESOLUTION.
+        LOOKUP: with a consumer, a recovered/replayed WINDOW is found through the final store's consumer-qualified `identity_of` then `outcome_for` (works after durable recovery with an empty in-memory cache; a different consumer
+        cannot substitute); otherwise the consumer-qualified window cache, then the legacy request-id route for the unlabelled caller. A stored record that names a consumer must name the requested one."""
         from . import v038 as V
-        o = self.outcome(request_id, consumer_id)
+        o = None
+        fs = self.final_store
+        if consumer_id is not None and fs is not None:
+            ident = fs.identity_of(consumer_id, request_id)
+            if ident is not None:
+                if ident.consumer_id != consumer_id: raise Refusal(request_id, code="NON_DELIVERY_CONSUMER_MISMATCH")
+                o = fs.outcome_for(ident)
+        if o is None: o = self.outcome(request_id, consumer_id)
         if type(o) is not NonDeliveryResolution: raise Refusal(request_id, code="NO_STORED_NON_DELIVERY_FOR_REQUEST")
+        if consumer_id is not None and o.consumer_id is not None and o.consumer_id != consumer_id: raise Refusal(request_id, code="NON_DELIVERY_CONSUMER_MISMATCH")      # a same-named request of another consumer is not this window; a legacy record that does not name its consumer is accepted as before
         return V.to_v038(o, **completion)
 
     def record_late_evidence(self, request_id: str, available_asof: int, publish_log_position: int, watermark, *, omitted_by_resolver: bool = True, consumer_id: Optional[str] = None) -> "LateEvidence":

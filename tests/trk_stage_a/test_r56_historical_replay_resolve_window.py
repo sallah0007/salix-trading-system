@@ -60,3 +60,33 @@ def test_a_corrupt_stored_record_is_refused_at_recovery_and_at_replay():
     raw2, _, _ = _raw_seed("v0"); k2 = D._ident_key(IDF); d = json.loads(raw2.get(k2)[0]); d["outcome"]["f"]["consumer_id"] = None          # a half-new layout (v0 plus one new field) is neither known layout
     raw2._d[k2] = (D._dump(d), raw2.get(k2)[1])
     with pytest.raises(Refusal): D.DurableFinalResolutionStore(raw2).recover()
+
+
+def _fence1(raw):
+    gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    return gw, gw.resolve_window("w1", IDF, _entry(), I, I, 3, 1, _health(ok=False))
+
+def test_replay_comparison_is_type_preserving_and_a_differently_typed_record_is_refused():
+    raw = InMemoryObjectStore(); gw, out = _fence1(raw); assert out.fence == 1 and type(out.fence) is int
+    k = D._ident_key(IDF); d = json.loads(raw.get(k)[0]); assert d["outcome"]["f"]["fence"] == 1
+    again = gw.resolve_window("w2", IDF, _entry(), I, I, 3, 1, _health(ok=False)); assert again == out and gw.final_store.evaluations == 1      # current layout readback succeeds
+    d["outcome"]["f"]["fence"] = True                                                                              # True == 1 in Python: decoded-object equality would have accepted this
+    raw._d[k] = (D._dump(d), raw.get(k)[1])
+    with pytest.raises(IntegrityFailure): gw.resolve_window("w3", IDF, _entry(), I, I, 3, 1, _health(ok=False))
+    assert gw.final_store.evaluations == 1
+
+@pytest.mark.parametrize("layout", ["v0", "v1", "v2"])
+def test_a_typed_difference_in_a_historical_layout_record_is_refused_while_its_original_bytes_replay(layout):
+    raw = InMemoryObjectStore(); gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    gw.resolve_window("w1", IDF, _entry(), I, I, 3, 1, _health(ok=False))
+    orig = _relayout(raw, {"v0": V0, "v1": V1, "v2": V2}[layout]); k = D._ident_key(IDF)
+    ok = _gw(avail=4); ok.final_store = D.DurableFinalResolutionStore(raw); ok.final_store.recover()
+    assert ok.resolve_window("w9", IDF, _entry(), I, I, 3, 1, _health(ok=False)).fence == 1 and raw.get(k)[0] == orig and ok.final_store.evaluations == 0      # expanded defaults only: replays
+    d = json.loads(orig); d["outcome"]["f"]["fence"] = True; raw._d[k] = (D._dump(d), raw.get(k)[1])
+    with pytest.raises(IntegrityFailure): ok.resolve_window("w10", IDF, _entry(), I, I, 3, 1, _health(ok=False))
+
+def test_the_historical_defaults_expansion_never_completes_an_unknown_layout():
+    out = D.encode(_fence1(InMemoryObjectStore())[1]); out["f"].pop("reason")                                        # missing a REQUIRED field: not a known layout
+    with pytest.raises(Refusal): D.decode(out)
+    odd = D.encode(_fence1(InMemoryObjectStore())[1]); odd["f"].pop("scope")                                         # missing an OPTIONAL one in the current layout: not a known layout either
+    assert D._expand_historical(odd) == odd
