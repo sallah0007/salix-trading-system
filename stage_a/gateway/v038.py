@@ -24,7 +24,7 @@ _CHAIN_PREFIX = "CHAIN_STATUS_NOT_CURRENT:"
 _NOT_CURRENT_CHAIN_STATES = ("CATCHING_UP", "DEGRADED_NOT_CURRENT", "HALTED", "SUPERSEDED")      # Step 1 rev 1 decision 1: the exact known authoritative non-current chain states (tracker.chain_status); HALTED is terminal for that materialization, SUPERSEDED is a chain state, not a status
 _REJECTED_REASONS = frozenset(("FENCE_MALFORMED", "CROSS_INSTRUMENT_DENIED", "STALE_WATERMARK", "MULTIPLE_CANDIDATES", "DATA_VINTAGE_MODE_MISMATCH", "STATUS_SOURCE_SIMULATION_NOT_ALLOWED", "STATUS_SOURCE_NOT_COMMITTED_PROJECTION", "STATUS_SOURCE_CLASS_UNKNOWN",
                                "STATUS_PROJECTION_UNAVAILABLE", "NO_STATUS_AUTHORITY_FACT", "HEALTH_SNAPSHOT_MALFORMED", "HEALTH_SNAPSHOT_NOT_CONFIRMED", "HEALTH_BINDING_UNBOUND", "HEALTH_BINDING_MISMATCH", "HEALTH_SNAPSHOT_SHAPE_ONLY_NOT_ACCEPTED",
-                               "HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE", C.HEALTH_OUTAGE_REASON))      # every stronger authority failure the Gateway itself writes: REJECTED_FAIL_CLOSED (the three Health reasons: decision 2; the outage reason: decision 5)
+                               "HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE", C.HEALTH_OUTAGE_REASON, C.HEALTH_IMPACT_REASON))      # every stronger authority failure the Gateway itself writes: REJECTED_FAIL_CLOSED (the three Health reasons: decision 2; the outage reason: decision 5)
 def reason_is_known(reason) -> bool:
     """EXACT match against the reasons this Gateway writes (decision 1: unknown or malformed reasons and suffixes are never readiness, never delay and never certify evidence)."""
     if type(reason) is not str: return False

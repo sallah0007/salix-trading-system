@@ -176,11 +176,18 @@ def test_records_committed_before_this_layout_replay_with_their_original_bytes_a
     raw = InMemoryObjectStore(); gw = fresh(raw, None, Tick(), wired=False)
     if kind == "absence": gw.rows.clear()
     out = gw.resolve_window("w", IDF, _entry(opt=(kind == "absence")), I, I, 3, 10, _health(ok=True))
-    k = D._ident_key(IDF); d = json.loads(raw.get(k)[0]); d["outcome"]["f"].pop("resolver_policy_ref"); nb = D._dump(d); raw._d[k] = (nb, raw.get(k)[1])
+    k = D._ident_key(IDF); d = json.loads(raw.get(k)[0]); d["outcome"]["f"].pop("resolver_policy_ref"); d["outcome"]["f"].pop("request_semantics", None); nb = D._dump(d); raw._d[k] = (nb, raw.get(k)[1])
     reg = reg_ok(); g2 = fresh(raw, reg, Tick()); 
     if kind == "absence": g2.rows.clear()
     g2.final_store.recover(); back = g2.resolve_window("w2", IDF, _entry(opt=(kind == "absence")), I, I, 3, 10, _health(ok=True))
     assert back == out and back.resolver_policy_ref is None and raw.get(k)[0] == nb and reg.calls == 0 and g2.final_store.evaluations == 0       # not rewritten, not backfilled
+
+def test_a_binding_committed_before_request_semantics_replays_with_its_original_bytes_and_none():
+    raw = InMemoryObjectStore(); gw = fresh(raw, None, Tick(), wired=False)
+    out = gw.resolve_window("w", IDF, _entry(), I, I, 3, 10, _health(ok=True))
+    k = D._ident_key(IDF); d = json.loads(raw.get(k)[0]); d["outcome"]["f"].pop("request_semantics"); nb = D._dump(d); raw._d[k] = (nb, raw.get(k)[1])      # the layout between the retained policy reference and the request basis (STEP 1 G4)
+    g2 = fresh(raw, reg_ok(), Tick()); g2.final_store.recover(); back = g2.resolve_window("w2", IDF, _entry(), I, I, 3, 10, _health(ok=True))
+    assert back == out and back.request_semantics is None and raw.get(k)[0] == nb and g2.final_store.evaluations == 0      # not rewritten, not backfilled, not re-evaluated
 
 def test_fw_and_ml_receiving_paths_accept_the_governed_outcomes_and_still_refuse_forgeries():
     g = fresh(InMemoryObjectStore(), reg_ok(), Tick()); idw = V.FinalResolutionIdentity("FW", "MAN-1", "EURUSD", "WIN-FW")

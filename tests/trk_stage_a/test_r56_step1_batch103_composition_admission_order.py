@@ -96,9 +96,9 @@ class CompositionAdmissionOrder(unittest.TestCase):
         with self.assertRaises(Refusal) as x: rg.co.deliver("g1", rg.idn("FW", "G1"), other, I, I, 3, FENCE, rg.r, health=rg.impact, consumer_manifest_id="MF1", **rg.kw)
         self.assertTrue(x.exception.code.startswith("COMPOSITION_")); self.assertEqual(rg.touched(), (0, 0)); self.assertIsNone(rg.co.gateway.final_store.admission_of(rg.idn("FW", "G1")))      # refused BEFORE any admission or dependency work
         with self.assertRaises(Refusal): rg.fw("b1", "B0")                                                                          # a TIMELY window (admitted before F) is pending until T
-        rg.clock.t = DUE; rg.impact.use = "BLOCK_PROVEN_DEPENDENCY"                                                                # at T the impact decision BLOCKS: the legitimate consumer check still refuses; nothing is recorded
+        rg.clock.t = DUE; rg.impact.use = "BLOCK_PROVEN_DEPENDENCY"                                                                # at T the impact decision BLOCKS: with no provider attestation for T the block is HELD (O-9); nothing is recorded
         with self.assertRaises(Refusal) as y: rg.fw("b1", "B0")
-        self.assertEqual(y.exception.code, "HEALTH_IMPACT_BLOCK_PROVEN_DEPENDENCY"); self.assertIsNone(rg.stored("FW", "B0")); self.assertEqual(rg.touched()[0], 1)
+        self.assertEqual(y.exception.code, "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD"); self.assertIsNone(rg.stored("FW", "B0")); self.assertEqual(rg.touched()[0], 1)
     def test_the_ordinary_factory_default_without_settlement_holds_a_fresh_window_on_both_paths(self):
         for which, kind in (("fw", "FW"), ("ml", "ML")):
             rg = Rig103(wired=False); rg.clock.t = FENCE - 1

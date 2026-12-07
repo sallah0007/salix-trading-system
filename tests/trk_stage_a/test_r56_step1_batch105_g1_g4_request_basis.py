@@ -23,7 +23,7 @@ class Reg14:
         self.calls += 1
         if self.boom: raise OSError("registry down")
         return list(self.entries)
-    def sub(self, kind, n): return RP.causal_subject(kind, self.rg.e.feature_id, self.rg.e.feature_version, "XAUUSD", n)
+    def sub(self, kind, n): return RP.causal_subject(kind, self.rg.e.feature_id, self.rg.e.feature_version, "XAUUSD", n, "M-A" if kind == "FW" else "D-" + n)      # O-12: the governed manifest/dataset binding id is part of the subject
     def bind(self, kind, n, ref=CP, *, role=RP.CAUSAL_POLICY_ROLE, state=RP.CURRENT, binds="SUBJECT", idstr="causal-request-fixture"):
         self.entries.append(RP.GovernedEntry(ref, idstr, state, role=role, binds=self.sub(kind, n) if binds == "SUBJECT" else binds))
     def set_state(self, ref, state): self.entries = [replace(e, state=state) if e.ref == ref else e for e in self.entries]
@@ -35,11 +35,11 @@ def wire(rg, reg=None):
     rg.reg = reg; rg.mr = CR.ManifestRegistry(label_access_classes=frozenset({"LA"}), missingness_behaviors=frozenset({"MB"}), feature_key_of=lambda e: ("F", 1), instrument_of=lambda b: "XAUUSD", timeframe_of=lambda b: "H4")
     rg.co.gateway.set_policy_authority(reg, POL); rg.co.gateway.request_manifests = rg.mr; rg.co._gf = gf
     return rg
-def manifest(kind, reqs=()):
-    return CR.ConsumerRequestManifest(kind, "b", "p", "pu", "r", "a", "XAUUSD", ("H4",), "h", (0, 100), (("F", 1, "REQUIRED"),), tuple(reqs), (), (), "MB", False, "LA")
-def call(rg, which, rid, n, *, basis=None, reqs=None, vintage="ORIGINAL_AS_OBSERVED", fence=FENCE, **over):
+def manifest(kind, reqs=(), purpose="AS_KNOWN_REPLAY"):
+    return CR.ConsumerRequestManifest(kind, "b", "p", purpose, "r", "a", "XAUUSD", ("H4",), "h", (0, 100), (("F", 1, "REQUIRED"),), tuple(reqs), (), (), "MB", False, "LA")
+def call(rg, which, rid, n, *, basis=None, reqs=None, vintage="ORIGINAL_AS_OBSERVED", fence=FENCE, mpurpose="AS_KNOWN_REPLAY", **over):
     kind = dict(CALLS)[which]
-    if getattr(rg, "mr", None) is not None and (reqs is not None or rid not in rg.mr._m): rg.mr.register(rid, manifest(kind, reqs or ()))
+    if getattr(rg, "mr", None) is not None and (reqs is not None or rid not in rg.mr._m): rg.mr.register(rid, manifest(kind, reqs or (), mpurpose))
     kw = dict(rg.kw); kw.update(over)
     if which == "fw": return rg.co.deliver(rid, rg.idn("FW", n), rg.e, __import__("tests.trk_stage_a.test_boundaries", fromlist=["I"]).I, __import__("tests.trk_stage_a.test_boundaries", fromlist=["I"]).I, 3, fence, rg.r, health=rg.impact, consumer_manifest_id="MF1", request_basis=basis, **kw)
     from .test_r43_ml_integration import NONE_
@@ -148,7 +148,7 @@ class G1Causal(unittest.TestCase):
             rg = wire(Rig103()); rg.reg.bind(kind, "R3", ref=R("pol")); rg.impact.use = "BLOCK_PROVEN_DEPENDENCY"
             # an eligible, compatible row that is then refused by a LATER gate keeps the ROW's provenance
             rg.clock.t = FENCE - 1; go(rg, which, "rr", "R3", basis=basis(causal_policy_ref=R("pol"))); rg.clock.t = DUE; r = go(rg, which, "rr", "R3", basis=basis(causal_policy_ref=R("pol")))
-            self.assertEqual(r[0], "HEALTH_IMPACT_BLOCK_PROVEN_DEPENDENCY")      # review LOW-1: a post-T impact block is a technical hold with no final outcome (named open item, unchanged here)
+            self.assertEqual(r[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD")      # O-9: a post-T impact block with no provider attestation for T is HELD and escalated, no final outcome (the attested case is in HealthImpactAtSettlement)
             self.assertIsNone(stored(rg, kind, "R3"))
     # ---- G4 modes ----
     def test_corrected_or_recomputed_substitution_and_non_as_known_queries_are_rejected(self):
@@ -160,8 +160,8 @@ class G1Causal(unittest.TestCase):
                 rg = wire(Rig103()); rg.reg.bind(kind, "Q2"); timely(rg, which, "rq", "Q2", basis=basis(query=q)); self.assertEqual(stored(rg, kind, "Q2").reason, "QUERY_SEMANTICS_NOT_AS_KNOWN_AT_FENCE", (q, which))
     def test_explicit_research_purpose_with_a_corrected_mode_cannot_borrow_the_original_row(self):
         for which, kind in CALLS:
-            rg = wire(Rig103()); rg.reg.bind(kind, "Q3", ref=R("pol")); timely(rg, which, "rq", "Q3", basis=basis(mode=CORR, purpose="RESEARCH_CORRECTED", causal_policy_ref=R("pol")), vintage=CORR); st = stored(rg, kind, "Q3")
-            self.assertEqual((st.reason, st.request_semantics.purpose, st.request_semantics.mode), ("DATA_VINTAGE_MODE_MISMATCH", "RESEARCH_CORRECTED", CORR))      # the published row is ORIGINAL_AS_OBSERVED: no substitution
+            rg = wire(Rig103()); rg.reg.bind(kind, "Q3", ref=R("pol")); timely(rg, which, "rq", "Q3", basis=basis(mode=CORR, purpose="RESEARCH_CORRECTED", causal_policy_ref=R("pol")), vintage=CORR, mpurpose="RESEARCH_CORRECTED"); st = stored(rg, kind, "Q3")
+            self.assertEqual((st.reason, st.request_semantics.purpose, st.request_semantics.mode), ("DATA_VINTAGE_MODE_MISMATCH", "RESEARCH_CORRECTED", CORR))      # the manifest IS a research manifest, but the published row is ORIGINAL_AS_OBSERVED: no substitution
     def test_manifest_with_structured_requirements_for_other_dependencies_only_holds_this_one(self):
         for which, kind in CALLS:
             rg = wire(Rig103()); other = RB.VintageRequirement("OTHER", 9, ORIG, None, CP); late(rg, which, "rm", "Z1", reqs=(other,)); self.assertEqual(stored(rg, kind, "Z1").request_semantics.basis_held, "MANIFEST_VINTAGE_REQUIREMENT_MISSING_FOR_DEPENDENCY")
@@ -244,7 +244,8 @@ class ReviewFindings(unittest.TestCase):
                 self.assertNotEqual(got[0], "DELIVERED", (name, which)); self.assertEqual(st.reason, "REQUEST_CAUSAL_POLICY_UNVERIFIED", (name, which)); self.assertEqual(rg.touched(), (1, 1))      # the row/Health were evaluated (a row exists); delivery is refused
     def test_F1_a_basis_that_pins_no_causal_reference_has_nothing_to_be_incompatible_with(self):
         for which, kind in CALLS:
-            rg = wire(Rig103()); self.assertEqual(timely(rg, which, "rf1b", "F1B", basis=basis(causal_policy_ref=None))[0], "DELIVERED")      # delivery is not a G1 case; authority for any later refusal would be held (absent reference)
+            rg = wire(Rig103()); got = timely(rg, which, "rf1b", "F1B", basis=basis(causal_policy_ref=None)); self.assertNotEqual(got[0], "DELIVERED", which)      # O-13: missing REQUIRED causal evidence cannot authorize delivery
+            self.assertEqual(stored(rg, kind, "F1B").reason, "REQUEST_CAUSAL_POLICY_REFERENCE_ABSENT")
     def test_F2_two_representations_of_the_causal_reference_must_agree(self):
         for which, kind in CALLS:
             rg = wire(Rig103()); rg.reg.bind(kind, "F2", ref=rg.e.vintage_ref); rg.reg.bind(kind, "F2")
@@ -261,7 +262,7 @@ class ReviewFindings(unittest.TestCase):
             self.assertEqual((sem.source_vintage_ref, sem.source_hold), (None, "GOVERNED_REF_NOT_FOUND"), which)
             with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("rf3", kind)
             self.assertEqual(e.exception.code, "AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
-            rg = self.rig(kind, "F3b"); rg.reg.entries.append(RP.GovernedEntry(SV, "source-vintage-fixture", RP.CURRENT)); late(rg, which, "rf3b", "F3b", basis=basis(source_vintage_ref=SV))
+            rg = self.rig(kind, "F3b"); rg.reg.entries.append(RP.GovernedEntry(SV, "source-vintage-fixture", RP.CURRENT, role=RP.SOURCE_VINTAGE_ROLE, binds=rg.reg.sub(kind, "F3b"))); late(rg, which, "rf3b", "F3b", basis=basis(source_vintage_ref=SV))
             self.assertEqual(stored(rg, kind, "F3b").request_semantics.source_vintage_ref, SV); self.assertTrue(rg.co.gateway.complete_non_delivery_authoritative("rf3b", kind).authoritative)
             rg.reg.set_state(SV, RP.REVOKED)
             with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("rf3b", kind)
@@ -269,8 +270,8 @@ class ReviewFindings(unittest.TestCase):
     def rig(self, kind, n):
         rg = wire(Rig103()); rg.reg.bind(kind, n); return rg
     def test_F4_a_legacy_ML_caller_without_a_basis_is_unchanged_including_its_pin(self):
-        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED"); rg.clock.t = DUE
-        got = go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED"); self.assertEqual(got[0], "VINTAGE_MODE_MIXED_OR_SUBSTITUTED")      # as before Batch 105: the receiver refuses; NO Gateway mismatch record is stored by the view mode alone
+        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); rg.clock.t = DUE      # a manifest whose purpose this component does not classify claims nothing: the legacy route is unchanged
+        got = go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); self.assertEqual(got[0], "VINTAGE_MODE_MIXED_OR_SUBSTITUTED")      # as before Batch 105: the receiver refuses; NO Gateway mismatch record is stored by the view mode alone
         self.assertIsInstance(stored(rg, "ML", "F4"), G.Binding)      # as before Batch 105: the Gateway stored its delivery and the ML receiver refused the mixed mode; the view mode alone stored no mismatch refusal
         pin = rg.co.gateway.final_store.pin_of(rg.idn("ML", "F4")); self.assertIsNone(pin[9]); self.assertFalse(any(isinstance(x, str) and x.startswith("REQUEST_BASIS") for x in pin))      # the identity pin is the legacy one
     def test_F5_the_basis_supplied_at_first_arrival_is_pinned_before_T(self):
@@ -369,3 +370,205 @@ class SettlementZero(unittest.TestCase):
             rg2 = Rig103(); rg2.co.gateway.set_settlement_authority(G.SettlementPolicy(0, 0)); rg2.clock.t = FENCE; got = go(rg2, which, "s2", "S2"); self.assertEqual(got[0], "NON_DELIVERY" if which == "fw" else "EXCLUDED"); self.assertEqual(stored(rg2, kind, "S2").reason, G.LATE_ADMISSION_REASON)
 
 if __name__ == "__main__": unittest.main()
+
+
+def set_row_mode(rg, mode):
+    """FIXTURE: re-label every published row with `mode` (the rig publishes ORIGINAL rows only). Rows are frozen: replaced, never mutated."""
+    import dataclasses
+    from stage_a.schema.encoding import CodeTables
+    from .test_boundaries import ENUMS
+    g = rg.co.gateway; t = CodeTables(enums=dict(ENUMS, DATA_VINTAGE_MODE=dict(ENUMS["DATA_VINTAGE_MODE"], CURRENT_CORRECTED=7, CURRENT_RECOMPUTED=8)), ref_types={"R": 1}); g.t = t; rg.kw = dict(rg.kw, tables=t)      # FIXTURE code table that also knows the two current modes
+    for k, rows in list(g.rows.items()): g.rows[k] = [dataclasses.replace(r, data_vintage_mode=mode) for r in rows]
+
+class ManifestPurposeBinding(unittest.TestCase):
+    """Manager item 1 (Batch 105 follow-up): the caller is bound to the ADMITTED manifest's purpose on every route, with or without a structured vintage requirement; matching authorized research is accepted; both ordinary consumers through their actual receivers."""
+    def rg(self, kind, n):
+        rg = wire(Rig103()); rg.reg.bind(kind, n, ref=R("pol")); return rg
+    def test_an_as_known_manifest_cannot_be_turned_into_corrected_research_by_a_caller_override(self):
+        for which, kind in CALLS:
+            for mode in (CORR, RECO):
+                n = "P1" + mode[8]; rg = self.rg(kind, n); set_row_mode(rg, mode)
+                got = timely(rg, which, "rp1" + n, n, basis=basis(mode=mode, purpose="RESEARCH_CORRECTED", causal_policy_ref=R("pol")), vintage=mode)      # the manifest (no structured requirement) is AS_KNOWN_REPLAY
+                self.assertNotEqual(got[0], "DELIVERED", (which, mode)); st = stored(rg, kind, n)
+                self.assertEqual((st.reason, st.request_semantics.basis_held), ("REQUEST_VINTAGE_BASIS_UNRESOLVED", "REQUEST_BASIS_PURPOSE_DISAGREES_WITH_MANIFEST"), (which, mode))
+    def test_a_mode_override_with_no_basis_at_all_is_also_refused_under_an_as_known_manifest(self):
+        for which, kind in CALLS:
+            rg = self.rg(kind, "P2"); set_row_mode(rg, CORR); kw = dict(data_vintage_mode=CORR) if which == "fw" else dict(vintage=CORR)
+            got = timely(rg, which, "rp2", "P2", **kw); self.assertNotEqual(got[0], "DELIVERED", which)
+            self.assertEqual(stored(rg, kind, "P2").reason, "AS_KNOWN_REQUIRES_ORIGINAL_AS_OBSERVED", which)
+    def test_the_original_as_observed_control_still_delivers_under_the_as_known_manifest(self):
+        for which, kind in CALLS:
+            rg = self.rg(kind, "P3"); self.assertEqual(timely(rg, which, "rp3", "P3", basis=basis(purpose="AS_KNOWN_REPLAY", causal_policy_ref=R("pol")))[0], "DELIVERED", which)
+            rg = self.rg(kind, "P3b"); self.assertEqual(timely(rg, which, "rp3b", "P3b", basis=basis(causal_policy_ref=R("pol")))[0], "DELIVERED", which)      # a caller that names no purpose adopts the manifest's
+    def test_matching_authorized_research_on_a_research_manifest_delivers_corrected_and_recomputed_rows_with_and_without_a_structured_requirement(self):
+        for which, kind in CALLS:
+            for mode in (CORR, RECO):
+                for structured in (False, True):
+                    n = "P4" + mode[8] + str(int(structured)); rg = self.rg(kind, n); set_row_mode(rg, mode)
+                    reqs = (RB.VintageRequirement("F", 1, mode, None, R("pol")),) if structured else None
+                    got = timely(rg, which, "rp4" + n, n, basis=basis(mode=mode, purpose="RESEARCH_CORRECTED", causal_policy_ref=R("pol")), vintage=mode, mpurpose="RESEARCH_CORRECTED", reqs=reqs)
+                    self.assertEqual(got[0], "DELIVERED", (which, mode, structured)); self.assertEqual(rg.co.gateway.final_store.outcome_for(rg.idn(kind, n)).entry.data_vintage_mode, mode)
+    def test_research_manifest_does_not_authorize_a_different_purpose_or_an_unclassified_one(self):
+        for which, kind in CALLS:
+            rg = self.rg(kind, "P5"); set_row_mode(rg, CORR); timely(rg, which, "rp5", "P5", basis=basis(mode=CORR, purpose="AS_KNOWN_REPLAY", causal_policy_ref=R("pol")), vintage=CORR, mpurpose="RESEARCH_CORRECTED")
+            self.assertEqual(stored(rg, kind, "P5").request_semantics.basis_held, "REQUEST_BASIS_PURPOSE_DISAGREES_WITH_MANIFEST", which)      # the caller cannot downgrade the owner's purpose either
+            rg = self.rg(kind, "P5b"); timely(rg, which, "rp5b", "P5b", basis=basis(causal_policy_ref=R("pol")), mpurpose="odd-purpose"); self.assertEqual(stored(rg, kind, "P5b").reason, "REQUEST_PURPOSE_UNKNOWN", which)      # fail closed on a purpose nothing classifies
+    def test_manifest_requirement_mode_and_the_callers_mode_must_still_agree_on_a_research_manifest(self):
+        for which, kind in CALLS:
+            rg = self.rg(kind, "P6"); set_row_mode(rg, CORR); timely(rg, which, "rp6", "P6", basis=basis(mode=RECO, purpose="RESEARCH_CORRECTED", causal_policy_ref=R("pol")), vintage=RECO, mpurpose="RESEARCH_CORRECTED", reqs=(RB.VintageRequirement("F", 1, CORR, None, R("pol")),))
+            self.assertEqual(stored(rg, kind, "P6").request_semantics.basis_held, "REQUEST_BASIS_REPRESENTATIONS_DISAGREE", which)
+    def test_O16_every_supplied_mode_representation_must_agree_whatever_the_argument_order(self):
+        b = basis(mode=CORR, purpose="RESEARCH_CORRECTED")
+        for order in ((CORR, ORIG), (ORIG, CORR), (None, ORIG), (ORIG, None), (RECO, CORR), (CORR, RECO)):
+            self.assertEqual(RB.merge(b, None, order, "RESEARCH_CORRECTED").held, "REQUEST_BASIS_MODE_REPRESENTATIONS_DISAGREE", order)
+        for order in ((CORR, CORR), (None, CORR), (CORR, None), (None, None)): self.assertIsNone(RB.merge(b, None, order, "RESEARCH_CORRECTED").held, order)
+
+
+CPB = Ref("CAUSAL_POLICY_REF", b"causal-request-fixture-b", b"1", b"\xcc" * 32)      # FIXTURE second, genuinely valid causal policy (policy B)
+HIST = lambda: G.SettlementPolicy(3, 1, lambda t: (S, 5, G.RULESET_REVISION))      # FIXTURE owning-source history for the recorded receipt time (lag as the rig certifies)
+
+class FirstBasisContinuity(unittest.TestCase):
+    """Manager item 2: the FIRST admitted request basis stays associated with its original receipt across missing certification, failed first pin writes, retries and fresh-process recovery; a basis first supplied by a later attempt (policy B) is NEVER attached to the earlier receipt (policy A); otherwise authoritative use is held until the original is proved."""
+    def rig(self, kind, n):
+        rg = wire(Rig103()); rg.reg.bind(kind, n, ref=R("pol")); rg.reg.bind(kind, n, ref=CPB, idstr="causal-request-fixture-b"); return rg
+    A = staticmethod(lambda: basis(causal_policy_ref=R("pol")))
+    B = staticmethod(lambda: basis(causal_policy_ref=CPB))
+    def gap(self, rg):
+        rg.co.gateway.set_settlement_authority(G.SettlementPolicy(S, None)); rg.clock.t = FENCE - 1
+    def test_a_certification_hold_at_first_arrival_pins_policy_A_with_the_receipt_and_B_is_refused_after_recovery(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "C1"); idn = rg.idn(kind, "C1"); self.gap(rg)
+            self.assertEqual(go(rg, which, "rc1", "C1", basis=self.A())[0], "SETTLEMENT_BOUND_UNAVAILABLE", which); self.assertIsNotNone(rg.co.gateway.final_store.pin_of(idn), which)      # the basis is recorded WITH the receipt although no decision was possible
+            gw = restart(rg); gw.set_settlement_authority(HIST()); rg.clock.t = DUE      # fresh process, the owning source now establishes the original basis
+            self.assertEqual(go(rg, which, "rc1", "C1", basis=self.B())[0], "RESOLUTION_IDENTITY_PARAMETERS_DIFFER", which); self.assertIsNone(stored(rg, kind, "C1"))      # valid policy B is never attached to the receipt made under A
+            self.assertEqual(go(rg, which, "rc1", "C1", basis=self.A())[0], "DELIVERED", which)      # unchanged-policy control: the same basis completes the window
+            self.assertEqual(rg.co.gateway.final_store.facts_of(idn).get("basis_unproven"), None, which)
+    def test_a_failed_first_pin_write_never_lets_a_later_policy_B_attach_to_the_receipt_made_under_A(self):
+        for which, kind in CALLS:
+            for fresh in (False, True):
+                n = "C2" + str(int(fresh)); rg = self.rig(kind, n); fs = rg.co.gateway.final_store; orig = fs.set_pin
+                def boom(*a, **k): raise OSError("pin store down")
+                fs.set_pin = boom; rg.clock.t = FENCE - 1
+                try: self.assertEqual(go(rg, which, "rc2" + n, n, basis=self.A())[0], "RESOLUTION_BEFORE_SETTLEMENT", which)
+                finally: fs.set_pin = orig
+                self.assertIsNone(fs.pin_of(rg.idn(kind, n)))      # the receipt exists, the original basis is NOT proved
+                if fresh: restart(rg)
+                rg.clock.t = DUE; go(rg, which, "rc2" + n, n, basis=self.B()); st = stored(rg, kind, n)
+                self.assertEqual((st.reason, st.request_semantics.basis_held, st.request_semantics.request_causal_policy_ref), ("REQUEST_VINTAGE_BASIS_UNRESOLVED", "REQUEST_BASIS_FIRST_ARRIVAL_UNPROVEN", None), (which, fresh))      # held, not delivered, B NOT recorded
+                with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("rc2" + n, kind)
+                self.assertEqual(e.exception.code, "AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD", (which, fresh))      # authoritative use is held; the compact refusal stays
+    def test_the_same_policy_after_a_failed_pin_is_also_held_because_the_original_cannot_be_proved(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "C3"); fs = rg.co.gateway.final_store; orig = fs.set_pin
+            def boom(*a, **k): raise OSError("pin store down")
+            fs.set_pin = boom; rg.clock.t = FENCE - 1
+            try: go(rg, which, "rc3", "C3", basis=self.A())
+            finally: fs.set_pin = orig
+            rg.clock.t = DUE; go(rg, which, "rc3", "C3", basis=self.A()); self.assertEqual(stored(rg, kind, "C3").request_semantics.basis_held, "REQUEST_BASIS_FIRST_ARRIVAL_UNPROVEN", which)
+    def test_a_later_attempt_that_pins_before_T_is_flagged_so_the_flag_survives_to_the_decision_and_a_restart(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "C4"); fs = rg.co.gateway.final_store; orig = fs.set_pin
+            def boom(*a, **k): raise OSError("pin store down")
+            fs.set_pin = boom; rg.clock.t = FENCE - 1
+            try: go(rg, which, "rc4", "C4", basis=self.A())
+            finally: fs.set_pin = orig
+            self.assertEqual(go(rg, which, "rc4", "C4", basis=self.B())[0], "RESOLUTION_BEFORE_SETTLEMENT", which)      # a LATER attempt (B) pins while still pending ...
+            self.assertTrue(fs.facts_of(rg.idn(kind, "C4")).get("basis_unproven"), which)      # ... flagged: B is not the first basis
+            restart(rg); rg.clock.t = DUE; go(rg, which, "rc4", "C4", basis=self.B()); self.assertEqual(stored(rg, kind, "C4").request_semantics.basis_held, "REQUEST_BASIS_FIRST_ARRIVAL_UNPROVEN", which)
+    def test_first_arrival_without_a_basis_never_lets_a_basis_first_supplied_at_T_attach_to_that_receipt(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "C5"); rg.clock.t = FENCE - 1; go(rg, which, "rc5", "C5"); rg.clock.t = DUE      # first arrival carried no basis
+            go(rg, which, "rc5", "C5", basis=self.B()); st = stored(rg, kind, "C5")
+            self.assertEqual((st.reason, st.request_semantics.basis_held), ("REQUEST_VINTAGE_BASIS_UNRESOLVED", "REQUEST_BASIS_FIRST_ARRIVAL_UNPROVEN"), which)
+    def test_controls_a_basis_pinned_at_the_first_arrival_and_repeated_unchanged_completes_after_restart(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "C6"); rg.clock.t = FENCE - 1; self.assertEqual(go(rg, which, "rc6", "C6", basis=self.A())[0], "RESOLUTION_BEFORE_SETTLEMENT", which); restart(rg); rg.clock.t = DUE
+            self.assertEqual(go(rg, which, "rc6", "C6", basis=self.A())[0], "DELIVERED", which); self.assertIsInstance(stored(rg, kind, "C6"), G.Binding)
+    def test_an_unreadable_receipt_store_fails_closed_for_the_continuity_decision(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "C7"); gw = rg.co.gateway; fs = gw.final_store; orig = fs.admission_fence_of
+            def boom(*a, **k): raise OSError("store unreadable")
+            fs.admission_fence_of = boom
+            try: self.assertTrue(gw._receipt_known(rg.idn(kind, "C7")), which)
+            finally: fs.admission_fence_of = orig
+            self.assertFalse(gw._receipt_known(rg.idn(kind, "C7")), which)
+
+
+class HealthImpactAtSettlement(unittest.TestCase):
+    """O-9 (Manager 8 Dec): the adopted Health refusal rule is applied to a consumer-closure IMPACT decision only when evidence proves the condition for the DUE POINT; missing, contradictory or indeterminate proof stays held and escalated; an unrelated dependency is untouched."""
+    def rig(self, kind, n):
+        rg = wire(Rig103()); rg.reg.bind(kind, n, ref=R("pol")); return rg
+    def block(self, rg, use="BLOCK_PROVEN_DEPENDENCY", attest=True):
+        rg.impact.use = use
+        if attest is not None: rg.c.impact_attested_at = (lambda due: attest) if not callable(attest) else attest
+    def test_a_proven_block_attested_for_T_is_a_final_refusal_for_this_dependency_only_after_its_escalation(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "H1"); self.block(rg); got = timely(rg, which, "rh1", "H1", basis=bp()); st = stored(rg, kind, "H1")
+            self.assertNotEqual(got[0], "DELIVERED", which); self.assertEqual((st.reason, st.outage_basis, st.bound_health_resolution_ref), (G.HEALTH_IMPACT_REASON, "ATTESTED_AT_SETTLEMENT_POINT", None), which)
+            self.assertEqual([e.kind for e in rg.esc.ev], ["IMPACT_FINAL_REFUSAL"], which)
+            a = rg.co.gateway.complete_non_delivery_authoritative("rh1", kind); self.assertTrue(a.authoritative); self.assertEqual(a.status, "REJECTED_FAIL_CLOSED", which)
+            rg.impact.use = "ALLOW_PROVEN_INDEPENDENT"; rg.reg.entries = [replace(e, binds=frozenset({rg.reg.sub(kind, "H1"), rg.reg.sub(kind, "H1b")})) if e.ref == R("pol") else e for e in rg.reg.entries]      # ONE shared causal policy, bound by the registry to each affected request (O-12)
+            self.assertEqual(timely(rg, which, "rh1b", "H1b", basis=bp())[0], "DELIVERED", which)      # an unrelated dependency window is protected
+    def test_missing_contradictory_or_raising_proof_is_held_and_escalated_with_no_final_outcome(self):
+        def raising(due): raise OSError("provider down")
+        for which, kind in CALLS:
+            for name, attest in (("none", None), ("false", False), ("raises", raising)):
+                n = "H2" + name; rg = self.rig(kind, n); self.block(rg, attest=attest); rg.clock.t = FENCE - 1; go(rg, which, "rh2" + n, n, basis=bp()); rg.clock.t = DUE
+                self.assertEqual(go(rg, which, "rh2" + n, n, basis=bp())[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD", (which, name)); self.assertIsNone(stored(rg, kind, n)); self.assertEqual([e.kind for e in rg.esc.ev], ["IMPACT_UNPROVEN_HOLD"], (which, name))
+                self.block(rg, attest=True); self.assertNotEqual(go(rg, which, "rh2" + n, n, basis=bp())[0], "DELIVERED", (which, name)); self.assertEqual(stored(rg, kind, n).reason, G.HEALTH_IMPACT_REASON)      # once the proof exists the window completes
+    def test_every_refuse_use_stays_a_hold_even_with_an_attestation(self):
+        for which, kind in CALLS:
+            for use in ("REFUSE_UNPROVEN_INDEPENDENCE", "REFUSE_CONSUMER_UNBOUND", "REFUSE_HEALTH_UNREADABLE", "REFUSE_ENTRY_NOT_IN_CONSUMER_CLOSURE"):
+                n = "H3" + use[-4:]; rg = self.rig(kind, n); self.block(rg, use=use, attest=True); rg.clock.t = FENCE - 1; go(rg, which, "rh3" + n, n, basis=bp()); rg.clock.t = DUE
+                self.assertEqual(go(rg, which, "rh3" + n, n, basis=bp())[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD", (which, use)); self.assertIsNone(stored(rg, kind, n))
+    def test_a_recorded_impact_refusal_needs_its_escalation_to_have_been_sent(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "H4"); self.block(rg)
+            def boom(e): raise OSError("escalation down")
+            rg.esc.emit = boom; rg.clock.t = FENCE - 1; go(rg, which, "rh4", "H4", basis=bp()); rg.clock.t = DUE
+            self.assertEqual(go(rg, which, "rh4", "H4", basis=bp())[0], "HEALTH_ESCALATION_PORT_RAISED_HELD", which); self.assertIsNone(stored(rg, kind, "H4"))
+    def test_the_legacy_route_keeps_the_earlier_technical_hold(self):
+        for which, kind in CALLS:
+            rg = Rig103(wired=False, scoped=True); rg.impact.use = "BLOCK_PROVEN_DEPENDENCY"; rg.clock.t = DUE
+            self.assertEqual(code_of(lambda: getattr(rg, which)("rh5", "H5")), "HEALTH_IMPACT_BLOCK_PROVEN_DEPENDENCY", which)
+def bp(): return basis(causal_policy_ref=R("pol"))
+def code_of(f):
+    try: f()
+    except Refusal as e: return e.code
+
+
+class SourceJoinAndPrecedence(unittest.TestCase):
+    """O-10 (join of the expected dependency to its governed source/vintage basis from the immutable record) and O-6 (authority failures proven by the status source outrank delay classification; post-fence data cannot prove a pre-fence fault)."""
+    SV1 = Ref("SOURCE_VINTAGE_REF", b"sv-one", b"1", b"\xb1" * 32); SV2 = Ref("SOURCE_VINTAGE_REF", b"sv-two", b"1", b"\xb2" * 32)
+    def src(self, rg, kind, n, ref): rg.reg.entries.append(RP.GovernedEntry(ref, ref.target_id.decode(), RP.CURRENT, role=RP.SOURCE_VINTAGE_ROLE, binds=rg.reg.sub(kind, n)))
+    def test_the_verified_source_basis_is_joined_from_the_record_and_listed_in_the_authoritative_verification(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "J1"); self.src(rg, kind, "J1", self.SV1); late(rg, which, "rj1", "J1", basis=basis(source_vintage_ref=self.SV1))
+            a = rg.co.gateway.complete_non_delivery_authoritative("rj1", kind); self.assertIn(("SOURCE_VINTAGE_BASIS_JOIN", "sv-one@1"), a.verification, which)
+    def test_two_outcomes_with_the_same_key_but_different_source_bases_hold_authoritative_completion(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "J1"); self.src(rg, kind, "J1", self.SV1)
+            late(rg, which, "rj1", "J1", basis=basis(source_vintage_ref=self.SV1))
+            self.assertTrue(rg.co.gateway.complete_non_delivery_authoritative("rj1", kind).authoritative, which)      # alone it joins unambiguously
+            rg.reg.entries.append(RP.GovernedEntry(CPB, "causal-request-fixture-b", RP.CURRENT, role=RP.CAUSAL_POLICY_ROLE, binds=rg.reg.sub(kind, "J2"))); self.src(rg, kind, "J2", self.SV2)
+            late(rg, which, "rj2", "J2", basis=basis(causal_policy_ref=CPB, source_vintage_ref=self.SV2))
+            for rid in ("rj1", "rj2"):
+                with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative(rid, kind)
+                self.assertEqual(e.exception.code, "AUTHORITATIVE_COMPLETION_SOURCE_BASIS_JOIN_AMBIGUOUS_HELD", (which, rid))
+                self.assertIsNotNone(stored(rg, kind, "J1" if rid == "rj1" else "J2"))      # the stored decisions are untouched; the synthetic projection stays available
+    def test_O6_a_status_source_authority_failure_is_not_explained_away_as_late_visibility_but_row_content_cannot_prove_a_prefence_fault(self):
+        from . import test_boundaries as TB
+        gw = TB._gw(avail=4, visible=12); gw.allow_uncommitted_status = False
+        self.assertEqual(gw.resolve("a", TB._entry(), TB.I, TB.I, 3, 10, TB._health()).reason, "STATUS_SOURCE_NOT_COMMITTED_PROJECTION")      # proven by the SOURCE itself: outranks the delay
+        gw2 = TB._gw(avail=4, visible=12, vint="EVENTUAL"); self.assertEqual(gw2.resolve("b", TB._entry(), TB.I, TB.I, 3, 10, TB._health(), data_vintage_mode="ORIGINAL_AS_OBSERVED").reason, "LATE_VISIBILITY")      # a row not yet visible is post-fence data: its own mode cannot prove a fault
+        gw3 = TB._gw(avail=4, visible=4, vint="EVENTUAL"); self.assertEqual(gw3.resolve("c", TB._entry(), TB.I, TB.I, 3, 10, TB._health(), data_vintage_mode="ORIGINAL_AS_OBSERVED").reason, "DATA_VINTAGE_MODE_MISMATCH")      # visible: the mismatch stands
+        gw4 = TB._gw(avail=4, visible=12); self.assertEqual(gw4.resolve("d", TB._entry(), TB.I, TB.I, 3, 10, TB._health()).reason, "LATE_VISIBILITY")      # authority fine: ordinary delay is still delay
+
+    def test_O12_a_shared_policy_or_a_policy_bound_to_another_manifest_binding_is_not_usable_for_this_request(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); other = RP.causal_subject(kind, rg.e.feature_id, rg.e.feature_version, "XAUUSD", "OTHER", "M-A" if kind == "FW" else "D-OTHER")
+            rg.reg.bind(kind, "S1", ref=R("pol"), binds=frozenset({other}))      # a shared policy whose registry binding does NOT list this request
+            got = timely(rg, which, "rs1", "S1", basis=basis(causal_policy_ref=R("pol"))); self.assertNotEqual(got[0], "DELIVERED", which); self.assertEqual(stored(rg, kind, "S1").reason, "REQUEST_CAUSAL_POLICY_UNVERIFIED", which)
+            rg2 = wire(Rig103()); wrong_binding = RP.causal_subject(kind, rg2.e.feature_id, rg2.e.feature_version, "XAUUSD", "S2", "OTHER-BINDING")      # right consumer/dependency/scope/window, another governed manifest/dataset binding
+            rg2.reg.bind(kind, "S2", ref=R("pol"), binds=wrong_binding); timely(rg2, which, "rs2", "S2", basis=basis(causal_policy_ref=R("pol"))); self.assertEqual(stored(rg2, kind, "S2").reason, "REQUEST_CAUSAL_POLICY_UNVERIFIED", which)
+            rg3 = wire(Rig103()); rg3.reg.bind(kind, "S3", ref=R("pol"), binds=frozenset({rg3.reg.sub(kind, "S3"), other})); self.assertEqual(timely(rg3, which, "rs3", "S3", basis=basis(causal_policy_ref=R("pol")))[0], "DELIVERED", which)      # control: the shared binding lists this exact request

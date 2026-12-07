@@ -73,20 +73,32 @@ def lookup_exact(port, ref, *, accept=(CURRENT,)) -> GovernedEntry:
     return e
 
 CAUSAL_POLICY_ROLE = "CAUSAL_POLICY"
-def causal_subject(consumer_id, feature_id, feature_version, scope, window_fence_id):
-    """The exact subject a causal-policy entry must be bound to: consumer, dependency (id + version), scope and window. Any missing part makes the subject unusable (never partially matched)."""
+SOURCE_VINTAGE_ROLE = "SOURCE_VINTAGE_BASIS"      # O-15: the source/vintage basis is verified against ITS OWN role, not as any admitted entry
+def causal_subject(consumer_id, feature_id, feature_version, scope, window_fence_id, binding_id):
+    """The exact subject a role-bound entry must be bound to: consumer, governed manifest/dataset binding (O-12), dependency (id + version), scope and window. Any missing part makes the subject unusable (never partially matched)."""
     fid = feature_id.hex() if isinstance(feature_id, bytes) else feature_id
-    sub = (consumer_id, fid, feature_version, scope, window_fence_id)
+    sub = (consumer_id, binding_id, fid, feature_version, scope, window_fence_id)
     if any(type(x) is not str or not x for x in sub): raise Refusal("subject", code="CAUSAL_POLICY_SUBJECT_INCOMPLETE")
     return sub
-def lookup_causal(port, ref, subject, *, accept=(CURRENT,)) -> GovernedEntry:
-    """G1: ONE admitted entry, resolved by its FULL governed identity (type, id, version, hash), that the registry ITSELF binds to the causal-policy ROLE and to this exact subject. A mode name, a resolver-policy entry, an arbitrary vintage artifact or an entry with no role/binding is refused (wrong role / not bound); a revoked or unknown one is refused by `lookup_exact`."""
+def _lookup_role(port, ref, subject, role, wrong, accept):
     e = lookup_exact(port, ref, accept=accept)
     if e.role is not None and type(e.role) is not str: raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")      # a malformed registry answer is an unverifiable one, never a raw exception
-    if e.role != CAUSAL_POLICY_ROLE: raise Refusal(ref.ref_type, code="CAUSAL_POLICY_WRONG_ROLE")
-    if e.binds is not None and type(e.binds) is not tuple: raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")
-    if e.binds is None or e.binds != tuple(subject): raise Refusal(ref.ref_type, code="CAUSAL_POLICY_NOT_BOUND_TO_SUBJECT")
+    if e.role != role: raise Refusal(ref.ref_type, code=wrong)
+    b = e.binds
+    if b is not None and type(b) is not tuple and type(b) is not frozenset: raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")
+    if type(b) is frozenset and not all(type(x) is tuple for x in b): raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")
+    if b is None or not (b == tuple(subject) if type(b) is tuple else tuple(subject) in b): raise Refusal(ref.ref_type, code="CAUSAL_POLICY_NOT_BOUND_TO_SUBJECT")      # O-12: a SHARED policy (a frozenset of subjects) is usable only if the registry's own binding lists THIS exact subject
     return e
+def lookup_causal(port, ref, subject, *, accept=(CURRENT,)) -> GovernedEntry:
+    """G1: ONE admitted entry, resolved by its FULL governed identity (type, id, version, hash), that the registry ITSELF binds to the causal-policy ROLE and to this exact subject. A mode name, a resolver-policy entry, an arbitrary vintage artifact or an entry with no role/binding is refused (wrong role / not bound); a revoked or unknown one is refused by `lookup_exact`."""
+    return _lookup_role(port, ref, subject, CAUSAL_POLICY_ROLE, "CAUSAL_POLICY_WRONG_ROLE", accept)
+MIXED_VINTAGE_ALLOW_ROLE = "MIXED_VINTAGE_ALLOW_POLICY"      # G4 (8 Dec decision): the consumer's explicit allow-policy for a view that mixes data-vintage modes
+def lookup_mixed_allow(port, ref, consumer, *, accept=(CURRENT,)) -> GovernedEntry:
+    """The CURRENT admitted allow-policy the registry binds to the mixed-vintage role AND to exactly this consumer (a frozenset binding lists every consumer it covers)."""
+    return _lookup_role(port, ref, (consumer,), MIXED_VINTAGE_ALLOW_ROLE, "MIXED_VINTAGE_POLICY_WRONG_ROLE", accept)
+def lookup_source(port, ref, subject, *, accept=(CURRENT,)) -> GovernedEntry:
+    """O-15: the governed source/vintage basis, resolved by its full reference and bound by the registry to the SOURCE role and this exact subject (the same port is acceptable only because every answer is role- and subject-checked)."""
+    return _lookup_role(port, ref, subject, SOURCE_VINTAGE_ROLE, "SOURCE_VINTAGE_WRONG_ROLE", accept)
 
 def select_resolver_policy(port, ref) -> Ref:
     """The resolver policy a NEW decision is made under: the CURRENT admitted entry for exactly `tracker.gateway.resolver` v1. Returns the exact governed Ref to store. Any failure refuses the new decision."""
@@ -121,13 +133,14 @@ def readback_completion_refs(port, o):
         e, how = verify_recorded(port, r, expect_id=RESOLVER_POLICY_ID if role == "RESOLVER_POLICY" else None); got.append((role, e, how))
     extra = ()
     if sem is not None:      # G1: the causal reference must ALSO be role-bound to this exact subject in the owning registry, historically verified (CURRENT or SUPERSEDED passes; revoked/unknown/unbound/wrong-role holds)
-        try: sub = causal_subject(getattr(o, "consumer_id", None), o.feature_id, o.feature_version, getattr(o, "scope", None), getattr(o, "window_fence_id", None))
+        try: sub = causal_subject(getattr(o, "consumer_id", None), o.feature_id, o.feature_version, getattr(o, "scope", None), getattr(o, "window_fence_id", None), getattr(o, "manifest_or_dataset_binding_id", None))
         except Refusal as e: raise Refusal(e.message if hasattr(e, "message") else "subject", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD") from e
         rq = sem.request_causal_policy_ref if sem.request_causal_policy_ref is not None else (ca if sem.causal_origin == "REQUEST" else None)
         if rq is None: raise Refusal("request causal ref", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
         e2 = lookup_causal(port, rq, sub, accept=(CURRENT, SUPERSEDED))
-        if sem.source_vintage_ref is not None: verify_recorded(port, sem.source_vintage_ref)      # the recorded source/vintage basis must still verify historically (CURRENT or SUPERSEDED); revoked/unknown/ambiguous holds
-        extra = (("CAUSAL_POLICY_ORIGIN", str(sem.causal_origin)), ("REQUEST_CAUSAL_POLICY_ROLE", CURRENT if e2.state == CURRENT else HISTORICAL_SUPERSEDED))
+        if sem.source_vintage_ref is not None: lookup_source(port, sem.source_vintage_ref, sub, accept=(CURRENT, SUPERSEDED))      # the recorded source/vintage basis must still verify historically AS ITS ROLE for this subject (CURRENT or SUPERSEDED); revoked/unknown/ambiguous/wrong-role holds
+        sj = (("SOURCE_VINTAGE_BASIS_JOIN", "%s@%s" % (sem.source_vintage_ref.target_id.decode(errors="replace"), sem.source_vintage_ref.target_version.decode(errors="replace"))),) if sem.source_vintage_ref is not None else ()      # O-10: the expected dependency (key mode) is joined to its governed source/vintage basis from the immutable record + the verified reference
+        extra = sj + (("CAUSAL_POLICY_ORIGIN", str(sem.causal_origin)), ("REQUEST_CAUSAL_POLICY_ROLE", CURRENT if e2.state == CURRENT else HISTORICAL_SUPERSEDED))
         if sem.causal_origin == "EVALUATED_ROW" and sem.request_causal_policy_ref is not None and sem.request_causal_policy_ref != ca: raise Refusal("row provenance", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # the retained row provenance must stay compatible with the request
     return _issue(AdmittedIds(got[0][1].id_string, pol, got[2][1].id_string, ca, got[1][1].id_string, tc, tuple((role, how) for role, _, how in got) + extra, _mint=_MINT))
 
