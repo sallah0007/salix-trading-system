@@ -17,6 +17,7 @@ GENUINE_LATE, SETTLEMENT_BREACH, RESOLVER_FAULT = "GENUINE_LATE", "SETTLEMENT_BR
 
 # PROPOSED mapping (the source says only: missing/ineligible REQUIRED => NOT_READY "unless a stronger fail-closed
 # authority reason applies"). Unknown reasons map to REJECTED_FAIL_CLOSED (fail closed on the unread).
+HEALTH_INFORMED_REASONS = ("HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE")      # Gateway reasons decided FROM a verified Health snapshot (contracts._compute); Health-unavailable reasons (malformed / not confirmed / unbound) are not in this set: no snapshot exists to carry
 _NOT_READY_REASONS = {"REQUIRED_DEPENDENCY_ABSENT", "NOT_AVAILABLE_BEFORE_FENCE", "LATE_VISIBILITY"}
 def status_for_reason(reason: str) -> str:
     if not isinstance(reason, str) or not reason: return REJECTED                    # R56: a non-string/blank reason is the unread: fail closed, never an AttributeError/TypeError
@@ -87,6 +88,9 @@ class NonDeliveryResolutionV038:
         if type(self.omissions) is not tuple or any(type(o) is not StructuredOmission for o in self.omissions): raise Refusal("omissions", code="NON_DELIVERY_OMISSIONS_NOT_STRUCTURED")      # "Free-form omission text alone is insufficient"
         if type(self.reason_codes) is not tuple or not self.reason_codes or any(type(c) is not str or not c for c in self.reason_codes): raise Refusal("reason_codes", code="NON_DELIVERY_REASON_CODES_MALFORMED")
         if self.bound_health_resolved_at is not None and not is_ts(self.bound_health_resolved_at): raise Refusal("bound_health_resolved_at", code="NON_DELIVERY_TIMESTAMP_MALFORMED")
+        if self.bound_health_resolution_ref is not None and type(self.bound_health_resolution_ref) is not Ref: raise Refusal("bound_health_resolution_ref", code="NON_DELIVERY_HEALTH_EVIDENCE_MALFORMED")
+        if any(c in HEALTH_INFORMED_REASONS for c in self.reason_codes) and (self.bound_health_resolution_ref is None or self.bound_health_resolved_at is None):
+            raise Refusal("health-informed non-delivery without Health ref/time", code="NON_DELIVERY_HEALTH_EVIDENCE_REQUIRED")      # source: "BOUND_HEALTH_RESOLUTION_REF and BOUND_HEALTH_RESOLVED_AT where Health resolution is part of the failure decision"
         if self.status not in NON_DELIVERY_STATUSES:
             raise Refusal(self.status, code="BAD_NON_DELIVERY_STATUS")
         if self.issuer != "TRACKER_CONSUMER_GATEWAY":
@@ -278,9 +282,13 @@ def check_h1_ml_binding(fields: dict, bound_manifest_class, bound_generation_aut
 def to_v038(nd: "C.NonDeliveryResolution", identity: FinalResolutionIdentity, key: ExpectedDependencyKey, wm: VisibilityWatermark,
             target_consumer: str, causal_policy_id: str, resolver_policy_id: str, temporal_contract_id: str, created_ts: int,
             observed_state: Optional[str] = None, observed_asof: Optional[int] = None) -> NonDeliveryResolutionV038:
-    om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, observed_state, observed_asof)
+    for _ev, _arg in (("observed_state", observed_state), ("observed_available_asof", observed_asof)):
+        if _arg is not None and getattr(nd, _ev, None) is not None and getattr(nd, _ev) != _arg: raise Refusal(_ev, code="TO_V038_EVIDENCE_CONFLICT")      # a caller argument may add a fact the Gateway did not hold, never contradict one it did
+    om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, getattr(nd, "observed_state", None) if observed_state is None else observed_state,
+                            getattr(nd, "observed_available_asof", None) if observed_asof is None else observed_asof, getattr(nd, "dependency_ref", None))
     return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason), target_consumer, nd.fence,
-                                     causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts)
+                                     causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts,
+                                     bound_health_resolution_ref=getattr(nd, "bound_health_resolution_ref", None), bound_health_resolved_at=getattr(nd, "bound_health_resolved_at", None))      # Health fields come ONLY from the Gateway's own record; none is accepted from the caller
 
 # ---- BOTH: one request, two consumers -> two separate packages, bindings and final resolutions -------------------------------
 # Connected Contract V0.37 H1: CONSUMER_ID = FW | ML | other authorized consumer; PACKAGE_CLASS = FW_PACKAGE | ML_PACKAGE | NEUTRAL...;

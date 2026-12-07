@@ -29,7 +29,8 @@ def decode(j):
         if set(j) == {"$tu"} and isinstance(j["$tu"], list): return tuple(decode(i) for i in j["$tu"])
         if set(j) == {"$t", "f"} and j["$t"] in _CLASSES and isinstance(j["f"], dict):
             cls = _CLASSES[j["$t"]]
-            if set(j["f"]) != {f.name for f in dataclasses.fields(cls)}: raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")
+            _fs = dataclasses.fields(cls); _allowed = {f.name for f in _fs}; _required = {f.name for f in _fs if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING}
+            if not (_required <= set(j["f"]) <= _allowed): raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")      # a record written before an OPTIONAL field existed still decodes (the field takes its declared default); unknown or missing-required fields refuse
             return cls(**{k: decode(v) for k, v in j["f"].items()})
     raise Refusal("tag", code="FINAL_OUTCOME_CODEC_UNKNOWN_TAG")
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()

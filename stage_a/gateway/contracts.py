@@ -54,7 +54,11 @@ class HealthBinding:
 
 @dataclass(frozen=True)
 class NonDeliveryResolution:
+    """Compact stored outcome of every ordinary Gateway refusal. The optional evidence fields carry ONLY facts the Gateway actually held at the refusal (Contract V0.38 NON_DELIVERY_RESOLUTION: Health ref/time where
+    Health is part of the failure decision; observed AVAILABLE_ASOF and the exact materialization reference where one exists); each is None when it did not exist. Nothing is inferred or defaulted."""
     request_id: str; feature_id: bytes; feature_version: str; reason: str; fence: int
+    observed_state: Optional[str] = None; observed_available_asof: Optional[int] = None; dependency_ref: Optional[Ref] = None
+    bound_health_resolution_ref: Optional[Ref] = None; bound_health_resolved_at: Optional[int] = None
 
 @dataclass(frozen=True)
 class AbsenceApplied:
@@ -116,8 +120,9 @@ class SimulatedGateway:
 
     def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None):
         """Pure evaluation of one dependency at a fence. `_sink(request_id, outcome)` is the ONLY place an outcome is published: `resolve` passes the request-id cache; `resolve_window` passes an identity function so a provisional outcome is NOT visible to any consumer until the durable final store has confirmed it (R36)."""
-        def nd(reason):
-            return _sink(request_id, NonDeliveryResolution(request_id, entry.feature_id, entry.feature_version, reason, fence))
+        ev = {}                                                       # evidence actually held so far; filled only when the fact exists
+        def nd(reason, **more):
+            return _sink(request_id, NonDeliveryResolution(request_id, entry.feature_id, entry.feature_version, reason, fence, **dict(ev, **more)))
         from ..timestamps import is_ts
         if not is_ts(fence):                                          # R56 Stage 2: a bool/float/NaN fence is not a timestamp; it must never select rows or admit a binding (fail closed, typed)
             return nd("FENCE_MALFORMED")
@@ -135,6 +140,7 @@ class SimulatedGateway:
         distinct = list(dict.fromkeys(eligible))
         if len(distinct) > 1: return nd("MULTIPLE_CANDIDATES")          # materially non-equivalent valid candidates and NO governed deterministic tie-break exists in any source read: REQUIRE_EXPLICIT_SELECTION, never a silent pick
         row = distinct[0] if distinct else cands[-1]
+        ev.update(observed_available_asof=row.available_asof, dependency_ref=row.canonical_transition_ref)      # the selected row's own facts (real once a row exists)
         if row.available_asof >= fence:                              # G1: equality at the fence is excluded
             return nd("NOT_AVAILABLE_BEFORE_FENCE") if entry.requirement_class == REQUIRED else _sink(
                 request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref))
@@ -158,7 +164,7 @@ class SimulatedGateway:
         if st is None:
             return nd("NO_STATUS_AUTHORITY_FACT")                    # fail closed on the unread
         if require_current and st.status != CURRENT:
-            return nd("CHAIN_STATUS_NOT_CURRENT:" + st.status)       # CATCHING_UP where CURRENT required
+            return nd("CHAIN_STATUS_NOT_CURRENT:" + st.status, observed_state=st.status)       # CATCHING_UP where CURRENT required
         if not isinstance(health, HealthSnapshot) or type(health.acceptable) is not bool or not is_ts(health.resolved_at) or type(health.resolution_ref) is not Ref:
             return nd("HEALTH_SNAPSHOT_MALFORMED")                   # R56 Stage 2: truthy non-bool 'acceptable', bool/NaN/non-INT64 stamp, non-Ref ref or a non-snapshot object is never Health evidence; typed refusal, not a raw crash or a Binding
         from ..core.tracker_core import CoreHealthSnapshot
@@ -169,11 +175,11 @@ class SimulatedGateway:
             if (b.feature_id, b.feature_version, b.instrument_id, b.timeframe_id) != (entry.feature_id, entry.feature_version, instrument_id, timeframe_id): return nd("HEALTH_BINDING_MISMATCH")
         elif not self.allow_shape_only_health: return nd("HEALTH_SNAPSHOT_SHAPE_ONLY_NOT_ACCEPTED")        # a plain snapshot is not verified Health for any subject
         if not health.acceptable:
-            return nd("HEALTH_UNACCEPTABLE")
+            return nd("HEALTH_UNACCEPTABLE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
         if type(health) is CoreHealthSnapshot and not self.health_source.snapshot_current_at_use(health, fence):
-            return nd("HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE")             # issuance integrity is not current permission: re-read the CURRENT journal at use (quarantine/epoch/expiry/proof)
+            return nd("HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)             # issuance integrity is not current permission: re-read the CURRENT journal at use (quarantine/epoch/expiry/proof)
         if health.resolved_at >= fence:
-            return nd("HEALTH_NOT_RESOLVED_BEFORE_FENCE")
+            return nd("HEALTH_NOT_RESOLVED_BEFORE_FENCE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
         d = B.build_delivered_entry(row, st.status, health.resolution_ref, health.resolved_at)
         return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence))
 
