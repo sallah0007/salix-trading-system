@@ -33,6 +33,14 @@ def selected_policy(outcomes, package_policy):
     if type(first) is not Ref or first.ref_type != RP.RESOLVER_POLICY_REF_TYPE or first.target_id != RP.RESOLVER_POLICY_ID.encode() or first.target_version != RP.RESOLVER_POLICY_VERSION.encode(): raise Refusal("policy ref", code="RESPONSE_ISSUE_SELECTED_POLICY_NOT_THE_ADOPTED_ONE")
     if package_policy != first.target_id.decode(): raise Refusal(str(package_policy), code="RESPONSE_ISSUE_CONFIGURED_POLICY_CONFLICTS_WITH_SELECTED")
     return first
+@dataclasses.dataclass(frozen=True)
+class CommittedRetrieval:
+    """TECHNICAL retrieval of a package exactly as committed. It is deliberately NOT a `ResponsePackage` (a consumer that expects one fails closed on it) and carries `verified=False`: nothing was re-derived, no source, registry watermark or Gateway outcome was consulted."""
+    request_id: str
+    package: object
+    record_format: str
+    evidence: str = "TECHNICAL_RETRIEVAL_ONLY_NOT_VERIFIED"
+    verified: bool = False
 class ResponseIssuer:
     def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
@@ -188,6 +196,26 @@ class ResponseIssuer:
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
         self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
+    def retrieve_committed(self, request_id):
+        """TECHNICAL cold retrieval of the ORIGINAL committed package from the durable record, with ZERO re-evaluations: no full-source port, no watermark/currentness lookup, no Gateway outcome read, no registry write and no store write (the bytes are untouched). Kept checks: the record's own self-check (supplied hasher), request id == key, the record decodes to this issuer's manifest/package types, the package's own hash, package<->manifest identity (policy, instrument, timeframes, feature population) and sub-request population, an already-registered manifest for this id equals the record's, and a current-format marker names the policy the package names. The result is a `CommittedRetrieval` (verified=False), never a package a consumer will accept: FW/ML use and historical checks still go through `recover`/`readback` and stay HELD while their evidence is missing or changed."""
+        if self._dur is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+        got = self._dur.get("issue/package/" + request_id)
+        if got is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+        rec = _dec(got[0], request_id)
+        try:
+            check = rec.pop("check")
+            if check != self._h(rec) or rec["request_id"] != request_id: raise ValueError
+            m = CR.ConsumerRequestManifest(**{k: _t(v) for k, v in rec["manifest"].items()}); pkg = CR.ResponsePackage(**{k: _t(v) for k, v in rec["package"].items()})
+            subs = {(a, b): c for a, b, c in rec["sub_ids"]}; keys = {tuple(e[:2]) for e in m.features}
+            if pkg.package_hash != self._h(self._c(pkg)) or (pkg.request_policy, pkg.instrument, tuple(sorted(pkg.timeframes))) != (m.policy, m.instrument, tuple(sorted(m.timeframes))): raise ValueError
+            if {tuple(e[:2]) for e in pkg.features} | {tuple(e[:2]) for e in pkg.omissions} != keys or set(subs) != keys: raise ValueError
+            mk = rec.get("governed_resolver_policy")
+            if mk is not None and not (isinstance(mk, dict) and mk.get("format") == 2 and mk.get("id") == pkg.resolver_policy.encode().hex()): raise ValueError
+        except Refusal: raise
+        except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        reg = self._r._m.get(request_id)
+        if reg is not None and reg != m: raise Refusal(request_id, code="RESPONSE_ISSUE_RETRIEVED_MANIFEST_NOT_THE_REGISTERED_ONE")
+        return CommittedRetrieval(request_id, pkg, "2" if mk is not None else "NO_MARKER")
     def _classify(self, marker, sel):
         """Technical REPLAY of the original committed package is separate from an AFFIRMATIVE verification claim. Current-format record (marker format 2): the marker must equal the recovered exact reference, else refuse; the full-response hash is then bound to that exact reference. A marker-less record whose outcomes are ungoverned is a LEGACY package. A marker-less (or earlier-format) record whose outcomes ARE governed and whose package already names the selected policy is indistinguishable from a package written by an earlier correction (it wrote no marker) and from one whose marker was stripped: it is REPLAYED as originally committed (bytes untouched, its ID-keyed hash checked as originally issued) and is NOT reported as verified against the exact reference (`GOVERNED_REPLAY_ONLY_ID_KEYED`); stronger verification is held for it. A marker that contradicts the recovered outcomes always refuses."""
         if marker is None: return LEGACY if sel is None else REPLAY_ONLY

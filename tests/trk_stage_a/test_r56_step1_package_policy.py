@@ -6,7 +6,7 @@ from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G, durable_final_store as D, response_issue as RI, resolver_policy as RP
 from stage_a.gateway.v038 import FinalResolutionIdentity as FI
 from stage_a.fw import outcome_desk as OD
-from stage_a.ml import receiver as MLR
+from stage_a.ml import receiver as MLR, consumer_path as MLC
 from stage_a.storage.object_store import InMemoryObjectStore
 from stage_a.tracker import chain_status as C
 from tests.trk_stage_a import test_boundaries as TB
@@ -128,10 +128,10 @@ def test_the_legacy_ungoverned_route_keeps_the_configured_string_and_writes_no_g
     assert issuer(g, reg, rp=GOV).issue("rq1", subs(False), query_asof=15).resolver_policy == GOV       # an ungoverned outcome may be issued under any configured string (legacy, labelled)
 
 # ---------------- durable retry / recovery ----------------
-def restarted(raw, fk):
+def restarted(raw, fk, consumer="FW"):
     """A new process: new Gateway, durable final store recovered, outcomes re-read through the ordinary retry (stored, zero evaluations), then a NEW EMPTY manifest registry."""
     g2 = TB._gw(); g2.final_store = D.DurableFinalResolutionStore(raw); g2.final_store.recover()
-    g2.resolve_window("rq1", FI("FW", "M1", "XAUUSD", "W1"), TB._entry(), TB.I, TB.I, 3, 10, TB._health()); assert g2.final_store.evaluations == 0
+    g2.resolve_window("rq1", FI(consumer, "M1", "XAUUSD", "W1"), TB._entry(), TB.I, TB.I, 3, 10, TB._health()); assert g2.final_store.evaluations == 0
     r2 = registry(); r2._fk = fk; g2.request_manifests = r2; return g2, r2
 def test_durable_recovery_rebuilds_and_rechecks_the_governed_package_and_refuses_a_changed_policy():
     raw, store = InMemoryObjectStore(), Mem(); g, reg, outs = rig("FW", raw=raw); iss = issuer(g, reg, durable=store); p = iss.issue("rq1", subs(False), query_asof=15)
@@ -221,3 +221,117 @@ def test_ml_boundary_is_readback_with_the_actual_outcome_and_row_building_is_a_s
     assert code(iss.readback, "rq1", "ML", bad, CTX, outs[0]) == "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE"
     NONE_ = ("ENUM", "REASON", "NONE")                                                                          # `build_row` takes NO package: it checks the outcome against the Gateway only
     assert MLR.build_row("r1", R("gen"), [TB._entry()], [outs[0]], g, "ORIGINAL_AS_OBSERVED", NONE_, lambda o: NONE_, tables=g.t).included
+
+# ---------------- cold retry through the owning paths: technical retrieval vs verified recovery (BATCH 99) ----------------
+class Down:
+    """FIXTURE full-response source that is UNAVAILABLE: every port raises; counts calls."""
+    raw_semantic_kinds = KINDS; n = 0
+    def __getattr__(s, name):
+        if name.startswith("_"): raise AttributeError(name)
+        def f(*a, **k): s.n += 1; raise RuntimeError("source unavailable: " + name)
+        return f
+class Counting(ExactSrc):
+    """FIXTURE exact-ref source that counts every port call."""
+    def __init__(s, *a, **k): super().__init__(*a, **k); s.n = 0
+    def __getattribute__(s, name):
+        v = object.__getattribute__(s, name)
+        if callable(v) and name in RI.FULL_PORTS + ("resolver_policy_hash_of_ref",):
+            def w(*a, **k): object.__setattr__(s, "n", s.n + 1); return v(*a, **k)
+            return w
+        return v
+def cold(raw, store, rp=GOV, src=None):
+    """A fresh process: EMPTY Gateway (nothing resolved, no window re-read), empty manifest registry, a counted Gateway outcome read."""
+    g2 = TB._gw(); g2.final_store = D.DurableFinalResolutionStore(raw); g2.final_store.recover(); calls = []; o = g2.outcome
+    g2.outcome = lambda *a, **k: (calls.append(a), o(*a, **k))[1]
+    r2 = registry(); r2._rsk = KINDS; r2._fk = lambda e: (e.feature_id.hex(), int(e.feature_version[1:])); g2.request_manifests = r2
+    return issuer(g2, r2, rp=rp, durable=store, **({} if src is None else dict(full_source=src))), g2, calls
+
+def warm(raw, store, src=None, rp=GOV, consumer="FW"):
+    """A fresh process whose stored outcomes ARE read back (ordinary retry, zero evaluations) but whose full source is `src`."""
+    g2, r2 = restarted(raw, lambda e: (e.feature_id.hex(), int(e.feature_version[1:])), consumer); r2._rsk = KINDS
+    return issuer(g2, r2, rp=rp, durable=store, **({} if src is None else dict(full_source=src))), g2
+def current_full():
+    raw, store = InMemoryObjectStore(), Mem(); g, reg, outs = rig("FW", full=True, raw=raw); iss = issuer(g, reg, full_source=ExactSrc(), durable=store); p = iss.issue("rq1", subs(False), query_asof=15)
+    return raw, store, p, g, outs
+def test_a_current_full_record_is_retrieved_unchanged_when_the_source_is_missing_down_or_changed_and_nothing_is_re_evaluated():
+    raw, store, p, g, outs = current_full(); before = dict(store.d); rawb = dict(raw._d)
+    for label, mk in (("no source", lambda: None), ("source down", Down), ("source changed", lambda: Counting({POL: "HASH-CHANGED"})), ("source current", Counting)):
+        src = mk(); iss, g2, calls = cold(raw, store, src=src); r = iss.retrieve_committed("rq1")
+        assert isinstance(r, RI.CommittedRetrieval) and r.package == p and r.package is not p and r.verified is False and r.record_format == "2" and r.evidence == "TECHNICAL_RETRIEVAL_ONLY_NOT_VERIFIED", label
+        assert calls == [] and g2.final_store.evaluations == 0 and getattr(src, "n", 0) == 0 and store.d == before and raw._d == rawb and "rq1" not in iss._issued and "rq1" not in iss._r._m, label      # zero re-evaluations, zero effects
+    assert not isinstance(r, CR_PKG) and r != p                                                                  # not a package a consumer would accept
+CR_PKG = RI.CR.ResponsePackage
+
+def test_fresh_issue_and_verified_use_stay_held_when_the_evidence_is_missing_or_changed_and_pass_when_it_is_present():
+    raw, store, p, g, outs = current_full(); before = dict(store.d)
+    assert code(cold(raw, store)[0].issue, "rq1", subs(False), query_asof=15) == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD"          # issue after restart still needs the source
+    assert code(cold(raw, store)[0].readback, "rq1", "FW", p, CTX) == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD"
+    assert code(cold(raw, store, src=Counting())[0].issue, "rq1", subs(False), query_asof=15) == "RESPONSE_ISSUE_OUTCOME_NOT_RESOLVED"      # outcomes not readable here: held too
+    d = Down(); i, g2 = warm(raw, store, d)
+    with pytest.raises(RuntimeError): i.issue("rq1", subs(False), query_asof=15)                                    # an unavailable source never yields a package (an unclassified source error, still no effect)
+    assert "rq1" not in i._issued and "rq1" not in i._r._m and store.d == before and d.n >= 1
+    i, g2 = warm(raw, store, Counting({POL: "HASH-CHANGED"}))
+    with pytest.raises(Refusal) as e: i.issue("rq1", subs(False), query_asof=15)
+    assert e.value.code.startswith("CONSUMER_RESPONSE") or e.value.code.startswith("RESPONSE_ISSUE"); assert "rq1" not in i._issued and store.d == before          # a changed hash answer is refused, not served
+    raw2, store2, p2, g3, outs2 = current_full()                                                                    # positive control: same record, evidence present (exact source + the stored outcomes read back, zero evaluations)
+    g4, r4 = restarted(raw2, lambda e: (e.feature_id.hex(), int(e.feature_version[1:]))); r4._rsk = KINDS
+    iss = issuer(g4, r4, full_source=ExactSrc(), durable=store2); assert iss.issue("rq1", subs(False), query_asof=15) == p2 and iss.policy_status("rq1") == RI.GOVERNED_EXACT and g4.final_store.evaluations == 0
+
+def test_the_fw_and_ml_receiving_methods_refuse_a_technical_retrieval_and_a_package_without_its_evidence_and_accept_with_it():
+    raw, store, p, g, outs = current_full(); w = FI("FW", "M1", "XAUUSD", "W1")
+    def fw(iss, g2, package):
+        d = OD.OutcomeSeriesDesk(g2, issuer=iss); d.register_consumer_binding(OD.ConsumerBindingRecord("B1", "FW", "rq1", w.manifest_or_dataset_binding_id), identity=w)
+        return d, lambda: d.request("rq1", pkg(), ctx(), identity=w, response_package=package, response_context=CTX)
+    iss, g2 = warm(raw, store); r = iss.retrieve_committed("rq1")
+    d, call = fw(iss, g2, r)
+    with pytest.raises(Refusal) as e: call()
+    assert e.value.code == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD" and d.return_for("rq1") is None                # FW: held before any effect; the retrieval is not an accepted package
+    i2, g3 = warm(raw, store, Counting({POL: "HASH-CHANGED"})); r2 = i2.retrieve_committed("rq1"); d, call = fw(i2, g3, r2.package)
+    with pytest.raises(Refusal): call()
+    assert d.return_for("rq1") is None                                                                           # even the exact original package is refused when its evidence changed
+    class Path(MLC.MLConsumerPath):
+        def __init__(s, iss, g): super().__init__(gateway=g, final_store=g.final_store, authority=object(), generations=object(), writer=object(), tables=object(), issuer=iss)
+    def ml(iss, g2, package, outcome):
+        return Path(iss, g2).consume("c", object(), TB._entry(), outcome, "rq1", row_id="r", generation_ref=None, generation_manifest_id="G", event=None, request_start_ts=0, joins=(), fence=0, eligibility_reason=None, exclusion_reason_for_missing=None, response_package=package, response_context=CTX)
+    raw3, store3, p3, g5, outs3 = current_full()
+    raw3 = InMemoryObjectStore(); store3 = Mem(); gm, rm, om = rig("ML", full=True, raw=raw3); im = issuer(gm, rm, full_source=ExactSrc(), durable=store3); pm = im.issue("rq1", subs(False), query_asof=15)
+    ic, gc = warm(raw3, store3, consumer="ML"); rr = ic.retrieve_committed("rq1")
+    with pytest.raises(Refusal) as e: ml(ic, gc, rr, om[0])
+    assert e.value.code == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD"                                              # ML: held at the same readback, before any ML effect
+    with pytest.raises(Refusal) as e: ml(im, gm, dataclasses.replace(pm, package_hash="0"), om[0])
+    assert e.value.code == "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE"                                              # positive-control route, mismatching package
+    with pytest.raises(Exception) as e: ml(im, gm, pm, om[0])
+    assert not (isinstance(e.value, Refusal) and e.value.code.startswith(("CONSUMER_RESPONSE", "RESPONSE_ISSUE")))      # the same call with the matching package passes the package boundary (it then stops at the later, dummy authority: FIXTURE limit)
+
+def test_genuine_batch96_full_record_is_retrieved_unchanged_on_a_fresh_instance_while_verified_use_stays_held():
+    raw, store, d = load_old("governed_matching_full"); before = dict(store.d); rawb = dict(raw._d)
+    for src in (None, Down(), Counting({POL: "X"})):
+        iss, g2, calls = cold(raw, store, rp=GOV, src=src); r = iss.retrieve_committed("rq1")
+        assert json.loads(json.dumps(dataclasses.asdict(r.package))) == d["package"] and r.record_format == "NO_MARKER" and r.verified is False
+        assert calls == [] and g2.final_store.evaluations == 0 and getattr(src, "n", 0) == 0 and store.d == before and raw._d == rawb
+    assert code(cold(raw, store)[0].readback, "rq1", "FW", r.package, CTX) == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD" and store.d == before          # verified/fresh use needs its evidence
+    iss = old_issuer(raw, store, GOV, True); p = iss.recover("rq1")                                              # with the evidence present it still replays as before (replay-only, not verified)
+    assert iss.policy_status("rq1") == RI.REPLAY_ONLY and iss.readback("rq1", "FW", p, CTX) is p and store.d == before
+    for n in ("governed_matching", "governed_conflicting", "ungoverned"):                                         # minimal / other earlier-writer records are retrievable too, as committed
+        raw, store, d = load_old(n); r = cold(raw, store, rp="rp" if n == "ungoverned" else GOV)[0].retrieve_committed("rq1"); assert json.loads(json.dumps(dataclasses.asdict(r.package))) == d["package"]
+
+def test_retrieval_keeps_the_identity_integrity_and_ownership_checks():
+    raw, store, p, g, outs = current_full(); k = "issue/package/rq1"; good = store.d[k]; rec = json.loads(good[0])
+    def put(r, rehash=True):
+        r = dict(r); r.pop("check", None)
+        if rehash: r["check"] = H(r)
+        else: r["check"] = "00"
+        store.d[k] = (RI._enc(r), 1); return cold(raw, store)[0]
+    assert code(cold(raw, Mem())[0].retrieve_committed, "rq1") == "CONSUMER_RESPONSE_NOT_ISSUED"
+    assert code(RI.ResponseIssuer(gateway=g, registry=g.request_manifests, hasher=H, content_of=content, successor_of=lambda f, v: None, formula_identity_of=lambda e: None, resolver_policy=GOV, label_access_classes=LA, missingness_behaviors=MB).retrieve_committed, "rq1") == "CONSUMER_RESPONSE_NOT_ISSUED"      # no durable store
+    assert code(put(rec, rehash=False).retrieve_committed, "rq1") == "DURABLE_ISSUE_RECORD_CORRUPT"                 # self-check
+    bad = json.loads(good[0]); bad["package"]["resolver_policy_hash"] = "TAMPERED"; assert code(put(bad).retrieve_committed, "rq1") == "DURABLE_ISSUE_RECORD_CORRUPT"      # package hash, even with a re-computed record check
+    bad = json.loads(good[0]); bad["request_id"] = "other"; assert code(put(bad).retrieve_committed, "rq1") == "DURABLE_ISSUE_RECORD_CORRUPT"
+    bad = json.loads(good[0]); bad["package"]["instrument"] = "EURUSD"; bad["package"]["package_hash"] = H(content(CR_PKG(**{a: _t2(b) for a, b in bad["package"].items()}))); assert code(put(bad).retrieve_committed, "rq1") == "DURABLE_ISSUE_RECORD_CORRUPT"      # package/manifest identity
+    bad = json.loads(good[0]); bad["sub_ids"] = []; assert code(put(bad).retrieve_committed, "rq1") == "DURABLE_ISSUE_RECORD_CORRUPT"
+    for mk in ({"id": "00", "format": 2}, {"id": POL.target_id.hex(), "format": 3}, "x"):
+        bad = json.loads(good[0]); bad["governed_resolver_policy"] = mk; assert code(put(bad).retrieve_committed, "rq1") == "DURABLE_ISSUE_RECORD_CORRUPT"
+    store.d[k] = good; i, g2, c = cold(raw, store)                                                                 # ownership: a DIFFERENT manifest already registered for this id
+    i._r.register("rq1", man("FW", False, True, policy="other-policy")) if False else i._r._m.__setitem__("rq1", dataclasses.replace(man("FW", False, True), policy="other"))
+    assert code(i.retrieve_committed, "rq1") == "RESPONSE_ISSUE_RETRIEVED_MANIFEST_NOT_THE_REGISTERED_ONE"
+def _t2(v): return RI._t(v)
