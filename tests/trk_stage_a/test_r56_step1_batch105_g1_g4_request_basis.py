@@ -234,6 +234,74 @@ class G1Causal(unittest.TestCase):
             th = [threading.Thread(target=run, args=(i,)) for i in range(8)]; [t.start() for t in th]; [t.join() for t in th]
             self.assertEqual(set(out), {"DELIVERED"}); self.assertEqual(rg.touched(), (1, 1), which)
 
+class ReviewFindings(unittest.TestCase):
+    """Second independent review (b5c09c5): F1-F7 each as a regression."""
+    def test_F1_a_pinned_causal_reference_that_does_not_verify_never_delivers_a_row(self):
+        for which, kind in CALLS:
+            for name, kw in (("revoked", dict(state=RP.REVOKED)), ("wrong_role", dict(role=None)), ("unbound", dict(binds=(kind, "x", "1", "XAUUSD", "ELSEWHERE")))):
+                rg = wire(Rig103()); rg.reg.bind(kind, "F1", ref=R("pol"), **kw)
+                got = timely(rg, which, "rf1", "F1", basis=basis(causal_policy_ref=R("pol"))); st = stored(rg, kind, "F1")
+                self.assertNotEqual(got[0], "DELIVERED", (name, which)); self.assertEqual(st.reason, "REQUEST_CAUSAL_POLICY_UNVERIFIED", (name, which)); self.assertEqual(rg.touched(), (1, 1))      # the row/Health were evaluated (a row exists); delivery is refused
+    def test_F1_a_basis_that_pins_no_causal_reference_has_nothing_to_be_incompatible_with(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); self.assertEqual(timely(rg, which, "rf1b", "F1B", basis=basis(causal_policy_ref=None))[0], "DELIVERED")      # delivery is not a G1 case; authority for any later refusal would be held (absent reference)
+    def test_F2_two_representations_of_the_causal_reference_must_agree(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "F2", ref=rg.e.vintage_ref); rg.reg.bind(kind, "F2")
+            late(rg, which, "rf2", "F2", basis=RB.RequestBasis(mode=ORIG, causal_origin="ENTRY_VINTAGE_REF"), reqs=(RB.VintageRequirement("F", 1, ORIG, None, CP),))
+            self.assertEqual(stored(rg, kind, "F2").request_semantics.causal_hold, "CAUSAL_POLICY_REPRESENTATIONS_DISAGREE", which)      # entry vintage ref vs the manifest's own pinned ref, both role-bound: no silent pick
+            rg = wire(Rig103()); rg.reg.bind(kind, "F2b"); rg.reg.bind(kind, "F2b", ref=R("cp2")); late(rg, which, "rf2b", "F2b", basis=basis(), reqs=(RB.VintageRequirement("F", 1, ORIG, None, R("cp2")),))
+            self.assertEqual(stored(rg, kind, "F2b").request_semantics.basis_held, "REQUEST_BASIS_REPRESENTATIONS_DISAGREE", which)      # explicit vs manifest reference differ
+            rg = wire(Rig103()); rg.reg.bind(kind, "F2c", ref=rg.e.vintage_ref)
+            late(rg, which, "rf2c", "F2c", basis=RB.RequestBasis(mode=ORIG, causal_origin="ENTRY_VINTAGE_REF", causal_policy_ref=rg.e.vintage_ref)); self.assertEqual(stored(rg, kind, "F2c").request_semantics.request_causal_policy_ref, rg.e.vintage_ref)      # agreeing representations pass
+    def test_F3_the_source_vintage_basis_is_verified_recorded_and_re_verified(self):
+        SV = Ref("SOURCE_VINTAGE_REF", b"source-vintage-fixture", b"1", b"\xbb" * 32)
+        for which, kind in CALLS:
+            rg = self.rig(kind, "F3"); late(rg, which, "rf3", "F3", basis=basis(source_vintage_ref=Ref("SOURCE_VINTAGE_REF", b"fabricated", b"9", b"\0" * 32))); sem = stored(rg, kind, "F3").request_semantics
+            self.assertEqual((sem.source_vintage_ref, sem.source_hold), (None, "GOVERNED_REF_NOT_FOUND"), which)
+            with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("rf3", kind)
+            self.assertEqual(e.exception.code, "AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
+            rg = self.rig(kind, "F3b"); rg.reg.entries.append(RP.GovernedEntry(SV, "source-vintage-fixture", RP.CURRENT)); late(rg, which, "rf3b", "F3b", basis=basis(source_vintage_ref=SV))
+            self.assertEqual(stored(rg, kind, "F3b").request_semantics.source_vintage_ref, SV); self.assertTrue(rg.co.gateway.complete_non_delivery_authoritative("rf3b", kind).authoritative)
+            rg.reg.set_state(SV, RP.REVOKED)
+            with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("rf3b", kind)
+            self.assertEqual(e.exception.code, "GOVERNED_REF_REVOKED")
+    def rig(self, kind, n):
+        rg = wire(Rig103()); rg.reg.bind(kind, n); return rg
+    def test_F4_a_legacy_ML_caller_without_a_basis_is_unchanged_including_its_pin(self):
+        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED"); rg.clock.t = DUE
+        got = go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED"); self.assertEqual(got[0], "VINTAGE_MODE_MIXED_OR_SUBSTITUTED")      # as before Batch 105: the receiver refuses; NO Gateway mismatch record is stored by the view mode alone
+        self.assertIsInstance(stored(rg, "ML", "F4"), G.Binding)      # as before Batch 105: the Gateway stored its delivery and the ML receiver refused the mixed mode; the view mode alone stored no mismatch refusal
+        pin = rg.co.gateway.final_store.pin_of(rg.idn("ML", "F4")); self.assertIsNone(pin[9]); self.assertFalse(any(isinstance(x, str) and x.startswith("REQUEST_BASIS") for x in pin))      # the identity pin is the legacy one
+    def test_F5_the_basis_supplied_at_first_arrival_is_pinned_before_T(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "F5"); rg.clock.t = FENCE - 1; self.assertEqual(go(rg, which, "rf5", "F5", basis=basis(mode=CORR, purpose="RESEARCH_CORRECTED"), vintage=CORR)[0], "RESOLUTION_BEFORE_SETTLEMENT")
+            self.assertEqual(go(rg, which, "rf5b", "F5", basis=basis())[0], "RESOLUTION_IDENTITY_PARAMETERS_DIFFER", which)      # a different basis before T is refused, never accepted at the decision
+            rg.clock.t = DUE; self.assertNotEqual(go(rg, which, "rf5c", "F5", basis=basis())[0], "DELIVERED")
+    def test_F6_a_malformed_registry_answer_is_a_recorded_hold_not_a_raw_exception(self):
+        for which, kind in CALLS:
+            for name, kw in (("binds_not_tuple", dict(binds=5)), ("role_not_str", dict(role=5))):
+                rg = wire(Rig103()); rg.reg.bind(kind, "F6", **kw); late(rg, which, "rf6", "F6", basis=basis()); st = stored(rg, kind, "F6")
+                self.assertEqual((st.reason, st.request_semantics.causal_hold), (G.LATE_ADMISSION_REASON, "GOVERNED_REF_UNVERIFIABLE"), (name, which))
+    def test_F6b_any_unexpected_exception_from_the_registry_lookup_is_a_recorded_hold(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "F6b"); orig = RP.lookup_causal
+            def boom(*a, **k): raise RuntimeError("port contract broken")
+            RP.lookup_causal = boom
+            try: late(rg, which, "rf6b", "F6b", basis=basis())
+            finally: RP.lookup_causal = orig
+            st = stored(rg, kind, "F6b"); self.assertEqual((st.reason, st.request_semantics.causal_hold), (G.LATE_ADMISSION_REASON, "CAUSAL_POLICY_VERIFICATION_RAISED_HELD"), which)
+    def test_F7_a_record_in_the_previous_layout_without_request_semantics_replays_unchanged(self):
+        import json
+        from stage_a.gateway import durable_final_store as D
+        for which, kind in CALLS:
+            rg = self.rig(kind, "F7"); late(rg, which, "rf7", "F7", basis=basis()); fs = rg.co.gateway.final_store; raw = fs._o; k = D._ident_key(rg.idn(kind, "F7")); d = json.loads(raw.get(k)[0])
+            self.assertIn("request_semantics", d["outcome"]["f"]); d["outcome"]["f"].pop("request_semantics"); d["outcome"]["f"]["source_or_causal_policy_ref"] = None; d["outcome"]["f"]["data_vintage_mode"] = None; raw._d[k] = (D._dump(d), raw.get(k)[1])      # exactly the da04d1f layout: due_point present, request_semantics absent
+            restart(rg); got = go(rg, which, "rf7", "F7", basis=basis())[0]; self.assertEqual(got, "NON_DELIVERY" if which == "fw" else "EXCLUDED"); st = stored(rg, kind, "F7")
+            self.assertIsNone(st.request_semantics); self.assertEqual(st.due_point, DUE)      # decodes with the new fields NOT RECORDED; never relabelled
+            with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("rf7", kind)
+            self.assertIn(e.exception.code, ("AUTHORITATIVE_COMPLETION_REF_NOT_HELD", "TO_V038_HELD_INPUT_NOT_SUPPLIED"))      # no causal reference was recorded then: authority stays held
+
 class MediumOne(unittest.TestCase):
     """Review MEDIUM-1: a Health source that signals 'unavailable' from the FIRST Health read (the lazy supplier's Core read) is judged at T like any other outage signal."""
     def test_supplier_outage_at_T_is_a_distinct_fail_closed_refusal_with_one_escalation_and_no_pair(self):

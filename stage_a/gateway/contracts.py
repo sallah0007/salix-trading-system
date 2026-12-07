@@ -97,7 +97,7 @@ class RequestBasisFacts:
     """STEP 1 G1/G4 (decision of 8 Dec 2026): what the exact governed request/manifest said about THIS dependency in THIS window, recorded with the refusal. `causal_origin` keeps REQUEST (the policy that governed what COULD have been used; no claim that data were read, that a row existed or that Health ran) apart from EVALUATED_ROW (provenance of a row the Gateway actually selected).
     `request_causal_policy_ref` = the one admitted, role-bound, full versioned reference read back at THIS decision (None when none qualified: `causal_hold` then names why and authoritative completion is held). `mode` is recorded only from a usable basis (never from a mode word alone)."""
     mode: Optional[str] = None; source_vintage_ref: Optional[Ref] = None; request_causal_policy_ref: Optional[Ref] = None; causal_origin: Optional[str] = None; causal_ref_origin: Optional[str] = None
-    query: Optional[str] = None; purpose: Optional[str] = None; basis_origin: Optional[str] = None; causal_hold: Optional[str] = None; basis_held: Optional[str] = None; revision: Optional[str] = None
+    query: Optional[str] = None; purpose: Optional[str] = None; basis_origin: Optional[str] = None; causal_hold: Optional[str] = None; basis_held: Optional[str] = None; revision: Optional[str] = None; source_hold: Optional[str] = None
 
 @dataclass(frozen=True)
 class NonDeliveryResolution:
@@ -208,21 +208,31 @@ class SimulatedGateway:
         Anything missing, ambiguous, revoked, unknown, wrong-role, unbound or unverifiable records the compact refusal with `causal_hold` and NO reference: authoritative completion is then held. A mode word, a resolver-policy ID, an arbitrary vintage artifact or a placeholder is never a causal policy. No dependency or Health work happens here."""
         from . import request_basis as RB, resolver_policy as RP
         if basis.held: return RequestBasisFacts(basis_held=basis.held, causal_origin="REQUEST", query=basis.query if type(basis.query) is str else None, purpose=basis.purpose if type(basis.purpose) is str else None, basis_origin=basis.origin if type(basis.origin) is str else None, revision=RB.SEMANTICS_REVISION)
-        ref = None; hold = None
+        ref = None; hold = None; sref = None; shold = None
         try:
-            if basis.causal_origin == "ENTRY_VINTAGE_REF": cand = getattr(entry, "vintage_ref", None)
-            elif basis.causal_origin == "TEMPORAL_CONTRACT_LINK":
+            cands = []      # EVERY supplied representation of the causal reference: the request/manifest's own, the entry vintage ref (only when the basis names that origin), the registry's link on the bound temporal contract (only when named), and the explicit second representation. They must all agree.
+            if basis.causal_policy_ref is not None: cands.append(basis.causal_policy_ref)
+            if basis.causal_origin == "ENTRY_VINTAGE_REF" and getattr(entry, "vintage_ref", None) is not None: cands.append(entry.vintage_ref)
+            if basis.causal_origin == "TEMPORAL_CONTRACT_LINK":
                 tref = getattr(entry, "temporal_ref", None)
                 if type(tref) is not Ref: raise Refusal("temporal ref", code="GOVERNED_REF_MALFORMED")
-                cand = RP.lookup_exact(self.policy_registry, tref).causal_link if self.policy_registry is not None else None
-            else: cand = basis.causal_policy_ref
-            if cand is None: raise Refusal("causal ref", code="CAUSAL_POLICY_REQUEST_REFERENCE_ABSENT_HELD")
-            if basis.second_causal_policy_ref is not None and basis.second_causal_policy_ref != cand: raise Refusal("causal ref", code="CAUSAL_POLICY_REPRESENTATIONS_DISAGREE")
+                link = RP.lookup_exact(self.policy_registry, tref).causal_link if self.policy_registry is not None else None
+                if link is not None: cands.append(link)
+            if basis.second_causal_policy_ref is not None: cands.append(basis.second_causal_policy_ref)
+            if not cands: raise Refusal("causal ref", code="CAUSAL_POLICY_REQUEST_REFERENCE_ABSENT_HELD")
+            if len(set(cands)) > 1: raise Refusal("causal ref", code="CAUSAL_POLICY_REPRESENTATIONS_DISAGREE")
             if self.policy_registry is None: raise Refusal("registry", code="GOVERNED_REF_PORT_NOT_SUPPLIED_HELD")
             sub = RP.causal_subject(getattr(identity, "consumer_id", None), entry.feature_id, entry.feature_version, getattr(identity, "scope", None), getattr(identity, "window_fence_id", None))
-            ref = RP.lookup_causal(self.policy_registry, cand, sub).ref
+            ref = RP.lookup_causal(self.policy_registry, cands[0], sub).ref
         except Refusal as e: hold = e.code; ref = None
-        return RequestBasisFacts(mode=basis.mode, source_vintage_ref=basis.source_vintage_ref, request_causal_policy_ref=ref, causal_origin="REQUEST", causal_ref_origin=basis.causal_origin, query=basis.query, purpose=basis.purpose, basis_origin=basis.origin, causal_hold=hold, revision=RB.SEMANTICS_REVISION)
+        except Exception: hold = "CAUSAL_POLICY_VERIFICATION_RAISED_HELD"; ref = None      # a registry answer that breaks the port contract is a hold, never a raw exception after the pin
+        if basis.source_vintage_ref is not None:      # F3: the governed source/vintage basis is verified like any governed reference (admitted, unique, hash-consistent); an unverified one is NOT recorded as a basis
+            try:
+                if self.policy_registry is None: raise Refusal("registry", code="GOVERNED_REF_PORT_NOT_SUPPLIED_HELD")
+                sref = RP.lookup_exact(self.policy_registry, basis.source_vintage_ref).ref
+            except Refusal as e: shold = e.code; sref = None
+            except Exception: shold = "SOURCE_VINTAGE_VERIFICATION_RAISED_HELD"; sref = None
+        return RequestBasisFacts(mode=basis.mode, source_vintage_ref=sref, request_causal_policy_ref=ref, causal_origin="REQUEST", causal_ref_origin=basis.causal_origin, query=basis.query, purpose=basis.purpose, basis_origin=basis.origin, causal_hold=hold, revision=RB.SEMANTICS_REVISION, source_hold=shold)
     def outcome(self, request_id, consumer_id=None):
         """Request-id keyed outcomes (legacy `resolve`) are global to this Gateway. WINDOW outcomes are consumer-local (H1: REQUEST_ID is consumer-local) and are visible only through a consumer-qualified read and only after the durable final store confirmed them."""
         if consumer_id is not None:
@@ -303,7 +313,9 @@ class SimulatedGateway:
         row = distinct[0] if distinct else cands[-1]
         ev.update(observed_available_asof=row.available_asof, dependency_ref=row.canonical_transition_ref)
         if sem is None: ev.update(source_or_causal_policy_ref=_x(row.source_or_causal_policy_ref, Ref))      # legacy route (no request basis): the selected row's own facts, as before
-        elif distinct:      # G1: a row the Gateway SELECTED keeps its OWN causal reference, which must be compatible with the governed request; an ineligible row was never selected, so the REQUEST policy stays the recorded one
+        elif distinct:
+            if (sem.causal_hold and sem.causal_hold != "CAUSAL_POLICY_REQUEST_REFERENCE_ABSENT_HELD") or sem.source_hold: return nd("REQUEST_CAUSAL_POLICY_UNVERIFIED")      # review F1: a request that PINNED a causal reference (or source/vintage basis) that did not verify cannot be shown compatible with the row: fail closed, never deliver. A basis that pins NO causal reference has nothing to be incompatible with.
+            # G1: a row the Gateway SELECTED keeps its OWN causal reference, which must be compatible with the governed request; an ineligible row was never selected, so the REQUEST policy stays the recorded one
             if sem.request_causal_policy_ref is not None and _x(row.source_or_causal_policy_ref, Ref) != sem.request_causal_policy_ref: return nd("ROW_CAUSAL_POLICY_INCOMPATIBLE_WITH_REQUEST")
             ev.update(source_or_causal_policy_ref=_x(row.source_or_causal_policy_ref, Ref), request_semantics=replace(sem, causal_origin="EVALUATED_ROW"))
         if row.available_asof >= fence:                              # G1: equality at the fence is excluded
@@ -404,7 +416,7 @@ class SimulatedGateway:
         return () if pin[-1] == exp else ("CONTEXT_NOT_THE_RESOLVED_ONES",)
     def resolve_window(self, request_id: str, identity, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int, fence: int, health,
                        require_current: bool = True, data_vintage_mode: Optional[str] = None, observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None,
-                       consumer_h1=None, context_h2=None, alias_of_request_id=None, request_basis=None):
+                       consumer_h1=None, context_h2=None, alias_of_request_id=None, request_basis=None, second_mode=None):
         """Window-level resolution (Contract V0.38 FINAL RESOLUTION IDENTITY, current 52-56): a NEW REQUEST_ID for the SAME final resolution identity reuses the stored outcome and is never re-evaluated. REQUEST_ID alone is not the identity.
         The identity (consumer_id, binding id, scope, window/fence id) is SUPPLIED and its string encoding is not defined by any source read, so it is not derived here; instead the FIRST evaluation pins the exact evaluation parameters to the identity
         and a later call that names the same identity with DIFFERENT parameters (dependency, version, instrument, timeframe, step, fence, vintage mode, observation time) is refused rather than silently answered with another window's outcome.
@@ -418,7 +430,7 @@ class SimulatedGateway:
         if _mf is not None and self.request_manifests is not None:      # G4: the admitted manifest's structured vintage requirement for THIS dependency (a legacy manifest with none claims no basis)
             try: _bm = RB.from_manifest(_mf, self.request_manifests._fk(entry))
             except Exception: _bm = RB.RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_UNREADABLE")
-        basis = RB.merge(request_basis, _bm, data_vintage_mode)      # every supplied representation must agree; None = nothing supplied (legacy route, no claim)
+        basis = RB.merge(request_basis, _bm, data_vintage_mode if data_vintage_mode is not None else second_mode)      # every supplied representation must agree; None = nothing supplied (legacy route, no claim)
         _mode_eval = (basis.mode if not basis.held else None) if basis is not None else data_vintage_mode
         gov = [x.hex() if isinstance(x, bytes) else x for x in (entry.feature_id, entry.feature_version, entry.requirement_class, entry.expected_projection, instrument_id, timeframe_id, step_index, fence, require_current, data_vintage_mode, target_instrument)]
         if basis is not None: gov = gov + ["REQUEST_BASIS:" + repr(basis)]      # the request basis is part of the window's governing parameters: a later call naming the same window with a DIFFERENT basis is refused
@@ -439,7 +451,10 @@ class SimulatedGateway:
             _wctx["target_consumer"] = None; _wctx["source_conflicts"] = ("target_consumer",)
         def evaluate():
             if self.settlement is None and self.legacy_fixture_scope is None: raise Refusal(request_id, code="SETTLEMENT_NOT_WIRED_HELD")      # BATCH 103 item 1 (decision 3): a FRESH governed identity never silently takes the earlier route because a port is missing; stored final decisions are replayed before this runs, and only an explicitly scoped legacy fixture may decide without settlement
-            settle = self._admit(identity, fence) if self.settlement is not None else None      # decision 3: governed FIRST admission, recorded before any registry/Health/status read (an outage elsewhere must not turn a timely arrival late); holds until T
+            try: settle = self._admit(identity, fence) if self.settlement is not None else None
+            except Refusal as _e:
+                if basis is not None and prior is None and _e.code == "RESOLUTION_BEFORE_SETTLEMENT": self.final_store.set_pin(identity, gov, {"observed_at": None, "watermark": self.watermark})      # review F5: the request basis supplied at the FIRST arrival is pinned with the admission, so a different basis before T is refused, not accepted (a legacy no-basis arrival is unchanged)
+                raise      # decision 3: governed FIRST admission, recorded before any registry/Health/status read (an outage elsewhere must not turn a timely arrival late); holds until T
             sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
             if sel is not None and _h1 is not None:                                       # GOVERNED new window with an H1 handoff: the H1's own resolver-policy ID must be the verified policy's ID (Contract V0.38 H1 RESOLVER_POLICY_ID; P6) BEFORE the pin, the outcome or the H1 is written
                 from . import resolver_policy as _RP

@@ -82,8 +82,10 @@ def causal_subject(consumer_id, feature_id, feature_version, scope, window_fence
 def lookup_causal(port, ref, subject, *, accept=(CURRENT,)) -> GovernedEntry:
     """G1: ONE admitted entry, resolved by its FULL governed identity (type, id, version, hash), that the registry ITSELF binds to the causal-policy ROLE and to this exact subject. A mode name, a resolver-policy entry, an arbitrary vintage artifact or an entry with no role/binding is refused (wrong role / not bound); a revoked or unknown one is refused by `lookup_exact`."""
     e = lookup_exact(port, ref, accept=accept)
+    if e.role is not None and type(e.role) is not str: raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")      # a malformed registry answer is an unverifiable one, never a raw exception
     if e.role != CAUSAL_POLICY_ROLE: raise Refusal(ref.ref_type, code="CAUSAL_POLICY_WRONG_ROLE")
-    if e.binds is None or tuple(e.binds) != tuple(subject): raise Refusal(ref.ref_type, code="CAUSAL_POLICY_NOT_BOUND_TO_SUBJECT")
+    if e.binds is not None and type(e.binds) is not tuple: raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")
+    if e.binds is None or e.binds != tuple(subject): raise Refusal(ref.ref_type, code="CAUSAL_POLICY_NOT_BOUND_TO_SUBJECT")
     return e
 
 def select_resolver_policy(port, ref) -> Ref:
@@ -112,7 +114,7 @@ def readback_completion_refs(port, o):
     pol, tc, ca = o.resolver_policy_ref, getattr(o, "temporal_ref", None), getattr(o, "source_or_causal_policy_ref", None)
     if type(pol) is not Ref or pol.ref_type != RESOLVER_POLICY_REF_TYPE or pol.target_id != RESOLVER_POLICY_ID.encode(): raise Refusal("resolver policy ref", code="RESOLVER_POLICY_REF_NOT_THE_ADOPTED_ONE")
     sem = getattr(o, "request_semantics", None)
-    if sem is not None and (sem.basis_held or sem.causal_hold): raise Refusal(str(sem.basis_held or sem.causal_hold), code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # G1/G4: a request basis or causal reference that did not verify at the decision keeps authority held; the compact refusal stays
+    if sem is not None and (sem.basis_held or sem.causal_hold or sem.source_hold): raise Refusal(str(sem.basis_held or sem.causal_hold or sem.source_hold), code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # G1/G4: a request basis or causal reference that did not verify at the decision keeps authority held; the compact refusal stays
     if tc is None or ca is None: raise Refusal("temporal/causal ref", code="AUTHORITATIVE_COMPLETION_REF_NOT_HELD")
     got = []
     for role, r in (("RESOLVER_POLICY", pol), ("TEMPORAL_CONTRACT", tc), ("CAUSAL_POLICY", ca)):
@@ -124,6 +126,8 @@ def readback_completion_refs(port, o):
         rq = sem.request_causal_policy_ref if sem.request_causal_policy_ref is not None else (ca if sem.causal_origin == "REQUEST" else None)
         if rq is None: raise Refusal("request causal ref", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
         e2 = lookup_causal(port, rq, sub, accept=(CURRENT, SUPERSEDED))
+        if sem.source_hold: raise Refusal(str(sem.source_hold), code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
+        if sem.source_vintage_ref is not None: verify_recorded(port, sem.source_vintage_ref)      # the recorded source/vintage basis must still verify historically (CURRENT or SUPERSEDED); revoked/unknown/ambiguous holds
         extra = (("CAUSAL_POLICY_ORIGIN", str(sem.causal_origin)), ("REQUEST_CAUSAL_POLICY_ROLE", CURRENT if e2.state == CURRENT else HISTORICAL_SUPERSEDED))
         if sem.causal_origin == "EVALUATED_ROW" and sem.request_causal_policy_ref is not None and sem.request_causal_policy_ref != ca: raise Refusal("row provenance", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # the retained row provenance must stay compatible with the request
     return _issue(AdmittedIds(got[0][1].id_string, pol, got[2][1].id_string, ca, got[1][1].id_string, tc, tuple((role, how) for role, _, how in got) + extra, _mint=_MINT))

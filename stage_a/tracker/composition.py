@@ -239,5 +239,5 @@ class Composition:
                     from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "ML", consumer_manifest_id, entry, use, _imp)
                 if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
             return self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
-        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work), request_basis=request_basis, data_vintage_mode=vintage_mode)      # STEP 1 G4 (review MEDIUM-2): the ML view's requested mode is no longer dropped; it is a second representation that must agree with any request basis
+        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work), request_basis=request_basis, second_mode=vintage_mode)      # STEP 1 G4 (review MEDIUM-2): the ML view's requested mode is a SECOND representation that must agree with any request basis; with no basis the legacy route (and its pin) is unchanged
         return MLR.build_row(row_id, generation_ref, [entry], [d], self.gateway, vintage_mode, omissions, exclusion_reason, tables=tables)
