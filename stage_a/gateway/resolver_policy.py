@@ -6,7 +6,7 @@ The stronger fail-closed reason mapping, the generic Health-unacceptable status 
 
 LOOKUP (each call reads the port; nothing is cached, so a stale cached entry can never authorize): the key is the FULL governed reference (type, id, version, applicable hash). The ID string comes ONLY from the matched entry. Refused, each with its own code:
 unknown, unversioned, ambiguous, inconsistent (hash or ID text), stale (SUPERSEDED), revoked, and unverifiable (no port, a port that raises, or an answer that is not a list of entries)."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Tuple
 from ..errors import Refusal
 from ..schema.encoding import Ref
@@ -36,10 +36,17 @@ class GovernedEntry:
     """What the SUPPLIED registry port answers for one exact reference: the reference as governed (with its hash), the ID string it defines, and its state at read time."""
     ref: Ref; id_string: str; state: str
 
+import weakref
+_ISSUED = {}      # id(object) -> weakref of every AdmittedIds this module's readback minted (identity, not equality: a look-alike built by any other means is not in it)
+_MINT = object()      # module-private capability: ONLY `readback_completion_refs` (a registry readback) holds it. A caller-constructed AdmittedIds is refused, so no public completion input can confer verified status.
+
 @dataclass(frozen=True)
 class AdmittedIds:
-    """The ID strings an AUTHORITATIVE completion takes from verified entries (never from the caller), with how each recorded version verified."""
-    resolver_policy_id: str; resolver_policy_ref: Ref; causal_policy_id: str; temporal_contract_id: str; verification: Tuple[Tuple[str, str], ...]
+    """The ID strings an AUTHORITATIVE completion takes from entries this module READ BACK from the supplied registry port (never from the caller), the exact references they were read for, and how each recorded version verified."""
+    resolver_policy_id: str; resolver_policy_ref: Ref; causal_policy_id: str; causal_policy_ref: Ref; temporal_contract_id: str; temporal_contract_ref: Ref; verification: Tuple[Tuple[str, str], ...]
+    _mint: object = field(default=None, repr=False, compare=False)
+    def __post_init__(self):
+        if self._mint is not _MINT: raise Refusal("admitted ids", code="ADMITTED_IDS_NOT_FROM_REGISTRY_READBACK")
 
 def _match_key(r): return (r.ref_type, r.target_id, r.target_version)
 
@@ -76,8 +83,25 @@ def verify_recorded(port, ref, *, expect_id: Optional[str] = None):
     if expect_id is not None and e.id_string != expect_id: raise Refusal(ref.ref_type, code="GOVERNED_REF_INCONSISTENT")
     return e, (CURRENT if e.state == CURRENT else HISTORICAL_SUPERSEDED)
 
-def refuse_if_stale(port, ref):
-    """New-decision guard for a reference already held (e.g. the dependency's temporal contract): SUPERSEDED or REVOKED refuses; any other lookup failure is not decided here (it is held until completion, the decision itself is preserved)."""
-    try: lookup_exact(port, ref)
-    except Refusal as e:
-        if e.code in ("GOVERNED_REF_STALE", "GOVERNED_REF_REVOKED"): raise
+def require_current_ref(port, ref):
+    """New-decision guard for a reference the decision depends on (the dependency's temporal contract): the CURRENT admitted entry must verify exactly. EVERY lookup failure (unknown, unversioned, ambiguous, inconsistent, stale, revoked, unverifiable, no port) refuses; nothing is skipped."""
+    return lookup_exact(port, ref)
+
+def readback_completion_refs(port, o):
+    """Authoritative V0.38 completion: read back, from the supplied registry port, the EXACT references the recovered decision holds (resolver policy, temporal contract, causal/source policy). Recorded versions verify historically (CURRENT or SUPERSEDED);
+    a missing reference, a revoked, unknown, ambiguous, inconsistent or unavailable entry refuses (the stored decision itself is untouched). Returns AdmittedIds minted from the entries read, never from caller values."""
+    if getattr(o, "created_ts", None) is None or getattr(o, "resolver_policy_ref", None) is None: raise Refusal("compact record", code="AUTHORITATIVE_COMPLETION_NOT_ADMITTED")      # NOT_RECORDED creation time or no recorded policy: never authoritative, never backfilled
+    if port is None: raise Refusal("registry", code="GOVERNED_REF_PORT_NOT_SUPPLIED_HELD")
+    pol, tc, ca = o.resolver_policy_ref, getattr(o, "temporal_ref", None), getattr(o, "source_or_causal_policy_ref", None)
+    if type(pol) is not Ref or pol.ref_type != RESOLVER_POLICY_REF_TYPE or pol.target_id != RESOLVER_POLICY_ID.encode(): raise Refusal("resolver policy ref", code="RESOLVER_POLICY_REF_NOT_THE_ADOPTED_ONE")
+    if tc is None or ca is None: raise Refusal("temporal/causal ref", code="AUTHORITATIVE_COMPLETION_REF_NOT_HELD")
+    got = []
+    for role, r in (("RESOLVER_POLICY", pol), ("TEMPORAL_CONTRACT", tc), ("CAUSAL_POLICY", ca)):
+        e, how = verify_recorded(port, r, expect_id=RESOLVER_POLICY_ID if role == "RESOLVER_POLICY" else None); got.append((role, e, how))
+    return _issue(AdmittedIds(got[0][1].id_string, pol, got[2][1].id_string, ca, got[1][1].id_string, tc, tuple((role, how) for role, _, how in got), _mint=_MINT))
+
+def _issue(x):
+    _ISSUED[id(x)] = weakref.ref(x, lambda _r, _k=id(x): _ISSUED.pop(_k, None)); return x
+def was_read_back(x):
+    """True only for the very object `readback_completion_refs` returned (identity check): a copy, a look-alike or an object built by bypassing the constructor is not verified status."""
+    r = _ISSUED.get(id(x)); return r is not None and r() is x

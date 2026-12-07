@@ -14,7 +14,10 @@ POL = Ref(RP.RESOLVER_POLICY_REF_TYPE, b"tracker.gateway.resolver", b"1", b"\x11
 
 class Reg:
     """FIXTURE registry port. `entries` answered verbatim; `calls` counts reads; `boom` makes it unavailable."""
-    def __init__(self, *entries, boom=False): self.entries, self.calls, self.boom = list(entries), 0, boom
+    def __init__(self, *entries, boom=False, tc=True, ca=True):
+        self.entries, self.calls, self.boom = list(entries), 0, boom
+        if tc: self.entries.append(RP.GovernedEntry(R("tc"), "temporal-contract-fixture", RP.CURRENT))      # the dependency's temporal contract (a governed reference every new decision must verify)
+        if ca: self.entries.append(RP.GovernedEntry(R("pol"), "causal-policy-fixture", RP.CURRENT))
     def entries_for(self, t, i, v):
         self.calls += 1
         if self.boom: raise OSError("registry down")
@@ -56,10 +59,7 @@ def test_only_the_adopted_reference_may_be_wired_and_a_missing_port_is_refused()
     assert e.value.code == "GOVERNED_REF_PORT_NOT_SUPPLIED_HELD"
 
 def test_a_superseded_dependency_temporal_contract_refuses_the_new_decision():
-    tc = R("tc"); gw, raw = rig(Reg(ent()))
-    class Two(Reg):
-        def entries_for(self, t, i, v): return [ent(), RP.GovernedEntry(tc, "tc-id", RP.SUPERSEDED)] if t == tc.ref_type else [ent()]
-    gw.policy_registry = Two()
+    gw, raw = rig(Reg(ent(), RP.GovernedEntry(R("tc"), "tc-id", RP.SUPERSEDED), tc=False))
     with pytest.raises(Refusal) as e: win(gw)
     assert e.value.code == "GOVERNED_REF_STALE" and raw._d == {}
 
@@ -148,7 +148,9 @@ def test_a_synthetic_completion_is_labelled_and_an_authoritative_one_is_refused_
 
 def test_a_compact_refusal_with_no_clock_never_completes_authoritatively_and_a_supplied_time_is_only_a_labelled_value():
     gw, raw = rig(Reg(ent()), None); nd = win(gw); assert nd.created_ts is None
-    adm = RP.AdmittedIds("tracker.gateway.resolver", POL, "c", "t", (("RESOLVER_POLICY_REF", RP.CURRENT),))
+    with pytest.raises(Refusal) as e: RP.AdmittedIds("tracker.gateway.resolver", POL, "c", POL, "t", POL, (("X", RP.CURRENT),))        # a caller cannot construct verified status
+    assert e.value.code == "ADMITTED_IDS_NOT_FROM_REGISTRY_READBACK"
+    adm = RP.readback_completion_refs(Reg(ent()), type("N", (), dict(created_ts=1, resolver_policy_ref=POL, temporal_ref=R("tc"), source_or_causal_policy_ref=R("pol")))())      # (test-only readback over a stand-in record)
     with pytest.raises(Refusal) as e: V.to_v038(nd, identity=IDF, target_consumer="FW", admitted=adm, authoritative=True, key=V.ExpectedDependencyKey("f1", "STEP_INDEX", 3, "ORIGINAL_AS_OBSERVED"), wm=V.VisibilityWatermark(1, 12), causal_policy_id=None, resolver_policy_id=None, temporal_contract_id=None, created_ts=13)
     assert e.value.code == "AUTHORITATIVE_COMPLETION_NOT_ADMITTED"
     syn = V.to_v038(nd, identity=IDF, target_consumer="FW", key=V.ExpectedDependencyKey("f1", "STEP_INDEX", 3, "ORIGINAL_AS_OBSERVED"), wm=V.VisibilityWatermark(1, 12), **OK); assert syn.created_ts == 13 and "created_ts" in syn.unbound_inputs and not syn.authoritative

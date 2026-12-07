@@ -75,6 +75,7 @@ class NonDeliveryResolution:
 @dataclass(frozen=True)
 class AbsenceApplied:
     request_id: str; feature_id: bytes; feature_version: str; absence_handling_applied_ref: Ref
+    resolver_policy_ref: Optional[Ref] = None      # P6: the exact governed resolver-policy reference this outcome was decided under (None = decided on the LEGACY ungoverned route, or a record from an earlier layout)
 
 @dataclass(frozen=True)
 class LateEvidence:
@@ -84,6 +85,7 @@ class LateEvidence:
 @dataclass(frozen=True)
 class Binding:
     request_id: str; entry: O.DeliveredFeatureEntry; delivered_feature_hash: bytes; fence: int
+    resolver_policy_ref: Optional[Ref] = None      # P6: as for AbsenceApplied; it is NOT part of the delivered entry and does not enter delivered_feature_hash
 
 class SimulatedGateway:
     """Resolves dependencies at a consumer fence and stores each outcome ONCE (G4 idempotent, G5/G6 immutable)."""
@@ -118,13 +120,19 @@ class SimulatedGateway:
         if type(resolver_policy_ref) is not Ref or resolver_policy_ref.ref_type != RP.RESOLVER_POLICY_REF_TYPE or resolver_policy_ref.target_id != RP.RESOLVER_POLICY_ID.encode() or resolver_policy_ref.target_version != RP.RESOLVER_POLICY_VERSION.encode():
             raise Refusal("resolver policy ref", code="RESOLVER_POLICY_REF_NOT_THE_ADOPTED_ONE")
         self.policy_registry, self.resolver_policy_ref = registry_port, resolver_policy_ref
+    @property
+    def issuance_class(self):
+        """GOVERNED = a registry port and the adopted policy reference are wired: every NEW decision must verify them. LEGACY_UNGOVERNED_SYNTHETIC = none wired (the supported simulation/test route): outcomes carry no policy reference, are never authoritative and are not governed issuance."""
+        return "GOVERNED" if self.policy_registry is not None else "LEGACY_UNGOVERNED_SYNTHETIC"
     def _select_policy(self, entry):
-        """A NEW decision's policy step, BEFORE any pin or evaluation. With an admitted registry: the CURRENT entry for the adopted resolver policy must verify exactly (any failure refuses the new decision, nothing is stored) and the dependency's temporal contract must not be superseded/revoked.
-        Returns the exact governed reference to store, or None when no registry is wired. A committed outcome never reaches here (retries and replay return the stored outcome without a registry read)."""
+        """A NEW decision's policy step, BEFORE any pin or evaluation. GOVERNED: the CURRENT entry for the adopted resolver policy AND the CURRENT entry for the dependency's temporal contract must each verify exactly; ANY failure (unknown, unversioned, ambiguous, inconsistent, stale, revoked, unverifiable) refuses the new decision and nothing is stored or published.
+        A temporal reference that is not a Ref (including None) is not a governed reference: governed issuance refuses it. LEGACY_UNGOVERNED_SYNTHETIC returns None (no reference is stored). A committed outcome never reaches here (retries and replay return the stored outcome without a registry read)."""
         if self.policy_registry is None: return None
         from . import resolver_policy as RP
         sel = RP.select_resolver_policy(self.policy_registry, self.resolver_policy_ref)
-        if getattr(entry, "temporal_ref", None) is not None: RP.refuse_if_stale(self.policy_registry, entry.temporal_ref)
+        tref = getattr(entry, "temporal_ref", None)
+        if type(tref) is not Ref: raise Refusal("temporal ref", code="GOVERNED_REF_MALFORMED")
+        RP.require_current_ref(self.policy_registry, tref)
         return sel
     def outcome(self, request_id, consumer_id=None):
         """Request-id keyed outcomes (legacy `resolve`) are global to this Gateway. WINDOW outcomes are consumer-local (H1: REQUEST_ID is consumer-local) and are visible only through a consumer-qualified read and only after the durable final store confirmed them."""
@@ -188,7 +196,7 @@ class SimulatedGateway:
                  if r.step_index == step_index and r.published_projection_name == entry.expected_projection]
         if not cands:
             if entry.requirement_class == OPTIONAL:                  # G9: only via the exact governed absence rule
-                return _sink(request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref))
+                return _sink(request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref, _x(resolver_policy_ref, Ref)))
             return nd("REQUIRED_DEPENDENCY_ABSENT")                  # G3
         eligible = [r for r in cands if r.available_asof < fence]     # R36 (DOCX s7A RESOLVER DETERMINISM): select among the CAUSALLY VALID candidates, never by registration order; the last-published row may be a later (excluded) one
         distinct = list(dict.fromkeys(eligible))
@@ -197,7 +205,7 @@ class SimulatedGateway:
         ev.update(observed_available_asof=row.available_asof, dependency_ref=row.canonical_transition_ref, source_or_causal_policy_ref=_x(row.source_or_causal_policy_ref, Ref))      # the selected row's own facts (real once a row exists)
         if row.available_asof >= fence:                              # G1: equality at the fence is excluded
             return nd("NOT_AVAILABLE_BEFORE_FENCE") if entry.requirement_class == REQUIRED else _sink(
-                request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref))
+                request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref, _x(resolver_policy_ref, Ref)))
         obs = fence if observed_at is None else observed_at         # V0.38: resolver observes at fence + SETTLEMENT_DELAY
         if row.visible_at >= obs:                                    # not visible to the resolver: causal set NOT widened
             return nd("LATE_VISIBILITY")
@@ -235,7 +243,7 @@ class SimulatedGateway:
         if health.resolved_at >= fence:
             return nd("HEALTH_NOT_RESOLVED_BEFORE_FENCE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
         d = B.build_delivered_entry(row, st.status, health.resolution_ref, health.resolved_at)
-        return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence))
+        return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence, _x(resolver_policy_ref, Ref)))
 
     @staticmethod
     def _context_pin(request_id, identity, fence, h1, h2, alias_of=None):
@@ -321,6 +329,22 @@ class SimulatedGateway:
         LOOKUP: with a consumer, a recovered/replayed WINDOW is found through the final store's consumer-qualified `identity_of` then `outcome_for` (works after durable recovery with an empty in-memory cache; a different consumer
         cannot substitute); otherwise the consumer-qualified window cache, then the legacy request-id route for the unlabelled caller. A stored record that names a consumer must name the requested one."""
         from . import v038 as V
+        if "admitted" in completion or "authoritative" in completion: raise Refusal(request_id, code="VERIFIED_STATUS_IS_NOT_A_PUBLIC_COMPLETION_INPUT")      # a synthetic projection stays synthetic whatever the caller passes
+        o, ident = self._stored_non_delivery(request_id, consumer_id)
+        return V.to_v038(o, stored_identity=ident, **completion)
+
+    def complete_non_delivery_authoritative(self, request_id: str, consumer_id: str, **completion):
+        """OWNING CALLER for an AUTHORITATIVE V0.38 completion. The Gateway itself reads the stored decision (replay/readback, also after durable recovery), then READS BACK from its OWN registry the exact references that decision holds (resolver policy, temporal contract, causal/source policy);
+        recorded versions verify historically. The ID strings come only from those entries. `admitted`/`authoritative` are NOT accepted from the caller. Refused: no registry wired, no recorded creation time (NOT_RECORDED stays so forever), no recorded policy, a missing/unknown/ambiguous/inconsistent/revoked/unavailable reference, any caller value that contradicts a held or verified one, and any value still unbound (identity, target consumer, step, vintage, observed time, status-log position must all be HELD by the decision).
+        A refusal here never alters the stored decision; the synthetic projection stays available through `complete_non_delivery`."""
+        from . import v038 as V, resolver_policy as RP
+        if "admitted" in completion or "authoritative" in completion: raise Refusal(request_id, code="VERIFIED_STATUS_IS_NOT_A_PUBLIC_COMPLETION_INPUT")
+        if consumer_id is None: raise Refusal(request_id, code="AUTHORITATIVE_COMPLETION_REQUIRES_A_CONSUMER")
+        o, ident = self._stored_non_delivery(request_id, consumer_id)
+        adm = RP.readback_completion_refs(self.policy_registry, o)
+        return V.to_v038(o, stored_identity=ident, admitted=adm, authoritative=True, **completion)
+
+    def _stored_non_delivery(self, request_id, consumer_id):
         o = None; ident = None
         fs = self.final_store
         if consumer_id is not None and fs is not None:
@@ -332,7 +356,7 @@ class SimulatedGateway:
         if ident is None and o is None: o = self.outcome(request_id, consumer_id)          # the legacy request-only route (unlabelled caller / no committed window) is preserved separately
         if type(o) is not NonDeliveryResolution: raise Refusal(request_id, code="NO_STORED_NON_DELIVERY_FOR_REQUEST")
         if consumer_id is not None and o.consumer_id is not None and o.consumer_id != consumer_id: raise Refusal(request_id, code="NON_DELIVERY_CONSUMER_MISMATCH")      # a same-named request of another consumer is not this window; a legacy record that does not name its consumer is accepted as before
-        return V.to_v038(o, stored_identity=ident, **completion)
+        return o, ident
 
     def record_late_evidence(self, request_id: str, available_asof: int, publish_log_position: int, watermark, *, omitted_by_resolver: bool = True, consumer_id: Optional[str] = None) -> "LateEvidence":
         """The emitter for `v038.classify_late`: when data with AVAILABLE_ASOF before the stored outcome's fence is observed to have become visible LATER than the outcome's visibility watermark, classify it (SETTLEMENT_BREACH when its publish-log position is past the watermark) and append immutable evidence beside the outcome.

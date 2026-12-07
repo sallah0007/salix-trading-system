@@ -188,8 +188,11 @@ class FinalResolutionStore:
             finally:
                 self._inflight.discard(identity)
     def _stamp_creation(self, out):
-        """Compact refusals only (a Binding carries no creation time here). No port => the record keeps created_ts None (NOT_RECORDED) permanently. A port that raises or returns anything but a fresh non-negative int64 REFUSES this attempt (nothing is stored); it is never downgraded to NOT_RECORDED."""
-        if self._time is None or type(out) is not C.NonDeliveryResolution or out.created_ts is not None: return out
+        """Compact refusals only (a Binding carries no creation time here). The creation time of a NEW compact record comes ONLY from this store's governed time port: an evaluator-supplied value (any non-None created_ts on the outcome it returns) is refused, whatever its value, so no caller can inject an official creation time at the store boundary.
+        No port => the record keeps created_ts None (NOT_RECORDED) permanently. A port that raises or returns anything but a fresh non-negative int64 REFUSES this attempt (nothing is stored); it is never downgraded to NOT_RECORDED."""
+        if type(out) is not C.NonDeliveryResolution: return out
+        if out.created_ts is not None: raise Refusal("created_ts", code="CREATION_TIME_NOT_FROM_THE_GOVERNED_CLOCK")
+        if self._time is None: return out
         from ..coordination import attempt_time as _AT
         try: t = _AT.mint_fresh(self._time, set())
         except Refusal: raise
@@ -316,8 +319,10 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
         if held is not None and arg is not None and held != arg: raise Refusal(name, code="TO_V038_EVIDENCE_CONFLICT")
         if held is None and arg is not None: unbound.append(name)
         return held if held is not None else arg
-    if admitted is not None and type(admitted) is not _RP.AdmittedIds: raise Refusal("admitted", code="TO_V038_ADMITTED_NOT_EXACT")
+    if admitted is not None and (type(admitted) is not _RP.AdmittedIds or not _RP.was_read_back(admitted)): raise Refusal("admitted", code="TO_V038_ADMITTED_NOT_EXACT")      # verified status exists only as an object the registry readback itself returned
     if authoritative and (admitted is None or getattr(nd, "created_ts", None) is None or getattr(nd, "resolver_policy_ref", None) is None): raise Refusal("authoritative completion", code="AUTHORITATIVE_COMPLETION_NOT_ADMITTED")      # checked FIRST: a record with no recorded creation time or policy can never complete authoritatively, whatever else is supplied
+    if admitted is not None and (admitted.resolver_policy_ref != getattr(nd, "resolver_policy_ref", None) or admitted.temporal_contract_ref != getattr(nd, "temporal_ref", None) or admitted.causal_policy_ref != getattr(nd, "source_or_causal_policy_ref", None)):
+        raise Refusal("admitted", code="TO_V038_EVIDENCE_CONFLICT")      # the entries read back must be for EXACTLY the references this decision holds
     # ID strings come ONLY from verified entries when `admitted` is given (a supplied one must equal it); otherwise they are caller values, labelled unbound (a synthetic projection)
     causal_policy_id = pick("causal_policy_id", getattr(admitted, "causal_policy_id", None), causal_policy_id)
     resolver_policy_id = pick("resolver_policy_id", getattr(admitted, "resolver_policy_id", None), resolver_policy_id)

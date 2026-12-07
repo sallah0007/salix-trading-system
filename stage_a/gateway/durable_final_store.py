@@ -20,7 +20,9 @@ _V038_V0 = frozenset(("request_id", "identity", "status", "target_consumer", "el
 _V038_V1 = _V038_V0 | frozenset(("causal_policy_ref", "temporal_contract_ref"))      # with the retained Refs, before `unbound_inputs`
 _ND_V3 = _ND_V2 | frozenset(("temporal_ref", "source_or_causal_policy_ref"))      # layout of #407 at 867e31ff (before the adopted policy reference and the creation time)
 _V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_policy_ref / authoritative / verification
-_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_BIND_V0 = frozenset(("request_id", "entry", "delivered_feature_hash", "fence"))      # delivered Binding before the retained policy reference
+_ABS_V0 = frozenset(("request_id", "feature_id", "feature_version", "absence_handling_applied_ref"))      # absence before the retained policy reference
+_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
@@ -60,8 +62,10 @@ def _expand_historical(j):
     return j
 
 def _decision_only(j):
-    """The encoded outcome with the two attempt-time facts (creation reading, selected policy reference) neutralised, so two attempts at the SAME decision compare equal."""
-    if isinstance(j, dict) and j.get("$t") == "NonDeliveryResolution" and isinstance(j.get("f"), dict): return {"$t": j["$t"], "f": dict(j["f"], created_ts=None, resolver_policy_ref=None)}
+    """The encoded outcome with the attempt-time facts neutralised so two attempts at the SAME decision compare equal: the selected policy reference on every outcome kind, and the creation reading on a compact refusal."""
+    if isinstance(j, dict) and isinstance(j.get("f"), dict):
+        if j.get("$t") == "NonDeliveryResolution": return {"$t": j["$t"], "f": dict(j["f"], created_ts=None, resolver_policy_ref=None)}
+        if j.get("$t") in ("Binding", "AbsenceApplied"): return {"$t": j["$t"], "f": dict(j["f"], resolver_policy_ref=None)}
     return j
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _ident_key(identity): return "final-resolution/id/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
@@ -134,7 +138,9 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                     st, mine = _expand_historical(d["outcome"]), encode(_out)
                     if _dump(st) == _dump(mine): return True
                     if _dump(_decision_only(st)) != _dump(_decision_only(mine)): return False
-                    winner.append(decode(st)); return True
+                    w = decode(st)
+                    if type(w) is C.NonDeliveryResolution and w.created_ts is not None and (type(w.created_ts) is not int or not 0 <= w.created_ts <= 2**63 - 1): return False      # a stored reading that is not a valid time is never adopted
+                    winner.append(w); return True
                 except Exception: return False
             try: self._put(k, rec, same_final)
             except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
