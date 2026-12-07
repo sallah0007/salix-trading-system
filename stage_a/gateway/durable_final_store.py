@@ -11,7 +11,7 @@ from ..schema import objects as O
 from . import contracts as C
 from . import v038 as V
 
-_CLASSES = {c.__name__: c for c in (C.Binding, C.NonDeliveryResolution, C.AdmissionFacts, C.AbsenceApplied, O.DeliveredFeatureEntry, Ref, V.FinalResolutionIdentity, V.NonDeliveryResolutionV038, V.StructuredOmission, V.VisibilityWatermark, V.ExpectedDependencyKey)}
+_CLASSES = {c.__name__: c for c in (C.Binding, C.NonDeliveryResolution, C.AdmissionFacts, C.AbsenceApplied, O.DeliveredFeatureEntry, Ref, V.FinalResolutionIdentity, V.NonDeliveryResolutionV038, V.StructuredOmission, V.VisibilityWatermark, V.ExpectedDependencyKey, C.RequestBasisFacts)}
 
 _ND_V0 = frozenset(("request_id", "feature_id", "feature_version", "reason", "fence"))                                       # compact outcome as first stored
 _ND_V1 = _ND_V0 | frozenset(("observed_state", "observed_available_asof", "dependency_ref", "bound_health_resolution_ref", "bound_health_resolved_at"))      # BATCH 86 layout
@@ -22,10 +22,11 @@ _ND_V3 = _ND_V2 | frozenset(("temporal_ref", "source_or_causal_policy_ref"))    
 _ND_V4 = _ND_V3 | frozenset(("resolver_policy_ref", "created_ts"))      # layout before `health_evidence_class` (BATCH 101): decodes with the class NOT RECORDED, bytes untouched
 _ND_V5 = _ND_V4 | frozenset(("health_evidence_class",))      # layout before the Step 1 revision 1 fields (rules_revision, admission, health_currentness, outage_basis, source_conflicts): decodes with them NOT RECORDED, bytes untouched, original interpretation kept
 _ND_V6 = _ND_V5 | frozenset(("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts"))      # layout of 3a1391d8 (BATCH 102): before due_point / outage_reported_at. Such a record is still READABLE and its immutable decision replays unchanged (bytes untouched); the two fields decode as NOT RECORDED. BATCH 104: authoritative completion of such a record HOLDS (`AUTHORITATIVE_COMPLETION_DUE_POINT_NOT_RECORDED_HELD`) because the ORIGINAL due point was never recorded and is not re-derived from any current policy; the earlier wording that it 'can complete only as before' was wrong. The synthetic projection is unchanged (tests: test_r56_step1_batch104_old_layout_and_legacy_routes)
+_ND_V7 = _ND_V6 | frozenset(("due_point", "outage_reported_at"))      # layout before `request_semantics` (STEP 1 G1/G4, 8 Dec 2026): decodes with it NOT RECORDED, bytes untouched, original interpretation kept (no request basis, no causal origin)
 _V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_policy_ref / authoritative / verification
 _BIND_V0 = frozenset(("request_id", "entry", "delivered_feature_hash", "fence"))      # delivered Binding before the retained policy reference
 _ABS_V0 = frozenset(("request_id", "feature_id", "feature_version", "absence_handling_applied_ref"))      # absence before the retained policy reference
-_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4, _ND_V5, _ND_V6), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4, _ND_V5, _ND_V6, _ND_V7), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x

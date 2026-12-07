@@ -35,6 +35,9 @@ POLICY_V1_CLAUSES = (
 class GovernedEntry:
     """What the SUPPLIED registry port answers for one exact reference: the reference as governed (with its hash), the ID string it defines, and its state at read time."""
     ref: Ref; id_string: str; state: str
+    # STEP 1 G1 (8 Dec 2026 decision): what the OWNING registry says an entry is FOR. `role` = the governed role the entry is bound to (CAUSAL_POLICY_ROLE for a causal/source/vintage policy) and `binds` = the exact subject it is bound to as
+    # (consumer_id, feature_id hex, feature_version, scope, window_fence_id). `causal_link` (on a TEMPORAL CONTRACT entry) = the causal-policy reference the registry explicitly links to that contract. All three default to None = no such binding stated, which can never qualify.
+    role: Optional[str] = None; binds: Optional[tuple] = None; causal_link: Optional[Ref] = None
 
 import weakref
 _ISSUED = {}      # id(object) -> weakref of every AdmittedIds this module's readback minted (identity, not equality: a look-alike built by any other means is not in it)
@@ -69,6 +72,20 @@ def lookup_exact(port, ref, *, accept=(CURRENT,)) -> GovernedEntry:
     if e.state not in accept: raise Refusal(ref.ref_type, code="GOVERNED_REF_STALE" if e.state == SUPERSEDED else "GOVERNED_REF_REVOKED")
     return e
 
+CAUSAL_POLICY_ROLE = "CAUSAL_POLICY"
+def causal_subject(consumer_id, feature_id, feature_version, scope, window_fence_id):
+    """The exact subject a causal-policy entry must be bound to: consumer, dependency (id + version), scope and window. Any missing part makes the subject unusable (never partially matched)."""
+    fid = feature_id.hex() if isinstance(feature_id, bytes) else feature_id
+    sub = (consumer_id, fid, feature_version, scope, window_fence_id)
+    if any(type(x) is not str or not x for x in sub): raise Refusal("subject", code="CAUSAL_POLICY_SUBJECT_INCOMPLETE")
+    return sub
+def lookup_causal(port, ref, subject, *, accept=(CURRENT,)) -> GovernedEntry:
+    """G1: ONE admitted entry, resolved by its FULL governed identity (type, id, version, hash), that the registry ITSELF binds to the causal-policy ROLE and to this exact subject. A mode name, a resolver-policy entry, an arbitrary vintage artifact or an entry with no role/binding is refused (wrong role / not bound); a revoked or unknown one is refused by `lookup_exact`."""
+    e = lookup_exact(port, ref, accept=accept)
+    if e.role != CAUSAL_POLICY_ROLE: raise Refusal(ref.ref_type, code="CAUSAL_POLICY_WRONG_ROLE")
+    if e.binds is None or tuple(e.binds) != tuple(subject): raise Refusal(ref.ref_type, code="CAUSAL_POLICY_NOT_BOUND_TO_SUBJECT")
+    return e
+
 def select_resolver_policy(port, ref) -> Ref:
     """The resolver policy a NEW decision is made under: the CURRENT admitted entry for exactly `tracker.gateway.resolver` v1. Returns the exact governed Ref to store. Any failure refuses the new decision."""
     if type(ref) is not Ref or ref.ref_type != RESOLVER_POLICY_REF_TYPE or ref.target_id != RESOLVER_POLICY_ID.encode() or ref.target_version != RESOLVER_POLICY_VERSION.encode():
@@ -94,11 +111,22 @@ def readback_completion_refs(port, o):
     if port is None: raise Refusal("registry", code="GOVERNED_REF_PORT_NOT_SUPPLIED_HELD")
     pol, tc, ca = o.resolver_policy_ref, getattr(o, "temporal_ref", None), getattr(o, "source_or_causal_policy_ref", None)
     if type(pol) is not Ref or pol.ref_type != RESOLVER_POLICY_REF_TYPE or pol.target_id != RESOLVER_POLICY_ID.encode(): raise Refusal("resolver policy ref", code="RESOLVER_POLICY_REF_NOT_THE_ADOPTED_ONE")
+    sem = getattr(o, "request_semantics", None)
+    if sem is not None and (sem.basis_held or sem.causal_hold): raise Refusal(str(sem.basis_held or sem.causal_hold), code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # G1/G4: a request basis or causal reference that did not verify at the decision keeps authority held; the compact refusal stays
     if tc is None or ca is None: raise Refusal("temporal/causal ref", code="AUTHORITATIVE_COMPLETION_REF_NOT_HELD")
     got = []
     for role, r in (("RESOLVER_POLICY", pol), ("TEMPORAL_CONTRACT", tc), ("CAUSAL_POLICY", ca)):
         e, how = verify_recorded(port, r, expect_id=RESOLVER_POLICY_ID if role == "RESOLVER_POLICY" else None); got.append((role, e, how))
-    return _issue(AdmittedIds(got[0][1].id_string, pol, got[2][1].id_string, ca, got[1][1].id_string, tc, tuple((role, how) for role, _, how in got), _mint=_MINT))
+    extra = ()
+    if sem is not None:      # G1: the causal reference must ALSO be role-bound to this exact subject in the owning registry, historically verified (CURRENT or SUPERSEDED passes; revoked/unknown/unbound/wrong-role holds)
+        try: sub = causal_subject(getattr(o, "consumer_id", None), o.feature_id, o.feature_version, getattr(o, "scope", None), getattr(o, "window_fence_id", None))
+        except Refusal as e: raise Refusal(e.message if hasattr(e, "message") else "subject", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD") from e
+        rq = sem.request_causal_policy_ref if sem.request_causal_policy_ref is not None else (ca if sem.causal_origin == "REQUEST" else None)
+        if rq is None: raise Refusal("request causal ref", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
+        e2 = lookup_causal(port, rq, sub, accept=(CURRENT, SUPERSEDED))
+        extra = (("CAUSAL_POLICY_ORIGIN", str(sem.causal_origin)), ("REQUEST_CAUSAL_POLICY_ROLE", CURRENT if e2.state == CURRENT else HISTORICAL_SUPERSEDED))
+        if sem.causal_origin == "EVALUATED_ROW" and sem.request_causal_policy_ref is not None and sem.request_causal_policy_ref != ca: raise Refusal("row provenance", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # the retained row provenance must stay compatible with the request
+    return _issue(AdmittedIds(got[0][1].id_string, pol, got[2][1].id_string, ca, got[1][1].id_string, tc, tuple((role, how) for role, _, how in got) + extra, _mint=_MINT))
 
 def _issue(x):
     _ISSUED[id(x)] = weakref.ref(x, lambda _r, _k=id(x): _ISSUED.pop(_k, None)); return x

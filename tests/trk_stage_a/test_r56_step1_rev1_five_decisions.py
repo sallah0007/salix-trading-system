@@ -421,7 +421,7 @@ def test_a_second_process_that_never_recovered_adopts_the_stored_first_admission
 def test_a_record_in_the_previous_layout_decodes_unchanged_is_never_relabelled_and_cannot_acquire_the_new_facts(c):
     import json
     w = W(c); w.at(F - 1); cc(w.call); nd = w.at(T).call(); key = [k for k in w.raw._d if k.startswith("final-resolution/id/")][0]
-    d = json.loads(w.raw._d[key][0]); [d["outcome"]["f"].pop(n) for n in ("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts", "due_point", "outage_reported_at")]
+    d = json.loads(w.raw._d[key][0]); [d["outcome"]["f"].pop(n) for n in ("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts", "due_point", "outage_reported_at", "request_semantics")]
     w.raw._d[key] = (json.dumps(d, sort_keys=True, separators=(",", ":")).encode(),) + tuple(w.raw._d[key][1:])      # the same decision as an earlier writer stored it
     g2 = w.restart(); back = g2.final_store.outcome_for(w.w)
     assert back == dataclasses.replace(nd, rules_revision=None, admission=None, health_currentness=None, outage_basis=None, source_conflicts=None, due_point=None, outage_reported_at=None) and g2.final_store.evaluations == 0      # decodes with the new facts NOT RECORDED

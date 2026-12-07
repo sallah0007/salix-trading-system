@@ -56,8 +56,10 @@ class WholeStep1(unittest.TestCase):
             rg = Rig103(); rg.clock.t = FENCE - 1; attempt(rg, which, "h1", "HX", now=10 ** 6)      # a Core reading far past its currentness
             rg.clock.t = DUE; got = attempt(rg, which, "h1", "HX", now=10 ** 6); st = rg.stored(kind, "HX")
             self.assertIsNotNone(st, which); self.assertIn(st.reason, ("HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE")); self.assertIsNotNone(st.bound_health_resolution_ref); self.assertIsNotNone(st.bound_health_resolved_at)
-            with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery("h1", kind, target_consumer=kind, **SYN)
-            self.assertEqual(e.exception.code, "TO_V038_HELD_INPUT_NOT_SUPPLIED")      # FINDING (G4/rule 4): the ordinary Composition entry points never pass a request/vintage basis or H1, so the V0.38 projection holds on the absent expected key / vintage rather than guessing one; the stored decision and pair are unchanged
+            if which == "fw":
+                with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery("h1", kind, target_consumer=kind, **SYN)
+                self.assertEqual(e.exception.code, "TO_V038_HELD_INPUT_NOT_SUPPLIED")      # FW with NO request basis supplied: the V0.38 projection holds on the absent vintage rather than guessing one (the 8 Dec G4 decision's basis is supplied through `request_basis`; see the G1/G4 suite)
+            else: self.assertIn("target_consumer", rg.co.gateway.complete_non_delivery("h1", kind, target_consumer=kind, **SYN).unbound_inputs)      # ML now carries its requested mode into the decision (review MEDIUM-2); the caller target label stays a labelled UNBOUND input
             self.assertEqual(rg.stored(kind, "HX"), st)
             fresh_process(rg); self.assertEqual(rg.stored(kind, "HX"), st); n = rg.touched(); attempt(rg, which, "h1", "HX", now=10 ** 6); self.assertEqual(rg.touched(), n)      # replay in a fresh process: no new Health work
     # ---------------- rule 4: missing sources hold authoritative completion ----------------
@@ -67,8 +69,10 @@ class WholeStep1(unittest.TestCase):
             self.assertEqual(st.reason, G.LATE_ADMISSION_REASON); self.assertIsNone(st.target_consumer)      # absent, never guessed from the caller's label or the identity
             with self.assertRaises(Refusal) as e: rg.co.gateway.complete_non_delivery_authoritative("m1", kind)
             self.assertEqual(e.exception.code, "AUTHORITATIVE_COMPLETION_NOT_ADMITTED"); self.assertEqual(rg.stored(kind, "MX"), st)      # no admitted registry/creation time: authority holds, the decision is untouched
-            with self.assertRaises(Refusal) as e2: rg.co.gateway.complete_non_delivery("m1", kind, target_consumer=kind, **SYN)
-            self.assertEqual(e2.exception.code, "TO_V038_HELD_INPUT_NOT_SUPPLIED")      # no expected key / vintage basis was ever recorded: even the synthetic projection holds; nothing is filled from the caller label
+            if which == "fw":
+                with self.assertRaises(Refusal) as e2: rg.co.gateway.complete_non_delivery("m1", kind, target_consumer=kind, **SYN)
+                self.assertEqual(e2.exception.code, "TO_V038_HELD_INPUT_NOT_SUPPLIED")      # no vintage basis was ever recorded for FW without a request basis: even the synthetic projection holds; nothing is filled from the caller label
+            else: self.assertEqual(st.data_vintage_mode, "ORIGINAL_AS_OBSERVED")      # ML: the requested mode is recorded from the entry point
     # ---------------- receipt / trace guarantee at the entry points ----------------
     def test_receipt_an_unreadable_clock_first_attempt_is_held_in_a_fresh_process_never_a_late_refusal(self):
         for which, kind in CALLS:

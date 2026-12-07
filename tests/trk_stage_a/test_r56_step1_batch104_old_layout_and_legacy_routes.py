@@ -13,7 +13,7 @@ from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, cc, F, S, LA
 def _strip_to_v6(w):
     """Rewrite the stored identity record into the EXACT 3a1391d8 layout: the encoded outcome without `due_point` and `outage_reported_at`."""
     k = [k for k in w.raw._d if k.startswith("final-resolution/id/")][0]; d = json.loads(w.raw._d[k][0]); f = d["outcome"]["f"]
-    assert "due_point" in f and "outage_reported_at" in f; f.pop("due_point"); f.pop("outage_reported_at")
+    assert "due_point" in f and "outage_reported_at" in f; f.pop("due_point"); f.pop("outage_reported_at"); f.pop("request_semantics", None)
     w.raw._d[k] = (json.dumps(d, sort_keys=True, separators=(",", ":")).encode(),) + tuple(w.raw._d[k][1:])
 def _decide(c, kind):
     if kind == "outage":
