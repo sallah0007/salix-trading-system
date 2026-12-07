@@ -153,6 +153,11 @@ class AggregateG4(unittest.TestCase):
         d = OD.OutcomeSeriesDesk(a.g, issuer=iss); d.register_consumer_binding(OD.ConsumerBindingRecord("B1", "FW", "rqM-a", w.manifest_or_dataset_binding_id), identity=w)
         got = code(d.request, "rqM-a", RT.pkg(), RT.ctx(), identity=w, response_package=p, response_context=CTX); self.assertNotEqual(got, "CONSUMER_RESPONSE_NOT_ISSUED")      # the readback no longer fails on the window id
         self.assertEqual(code(d.request, "rqM-a", RT.pkg(), RT.ctx(), identity=w, response_package=dataclasses.replace(p, query_asof=16), response_context=CTX), "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")
+    def test_a_sub_claimed_by_two_parents_and_a_registry_bound_non_member_window_are_refused(self):      # re-review 3, L1/L2
+        for kind in KINDS:
+            a = Agg(kind, i_mode=ORIG, j_mode=CORR); iss = a.issuer(); p = a.issue(iss, a.decl())
+            a.reg.bind_sub("rqM-a2", "rqM"); self.assertEqual(code(iss.readback, "rqM-a2", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", kind)      # bound by the registry but NOT a stored member of the issued package
+            iss._issued["rqX"] = iss._issued["rqM"]; self.assertEqual(code(iss.readback, "rqM-a", kind, p, CTX), "CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT", kind)
     def test_the_stored_outcomes_themselves_carry_each_dependencys_mode_and_basis(self):
         a = Agg("FW", sv=True)
         self.assertEqual((a.out["a"].request_semantics.mode, a.out["b"].request_semantics.mode, a.out["b"].request_semantics.source_vintage_ref, a.out["a"].request_semantics.source_vintage_ref), (ORIG, CORR, SV, None))

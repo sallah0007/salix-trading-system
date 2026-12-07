@@ -337,7 +337,7 @@ class ResponseIssuer:
         if request_id not in self._pstat: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
         return self._pstat[request_id]
     def _parent_for_sub(self, sub_id):
-        """Batch 107 (Manager 8 Dec, exact parent/sub-request correlation): the issued PARENT a window (sub-request) id belongs to, from the STORED membership of an issued package AND the registry's own parent binding (both must agree); None when this id is not a member of any issued aggregate (a single-window call). Two parents claiming one sub id is ambiguous and refuses."""
+        """Batch 107 (Manager 8 Dec, exact parent/sub-request correlation): the issued PARENT a window (sub-request) id belongs to, from the STORED membership of an issued package; the registry's own parent binding, when it names a parent, must NOT disagree (after a true restart the registry may hold no sub binding: stored membership, checked against the Gateway's outcomes, then decides); None when this id is not a member of any issued aggregate (a single-window call). Two parents claiming one sub id is ambiguous and refuses."""
         par = getattr(self._r, "_parent", {}).get(sub_id)
         found = {pid for pid, st in self._issued.items() if sub_id in st[3].values()}
         if par is not None and par not in self._issued and self._dur is not None and self._dur.get("issue/package/" + par) is not None: self.recover(par); found = {pid for pid, st in self._issued.items() if sub_id in st[3].values()}
