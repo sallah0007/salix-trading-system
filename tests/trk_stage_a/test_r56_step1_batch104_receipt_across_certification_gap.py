@@ -201,3 +201,14 @@ def test_a_transient_clock_failure_in_a_process_that_has_not_loaded_an_existing_
     ck = BadClock(F + 3); w = W(c, clock=ck); assert cc(w.call) == "RESOLUTION_BEFORE_SETTLEMENT"      # a genuinely late FIRST receipt (F+3) exists in the store
     gB = _gw(w, recover=False); ck.down = True; assert cc(w.call, gB) == "ADMISSION_CLOCK_UNAVAILABLE"      # B never loaded it; its failed reading is not a first attempt
     ck.down = False; ck.t = T + 5; nd = w.call(gB); assert nd.reason == G.LATE_ADMISSION_REASON and nd.admission.admitted_at == F + 3      # still the ordinary late refusal, not a permanent unknown-receipt hold
+
+# ---------- re-review of 8af50cce: garbled fence, in-memory parity ----------
+@pytest.mark.parametrize("c", CONS)
+@pytest.mark.parametrize("bad", [True, "20", 2.5, [20]])
+def test_a_garbled_stored_fence_is_a_controlled_integrity_failure_on_recovery(c, bad):
+    w = _gap(c); k = [k for k in w.raw._d if k.startswith("final-resolution/adm/")][0]; d = json.loads(w.raw._d[k][0]); assert d["fence"] == F; d["fence"] = bad
+    w.raw._d[k] = (json.dumps(d, sort_keys=True, separators=(",", ":")).encode(),) + tuple(w.raw._d[k][1:])
+    with pytest.raises(IntegrityFailure): w.make(w.raw).final_store.recover()
+def test_the_in_memory_store_records_the_fence_with_the_first_receipt_only():
+    ck = BadClock(F + 3); fs, ident = _mem(ck); assert fs.admission_fence_of(ident) is None
+    fs.admit(ident, None, F); assert fs.admission_fence_of(ident) == F and fs.admit(ident, None, F + 100) == (F + 3, F + 3) and fs.admission_fence_of(ident) == F      # first writer wins; a later fence is ignored
