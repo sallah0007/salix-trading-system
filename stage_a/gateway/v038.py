@@ -221,6 +221,9 @@ class FinalResolutionStore:
         ok = type(basis) is tuple and len(basis) == 4 and is_ts(basis[0]) and is_nonneg(basis[1]) and is_nonneg(basis[2]) and type(basis[3]) is str and bool(basis[3])
         if not ok: raise Refusal("admission basis", code="ADMISSION_BASIS_MALFORMED")
         return basis
+    def all_outcomes(self):
+        """Read-only snapshot of every COMMITTED outcome with its identity (detached copies): the durable record, identical after a restart + recover."""
+        return [(i, copy.deepcopy(o)) for i, o in list(self._by_identity.items())]
     def admission_basis_of(self, identity):
         """The basis recorded with this identity's FIRST admission, or None (no admission, or an admission recorded before bases were stored)."""
         with self._lock: return self._adm_basis.get(identity)

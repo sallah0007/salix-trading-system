@@ -66,6 +66,7 @@ class HealthImpactBlocked(Refusal):
     def __init__(self, use, impact=None): super().__init__(use, code="HEALTH_IMPACT_" + use); self.use, self.impact = use, impact
 class _ImpactBlock:
     def __init__(self, exc): self.exc = exc
+_RB_ORIGINAL = "ORIGINAL_AS_OBSERVED"      # request_basis.ORIGINAL
 _RB_PURPOSE_ONLY = "MANIFEST_PURPOSE"      # request_basis.PURPOSE_FROM_MANIFEST (kept literal: contracts imports request_basis lazily)
 class _SupplierOutage:
     """A lazy Health supplier raised `HealthSourceUnavailable` before any reading existed: judged at the Health stage exactly like an outage signalled by the confirm/currentness calls."""
@@ -219,7 +220,10 @@ class SimulatedGateway:
     def _first_basis_unproven(self, identity, prior, basis):
         """Item 2 (continuity): the request basis is attached to the decision ONLY if it is the one supplied at the FIRST arrival. Proven when this call IS the first arrival (no receipt yet) or when the pin written with the first arrival is the one in force; a receipt that already exists with NO pin (a hold or a failed pin write before the basis was recorded, in this or another process) or a pin written by a later attempt cannot prove which basis was first: the basis is then held, never replaced."""
         if basis is None or self.settlement is None: return False
-        if prior is None: return self._receipt_known(identity)
+        if prior is None:
+            try: unrec = bool(self.final_store.was_unreceipted(identity))      # an EARLIER attempt left a durable unreceipted marker: this attempt is not provably the first
+            except Exception: unrec = False
+            return self._receipt_known(identity) or unrec
         try: f = self.final_store.facts_of(identity)
         except Exception: return True
         return bool(isinstance(f, dict) and f.get("basis_unproven"))
@@ -300,7 +304,7 @@ class SimulatedGateway:
         if type(pos) is not int or pos < 0 or type(ref) not in (str, bytes): return None
         return pos, ref
 
-    def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None, ctx=None, resolver_policy_ref=None, settle=None, sem=None, basis=None):
+    def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None, ctx=None, resolver_policy_ref=None, settle=None, sem=None, basis=None, as_known_only=False):
         """Pure evaluation of one dependency at a fence. `_sink(request_id, outcome)` is the ONLY place an outcome is published: `resolve` passes the request-id cache; `resolve_window` passes an identity function so a provisional outcome is NOT visible to any consumer until the durable final store has confirmed it (R36)."""
         from ..timestamps import is_ts as _ists
         def _x(v, t): return v if type(v) is t else None
@@ -363,6 +367,7 @@ class SimulatedGateway:
             return nd("LATE_VISIBILITY")
         if data_vintage_mode is not None and row.data_vintage_mode != data_vintage_mode:
             return nd("DATA_VINTAGE_MODE_MISMATCH")
+        if as_known_only and data_vintage_mode is None and basis is None and row.data_vintage_mode != _RB_ORIGINAL: return nd("DATA_VINTAGE_MODE_MISMATCH")      # re-review HIGH-2: the admitted manifest is AS-KNOWN and the caller named no mode: the delivered row must be the ORIGINAL as-observed one (nothing is recorded: a legacy call keeps its bytes)
         mv = (row.feature_id, row.feature_version, row.instrument_id, row.timeframe_id, row.materialization_version)
         try:
             st = self.status.status_at(mv, fence)
@@ -492,7 +497,12 @@ class SimulatedGateway:
                     except Exception: pass
                 raise
             beff = basis if not _unp else RB.RequestBasis(held="REQUEST_BASIS_FIRST_ARRIVAL_UNPROVEN", query=basis.query, purpose=basis.purpose, origin=basis.origin)      # item 2: hold authoritative use until the original basis is proved
-            sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
+            try: sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
+            except Refusal:
+                if basis is not None and prior is None and not _unp and self.settlement is not None:      # re-review MEDIUM-4: the arrival is recorded and the basis is the FIRST one: a transient registry failure must not leave it unpinned (the retry would then be unproven)
+                    try: self._check_h1_policy(request_id, _h1, True); self.final_store.set_pin(identity, gov, {"observed_at": None, "watermark": self.watermark})
+                    except Exception: pass
+                raise
             self._check_h1_policy(request_id, _h1, sel is not None)
             obs = observed_at
             if settle is not None:      # decision 4/3: the resolver's observation point of a settled window is T = F + S, derived from certified inputs; a caller label can neither supply nor contradict it
@@ -512,7 +522,7 @@ class SimulatedGateway:
                     except Exception as _e: raise Refusal(type(_e).__name__, code="HEALTH_SOURCE_PORT_RAISED_HELD") from _e
             if prior is None: self.final_store.set_pin(identity, gov, dict({"observed_at": obs, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))   # facts of the FIRST evaluation: immutable, never compared
             sem = self._request_semantics(beff, entry, identity) if beff is not None else None      # G1: pinned/verified at THIS decision (registry reads only: no dependency or Health work, so a late request is unchanged)
-            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, h, require_current, _mode_eval, obs, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel, settle=settle, sem=sem, basis=beff)   # provisional: published nowhere
+            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, h, require_current, _mode_eval, obs, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel, settle=settle, sem=sem, basis=beff, as_known_only=(_mp == "AS_KNOWN_REPLAY"))   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
         out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
@@ -631,18 +641,21 @@ class SimulatedGateway:
         o, ident = self._stored_non_delivery(request_id, consumer_id)
         return V.to_v038(o, stored_identity=ident, **completion)
 
-    def _source_basis_join(self, o):
-        """O-10 (Manager 8 Dec): the expected dependency key carries the MODE, not the source/vintage reference. The join to the governed basis is read from the immutable record (`request_semantics.source_vintage_ref`, verified at readback). If two stored outcomes of this consumer collide on the same key (dependency, version, mode, scope, fence) with DIFFERENT recorded bases, the join is ambiguous: authoritative completion HOLDS (stored hashes are never reinterpreted; a key layout carrying the reference would be a schema revision - reported, not made)."""
+    def _source_basis_join(self, o, ident=None):
+        """O-10 (Manager 8 Dec): the expected dependency key carries the MODE, not the source/vintage reference. The join to the governed basis is read from the immutable record (`request_semantics.source_vintage_ref`, verified at readback). If two COMMITTED outcomes of this consumer in the durable final store (not a process-local cache: the scan is the same after a restart) collide on the same key (dependency, version, mode, scope, fence) with DIFFERENT recorded bases, the join is ambiguous: authoritative completion HOLDS (stored hashes are never reinterpreted; a key layout carrying the reference would be a schema revision - reported, not made). An unreadable store holds."""
         sem = getattr(o, "request_semantics", None)
         if sem is None or sem.mode is None: return
-        mine = (o.consumer_id, o.feature_id, o.feature_version, o.scope, o.fence, sem.mode)
-        for other in list(self._window_issued.values()):
-            if other is o or not isinstance(other, (NonDeliveryResolution, Binding)): continue
+        try: allo = list(self.final_store.all_outcomes())
+        except Exception as e: raise Refusal(o.request_id, code="AUTHORITATIVE_COMPLETION_SOURCE_BASIS_JOIN_UNREADABLE_HELD") from e
+        mine = (o.consumer_id, o.feature_id, o.feature_version, getattr(ident, "scope", o.scope), o.fence, sem.mode)
+        for oid, other in allo:
+            if other is o or oid == ident or getattr(oid, "consumer_id", None) != o.consumer_id: continue
             osem = getattr(other, "request_semantics", None)
             if osem is None or osem.mode is None: continue
-            if isinstance(other, NonDeliveryResolution): key = (other.consumer_id, other.feature_id, other.feature_version, other.scope, other.fence, osem.mode)
-            else: key = (o.consumer_id, other.entry.feature_id, other.entry.feature_version, o.scope, other.fence, osem.mode)
-            if key == mine and osem.source_vintage_ref != sem.source_vintage_ref and not (osem.source_vintage_ref is None and sem.source_vintage_ref is None): raise Refusal(o.request_id, code="AUTHORITATIVE_COMPLETION_SOURCE_BASIS_JOIN_AMBIGUOUS_HELD")
+            if isinstance(other, NonDeliveryResolution): key = (oid.consumer_id, other.feature_id, other.feature_version, oid.scope, other.fence, osem.mode)
+            elif isinstance(other, Binding): key = (oid.consumer_id, other.entry.feature_id, other.entry.feature_version, oid.scope, other.fence, osem.mode)
+            else: continue
+            if key == mine and osem.source_vintage_ref != sem.source_vintage_ref: raise Refusal(o.request_id, code="AUTHORITATIVE_COMPLETION_SOURCE_BASIS_JOIN_AMBIGUOUS_HELD")
     def complete_non_delivery_authoritative(self, request_id: str, consumer_id: str, **completion):
         """OWNING CALLER for an AUTHORITATIVE V0.38 completion. The Gateway itself reads the stored decision (replay/readback, also after durable recovery), then READS BACK from its OWN registry the exact references that decision holds (resolver policy, temporal contract, causal/source policy);
         recorded versions verify historically. The ID strings come only from those entries. `admitted`/`authoritative` are NOT accepted from the caller. Refused: no registry wired, no recorded creation time (NOT_RECORDED stays so forever), no recorded policy, a missing/unknown/ambiguous/inconsistent/revoked/unavailable reference, any caller value that contradicts a held or verified one, and any value still unbound (identity, target consumer, step, vintage, observed time, status-log position must all be HELD by the decision).
@@ -651,7 +664,7 @@ class SimulatedGateway:
         if "admitted" in completion or "authoritative" in completion: raise Refusal(request_id, code="VERIFIED_STATUS_IS_NOT_A_PUBLIC_COMPLETION_INPUT")
         if consumer_id is None: raise Refusal(request_id, code="AUTHORITATIVE_COMPLETION_REQUIRES_A_CONSUMER")
         o, ident = self._stored_non_delivery(request_id, consumer_id)
-        self._source_basis_join(o)      # O-10: held when the expected dependency cannot be joined to ONE source/vintage basis
+        self._source_basis_join(o, ident)      # O-10: held when the expected dependency cannot be joined to ONE source/vintage basis
         adm = RP.readback_completion_refs(self.policy_registry, o)
         out = V.to_v038(o, stored_identity=ident, admitted=adm, authoritative=True, **completion)
         if getattr(o, "bound_health_resolution_ref", None) is not None and getattr(o, "health_evidence_class", None) != "SOURCE_CONFIRMED":      # Contract V0.38: the Health pair is required where Health is part of the failure decision. Authority needs evidence attributable to the ORIGINAL decision: the class the writing Gateway recorded. A record without it (earlier layout) or recorded SHAPE_ONLY is HELD for authoritative completion whatever this reader is configured to accept; synthetic readback and retrieval are unaffected

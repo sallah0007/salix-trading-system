@@ -113,6 +113,21 @@ class AggregateG4(unittest.TestCase):
             for mode in (ORIG, CORR):
                 a = Agg(kind, i_mode=mode, j_mode=mode); iss = a.issuer(mixed_view_registry=None); p = a.issue(iss); self.assertIs(iss.readback("rqM", kind, p, CTX), p, (kind, mode))      # no declaration, no registry needed
                 b = Agg(kind, i_mode=mode, j_mode=mode); self.assertEqual(code(b.issue, b.issuer(), b.decl(lineage=((KI[0], 1, mode, None), (KJ[0], 1, mode, None)))), "CLAIMED_MODE_NOT_HOMOGENEOUS_MODE", (kind, mode))
+    def test_a_sub_request_not_bound_to_the_parent_is_refused_at_issue_on_both_consumers(self):      # re-review MEDIUM-1
+        for kind in KINDS:
+            a = Agg(kind, i_mode=CORR, j_mode=CORR); a.reg._parent.pop("rqM-b"); self.assertEqual(code(a.issue, a.issuer(mixed_view_registry=None)), "RESPONSE_ISSUE_SUB_REQUEST_NOT_BOUND_TO_PARENT", kind)
+            b = Agg(kind, i_mode=CORR, j_mode=CORR); b.reg._parent["rqM-b"] = "someOtherParent"; self.assertEqual(code(b.issue, b.issuer(mixed_view_registry=None)), "RESPONSE_ISSUE_SUB_REQUEST_NOT_BOUND_TO_PARENT", kind)
+            c = Agg(kind, i_mode=CORR, j_mode=CORR); self.assertIsNotNone(c.issue(c.issuer(mixed_view_registry=None)), kind)      # control: both bound
+    def test_an_as_known_parent_never_carries_a_corrected_outcome_and_a_recorded_purpose_must_match(self):      # re-review MEDIUM-1 (purpose at issue)
+        import types
+        for kind in KINDS:
+            a = Agg(kind, i_mode=CORR, j_mode=CORR); iss = a.issuer(mixed_view_registry=None); m = a.reg.get("rqM") if hasattr(a.reg, "get") else a.reg._m["rqM"]
+            pins = {KI: a.out["a"], KJ: a.out["b"]}
+            iss._check_purpose(dataclasses.replace(m, purpose="RESEARCH_CORRECTED"), pins)      # control: a research parent may carry corrected outcomes
+            self.assertEqual(code(iss._check_purpose, dataclasses.replace(m, purpose="AS_KNOWN_REPLAY"), pins), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)
+            bare = dataclasses.replace(a.out["a"], request_semantics=None); self.assertEqual(code(iss._check_purpose, dataclasses.replace(m, purpose="AS_KNOWN_REPLAY"), {KI: bare}), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)      # the outcome's own corrected mode alone conflicts with an as-known parent
+            sem = types.SimpleNamespace(purpose="RESEARCH_RECOMPUTED"); fake = types.SimpleNamespace(request_semantics=sem, entry=a.out["a"].entry)
+            self.assertEqual(code(iss._check_purpose, dataclasses.replace(m, purpose="RESEARCH_CORRECTED"), {KI: fake}), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)
     def test_the_stored_outcomes_themselves_carry_each_dependencys_mode_and_basis(self):
         a = Agg("FW", sv=True)
         self.assertEqual((a.out["a"].request_semantics.mode, a.out["b"].request_semantics.mode, a.out["b"].request_semantics.source_vintage_ref, a.out["a"].request_semantics.source_vintage_ref), (ORIG, CORR, SV, None))

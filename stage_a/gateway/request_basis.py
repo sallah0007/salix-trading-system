@@ -50,13 +50,15 @@ def from_manifest(manifest, feature_key):
     mp = getattr(manifest, "purpose", None)      # the PURPOSE is owned by the admitted manifest, never invented here (review: a manifest-derived basis compared a made-up as-known purpose and refused matching research)
     return check_shape(RequestBasis(mode=r.mode, source_vintage_ref=r.source_vintage_ref, causal_policy_ref=r.causal_policy_ref, causal_origin="MANIFEST_VINTAGE_REQUIREMENT", origin="MANIFEST_VINTAGE_REQUIREMENT", purpose=mp if type(mp) is str and mp else None))
 
-def merge(explicit, from_mf, mode_args, mpurpose=None):
+def merge(explicit, from_mf, mode_args, mpurpose=None, _internal=False):
     """Combine every supplied representation of the same fact. They must AGREE whatever the argument order: a second representation of the mode (`mode_args`, every supplied legacy/view mode), of the source/vintage basis or of the causal reference that differs holds the basis. The PURPOSE is owned by the admitted manifest (`mpurpose`): a caller purpose that differs holds the basis; a caller that names none adopts it; with a manifest of a KNOWN purpose and no structured requirement, a purpose-only basis is still formed from the supplied mode so an as-known manifest can never be turned into corrected research."""
     if isinstance(mode_args, str) or mode_args is None: mode_args = () if mode_args is None else (mode_args,)
     mode_args = tuple(m for m in mode_args if m is not None)
+    if explicit is not None and not _internal and getattr(explicit, "origin", None) not in CALLER_ORIGINS: return RequestBasis(held="REQUEST_BASIS_ORIGIN_NOT_ALLOWED")      # re-review MEDIUM-3: the origin names who owns the basis; a caller can never claim the manifest-purpose-only origin (it waives the causal-evidence rule)
     cands = [b for b in (explicit, from_mf) if b is not None]
     if not cands:
-        if mpurpose == PURPOSE_AS_KNOWN and any(m != ORIGINAL for m in mode_args): return merge(RequestBasis(mode=mode_args[0], purpose=mpurpose, origin=PURPOSE_FROM_MANIFEST), None, mode_args[1:], mpurpose)      # an as-known manifest with a supplied mode other than the original: a purpose-only basis is formed so the substitution is REFUSED; a legacy call that asks for the original (or names no mode) is unchanged
+        if mode_args and mpurpose is not None and mpurpose not in PURPOSES_RESEARCH and any((m != ORIGINAL) if mpurpose == PURPOSE_AS_KNOWN else (m in MODES[1:]) for m in mode_args):      # re-review HIGH-2: an as-known manifest meeting a non-original mode, or a manifest whose purpose is not in the labelled vocabulary meeting a non-original mode: a purpose-only basis is formed so the substitution / unclassified purpose is REFUSED (a no-mode legacy caller is bound separately at the row, without any recorded basis)
+            return merge(RequestBasis(mode=mode_args[0], purpose=mpurpose, origin=PURPOSE_FROM_MANIFEST), None, mode_args[1:], mpurpose, _internal=True)
         return None
     cands = [check_shape(b) for b in cands]
     for b in cands:
@@ -77,6 +79,7 @@ def merge(explicit, from_mf, mode_args, mpurpose=None):
                         query=first.query, purpose=(next(iter(pur)) if pur else None), origin=first.origin)
 
 KNOWN_PURPOSES = (PURPOSE_AS_KNOWN,) + PURPOSES_RESEARCH
+CALLER_ORIGINS = ("REQUEST_BINDING", "MANIFEST_VINTAGE_REQUIREMENT")
 def semantic_refusal(b):
     """Reason code when the request's own semantics cannot be answered AT THE FENCE, else None. AS_KNOWN(F) with the original-as-observed basis is the only combination that establishes what was available at the original fence: EVENTUAL/LATENESS/'latest', a later correction or a recomputation cannot. Corrected or recomputed RESEARCH keeps its explicit purpose and is not an as-known use."""
     if b.query != AS_KNOWN_F: return "QUERY_SEMANTICS_NOT_AS_KNOWN_AT_FENCE"

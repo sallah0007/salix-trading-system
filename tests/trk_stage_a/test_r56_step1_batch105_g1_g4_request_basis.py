@@ -269,11 +269,12 @@ class ReviewFindings(unittest.TestCase):
             self.assertEqual(e.exception.code, "GOVERNED_REF_REVOKED")
     def rig(self, kind, n):
         rg = wire(Rig103()); rg.reg.bind(kind, n); return rg
-    def test_F4_a_legacy_ML_caller_without_a_basis_is_unchanged_including_its_pin(self):
-        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); rg.clock.t = DUE      # a manifest whose purpose this component does not classify claims nothing: the legacy route is unchanged
-        got = go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); self.assertEqual(got[0], "VINTAGE_MODE_MIXED_OR_SUBSTITUTED")      # as before Batch 105: the receiver refuses; NO Gateway mismatch record is stored by the view mode alone
-        self.assertIsInstance(stored(rg, "ML", "F4"), G.Binding)      # as before Batch 105: the Gateway stored its delivery and the ML receiver refused the mixed mode; the view mode alone stored no mismatch refusal
-        pin = rg.co.gateway.final_store.pin_of(rg.idn("ML", "F4")); self.assertIsNone(pin[9]); self.assertFalse(any(isinstance(x, str) and x.startswith("REQUEST_BASIS") for x in pin))      # the identity pin is the legacy one
+    def test_F4_a_manifest_purpose_the_component_does_not_classify_refuses_a_named_mode_and_a_no_mode_caller_keeps_the_legacy_pin(self):
+        # re-review HIGH-2 (replaces the earlier 'claims nothing' expectation, which let an unclassified purpose deliver a corrected row)
+        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); rg.clock.t = DUE
+        got = go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); self.assertNotEqual(got[0], "DELIVERED"); self.assertNotIsInstance(stored(rg, "ML", "F4"), G.Binding)      # a corrected mode under an unclassified purpose is never delivered
+        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4b", "F4b", mpurpose="legacy-purpose"); rg.clock.t = DUE
+        go(rg, "ml", "rf4b", "F4b", mpurpose="legacy-purpose"); pin = rg.co.gateway.final_store.pin_of(rg.idn("ML", "F4b")); self.assertIsNone(pin[9]); self.assertFalse(any(isinstance(x, str) and x.startswith("REQUEST_BASIS") for x in pin))      # a no-mode caller: the identity pin is the legacy one
     def test_F5_the_basis_supplied_at_first_arrival_is_pinned_before_T(self):
         for which, kind in CALLS:
             rg = self.rig(kind, "F5"); rg.clock.t = FENCE - 1; self.assertEqual(go(rg, which, "rf5", "F5", basis=basis(mode=CORR, purpose="RESEARCH_CORRECTED"), vintage=CORR)[0], "RESOLUTION_BEFORE_SETTLEMENT")

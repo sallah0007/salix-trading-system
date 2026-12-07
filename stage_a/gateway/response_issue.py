@@ -76,7 +76,9 @@ def _manifest_dec(rec_manifest):
     vr = rec_manifest.get("vintage_requirements", [])
     if not isinstance(vr, (list, tuple)): raise ValueError("vr")
     out = []
+    keys = {"feature_id", "feature_version", "mode", "source_vintage_ref", "causal_policy_ref"}
     for e in vr:
+        if not (isinstance(e, dict) and set(e) & keys) and not isinstance(e, RBM.VintageRequirement): out.append(_t(e)); continue      # an entry that does not claim the structured shape is kept as the earlier decode kept it (never refused, never invented)
         if not (isinstance(e, dict) and set(e) == {"feature_id", "feature_version", "mode", "source_vintage_ref", "causal_policy_ref"} and isinstance(e["feature_id"], str) and type(e["feature_version"]) is int and isinstance(e["mode"], str)): raise ValueError("vr entry")
         out.append(RBM.VintageRequirement(e["feature_id"], e["feature_version"], e["mode"], _ref_dec(e["source_vintage_ref"]), _ref_dec(e["causal_policy_ref"])))
     return CR.ConsumerRequestManifest(vintage_requirements=tuple(out), **f)
@@ -186,6 +188,18 @@ class ResponseIssuer:
     def _outcome(self, sub, consumer):
         o = self._g.outcome(sub, consumer)
         return o if o is not None else self._g.outcome(sub)
+    def _check_subs(self, request_id, subs):
+        par = getattr(self._r, "_parent", {})
+        for sid in subs:
+            if sid != request_id and par.get(sid) != request_id: raise Refusal(str(sid), code="RESPONSE_ISSUE_SUB_REQUEST_NOT_BOUND_TO_PARENT")
+    def _check_purpose(self, m, pins):
+        """The parent manifest owns the PURPOSE: an as-known parent never carries a corrected/recomputed outcome, and an outcome that recorded a different purpose than the parent's is not this parent's."""
+        from . import request_basis as RB
+        for k, o in pins.items():
+            sem = getattr(o, "request_semantics", None)
+            if sem is not None and sem.purpose is not None and m.purpose in RB.KNOWN_PURPOSES and sem.purpose != m.purpose: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST")
+            v = _vintage_of(o)
+            if m.purpose == RB.PURPOSE_AS_KNOWN and v is not None and v[0] in (RB.MODES[1], RB.MODES[2]): raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST")
     def _view(self, pins):
         return {k: v for k, o in pins.items() for v in [_vintage_of(o)] if v is not None}
     def _check_view(self, m, pins, decl, fresh):
@@ -226,6 +240,7 @@ class ResponseIssuer:
         if done is not None:
             if done[1] != m or done[3] != dict(sub_ids) or done[0].query_asof != query_asof or _decl_enc(mixed_declaration) != self._mixed.get(request_id): raise Refusal(request_id, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
             return done[0]                                      # genuine retry: the identical stored package
+        self._check_subs(request_id, sub_ids.values())      # re-review MEDIUM-1: every sub-request is bound to THIS parent (so the manifest's purpose governed its resolution)
         feats, oms, pins, dhs, ents = [], [], {}, {}, []
         for k in sorted(keys):
             o = self._outcome(sub_ids[k], m.consumer)
@@ -239,7 +254,7 @@ class ResponseIssuer:
                 if not o.reason: raise Refusal(repr(k), code="RESPONSE_ISSUE_OMISSION_REASON_MISSING")
                 oms.append((k[0], k[1], o.reason)); pins[k] = o
             else: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_KIND_UNSUPPORTED")
-        mv = self._check_view(m, pins, mixed_declaration, True)      # G4: BEFORE the package is built, hashed, stored or issued
+        self._check_purpose(m, pins); mv = self._check_view(m, pins, mixed_declaration, True)      # G4: BEFORE the package is built, hashed, stored or issued
         sel = selected_policy([pins[k] for k in sorted(keys)], self._rp)      # BEFORE the package is built, hashed, checked or written: the governed policy comes from the stored outcomes, the configuration may only agree
         rp = sel.target_id.decode() if sel is not None else self._rp
         ex = {}
@@ -282,7 +297,7 @@ class ResponseIssuer:
             elif not (isinstance(o, G.NonDeliveryResolution) and any(e[:2] == k and e[2] == o.reason for e in pkg.omissions)): raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        mv = self._check_recorded(m, pins, rec.get("mixed_view"))      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
+        self._check_purpose(m, pins); mv = self._check_recorded(m, pins, rec.get("mixed_view"))      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
