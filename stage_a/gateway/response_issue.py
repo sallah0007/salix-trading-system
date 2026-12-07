@@ -68,7 +68,7 @@ def _ref_dec(d):
 def _manifest_enc(m):
     """The manifest as persisted: EXACTLY `dataclasses.asdict` (so every earlier record keeps its bytes) except that a structured `VintageRequirement` keeps its exact typed References (the exact-reference representation `_ref_enc`) instead of raw bytes that JSON cannot carry."""
     d = dataclasses.asdict(m)
-    d["vintage_requirements"] = [dict(feature_id=r.feature_id, feature_version=r.feature_version, mode=r.mode, source_vintage_ref=_ref_enc(r.source_vintage_ref), causal_policy_ref=_ref_enc(r.causal_policy_ref)) if isinstance(r, RBM.VintageRequirement) else dataclasses.asdict(r) if dataclasses.is_dataclass(r) else r for r in m.vintage_requirements]
+    d["vintage_requirements"] = [dict(__structured_vintage_requirement__=True, feature_id=r.feature_id, feature_version=r.feature_version, mode=r.mode, source_vintage_ref=_ref_enc(r.source_vintage_ref), causal_policy_ref=_ref_enc(r.causal_policy_ref)) if isinstance(r, RBM.VintageRequirement) else dataclasses.asdict(r) if dataclasses.is_dataclass(r) else r for r in m.vintage_requirements]
     return d
 def _manifest_dec(rec_manifest):
     """Rebuild the manifest INCLUDING its typed vintage requirements. An entry that is not exactly the structured shape is corrupt (never silently kept as a dict): the record is refused. Records written before this layout (no structured entries) are unchanged."""
@@ -78,8 +78,8 @@ def _manifest_dec(rec_manifest):
     out = []
     keys = {"feature_id", "feature_version", "mode", "source_vintage_ref", "causal_policy_ref"}
     for e in vr:
-        if not (isinstance(e, dict) and set(e) & keys) and not isinstance(e, RBM.VintageRequirement): out.append(_t(e)); continue      # an entry that does not claim the structured shape is kept as the earlier decode kept it (never refused, never invented)
-        if not (isinstance(e, dict) and set(e) == {"feature_id", "feature_version", "mode", "source_vintage_ref", "causal_policy_ref"} and isinstance(e["feature_id"], str) and type(e["feature_version"]) is int and isinstance(e["mode"], str)): raise ValueError("vr entry")
+        if not (isinstance(e, dict) and (e.get("__structured_vintage_requirement__") is True or set(e) == keys)): out.append(_t(e)); continue      # only an entry the encoder TAGGED is structured; every other entry is kept as the earlier decode kept it      # an entry that does not claim the structured shape is kept as the earlier decode kept it (never refused, never invented)
+        if not (isinstance(e, dict) and set(e) - {"__structured_vintage_requirement__"} == keys and isinstance(e["feature_id"], str) and type(e["feature_version"]) is int and isinstance(e["mode"], str)): raise ValueError("vr entry")
         out.append(RBM.VintageRequirement(e["feature_id"], e["feature_version"], e["mode"], _ref_dec(e["source_vintage_ref"]), _ref_dec(e["causal_policy_ref"])))
     return CR.ConsumerRequestManifest(vintage_requirements=tuple(out), **f)
 def _vintage_of(o):
@@ -336,10 +336,23 @@ class ResponseIssuer:
         """GOVERNED_EXACT_REF = verified against the exact selected reference (ID and, on the full path, the hash); GOVERNED_REPLAY_ONLY_ID_KEYED = replayed as originally committed, NOT affirmatively verified; LEGACY_UNGOVERNED. Refuses for a request not issued/recovered here."""
         if request_id not in self._pstat: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
         return self._pstat[request_id]
+    def _parent_for_sub(self, sub_id):
+        """Batch 107 (Manager 8 Dec, exact parent/sub-request correlation): the issued PARENT a window (sub-request) id belongs to, from the STORED membership of an issued package AND the registry's own parent binding (both must agree); None when this id is not a member of any issued aggregate (a single-window call). Two parents claiming one sub id is ambiguous and refuses."""
+        par = getattr(self._r, "_parent", {}).get(sub_id)
+        found = {pid for pid, st in self._issued.items() if sub_id in st[3].values()}
+        if par is not None and par not in self._issued and self._dur is not None and self._dur.get("issue/package/" + par) is not None: self.recover(par); found = {pid for pid, st in self._issued.items() if sub_id in st[3].values()}
+        if not found: return None
+        if len(found) != 1: raise Refusal(sub_id, code="CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT")
+        pid = next(iter(found))
+        if par is not None and par != pid: raise Refusal(sub_id, code="CONSUMER_RESPONSE_SUB_REQUEST_FOREIGN_PARENT")
+        return pid
     def readback(self, request_id, consumer_id, package, context, outcome=None):
-        st = self._issued.get(request_id)
+        st = self._issued.get(request_id); sub_of = None
         if st is None and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id); st = self._issued.get(request_id)
-        if st is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+        if st is None:
+            pid = self._parent_for_sub(request_id)      # the ordinary FW desk and ML consume pass the WINDOW (sub-request) id: it resolves to its issued parent, never to another
+            if pid is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+            sub_of, st = request_id, self._issued[pid]; request_id = pid
         pkg, m, pins, subs, dhs = st
         if consumer_id != m.consumer: raise Refusal(repr(consumer_id), code="CONSUMER_RESPONSE_FOREIGN_CONSUMER")
         if not (isinstance(context, dict) and set(context) == {"build", "run", "attempt", "policy"}): raise Refusal("context", code="CONSUMER_RESPONSE_CONTEXT_NOT_SUPPLIED_HELD")
@@ -361,4 +374,5 @@ class ResponseIssuer:
                 if _hex(o.delivered_feature_hash) != dhs[k]: raise Refusal(repr(k), code="CONSUMER_RESPONSE_DELIVERED_HASH_CHANGED")
                 if self._formula(o.entry) != next(e[2] for e in pkg.features if e[:2] == k): raise Refusal(repr(k), code="CONSUMER_RESPONSE_FORMULA_IDENTITY_CHANGED")
         if outcome is not None and not any(outcome is o for o in pins.values()): raise Refusal(request_id, code="CONSUMER_RESPONSE_OUTCOME_NOT_IN_ISSUED_PACKAGE")
+        if outcome is not None and sub_of is not None and not any(subs[k] == sub_of and pins[k] is outcome for k in pins): raise Refusal(sub_of, code="CONSUMER_RESPONSE_OUTCOME_NOT_THIS_WINDOWS")      # a window readback names THAT window's own pinned outcome, not a sibling's
         return pkg

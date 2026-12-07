@@ -9,7 +9,7 @@ from .test_r56_step1_batch105_g1_g4_request_basis import SourceJoinAndPrecedence
 from .test_r56_step1_batch103_composition_admission_order import FENCE, DUE
 
 _H = {"SJ": _SJC}      # the helper class is kept out of the module namespace so pytest does not collect (and re-run) it here
-for _n in [k for k, v in list(globals().items()) if isinstance(v, type) and issubclass(v, unittest.TestCase)]: del globals()[_n]
+for _n in [k for k, v in list(globals().items()) if isinstance(v, type) and issubclass(v, unittest.TestCase) and k != 'Repairs']: del globals()[_n]
 SJ = lambda name: _H["SJ"](name); SJ.SV1, SJ.SV2 = _H["SJ"].SV1, _H["SJ"].SV2
 
 def auth(rg, kind, rid):
@@ -65,3 +65,32 @@ class Repairs(unittest.TestCase):
         for vr in (("ORIGINAL_AS_OBSERVED",), (("F", 1, "ORIGINAL"),)):
             mm = dataclasses.replace(m, vintage_requirements=vr); old = RI._enc(dataclasses.asdict(mm)); self.assertEqual(old, RI._enc(RI._manifest_enc(mm))); import json; self.assertEqual(RI._manifest_dec(json.loads(old)), mm, vr)
 
+    def test_R2_1_a_registry_blip_at_a_first_arrival_BEFORE_T_keeps_the_first_basis_and_refuses_a_second_policy(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "T4", ref=R("pol")); rg.reg.bind(kind, "T4", ref=CPB, idstr="causal-request-fixture-b"); rg.clock.t = FENCE - 1; rg.reg.boom = True
+            self.assertEqual(go(rg, which, "rt4", "T4", basis=basis(causal_policy_ref=R("pol")))[0], "GOVERNED_REF_UNVERIFIABLE", which); rg.reg.boom = False
+            self.assertEqual(go(rg, which, "rt4", "T4", basis=basis(causal_policy_ref=CPB))[0], "RESOLUTION_IDENTITY_PARAMETERS_DIFFER", which)      # policy B never attaches to the policy-A receipt
+            go(rg, which, "rt4", "T4", basis=basis(causal_policy_ref=R("pol"))); rg.clock.t = DUE; go(rg, which, "rt4", "T4", basis=basis(causal_policy_ref=R("pol"))); sem = stored(rg, kind, "T4").request_semantics
+            self.assertIsNone(sem.basis_held, which); self.assertIsNotNone(sem.request_causal_policy_ref, which)      # the unchanged policy completes with its own basis
+    def test_R2_2_a_manifest_requirement_entry_that_shares_a_key_name_is_kept_as_it_was_written(self):
+        import json
+        from .test_r56_consumer_request import req
+        m = req()
+        for vr in (({"mode": "free-text alias entry"},), ({"feature_id": "F"},), ({"mode": "a", "extra": 1},)):
+            mm = dataclasses.replace(m, vintage_requirements=vr); old = RI._enc(dataclasses.asdict(mm)); self.assertEqual(old, RI._enc(RI._manifest_enc(mm)), vr); self.assertEqual(RI._enc(RI._manifest_enc(RI._manifest_dec(json.loads(old)))), old, vr)
+    def test_R2_3_the_issuer_refuses_a_purpose_conflict_at_issue_and_at_recover_not_only_in_the_private_helper(self):
+        from .test_r56_step1_batch106_g4_aggregate_issue import Agg, KINDS, CTX, code as c2
+        from stage_a.storage.object_store import InMemoryObjectStore
+        for kind in KINDS:
+            a = Agg(kind, i_mode=CORR, j_mode=CORR); a.reg._m["rqM"] = dataclasses.replace(a.reg._m["rqM"], purpose="AS_KNOWN_REPLAY")
+            self.assertEqual(c2(a.issue, a.issuer(mixed_view_registry=None)), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)      # issue
+            store = InMemoryObjectStore(); b = Agg(kind, i_mode=CORR, j_mode=CORR, durable=store); b.reg._m["rqM"] = dataclasses.replace(b.reg._m["rqM"], purpose="AS_KNOWN_REPLAY"); iss = b.issuer(mixed_view_registry=None); iss._check_purpose = lambda *x: None; b.issue(iss)      # a record written WITHOUT the check
+            self.assertEqual(c2(b.issuer(mixed_view_registry=None).recover, "rqM"), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)      # recover
+    def test_R2_4_an_unreadable_unreceipted_marker_fails_closed_so_a_second_policy_is_not_attached(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "U2", ref=R("pol")); rg.reg.bind(kind, "U2", ref=CPB, idstr="causal-request-fixture-b")
+            def boom(): raise OSError("clock down")
+            rg.clock.mint = boom; rg.clock.t = FENCE - 1; go(rg, which, "ru2", "U2", basis=basis(causal_policy_ref=R("pol"))); del rg.clock.mint
+            def bad(i): raise OSError("marker unreadable")
+            rg.co.gateway.final_store.was_unreceipted = bad; rg.clock.t = FENCE - 1; go(rg, which, "ru2", "U2", basis=basis(causal_policy_ref=CPB)); rg.clock.t = DUE; go(rg, which, "ru2", "U2", basis=basis(causal_policy_ref=CPB))
+            self.assertIsNone(getattr(stored(rg, kind, "U2").request_semantics, "request_causal_policy_ref", None), which)

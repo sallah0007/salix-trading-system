@@ -66,6 +66,7 @@ class HealthImpactBlocked(Refusal):
     def __init__(self, use, impact=None): super().__init__(use, code="HEALTH_IMPACT_" + use); self.use, self.impact = use, impact
 class _ImpactBlock:
     def __init__(self, exc): self.exc = exc
+_TECHNICAL_POLICY_CODES = ("GOVERNED_REF_UNVERIFIABLE", "GOVERNED_REF_PORT_NOT_SUPPLIED_HELD", "CAUSAL_POLICY_VERIFICATION_RAISED_HELD", "SOURCE_VINTAGE_VERIFICATION_RAISED_HELD")
 _RB_ORIGINAL = "ORIGINAL_AS_OBSERVED"      # request_basis.ORIGINAL
 _RB_PURPOSE_ONLY = "MANIFEST_PURPOSE"      # request_basis.PURPOSE_FROM_MANIFEST (kept literal: contracts imports request_basis lazily)
 class _SupplierOutage:
@@ -222,7 +223,7 @@ class SimulatedGateway:
         if basis is None or self.settlement is None: return False
         if prior is None:
             try: unrec = bool(self.final_store.was_unreceipted(identity))      # an EARLIER attempt left a durable unreceipted marker: this attempt is not provably the first
-            except Exception: unrec = False
+            except Exception: unrec = True      # fail closed: an unreadable marker is not proof that this is the first attempt
             return self._receipt_known(identity) or unrec
         try: f = self.final_store.facts_of(identity)
         except Exception: return True
@@ -492,7 +493,12 @@ class SimulatedGateway:
             try: settle = self._admit(identity, fence) if self.settlement is not None else None
             except Refusal as _e:
                 if basis is not None and prior is None and self.settlement is not None and self._receipt_known(identity):      # the arrival IS recorded (by this or an earlier attempt): whatever hold stopped the decision, the basis supplied at the first arrival is pinned with it
-                    self._select_policy(entry); self._check_h1_policy(request_id, _h1, True)      # re-review M1: the checks that precede the pin at the decision run BEFORE the early pin, so a failure there leaves no pin and the identity is never wedged
+                    try: self._select_policy(entry); self._check_h1_policy(request_id, _h1, True)      # re-review (Batch 107, finding 1): a transient registry/H1 failure at a first arrival before T must not leave the receipt without its first basis, so the pin is written whatever these checks answer and their failure is re-raised below
+                    except Refusal as _ce:
+                        if _ce.code in _TECHNICAL_POLICY_CODES:      # a RETRYABLE technical failure: pin the first basis (no identity wedge), then surface the check's own refusal; a DEFINITIVE policy failure writes no pin (R1)
+                            try: self.final_store.set_pin(identity, gov, dict({"observed_at": None, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))
+                            except Exception: pass
+                        raise _ce
                     try: self.final_store.set_pin(identity, gov, dict({"observed_at": None, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))      # review F5 + item 2: pinned at ANY hold after the receipt (certification unavailable, before settlement, ...); a pin written by a LATER attempt than the receipt is flagged unproven. A failed write leaves the arrival pending: the next attempt is then unproven.
                     except Exception: pass
                 raise
@@ -645,7 +651,7 @@ class SimulatedGateway:
         """O-10 (Manager 8 Dec): the expected dependency key carries the MODE, not the source/vintage reference. The join to the governed basis is read from the immutable record (`request_semantics.source_vintage_ref`, verified at readback). If two COMMITTED outcomes of this consumer in the durable final store (not a process-local cache: the scan is the same after a restart) collide on the same key (dependency, version, mode, scope, fence) with DIFFERENT recorded bases, the join is ambiguous: authoritative completion HOLDS (stored hashes are never reinterpreted; a key layout carrying the reference would be a schema revision - reported, not made). An unreadable store holds."""
         sem = getattr(o, "request_semantics", None)
         if sem is None or sem.mode is None: return
-        try: allo = list(self.final_store.all_outcomes())
+        try: allo = list(self.final_store.outcomes())
         except Exception as e: raise Refusal(o.request_id, code="AUTHORITATIVE_COMPLETION_SOURCE_BASIS_JOIN_UNREADABLE_HELD") from e
         mine = (o.consumer_id, o.feature_id, o.feature_version, getattr(ident, "scope", o.scope), o.fence, sem.mode)
         for oid, other in allo:

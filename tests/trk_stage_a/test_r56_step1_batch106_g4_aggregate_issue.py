@@ -128,6 +128,31 @@ class AggregateG4(unittest.TestCase):
             bare = dataclasses.replace(a.out["a"], request_semantics=None); self.assertEqual(code(iss._check_purpose, dataclasses.replace(m, purpose="AS_KNOWN_REPLAY"), {KI: bare}), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)      # the outcome's own corrected mode alone conflicts with an as-known parent
             sem = types.SimpleNamespace(purpose="RESEARCH_RECOMPUTED"); fake = types.SimpleNamespace(request_semantics=sem, entry=a.out["a"].entry)
             self.assertEqual(code(iss._check_purpose, dataclasses.replace(m, purpose="RESEARCH_CORRECTED"), {KI: fake}), "RESPONSE_ISSUE_OUTCOME_PURPOSE_CONFLICTS_WITH_MANIFEST", kind)
+    def test_a_window_id_reads_back_under_its_issued_parent_for_mixed_and_homogeneous_aggregates_with_exact_membership(self):      # Manager 8 Dec 07:27: desk/ML consume pass the WINDOW id
+        for kind in KINDS:
+            for mixed in (True, False):
+                a = Agg(kind, i_mode=ORIG if mixed else CORR, j_mode=CORR); iss = a.issuer(); lin = ((KI[0], 1, ORIG if mixed else CORR, None), (KJ[0], 1, CORR, None)); p = a.issue(iss, a.decl(lineage=lin) if mixed else None)
+                for sub, k in (("rqM-a", KI), ("rqM-b", KJ)):
+                    self.assertIs(iss.readback(sub, kind, p, CTX, a.out["a" if k == KI else "b"]), p, (kind, mixed, sub))      # POSITIVE: the window id + its own pinned outcome
+                    self.assertIs(iss.readback(sub, kind, p, CTX), p, (kind, mixed, sub))      # and without an outcome
+                self.assertIs(iss.readback("rqM", kind, p, CTX, a.out["b"]), p, (kind, mixed))      # the parent id keeps working as before
+                self.assertEqual(code(iss.readback, "rqM-a", kind, p, CTX, a.out["b"]), "CONSUMER_RESPONSE_OUTCOME_NOT_THIS_WINDOWS", (kind, mixed))      # a SIBLING window's outcome is a foreign member
+                self.assertEqual(code(iss.readback, "rqM-zz", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", (kind, mixed))      # an unrelated single-window id is unchanged
+                self.assertEqual(code(iss.readback, "rqM-a", "ML" if kind == "FW" else "FW", p, CTX), "CONSUMER_RESPONSE_FOREIGN_CONSUMER", (kind, mixed))
+                self.assertEqual(code(iss.readback, "rqM-a", kind, dataclasses.replace(p, query_asof=16), CTX), "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE", (kind, mixed))
+    def test_a_window_id_of_a_foreign_parent_or_a_rebound_registry_is_refused_and_a_fresh_durable_issuer_resolves_the_window(self):
+        for kind in KINDS:
+            store = InMemoryObjectStore(); a = Agg(kind, i_mode=ORIG, j_mode=CORR, durable=store); iss = a.issuer(); p = a.issue(iss, a.decl())
+            a.reg._parent["rqM-b"] = "someOtherParent"; self.assertEqual(code(iss.readback, "rqM-b", kind, p, CTX), "CONSUMER_RESPONSE_SUB_REQUEST_FOREIGN_PARENT", kind)      # the registry and the stored membership disagree
+            a.reg._parent["rqM-b"] = "rqM"
+            fresh = a.issuer(); self.assertIs(fresh.readback("rqM-a", kind, p, CTX, None) is not None, True)      # restart: recovered from the durable record by the parent the registry names
+    def test_the_ordinary_fw_desk_accepts_the_window_id_of_an_aggregate_and_refuses_a_foreign_package(self):
+        from . import test_r56_response_issue as RT
+        from stage_a.fw import outcome_desk as OD
+        a = Agg("FW", i_mode=ORIG, j_mode=CORR); iss = a.issuer(); p = a.issue(iss, a.decl()); w = FI("FW", "M1", "XAUUSD", "Wa")
+        d = OD.OutcomeSeriesDesk(a.g, issuer=iss); d.register_consumer_binding(OD.ConsumerBindingRecord("B1", "FW", "rqM-a", w.manifest_or_dataset_binding_id), identity=w)
+        got = code(d.request, "rqM-a", RT.pkg(), RT.ctx(), identity=w, response_package=p, response_context=CTX); self.assertNotEqual(got, "CONSUMER_RESPONSE_NOT_ISSUED")      # the readback no longer fails on the window id
+        self.assertEqual(code(d.request, "rqM-a", RT.pkg(), RT.ctx(), identity=w, response_package=dataclasses.replace(p, query_asof=16), response_context=CTX), "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")
     def test_the_stored_outcomes_themselves_carry_each_dependencys_mode_and_basis(self):
         a = Agg("FW", sv=True)
         self.assertEqual((a.out["a"].request_semantics.mode, a.out["b"].request_semantics.mode, a.out["b"].request_semantics.source_vintage_ref, a.out["a"].request_semantics.source_vintage_ref), (ORIG, CORR, SV, None))
@@ -152,7 +177,7 @@ class DurableManifestRoundTrip(unittest.TestCase):
             def variant(mut):
                 rec = RI._dec(raw, "x"); rec.pop("check"); mut(rec); rec["check"] = H(rec); st = InMemoryObjectStore(); st.put_if_absent("issue/package/rqM", RI._enc(rec))
                 b = Agg(kind, durable=st, structured=True); b.reg._m.clear(); b.reg._parent.clear(); return code(b.issuer().recover, "rqM")
-            self.assertEqual(variant(lambda r: r["manifest"]["vintage_requirements"].__setitem__(0, {"feature_id": "x"})), "DURABLE_ISSUE_RECORD_CORRUPT", kind)      # a dict that is not the structured shape
+            self.assertEqual(variant(lambda r: r["manifest"]["vintage_requirements"].__setitem__(0, {"__structured_vintage_requirement__": True, "feature_id": "x"})), "DURABLE_ISSUE_RECORD_CORRUPT", kind)      # a TAGGED entry that is not the structured shape (an untagged dict that is not exactly the shape is kept as before, Batch 107)
             self.assertEqual(variant(lambda r: r["manifest"]["vintage_requirements"].__setitem__(0, dict(r["manifest"]["vintage_requirements"][0], causal_policy_ref={"type": "R"}))), "DURABLE_ISSUE_RECORD_CORRUPT", kind)      # a malformed reference
             self.assertEqual(variant(lambda r: r["manifest"].__setitem__("vintage_requirements", "nope")), "DURABLE_ISSUE_RECORD_CORRUPT", kind)
             c = Agg(kind, durable=store, structured=False); self.assertEqual(code(c.issuer().recover, "rqM"), "CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST", kind)      # the registry holds a manifest WITHOUT the requirement: contradiction, never overwritten
