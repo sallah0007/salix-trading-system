@@ -66,6 +66,8 @@ class NonDeliveryResolution:
     instrument_id: Optional[bytes] = None; timeframe_id: Optional[bytes] = None
     # RESOLUTION_VISIBILITY_WATERMARK parts (Contract V0.38: Tracker status-log position/reference + resolver-observed time). NOT the currentness `watermark` used by STALE_WATERMARK.
     status_log_position: Optional[int] = None; status_log_ref: Optional[object] = None; resolver_observed_time: Optional[int] = None
+    # the Refs the Gateway actually holds for the V0.38 SOURCE/VINTAGE/CAUSAL_POLICY_ID and TEMPORAL_CONTRACT_ID fields (entry.temporal_ref; the selected row's source_or_causal_policy_ref). Retained as evidence; NOT converted to ID strings (no source defines that mapping)
+    temporal_ref: Optional[Ref] = None; source_or_causal_policy_ref: Optional[Ref] = None
 
 @dataclass(frozen=True)
 class AbsenceApplied:
@@ -148,7 +150,7 @@ class SimulatedGateway:
         from ..timestamps import is_ts as _ists
         def _x(v, t): return v if type(v) is t else None
         ev = dict(consumer_id=_x(consumer_id, str), step_index=_x(step_index, int), data_vintage_mode=_x(data_vintage_mode, str), vintage_ref=_x(entry.vintage_ref, Ref), instrument_id=_x(instrument_id, bytes),
-                  timeframe_id=_x(timeframe_id, bytes), resolver_observed_time=observed_at if _ists(observed_at) else None)      # evidence actually held; None where not supplied
+                  timeframe_id=_x(timeframe_id, bytes), temporal_ref=_x(entry.temporal_ref, Ref), resolver_observed_time=observed_at if _ists(observed_at) else None)      # evidence actually held; None where not supplied
         for _k, _t in (("target_consumer", str), ("manifest_or_dataset_binding_id", str), ("scope", str), ("window_fence_id", str)): ev[_k] = _x((ctx or {}).get(_k), _t)
         _h = self._status_head()
         if _h is not None: ev.update(status_log_position=_h[0], status_log_ref=_h[1])
@@ -171,7 +173,7 @@ class SimulatedGateway:
         distinct = list(dict.fromkeys(eligible))
         if len(distinct) > 1: return nd("MULTIPLE_CANDIDATES")          # materially non-equivalent valid candidates and NO governed deterministic tie-break exists in any source read: REQUIRE_EXPLICIT_SELECTION, never a silent pick
         row = distinct[0] if distinct else cands[-1]
-        ev.update(observed_available_asof=row.available_asof, dependency_ref=row.canonical_transition_ref)      # the selected row's own facts (real once a row exists)
+        ev.update(observed_available_asof=row.available_asof, dependency_ref=row.canonical_transition_ref, source_or_causal_policy_ref=_x(row.source_or_causal_policy_ref, Ref))      # the selected row's own facts (real once a row exists)
         if row.available_asof >= fence:                              # G1: equality at the fence is excluded
             return nd("NOT_AVAILABLE_BEFORE_FENCE") if entry.requirement_class == REQUIRED else _sink(
                 request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref))
@@ -288,6 +290,14 @@ class SimulatedGateway:
         elif canon != out: raise Refusal(request_id, code="WINDOW_OUTCOME_STORE_DISAGREES")
         self._window_issued.setdefault((cid, getattr(canon, "request_id", request_id)), canon)      # the outcome object names the request that first decided it; the identity record (not that request's binding) is the commit
         return self._window_issued.setdefault((cid, request_id), canon)
+
+    def complete_non_delivery(self, request_id: str, consumer_id: Optional[str] = None, **completion):
+        """OWNING CALLER for the V0.38 form of a STORED ordinary refusal: reads the stored outcome (replay/readback, never re-evaluates) and completes it with `v038.to_v038`. `completion` carries only values the Gateway does not hold
+        (policy ids, temporal contract id, created_ts and any identity/target/key/watermark part not held); each is checked against the stored facts. Nothing is minted here and a supplied value is NOT an authority: qualification of those inputs stays held."""
+        from . import v038 as V
+        o = self.outcome(request_id, consumer_id)
+        if type(o) is not NonDeliveryResolution: raise Refusal(request_id, code="NO_STORED_NON_DELIVERY_FOR_REQUEST")
+        return V.to_v038(o, **completion)
 
     def record_late_evidence(self, request_id: str, available_asof: int, publish_log_position: int, watermark, *, omitted_by_resolver: bool = True, consumer_id: Optional[str] = None) -> "LateEvidence":
         """The emitter for `v038.classify_late`: when data with AVAILABLE_ASOF before the stored outcome's fence is observed to have become visible LATER than the outcome's visibility watermark, classify it (SETTLEMENT_BREACH when its publish-log position is past the watermark) and append immutable evidence beside the outcome.

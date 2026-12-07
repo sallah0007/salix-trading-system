@@ -80,3 +80,70 @@ def test_supplied_h1_target_is_carried_on_a_context_window_refusal_and_survives_
     assert bad.reason == "HEALTH_UNACCEPTABLE" and bad.target_consumer == h1["TARGET_CONSUMER"] == "FW" and bad.window_fence_id == "W1"
     g2 = _gw(); g2.final_store = D.DurableFinalResolutionStore(obj); g2.final_store.recover()
     assert g2.resolve_window("rq1", w, _entry(), I, I, 3, CC.FENCE, _health(ok=False), consumer_h1=h1, context_h2=h2) == bad
+
+# ---- per-part completion checks at the ordinary handoff (Step 1, item 2) ----
+def _stored(window=True, observed_at=12, vintage="ORIGINAL_AS_OBSERVED"):
+    j = jr(); commit(j, 1, C.CURRENT); p = StatusProjection(j, decode); p.refresh()
+    g = G.SimulatedGateway(B.T, p, watermark=777, allow_shape_only_health=True); g.publish(B._row()); g.final_store = V.FinalResolutionStore()
+    if window: return g, g.resolve_window("w", IDF, _entry(), I, I, 3, 10, _health(ok=False), observed_at=observed_at, data_vintage_mode=vintage)
+    return g, g.resolve("r", _entry(), I, I, 3, 10, _health(ok=False), True, consumer_id="FW", observed_at=observed_at, data_vintage_mode=vintage)
+OK = dict(causal_policy_id="c", resolver_policy_id="p", temporal_contract_id="t", created_ts=13)
+def _refused(nd, **kw):
+    with pytest.raises(Refusal) as e: V.to_v038(nd, **dict(dict(target_consumer="FW", **OK), **kw))
+    return e.value.code, str(e.value)
+
+def test_ordinary_resolve_route_holds_the_consumer_only_and_each_known_part_is_still_checked():
+    g, nd = _stored(window=False)
+    assert (nd.consumer_id, nd.scope, nd.window_fence_id) == ("FW", None, None)
+    ok = V.to_v038(nd, identity=IDF, target_consumer="FW", **OK); assert ok.identity == IDF                      # consistent completion: the supplied window completes what is not held
+    assert _refused(nd, identity=V.FinalResolutionIdentity("ML", "MAN-1", "EURUSD", "WIN-9"))[0] == "TO_V038_EVIDENCE_CONFLICT"      # the held consumer contradicts the supplied one
+    assert _refused(nd)[0] == "TO_V038_HELD_INPUT_NOT_SUPPLIED" and "scope" in _refused(nd)[1]                  # incomplete and not supplied: names the parts
+
+def test_a_known_step_is_checked_when_the_vintage_is_unknown_and_the_supplied_scope_is_preserved():
+    g, nd = _stored(vintage=None)
+    assert nd.step_index == 3 and nd.data_vintage_mode is None
+    bad = V.ExpectedDependencyKey("f1", "STEP_INDEX", 4, "ORIGINAL_AS_OBSERVED")
+    assert _refused(nd, key=bad)[0] == "TO_V038_EVIDENCE_CONFLICT"                                              # step known: conflicting supplied step refused although the vintage is not held
+    assert _refused(nd, key=V.ExpectedDependencyKey("f1", "EVENT_TIME", 3, "M"))[0] == "TO_V038_EVIDENCE_CONFLICT"
+    from tests.trk_stage_a.test_boundaries import R
+    good = V.ExpectedDependencyKey("f1", "STEP_INDEX", 3, "ORIGINAL_AS_OBSERVED", scope=R("sc"))
+    out = V.to_v038(nd, key=good, target_consumer="FW", **OK)
+    assert out.omissions[0].expected_key.scope == R("sc") and out.omissions[0].expected_key.data_vintage_mode == "ORIGINAL_AS_OBSERVED"
+    assert _refused(nd)[0] == "TO_V038_HELD_INPUT_NOT_SUPPLIED"                                                 # vintage neither held nor supplied
+
+def test_a_known_vintage_is_checked_when_the_step_is_unknown():
+    g, nd = _stored()
+    import dataclasses
+    nd2 = dataclasses.replace(nd, step_index=None)                                                              # a record that kept the vintage but not the step
+    assert _refused(nd2, key=V.ExpectedDependencyKey("f1", "STEP_INDEX", 3, "OTHER_VINTAGE"))[0] == "TO_V038_EVIDENCE_CONFLICT"
+    assert V.to_v038(nd2, key=V.ExpectedDependencyKey("f1", "STEP_INDEX", 3, "ORIGINAL_AS_OBSERVED"), target_consumer="FW", **OK).omissions[0].expected_key.time_value == 3
+
+def test_status_log_reference_and_position_are_each_checked_and_a_position_without_a_time_is_incomplete():
+    g, nd = _stored()
+    pos, ref = nd.status_log_position, nd.status_log_ref
+    assert _refused(nd, wm=V.VisibilityWatermark(pos, 12, "DIFFERENT-REF"))[0] == "TO_V038_EVIDENCE_CONFLICT"      # the same position with another reference is not compatible
+    assert _refused(nd, wm=V.VisibilityWatermark(pos + 1, 12, ref))[0] == "TO_V038_EVIDENCE_CONFLICT"
+    assert V.to_v038(nd, wm=V.VisibilityWatermark(pos, 12, ref), target_consumer="FW", **OK).watermark.status_log_ref == ref
+    import dataclasses
+    no_time = dataclasses.replace(nd, resolver_observed_time=None)                                              # position + reference known, observed time not
+    c, m = _refused(no_time); assert c == "TO_V038_HELD_INPUT_NOT_SUPPLIED" and "observed_time" in m
+    assert _refused(no_time, wm=V.VisibilityWatermark(pos, 99, "DIFFERENT-REF"))[0] == "TO_V038_EVIDENCE_CONFLICT"      # the known reference/position are still checked while the time is supplied
+    done = V.to_v038(no_time, wm=V.VisibilityWatermark(pos, 99, ref), target_consumer="FW", **OK); assert done.watermark.observed_time == 99
+    ref_less = dataclasses.replace(nd, status_log_ref=None)
+    assert _refused(ref_less, wm=V.VisibilityWatermark(pos, 12, "UNVERIFIABLE"))[0] == "TO_V038_EVIDENCE_CONFLICT"      # a supplied reference that cannot be checked against a held position is refused
+
+def test_policy_and_temporal_refs_the_gateway_holds_are_retained_not_converted():
+    g, nd = _stored()
+    assert nd.temporal_ref == _entry().temporal_ref and nd.source_or_causal_policy_ref == B._row().source_or_causal_policy_ref
+    out = V.to_v038(nd, target_consumer="FW", **OK)
+    assert (out.temporal_contract_ref, out.causal_policy_ref) == (nd.temporal_ref, nd.source_or_causal_policy_ref) and out.causal_policy_id == "c"      # ID strings stay supplied; the Refs ride beside them as evidence
+
+def test_owning_caller_completes_a_stored_refusal_from_replay_with_supplied_synthetic_inputs():
+    g, nd = _stored()
+    full = g.complete_non_delivery("w", "FW", target_consumer="FW", **OK)                                      # readback of the stored outcome, no re-evaluation
+    assert full.identity == IDF and full.status == V.status_for_reason("HEALTH_UNACCEPTABLE") and g.final_store.evaluations == 1
+    with pytest.raises(Refusal) as e: g.complete_non_delivery("nope", "FW", target_consumer="FW", **OK)
+    assert e.value.code == "NO_STORED_NON_DELIVERY_FOR_REQUEST"
+    ok = _gw(avail=4); assert isinstance(ok.resolve("ok", _entry(), I, I, 3, 10, _health(), consumer_id="FW"), G.Binding)
+    with pytest.raises(Refusal) as e2: ok.complete_non_delivery("ok", "FW", target_consumer="FW", **OK)
+    assert e2.value.code == "NO_STORED_NON_DELIVERY_FOR_REQUEST"                                              # a Binding is not completed as a refusal

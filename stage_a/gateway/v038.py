@@ -79,6 +79,7 @@ class NonDeliveryResolutionV038:
     omissions: Tuple[StructuredOmission, ...]; reason_codes: Tuple[str, ...]; created_ts: int
     issuer: str = "TRACKER_CONSUMER_GATEWAY"
     bound_health_resolution_ref: Optional[Ref] = None; bound_health_resolved_at: Optional[int] = None
+    causal_policy_ref: Optional[Ref] = None; temporal_contract_ref: Optional[Ref] = None      # the Refs the Gateway held behind SOURCE/VINTAGE/CAUSAL_POLICY_ID and TEMPORAL_CONTRACT_ID (evidence; the ID strings are supplied and unverifiable against them: no source defines the mapping)
     def __post_init__(self):
         for n in ("request_id", "status", "target_consumer", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "issuer"):      # R56 s36 (Contract V0.38 NON_DELIVERY_RESOLUTION field list): exact non-empty str
             v = getattr(self, n)
@@ -89,6 +90,8 @@ class NonDeliveryResolutionV038:
         if type(self.omissions) is not tuple or any(type(o) is not StructuredOmission for o in self.omissions): raise Refusal("omissions", code="NON_DELIVERY_OMISSIONS_NOT_STRUCTURED")      # "Free-form omission text alone is insufficient"
         if type(self.reason_codes) is not tuple or not self.reason_codes or any(type(c) is not str or not c for c in self.reason_codes): raise Refusal("reason_codes", code="NON_DELIVERY_REASON_CODES_MALFORMED")
         if self.bound_health_resolved_at is not None and not is_ts(self.bound_health_resolved_at): raise Refusal("bound_health_resolved_at", code="NON_DELIVERY_TIMESTAMP_MALFORMED")
+        for _n in ("causal_policy_ref", "temporal_contract_ref"):
+            if getattr(self, _n) is not None and type(getattr(self, _n)) is not Ref: raise Refusal(_n, code="NON_DELIVERY_POLICY_REF_MALFORMED")
         if self.bound_health_resolution_ref is not None and type(self.bound_health_resolution_ref) is not Ref: raise Refusal("bound_health_resolution_ref", code="NON_DELIVERY_HEALTH_EVIDENCE_MALFORMED")
         if any(c in HEALTH_INFORMED_REASONS for c in tuple(self.reason_codes) + tuple(o.reason_code for o in self.omissions)) and (self.bound_health_resolution_ref is None or self.bound_health_resolved_at is None):
             raise Refusal("health-informed non-delivery without Health ref/time", code="NON_DELIVERY_HEALTH_EVIDENCE_REQUIRED")      # source: "BOUND_HEALTH_RESOLUTION_REF and BOUND_HEALTH_RESOLVED_AT where Health resolution is part of the failure decision"
@@ -291,27 +294,43 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
     for n, v in (("causal_policy_id", causal_policy_id), ("resolver_policy_id", resolver_policy_id), ("temporal_contract_id", temporal_contract_id), ("created_ts", created_ts)):
         if v is None: raise Refusal(n, code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
     g = lambda n: getattr(nd, n, None)
-    held_identity = FinalResolutionIdentity(g("consumer_id"), g("manifest_or_dataset_binding_id"), g("scope"), g("window_fence_id")) if (g("consumer_id") and g("scope") and g("window_fence_id")) else None
-    identity = pick("identity", held_identity, identity)
-    if identity is None: raise Refusal("identity", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    # identity: EACH held part is compared to the supplied identity even when the held group is incomplete (e.g. `resolve` holds the consumer but no window); the supplied identity completes what is not held
+    if identity is not None:
+        for n, held, got in (("identity.consumer_id", g("consumer_id"), identity.consumer_id), ("identity.manifest_or_dataset_binding_id", g("manifest_or_dataset_binding_id"), identity.manifest_or_dataset_binding_id),
+                             ("identity.scope", g("scope"), identity.scope), ("identity.window_fence_id", g("window_fence_id"), identity.window_fence_id)):
+            pick(n, held, got)
+    else:
+        miss = [n for n in ("consumer_id", "scope", "window_fence_id") if not g(n)]
+        if miss: raise Refusal("identity parts not held and not supplied: " + ",".join(miss), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+        identity = FinalResolutionIdentity(g("consumer_id"), g("manifest_or_dataset_binding_id"), g("scope"), g("window_fence_id"))
     target_consumer = pick("target_consumer", g("target_consumer"), target_consumer)
     if target_consumer is None: raise Refusal("target_consumer", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
-    held_key = None
-    if g("step_index") is not None and g("data_vintage_mode") is not None:
-        held_key = ExpectedDependencyKey(nd.feature_version, "STEP_INDEX", g("step_index"), g("data_vintage_mode"))
-    if held_key is not None and key is not None and (key.feature_version, key.time_kind, key.time_value, key.data_vintage_mode) != (held_key.feature_version, held_key.time_kind, held_key.time_value, held_key.data_vintage_mode):
-        raise Refusal("expected_key", code="TO_V038_EVIDENCE_CONFLICT")
-    key = held_key if held_key is not None else key
-    if key is None: raise Refusal("expected_key", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")      # step or vintage basis not held and not supplied
-    held_wm = VisibilityWatermark(g("status_log_position"), g("resolver_observed_time"), g("status_log_ref")) if (g("status_log_position") is not None and g("resolver_observed_time") is not None) else None
-    if held_wm is not None and wm is not None and (held_wm.status_log_position, held_wm.observed_time) != (wm.status_log_position, wm.observed_time): raise Refusal("watermark", code="TO_V038_EVIDENCE_CONFLICT")
-    wm = held_wm if held_wm is not None else wm
-    if wm is None: raise Refusal("RESOLUTION_VISIBILITY_WATERMARK", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    # expected key: feature_version, step and vintage basis each compared on their own; the supplied key's scope is preserved
+    hs, hv = g("step_index"), g("data_vintage_mode")
+    if key is not None:
+        if key.feature_version != nd.feature_version: raise Refusal("expected_key.feature_version", code="TO_V038_EVIDENCE_CONFLICT")
+        if hs is not None and (key.time_kind != "STEP_INDEX" or key.time_value != hs): raise Refusal("expected_key.step_index", code="TO_V038_EVIDENCE_CONFLICT")
+        if hv is not None and key.data_vintage_mode != hv: raise Refusal("expected_key.data_vintage_mode", code="TO_V038_EVIDENCE_CONFLICT")
+    kind, val = ("STEP_INDEX", hs) if hs is not None else ((key.time_kind, key.time_value) if key is not None else (None, None))
+    vint = hv if hv is not None else (key.data_vintage_mode if key is not None else None)
+    if val is None or vint is None: raise Refusal("expected_key " + ("step_index " if val is None else "") + ("data_vintage_mode" if vint is None else ""), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")      # not held and not supplied
+    key = ExpectedDependencyKey(nd.feature_version, kind, val, vint, key.scope if key is not None else None)
+    # watermark: position, observed time and log reference each compared; held parts are never replaced
+    hp, ho, hr = g("status_log_position"), g("resolver_observed_time"), g("status_log_ref")
+    if wm is not None:
+        pick("watermark.status_log_position", hp, wm.status_log_position); pick("watermark.observed_time", ho, wm.observed_time)
+        if hr is not None and wm.status_log_ref is not None and hr != wm.status_log_ref: raise Refusal("watermark.status_log_ref", code="TO_V038_EVIDENCE_CONFLICT")
+        if hp is not None and hr is None and wm.status_log_ref is not None: raise Refusal("watermark.status_log_ref (position held without a reference: supplied reference cannot be verified)", code="TO_V038_EVIDENCE_CONFLICT")
+    pos = hp if hp is not None else (wm.status_log_position if wm is not None else None); obs = ho if ho is not None else (wm.observed_time if wm is not None else None)
+    ref = hr if hr is not None else (wm.status_log_ref if wm is not None else None)
+    if pos is None or obs is None: raise Refusal("RESOLUTION_VISIBILITY_WATERMARK " + ("status_log_position " if pos is None else "") + ("observed_time" if obs is None else ""), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    wm = VisibilityWatermark(pos, obs, ref)
     observed_state = pick("observed_state", g("observed_state"), observed_state); observed_asof = pick("observed_available_asof", g("observed_available_asof"), observed_asof)
     om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, observed_state, observed_asof, g("dependency_ref"))
     return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason), target_consumer, nd.fence,
                                      causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts,
-                                     bound_health_resolution_ref=g("bound_health_resolution_ref"), bound_health_resolved_at=g("bound_health_resolved_at"))
+                                     bound_health_resolution_ref=g("bound_health_resolution_ref"), bound_health_resolved_at=g("bound_health_resolved_at"),
+                                     causal_policy_ref=g("source_or_causal_policy_ref"), temporal_contract_ref=g("temporal_ref"))
 
 # ---- BOTH: one request, two consumers -> two separate packages, bindings and final resolutions -------------------------------
 # Connected Contract V0.37 H1: CONSUMER_ID = FW | ML | other authorized consumer; PACKAGE_CLASS = FW_PACKAGE | ML_PACKAGE | NEUTRAL...;

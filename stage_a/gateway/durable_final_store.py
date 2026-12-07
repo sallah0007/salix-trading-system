@@ -15,7 +15,9 @@ _CLASSES = {c.__name__: c for c in (C.Binding, C.NonDeliveryResolution, C.Absenc
 
 _ND_V0 = frozenset(("request_id", "feature_id", "feature_version", "reason", "fence"))                                       # compact outcome as first stored
 _ND_V1 = _ND_V0 | frozenset(("observed_state", "observed_available_asof", "dependency_ref", "bound_health_resolution_ref", "bound_health_resolved_at"))      # BATCH 86 layout
-_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_ND_V2 = _ND_V1 | frozenset(("consumer_id", "target_consumer", "manifest_or_dataset_binding_id", "scope", "window_fence_id", "step_index", "data_vintage_mode", "vintage_ref", "instrument_id", "timeframe_id", "status_log_position", "status_log_ref", "resolver_observed_time"))      # layout of #407 at 11be3522
+_V038_V0 = frozenset(("request_id", "identity", "status", "target_consumer", "eligibility_as_of_t", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "watermark", "omissions", "reason_codes", "created_ts", "issuer", "bound_health_resolution_ref", "bound_health_resolved_at"))      # before the two retained policy Refs
+_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2), V.NonDeliveryResolutionV038: (_V038_V0,), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
@@ -97,7 +99,13 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if not had_id: self._by_identity.pop(identity, None)
                 if not had_rq: self._req_ids.pop((identity.consumer_id, request_id), None)
             rec = _dump({"identity": encode(identity), "outcome": encode(out)}); k = _ident_key(identity)
-            try: self._put(k, rec)
+            def same_final(b, _id=identity, _out=out):
+                """REPLAY, not byte equality of a re-encoding: the stored record is the original immutable outcome and is NEVER rewritten. A record committed under an earlier known layout decodes to the same outcome (new optional fields None) and is the SAME decision; a different outcome, a different identity or an unreadable record is a conflict (IntegrityFailure)."""
+                try:
+                    d = json.loads(b)
+                    return d["identity"] == encode(_id) and decode(d["outcome"]) == _out
+                except Exception: return False
+            try: self._put(k, rec, same_final)
             except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
             except Refusal: undo(); self._held.add(identity); raise
             except BaseException: undo(); raise
