@@ -196,3 +196,71 @@ def test_a_same_named_legacy_request_or_another_consumers_window_cannot_substitu
     assert e.value.code == "NON_DELIVERY_CONSUMER_MISMATCH"                                                       # explicit consumer checked against the stored record's consumer
     un = gw.complete_non_delivery("w1x", None, identity=IDF, key=V.ExpectedDependencyKey("f1", "STEP_INDEX", 4, "ORIGINAL_AS_OBSERVED"), wm=V.VisibilityWatermark(1, 7), target_consumer="FW", **OK)
     assert un.request_id == "w1x"                                                                                 # the old unlabelled route still works
+
+# ---- Step 1 combined path: the committed envelope identity governs completion for EVERY known layout -------------------------------
+import json
+from tests.trk_stage_a.test_r56_historical_replay_resolve_window import V0 as _L0, V1 as _L1, V2 as _L2, _relayout
+KEY3 = V.ExpectedDependencyKey("f1", "STEP_INDEX", 3, "ORIGINAL_AS_OBSERVED")
+LAYOUTS = {"v0": _L0, "v1": _L1, "v2": _L2, "current": None}
+
+def _seed_non_health(layout):
+    raw = InMemoryObjectStore(); gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    first = gw.resolve_window("w1", IDF, _entry(), I, I, 3, 3, _health(ok=True), observed_at=11, data_vintage_mode="ORIGINAL_AS_OBSERVED")
+    assert first.reason == "NOT_AVAILABLE_BEFORE_FENCE"                                                          # a recoverable NON-Health refusal
+    if LAYOUTS[layout] is not None:
+        import tests.trk_stage_a.test_r56_historical_replay_resolve_window as H
+        H.IDF = IDF; _relayout(raw, LAYOUTS[layout])
+    return raw, {k: v[0] for k, v in raw._d.items()}
+
+def _complete(raw, ident=None, key=None, wm=None, rid="w1", **kw):
+    fresh = _restart(raw)
+    return fresh, fresh.complete_non_delivery(rid, "FW", identity=ident, key=key, wm=wm, target_consumer="FW", **OK, **kw)
+
+@pytest.mark.parametrize("layout", ["v0", "v1", "v2", "current"])
+def test_every_layout_completes_with_the_envelope_identity_whether_the_caller_omits_it_or_asserts_it_correctly(layout):
+    raw, before = _seed_non_health(layout)
+    need = dict(key=KEY3, wm=WM11) if layout in ("v0", "v1") else dict(wm=WM11)                 # earlier layouts hold no step/log position; a bare in-memory authority holds none either: caller inputs
+    f, a = _complete(raw, **need)                                                                          # identity omitted
+    f2, b = _complete(raw, ident=IDF, **need)                                                              # identity asserted correctly
+    f3, c = _complete(raw, ident=V.FinalResolutionIdentity("FW", None, "EURUSD", "WIN-9"), **need)         # optional manifest omitted: preserved from the envelope
+    for out in (a, b, c): assert out.identity == IDF and out.request_id == "w1"
+    assert not any(n.startswith("identity.") for n in a.unbound_inputs + b.unbound_inputs + c.unbound_inputs)      # the envelope is HELD, never an unbound caller value
+    assert all(x.final_store.evaluations == 0 for x in (f, f2, f3)) and {k: v[0] for k, v in raw._d.items()} == before      # zero re-evaluations, original bytes unchanged
+
+@pytest.mark.parametrize("layout", ["v0", "v1", "v2", "current"])
+@pytest.mark.parametrize("bad", [V.FinalResolutionIdentity("FW", "MAN-1", "EURUSD", "WIN-OTHER"), V.FinalResolutionIdentity("FW", "MAN-1", "GBPUSD", "WIN-9"), V.FinalResolutionIdentity("FW", "MAN-X", "EURUSD", "WIN-9"), V.FinalResolutionIdentity("ML", "MAN-1", "EURUSD", "WIN-9")])
+def test_an_inconsistent_supplied_identity_is_refused_for_every_layout_and_bytes_are_unchanged(layout, bad):
+    raw, before = _seed_non_health(layout); need = dict(key=KEY3, wm=WM11) if layout in ("v0", "v1") else dict(wm=WM11)
+    fresh = _restart(raw)
+    with pytest.raises(Refusal) as e: fresh.complete_non_delivery("w1", "FW", identity=bad, target_consumer="FW", **OK, **need)
+    assert e.value.code == "TO_V038_EVIDENCE_CONFLICT" and fresh.final_store.evaluations == 0 and {k: v[0] for k, v in raw._d.items()} == before
+
+def test_a_genuinely_absent_manifest_is_not_completed_from_the_caller_and_a_present_one_is_not_dropped():
+    raw = InMemoryObjectStore(); gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    nom = V.FinalResolutionIdentity("FW", None, "EURUSD", "WIN-9")
+    gw.resolve_window("w1", nom, _entry(), I, I, 3, 3, _health(ok=True), observed_at=11, data_vintage_mode="ORIGINAL_AS_OBSERVED")
+    fresh = _restart(raw)
+    assert fresh.complete_non_delivery("w1", "FW", wm=WM11, target_consumer="FW", **OK).identity == nom
+    with pytest.raises(Refusal) as e: fresh.complete_non_delivery("w1", "FW", identity=IDF, wm=WM11, target_consumer="FW", **OK)      # committed identity has NO manifest: a supplied one contradicts it
+    assert e.value.code == "TO_V038_EVIDENCE_CONFLICT"
+
+def test_the_legacy_request_only_route_is_unchanged_beside_the_envelope_route():
+    gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(InMemoryObjectStore())
+    gw.resolve("q", _entry(), I, I, 4, 7, _health(ok=False), True, consumer_id=None)
+    un = gw.complete_non_delivery("q", None, identity=IDF, key=KEY3.__class__("f1", "STEP_INDEX", 4, "ORIGINAL_AS_OBSERVED"), wm=V.VisibilityWatermark(1, 7), target_consumer="FW", **OK)
+    assert un.identity == IDF and "identity.scope" in un.unbound_inputs                                      # no committed window: the supplied identity stays an unbound caller input
+
+def test_health_evidence_is_still_required_and_kept_for_a_health_refusal_in_the_current_layout():
+    raw = InMemoryObjectStore(); gw = _gw(avail=4); gw.final_store = D.DurableFinalResolutionStore(raw)
+    gw.resolve_window("w1", IDF, _entry(), I, I, 3, 10, _health(ok=False), observed_at=11, data_vintage_mode="ORIGINAL_AS_OBSERVED")
+    out = _restart(raw).complete_non_delivery("w1", "FW", wm=WM11, target_consumer="FW", **OK)
+    assert out.bound_health_resolution_ref is not None and out.bound_health_resolved_at is not None
+
+def test_unbound_inputs_name_the_supplied_key_scope_and_the_actual_time_kind_and_value():
+    import dataclasses
+    g, nd = _stored(); nd = dataclasses.replace(nd, step_index=None, data_vintage_mode=None)                  # an outcome that holds no step/vintage: the key supplies them
+    o = V.to_v038(nd, key=V.ExpectedDependencyKey(nd.feature_version, "EVENT_TIME", 1700, "ORIGINAL_AS_OBSERVED", None), target_consumer="FW", wm=V.VisibilityWatermark(1, 12), **OK)
+    assert "expected_key.time:EVENT_TIME=1700" in o.unbound_inputs and "expected_key.data_vintage_mode" in o.unbound_inputs and "expected_key.scope" not in o.unbound_inputs and "expected_key.step_index" not in o.unbound_inputs
+    assert o.omissions[0].expected_key.time_kind == "EVENT_TIME" and o.omissions[0].expected_key.time_value == 1700
+    o2 = V.to_v038(nd, key=V.ExpectedDependencyKey(nd.feature_version, "STEP_INDEX", 3, "ORIGINAL_AS_OBSERVED", nd.vintage_ref), target_consumer="FW", wm=V.VisibilityWatermark(1, 12), **OK)
+    assert "expected_key.time:STEP_INDEX=3" in o2.unbound_inputs and "expected_key.scope" in o2.unbound_inputs      # a supplied key scope is named

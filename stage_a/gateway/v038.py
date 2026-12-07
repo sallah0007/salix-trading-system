@@ -287,9 +287,10 @@ def check_h1_ml_binding(fields: dict, bound_manifest_class, bound_generation_aut
 
 def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIdentity] = None, key: Optional[ExpectedDependencyKey] = None, wm: Optional[VisibilityWatermark] = None,
             target_consumer: Optional[str] = None, causal_policy_id: Optional[str] = None, resolver_policy_id: Optional[str] = None, temporal_contract_id: Optional[str] = None, created_ts: Optional[int] = None,
-            observed_state: Optional[str] = None, observed_asof: Optional[int] = None) -> NonDeliveryResolutionV038:
+            observed_state: Optional[str] = None, observed_asof: Optional[int] = None, stored_identity: Optional[FinalResolutionIdentity] = None) -> NonDeliveryResolutionV038:
     """Convert a stored compact outcome. Every value the Gateway HELD is taken from `nd`; a caller argument may supply a value the Gateway did not hold, never contradict one it did. Values that no source-backed input yields
-    (policy ids, temporal contract id, created_ts) have NO default: absent => refusal naming them. Health fields come only from nd."""
+    (policy ids, temporal contract id, created_ts) have NO default: absent => refusal naming them. Health fields come only from nd.
+    `stored_identity` is the committed envelope identity the final store recovered for this window (earlier compact layouts do not carry it inside nd): it is HELD, governs the identity, is checked against any nd-held part, and any supplied identity must agree with it (a supplied manifest may be omitted, never differ, and never contradict a genuinely absent one)."""
     unbound = ["causal_policy_id", "resolver_policy_id", "temporal_contract_id", "created_ts"]      # never held by the Gateway: always caller-supplied
     def pick(name, held, arg):
         if held is not None and arg is not None and held != arg: raise Refusal(name, code="TO_V038_EVIDENCE_CONFLICT")
@@ -299,7 +300,14 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
         if v is None: raise Refusal(n, code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
     g = lambda n: getattr(nd, n, None)
     # identity: EACH held part is compared to the supplied identity even when the held group is incomplete (e.g. `resolve` holds the consumer but no window); the supplied identity completes what is not held
-    if identity is not None:
+    sid = stored_identity
+    if sid is not None:
+        if type(sid) is not FinalResolutionIdentity: raise Refusal("stored_identity", code="TO_V038_EVIDENCE_CONFLICT")
+        for n in ("consumer_id", "manifest_or_dataset_binding_id", "scope", "window_fence_id"):
+            if g(n) is not None and g(n) != getattr(sid, n): raise Refusal("identity." + n, code="TO_V038_EVIDENCE_CONFLICT")      # the compact object and its envelope must agree where both name a part
+            if identity is not None and getattr(identity, n) is not None and getattr(identity, n) != getattr(sid, n): raise Refusal("identity." + n, code="TO_V038_EVIDENCE_CONFLICT")      # a caller assertion must match the committed window exactly (an omitted manifest is preserved; a differing or contradicting-absence one refuses)
+        identity = sid
+    elif identity is not None:
         # rebuilt from CHECKED parts: a known stored part (e.g. the manifest/dataset binding id) survives a supplied identity that omits it
         identity = FinalResolutionIdentity(pick("identity.consumer_id", g("consumer_id"), identity.consumer_id), pick("identity.manifest_or_dataset_binding_id", g("manifest_or_dataset_binding_id"), identity.manifest_or_dataset_binding_id),
                                            pick("identity.scope", g("scope"), identity.scope), pick("identity.window_fence_id", g("window_fence_id"), identity.window_fence_id))
@@ -318,7 +326,10 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
     kind, val = ("STEP_INDEX", hs) if hs is not None else ((key.time_kind, key.time_value) if key is not None else (None, None))
     vint = hv if hv is not None else (key.data_vintage_mode if key is not None else None)
     if val is None or vint is None: raise Refusal("expected_key " + ("step_index " if val is None else "") + ("data_vintage_mode" if vint is None else ""), code="TO_V038_HELD_INPUT_NOT_SUPPLIED")      # not held and not supplied
-    if key is not None: unbound += [n for n, held in (("expected_key.step_index", hs), ("expected_key.data_vintage_mode", hv)) if held is None]
+    if key is not None:      # every supplied key part the Gateway did not hold is named truthfully: the time KIND and value actually used (STEP_INDEX or EVENT_TIME), the vintage basis, and any supplied key scope
+        if hs is None: unbound.append("expected_key.time:%s=%s" % (key.time_kind, key.time_value))
+        if hv is None: unbound.append("expected_key.data_vintage_mode")
+        if key.scope is not None: unbound.append("expected_key.scope")
     key = ExpectedDependencyKey(nd.feature_version, kind, val, vint, key.scope if key is not None else None)
     # watermark: position, observed time and log reference each compared; held parts are never replaced
     hp, ho, hr = g("status_log_position"), g("resolver_observed_time"), g("status_log_ref")
