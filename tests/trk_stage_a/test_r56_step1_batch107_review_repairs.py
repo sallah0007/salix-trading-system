@@ -102,3 +102,9 @@ class Repairs(unittest.TestCase):
         g2 = TB._gw(avail=50, visible=50)      # a row exists but became available AFTER the fence
         r2 = g2.resolve("o20c2", TB._entry(), TB.I, TB.I, 3, 10, TB._health(), True, consumer_id="FW")
         self.assertIsInstance(r2, G.NonDeliveryResolution); self.assertNotEqual(r2.reason, "REQUIRED_DEPENDENCY_ABSENT"); self.assertNotIsInstance(r2, G.Binding)      # a post-fence row is not-yet-available, never "absent" and never delivered
+    def test_O23_F1_a_window_decided_before_the_unclassified_purpose_hold_still_replays_its_stored_outcome_on_both_consumers(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); self.assertEqual(timely(rg, which, "rr1", "R1", mpurpose="RESEARCH_CORRECTED")[0], "DELIVERED", which); self.assertIsInstance(stored(rg, kind, "R1"), G.Binding)      # decided under a legacy pin (no basis recorded)
+            rg.mr._m["rr1"] = dataclasses.replace(rg.mr._m["rr1"], purpose="odd-purpose")      # the admitted purpose is now one this component cannot classify (as for a window decided before the hold existed)
+            self.assertEqual(go(rg, which, "rr1", "R1")[0], "DELIVERED", which); self.assertIsInstance(stored(rg, kind, "R1"), G.Binding)      # REPLAY of the stored outcome, never PARAMETERS_DIFFER
+            fresh = wire(Rig103()); self.assertNotEqual(timely(fresh, which, "rr2", "R2", mpurpose="odd-purpose")[0], "DELIVERED", which)      # control: a FRESH window under that purpose still holds

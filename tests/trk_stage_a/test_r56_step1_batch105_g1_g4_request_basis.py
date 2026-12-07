@@ -287,6 +287,11 @@ class ReviewFindings(unittest.TestCase):
                 rg = wire(Rig103()); set_row_mode(rg, rowmode); self.assertNotEqual(timely(rg, which, "rc2", "C2", mpurpose="AS_KNOWN_REPLAY")[0], "DELIVERED", (which, rowmode))      # a substitution never fills an as-known request
                 rg = wire(Rig103()); rg.reg.bind(kind, "C3", ref=R("pol")); set_row_mode(rg, rowmode); mode = CORR if rowmode == CORR else RECO
                 self.assertEqual(timely(rg, which, "rc3", "C3", mpurpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", basis=basis(mode=mode, purpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", causal_policy_ref=R("pol")), vintage=mode)[0] if which == "ml" else timely(rg, which, "rc3", "C3", mpurpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", basis=basis(mode=mode, purpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", causal_policy_ref=R("pol")))[0], "DELIVERED", (which, rowmode))      # legitimate research with explicit purpose and provenance delivers
+    def test_F4_O20e_near_miss_purposes_are_never_normalised_into_a_classified_one(self):
+        for which, kind in CALLS:
+            for i, mp in enumerate(("as_known_replay", " AS_KNOWN_REPLAY", "AS_KNOWN_REPLAY ", "research_corrected", "RESEARCH_CORRECTED\n", "\u0410S_KNOWN_REPLAY")):
+                n = "N" + which + str(i); rg = wire(Rig103()); set_row_mode(rg, CORR); got = timely(rg, which, "r" + n, n, mpurpose=mp)
+                self.assertNotEqual(got[0], "DELIVERED", (which, mp)); self.assertEqual(stored(rg, kind, n).request_semantics.basis_held, "REQUEST_PURPOSE_UNCLASSIFIED_HELD", (which, mp))
     def test_F5_the_basis_supplied_at_first_arrival_is_pinned_before_T(self):
         for which, kind in CALLS:
             rg = self.rig(kind, "F5"); rg.clock.t = FENCE - 1; self.assertEqual(go(rg, which, "rf5", "F5", basis=basis(mode=CORR, purpose="RESEARCH_CORRECTED"), vintage=CORR)[0], "RESOLUTION_BEFORE_SETTLEMENT")
@@ -537,8 +542,13 @@ class HealthImpactAtSettlement(unittest.TestCase):
                 return f
             for name, attest, final in (("other_window", exact("NOT-THIS-WINDOW"), False), ("legacy_one_arg", lambda due: True, False), ("this_window", exact("H3c"), True)):
                 n = "H3" + name[0]; rg = self.rig(kind, n); self.block(rg, attest=exact(n) if name == "this_window" else attest); rg.clock.t = FENCE - 1; go(rg, which, "rh3" + n, n, basis=bp()); rg.clock.t = DUE; got = go(rg, which, "rh3" + n, n, basis=bp())
-                if final: self.assertEqual(stored(rg, kind, n).reason, G.HEALTH_IMPACT_REASON, (which, name)); due, subj = seen[-1]; self.assertEqual((due, subj[0], subj[1], subj[2], subj[4]), (DUE, kind, rg.e.feature_id, rg.e.feature_version, n), which)      # the provider was asked about THIS consumer/dependency/window at T
+                if final: self.assertEqual(stored(rg, kind, n).reason, G.HEALTH_IMPACT_REASON, (which, name)); due, subj = seen[-1]; self.assertEqual((due, subj[0], subj[1], subj[2], subj[4]), (DUE, kind, rg.e.feature_id, rg.e.feature_version, n), which); self.assertEqual((subj[3], subj[5]), ("XAUUSD", "M-A" if kind == "FW" else "D-" + n), which)      # the provider was asked about THIS consumer/dependency/window at T
                 else: self.assertEqual(got[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD", (which, name)); self.assertIsNone(stored(rg, kind, n), (which, name))      # held, no final record, no claim of absence
+    def test_O20b_only_an_exact_True_is_proof_not_a_truthy_value(self):
+        for which, kind in CALLS:
+            for name, val in (("one", 1), ("str", "yes"), ("none", None)):
+                n = "H4" + name; rg = self.rig(kind, n); self.block(rg, attest=lambda due, subject, v=val: v); rg.clock.t = FENCE - 1; go(rg, which, "rh4" + n, n, basis=bp()); rg.clock.t = DUE
+                self.assertEqual(go(rg, which, "rh4" + n, n, basis=bp())[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD", (which, name))
     def test_every_refuse_use_stays_a_hold_even_with_an_attestation(self):
         for which, kind in CALLS:
             for use in ("REFUSE_UNPROVEN_INDEPENDENCE", "REFUSE_CONSUMER_UNBOUND", "REFUSE_HEALTH_UNREADABLE", "REFUSE_ENTRY_NOT_IN_CONSUMER_CLOSURE"):

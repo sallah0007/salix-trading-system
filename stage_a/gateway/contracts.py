@@ -469,7 +469,8 @@ class SimulatedGateway:
             except Exception: _bm = RB.RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_UNREADABLE")
         _mp = getattr(_mf, "purpose", None) if _mf is not None else None
         basis = RB.merge(request_basis, _bm, (data_vintage_mode, second_mode), _mp if type(_mp) is str and _mp else None)      # O-16: EVERY supplied representation of the mode must agree whatever the argument order; the PURPOSE is owned by the admitted manifest; None = nothing supplied (legacy route, no claim)
-        if basis is None and self.settlement is not None and _mf is not None and type(_mp) is str and _mp and _mp not in RB.KNOWN_PURPOSES: basis = RB.RequestBasis(held="REQUEST_PURPOSE_UNCLASSIFIED_HELD", purpose=_mp, origin=RB.PURPOSE_FROM_MANIFEST)      # Manager 8 Dec (O-20e, adopted G4): a FRESH governed request whose admitted manifest purpose this component cannot classify holds (no row, of any mode, fills the gap; no absence is claimed); the explicitly separate legacy scope and stored outcomes are untouched
+        _synth = basis is None and self.settlement is not None and _mf is not None and type(_mp) is str and bool(_mp) and _mp not in RB.KNOWN_PURPOSES
+        if _synth: basis = RB.RequestBasis(held="REQUEST_PURPOSE_UNCLASSIFIED_HELD", purpose=_mp, origin=RB.PURPOSE_FROM_MANIFEST)      # Manager 8 Dec (O-20e, adopted G4): a FRESH governed request whose admitted manifest purpose this component cannot classify holds (no row, of any mode, fills the gap; no absence is claimed); the explicitly separate legacy scope and stored outcomes are untouched
         _mode_eval = (basis.mode if not basis.held else None) if basis is not None else data_vintage_mode
         gov = [x.hex() if isinstance(x, bytes) else x for x in (entry.feature_id, entry.feature_version, entry.requirement_class, entry.expected_projection, instrument_id, timeframe_id, step_index, fence, require_current, data_vintage_mode, target_instrument)]
         if basis is not None: gov = gov + ["REQUEST_BASIS:" + repr(basis)]      # the request basis is part of the window's governing parameters: a later call naming the same window with a DIFFERENT basis is refused
@@ -479,6 +480,9 @@ class SimulatedGateway:
                 if bad: raise Refusal(request_id, code=bad)
             gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2, alias_of_request_id)]
         prior = self.final_store.pin_of(identity)
+        if prior is not None and _synth and request_basis is None:      # Batch 108 re-review F1: a window ALREADY DECIDED under a legacy pin (before the unclassified-purpose hold existed) replays its stored outcome unchanged; a legacy pin with NO decided outcome still gets the hold
+            _g0 = [x for x in gov if x != "REQUEST_BASIS:" + repr(basis)]
+            if prior == _g0 and self.final_store.outcome_for(identity) is not None: gov, basis, _mode_eval = _g0, None, data_vintage_mode
         if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
         _h1 = consumer_h1 if isinstance(consumer_h1, dict) else (consumer_h1.thaw() if hasattr(consumer_h1, "thaw") else None)
