@@ -26,7 +26,7 @@ class Impact:
     def decide(s, mid, kind, entry): s.n += 1; return s.use, None
 
 class Rig103:
-    def __init__(self, wired=True, scoped=False):
+    def __init__(self, wired=True, scoped=False, supplied_over=None, covered=None):
         self.clock = Clock(0); self.esc = Esc(); self.impact = Impact()
         rig, pkg, fk, c, co, path = comp(); self.fk, self.c, self.co = fk, c, co
         self.health_calls = 0; orig = c.gateway_health
@@ -39,7 +39,8 @@ class Rig103:
             if scoped: g.scope_legacy_fixture("TEST_LEGACY_FIXTURE_BATCH103")
             return g
         co._gf = gf
-        self.r = co.accept_and_publish(pkg, supplied(), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=AP)
+        if covered is not None: co._rc = covered      # the OWNING source's supplied row-read coverage statement (Manager 10 Dec)
+        self.r = co.accept_and_publish(pkg, supplied(**(supplied_over or {})), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=AP)
         c.declare_ancestry_complete(fk.key(), "src"); self.b = G.HealthBinding(FEAT, fk.feature_version, I, I); c.associate_subject(fk.key(), self.b, "assoc"); self.e = _entry(fid=FEAT, ver=fk.feature_version)
         self.kw = dict(binding=self.b, now=12, ref=R("hl"), resolved_at=11, tables=TABLES)
     def idn(self, kind, n): return FI(kind, "M-A" if kind == "FW" else "D-" + n, "XAUUSD", n)

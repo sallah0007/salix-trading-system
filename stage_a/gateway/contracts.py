@@ -11,6 +11,7 @@ from ..errors import Refusal, IntegrityFailure
 from ..schema import objects as O
 from . import binding as B
 from ..schema.encoding import Ref, CodeTables
+from ..timestamps import is_ts as is_ts_
 from ..tracker.chain_status import ChainStatusAuthority, CURRENT
 
 REQUIRED, OPTIONAL = "REQUIRED", "OPTIONAL"
@@ -157,6 +158,14 @@ class Binding:
     request_semantics: Optional["RequestBasisFacts"] = None      # STEP 1 G4: the exact request basis (mode, source/vintage basis) the delivered row was selected under; NOT part of the delivered entry and not of delivered_feature_hash. Records written before it decode with None and keep their original interpretation
     era: Optional[str] = None      # the delivered row's era marking (Contract V0.38 Backfill/Live Era Disclosure); NOT part of the delivered entry or its hash; records written before it decode with None
 
+@dataclass(frozen=True)
+class RowReadCoverage:
+    """Manager 10 Dec (finding 1): AFFIRMATIVE coverage statement from the OWNING eligible-row source for ONE dependency. `key` = (feature_id, feature_version, instrument_id, timeframe_id); `through_fence` = the latest fence the owning read covers; `cursor_seq`/`cursor_ref` = the source cursor/basis (the committed status-journal head) the read was taken at. Supplied by the owning source, never derived by the Gateway from its own (possibly unloaded) row view."""
+    key: tuple; through_fence: int; cursor_seq: int; cursor_ref: object
+@dataclass(frozen=True)
+class EraDisclosurePolicy:
+    """SUPPLIED selection of Contract V0.38 'Backfill / Live Era Disclosure' for a Gateway/issuer: `contract_ref` = the selected contract reference it applies under (supplied, never inferred); `availability_material` = the SUPPLIED determination that availability performance is scientifically material (the Contract's condition for the live-era miss-rate disclosure). Neither is defaulted: no policy supplied = the earlier behaviour."""
+    contract_ref: object; availability_material: bool
 ERAS = ("LIVE", "BACKFILL")      # labelled FIXTURE vocabulary of the per-row era marking (the Contract names backfill-era and live-era values; it defines no enum)
 
 class SimulatedGateway:
@@ -180,12 +189,44 @@ class SimulatedGateway:
         self._window_outcome: Dict[object, object] = {}       # identity -> the durably CONFIRMED outcome object
         self._window_issued: Dict[tuple, object] = {}         # (consumer_id, request_id) -> confirmed outcome; consumer-local namespace, never mixed with the legacy request-id cache
         self.rows: Dict[tuple, list] = {}
+        self.era_policy = None                                  # Manager 10 Dec (finding 2): SUPPLIED EraDisclosurePolicy; None = the contract is not selected here and nothing changes
+        self._rows_epoch = 0                                    # bumps on every publish: a coverage recorded before a later publish no longer describes the loaded view
+        self.row_coverage: Dict[tuple, tuple] = {}              # dependency key -> (RowReadCoverage, epoch it was recorded at)
         self._outcomes: Dict[str, object] = {}
         self._later_lineage: Dict[str, list] = {}
         self._late_evidence: Dict[tuple, list] = {}
     def publish(self, row: PublishedRow):
         k = (row.feature_id, row.feature_version, row.instrument_id, row.timeframe_id)
-        self.rows.setdefault(k, []).append(row)
+        self.rows.setdefault(k, []).append(row); self._rows_epoch += 1
+    def set_era_policy(self, policy):
+        if type(policy) is not EraDisclosurePolicy or type(policy.contract_ref) is not Ref or type(policy.availability_material) is not bool: raise Refusal("era policy", code="ERA_POLICY_INVALID")
+        self.era_policy = policy
+    def live_era_report(self, match, due_of):
+        """Contract V0.38 'Backfill / Live Era Disclosure', counting at the OWNING row store over SUPPLIED terms: `match(key)` selects the dependency populations; `due_of(row)` is the supplied punctuality deadline. Only LIVE-era rows count toward punctual availability (miss = visible after its due); BACKFILL rows never prove original availability, and a BACKFILL EVENTUAL value is listed as not-evidence; unmarked rows are reported, never silently counted."""
+        live = missed = bf = bfe = un = 0
+        for k, rows in self.rows.items():
+            if not match(k): continue
+            for r in dict.fromkeys(rows):
+                e = getattr(r, "era", None)
+                if e == "LIVE":
+                    live += 1; d = due_of(r)
+                    if not is_ts_(d) or not is_ts_(r.visible_at): raise Refusal("due", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
+                    missed += 1 if r.visible_at > d else 0
+                elif e == "BACKFILL": bf += 1; bfe += 1 if r.data_vintage_mode == "EVENTUAL" else 0
+                else: un += 1
+        return dict(live_rows=live, live_missed=missed, backfill_rows=bf, backfill_eventual_not_evidence=bfe, unmarked_rows=un)
+    def record_row_coverage(self, cov):
+        """The OWNING source states, after loading its rows into this Gateway, what its eligible-row read covered. Recorded against the current row-view epoch; any later direct publish makes it stale."""
+        if type(cov) is not RowReadCoverage or type(cov.key) is not tuple or len(cov.key) != 4 or type(cov.cursor_seq) is not int or isinstance(cov.cursor_seq, bool) or not is_ts_(cov.through_fence): raise Refusal("coverage", code="ROW_READ_COVERAGE_INVALID")
+        self.row_coverage[cov.key] = (cov, self._rows_epoch)
+    def _row_coverage_proves(self, key, fence):
+        """True only for coverage of THIS dependency, through at least this fence, taken at the CURRENT status-journal head, over the CURRENT loaded row view. Absent/unreadable/partial/stale/foreign -> False."""
+        try:
+            got = self.row_coverage.get(key)
+            if got is None: return False
+            cov, ep = got; h = self._status_head()
+            return h is not None and ep == self._rows_epoch and cov.key == key and is_ts_(fence) and cov.through_fence >= fence and (cov.cursor_seq, cov.cursor_ref) == h
+        except Exception: return False
     def set_watermark(self, w: int): self.watermark = w
     def set_policy_authority(self, registry_port, resolver_policy_ref):
         """Wire the SUPPLIED registry port and the exact adopted resolver-policy reference (`tracker.gateway.resolver` v1). Nothing is looked up here and no instance is created."""
@@ -349,7 +390,8 @@ class SimulatedGateway:
             if entry.requirement_class == OPTIONAL:                  # G9: only via the exact governed absence rule
                 return _sink(request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref, _x(resolver_policy_ref, Ref)))
             # necessary precondition, NOT a completeness proof (review 9 Dec M1): the head proves status-log visibility, not that self.rows is complete; a row-store completeness witness is an OPEN input
-            if settle is not None and self._status_head() is None: raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ABSENCE_POPULATION_UNPROVEN_HELD")      # Manager 8 Dec (population proof): on the settled route a DEFINITIVE absence is recorded only when the owning source proves the population complete for this dependency/scope/fence under the certified visibility rule (S certified at admission + the resolver's status-log visibility at T from an AUTHORITATIVE committed-journal projection). An empty or unreadable result alone is not that proof: a TECHNICAL hold (no final record, retryable), never a permanent absence claim
+            if settle is not None and self._status_head() is None: raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ABSENCE_POPULATION_UNPROVEN_HELD")
+            if settle is not None and not self._row_coverage_proves((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), fence): raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD")      # Manager 10 Dec: a readable head proves visibility of the status event, NOT that the eligible-row population was read; affirmative owning-source coverage at this dependency/fence/cursor or HOLD      # Manager 8 Dec (population proof): on the settled route a DEFINITIVE absence is recorded only when the owning source proves the population complete for this dependency/scope/fence under the certified visibility rule (S certified at admission + the resolver's status-log visibility at T from an AUTHORITATIVE committed-journal projection). An empty or unreadable result alone is not that proof: a TECHNICAL hold (no final record, retryable), never a permanent absence claim
             return nd("REQUIRED_DEPENDENCY_ABSENT")                  # G3
         eligible = [r for r in cands if r.available_asof < fence]     # R36 (DOCX s7A RESOLVER DETERMINISM): select among the CAUSALLY VALID candidates, never by registration order; the last-published row may be a later (excluded) one
         distinct = list(dict.fromkeys(eligible))
@@ -423,6 +465,7 @@ class SimulatedGateway:
         except _Outage: return self._health_outage(nd, settle, request_id, consumer_id, fence)
         if _r is not None: return _r
         d = B.build_delivered_entry(row, st.status, health.resolution_ref, health.resolved_at)
+        if settle is not None and self.era_policy is not None and getattr(row, "era", None) not in ERAS: raise Refusal(request_id, code="ERA_PROVENANCE_MISSING_HELD")      # Manager 10 Dec: where the era contract is selected, a delivered row with no known source-owned era is HELD on new governed work (nothing committed); legacy/unselected unchanged
         return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence, _x(resolver_policy_ref, Ref), ev.get("request_semantics"), getattr(row, "era", None)))
 
     @staticmethod

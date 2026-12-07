@@ -30,12 +30,12 @@ class CompositionResult:
     status: str; steps: list = field(default_factory=list); outcome: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
     def log(self, step, state, detail=""): self.steps.append((step, state, detail)); return self
 class Composition:
-    def __init__(self, *, pipeline, journals, store, core, path, gateway_factory, upstream=None, l2_scope_resolver=None):
+    def __init__(self, *, pipeline, journals, store, core, path, gateway_factory, upstream=None, l2_scope_resolver=None, row_coverage=None):
         """path: SimulationPublicationPath over the SAME feature journal namespace; gateway_factory(projection) -> SimulatedGateway (the caller chooses watermark/final_store/health_source; this module does not)."""
         for n, o in (("pipeline", pipeline), ("journals", journals), ("store", store), ("core", core), ("path", path)):
             if o is None: raise Refusal(n, code="COMPOSITION_PART_MISSING")
         if not callable(gateway_factory): raise Refusal("gateway_factory", code="COMPOSITION_PART_MISSING")
-        self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._sv = {}; self._pub = {}; self._published = {}; self._b0 = None; self._plan = None; self.b0_results = {}
+        self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._rc = row_coverage; self._sv = {}; self._pub = {}; self._published = {}; self._b0 = None; self._plan = None; self.b0_results = {}
     @staticmethod
     def _report_scope_defect(rep, key, pkg, now, max_age):
         from .registry_integrity import IntegrityReport
@@ -93,7 +93,7 @@ class Composition:
             except Refusal as e: r.status = "HELD_STATUS_EMIT_" + e.code; return r.log("status_emit", "HELD" if e.code.endswith("_HELD") or e.code.startswith("STATUS_EVENT_FIELD") else "REFUSED", e.code)
             r.status_event, r.audit = em["status_event"], em["audit"]; r.log("status_emit", "REPLAY" if em["replay"] else "EMITTED", "audit_complete=%s" % em["audit"]["complete"])
         else: self._path.commit(fk, supplied, status_token, sequence=sequence)
-        r.projection = self._path.status_projection(); self.gateway = self._gf(r.projection); r.published_rows = self._path.feed(self.gateway); r.log("committed_status_and_rows", "OK", "rows=%d" % r.published_rows)
+        r.projection = self._path.status_projection(); self.gateway = self._gf(r.projection); r.published_rows = self._path.feed(self.gateway, self._covered()); r.log("committed_status_and_rows", "OK", "rows=%d" % r.published_rows)
         if lifecycle_transition is not None or lifecycle is not None:        # R39: the ACTUAL LifecycleFramework.apply call, only when BOTH a framework and an explicit transition are supplied; an unbound policy is HELD, never a guessed state
             if lifecycle is None or lifecycle_transition is None: r.log("lifecycle", "HELD", "COMPOSITION_LIFECYCLE_INPUT_INCOMPLETE")
             else:
@@ -167,7 +167,7 @@ class Composition:
         if not proj.authoritative: raise Refusal(fk.key(), code="COMPOSITION_ROW_PROJECTION_NOT_AUTHORITATIVE")
         gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
-        self.gateway = gw; result.projection = proj; result.published_rows = self._path.feed(gw); result.log("row_published", "OK", "row=%s rows=%d" % (row_hash[:12], result.published_rows)); return rec
+        self.gateway = gw; result.projection = proj; result.published_rows = self._path.feed(gw, self._covered()); result.log("row_published", "OK", "row=%s rows=%d" % (row_hash[:12], result.published_rows)); return rec
 
     def recover_publication(self, feature_key, *, stored_inputs=None):
         """R54 cold recovery of THIS Composition's owning connection after a restart: nothing is taken from memory. The feature must (a) still have its committed CANONICAL_ACCEPTED manifest in the owning feature journal (`read_accepted_manifest`), and (b) hold at least one committed status record in the (rebuilt) publication path whose source guard still matches the owning HEAD; a NEW Gateway is built from the path's committed projection, its durable final store is recovered (stored consumer-local outcomes and identities are authoritative, never re-evaluated), and the committed rows are fed. The result is labelled RECOVERED_PUBLISHED_SIMULATION; it does NOT restore the L2/stored-value basis unless `stored_inputs` is supplied AND the all-segment verification finds stored segments (a basis is never recreated from a caller label). Health/ancestry live in the Core journal (a new Core over the same journal)."""
@@ -178,7 +178,7 @@ class Composition:
         if not self._path.source_current(): raise Refusal(key, code="COMPOSITION_RECOVERY_SOURCE_HEAD_ADVANCED")
         r = CompositionResult("RECOVERED_PUBLISHED_SIMULATION", feature_key=feature_key); proj = self._path.status_projection(); gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
-        self.gateway = gw; r.projection = proj; r.published_rows = self._path.feed(gw); r.log("recovered_committed_status_and_rows", "OK", "rows=%d" % r.published_rows); self._published[key] = r
+        self.gateway = gw; r.projection = proj; r.published_rows = self._path.feed(gw, self._covered()); r.log("recovered_committed_status_and_rows", "OK", "rows=%d" % r.published_rows); self._published[key] = r
         if stored_inputs is not None and callable(stored_inputs.get("fetch")) and callable(stored_inputs.get("series_hash")):
             v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])
             if v["segments"]: self._pub[key] = (r, r.status, stored_inputs["fetch"], stored_inputs["series_hash"]); r.log("stored_basis", "RESTORED_FROM_STORED_SEGMENTS", v["overall"])
@@ -206,6 +206,11 @@ class Composition:
             from ..fw.association import FwAssociation
             a = self._fwa = FwAssociation(self.gateway.final_store)
         return a
+    def _covered(self):
+        """Manager 10 Dec (finding 1): the OWNING source's SUPPLIED statement of which dependency populations its eligible-row read covers (`row_coverage()` -> iterable of (dependency_key, through_fence)); none supplied = nothing is ever proven empty. A failing supplier is not coverage."""
+        if self._rc is None: return ()
+        try: return tuple(self._rc())
+        except Exception: return ()
     def deliver(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, health=None, consumer_manifest_id=None, snapshot=None, carried_evidence_sink=None, request_basis=None, data_vintage_mode=None):
         """Gateway resolution for ONE FW window under the composed Core Health. Returns the Binding after the FW verified receive; a non-delivery raises `NON_DELIVERY`. Optional `health` (health.impact_supplier) adds the consumer-closure carried-upstream check BEFORE resolution; omitted => only the Core ancestry check applies (named in closeout 27)."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")

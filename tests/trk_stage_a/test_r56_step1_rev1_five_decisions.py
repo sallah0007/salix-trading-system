@@ -65,7 +65,10 @@ class W:
         g = fresh(raw, reg_ok(), self.clock)
         if self.status != CS.CURRENT:
             j = jr(); commit(j, 1, self.status); p = StatusProjection(j, decode); p.refresh(); g.status = p
-        if self.rows is not None: g.rows.clear(); [g.publish(r) for r in self.rows]
+        if self.rows is not None:
+            g.rows.clear(); [g.publish(r) for r in self.rows]
+            if not self.rows:      # FIXTURE owning source: states AFFIRMATIVE coverage of the (empty) population at the current status head (Manager 10 Dec, finding 1)
+                _h = g._status_head(); _r = B._row(); g.record_row_coverage(G.RowReadCoverage((_r.feature_id, _r.feature_version, _r.instrument_id, _r.timeframe_id), 10 ** 9, _h[0], _h[1]))
         if self.cert: g.set_settlement_authority(G.SettlementPolicy(self.S, self.lag))
         elif self.legacy: g.scope_legacy_fixture("TEST_LEGACY_FIXTURE_BATCH103")      # explicit, labelled legacy scope; the default is the governed hold
         g.health_escalation = self.esc

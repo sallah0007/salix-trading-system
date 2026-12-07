@@ -57,7 +57,7 @@ def late(rg, which, rid, n, **kw):
 def timely(rg, which, rid, n, **kw):
     rg.clock.t = FENCE - 1; assert go(rg, which, rid, n, **kw)[0] == "RESOLUTION_BEFORE_SETTLEMENT"; rg.clock.t = DUE; return go(rg, which, rid, n, **kw)
 def restart(rg):
-    old = rg.co.gateway; gw = rg.co._gf(old.status); rg.co._path.feed(gw)
+    old = rg.co.gateway; gw = rg.co._gf(old.status); rg.co._path.feed(gw, rg.co._covered())
     from stage_a.gateway import durable_final_store as D
     gw.final_store = D.DurableFinalResolutionStore(old.final_store._o, time_port=rg.clock); gw.final_store.recover(); rg.co.gateway = gw; return gw
 def basis(**kw): return RB.RequestBasis(**dict(dict(mode=ORIG, causal_policy_ref=CP), **kw))
