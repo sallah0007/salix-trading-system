@@ -165,7 +165,7 @@ def test_an_uncertain_admission_write_is_resolved_first_never_re_admitted_with_a
 
 @pytest.mark.parametrize("c", CONS)
 def test_missing_time_or_certification_holds_and_never_defaults(c):
-    n = W(c, lag=None); n.at(F - 1); assert cc(n.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and n.stored() is None and n.g.final_store.admission_of(n.w) is None and n.g.final_store.admission_basis_of(n.w) is None      # BATCH 103: no certified lag = no basis to store, so NOTHING is admitted (an admission is only ever recorded WITH its original basis); the first CERTIFIED arrival mints the admission (named residual)
+    n = W(c, lag=None); n.at(F - 1); assert cc(n.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and n.stored() is None and n.g.final_store.admission_of(n.w) == F - 1 and n.g.final_store.admission_basis_of(n.w) is None      # BATCH 104 (supersedes the BATCH 103 residual): the RECEIPT is recorded even with no certification; there is no basis to store with it, so the window holds and the current policy is never assumed
     n.at(T + 1); assert cc(n.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and n.stored() is None
     sm = W(c, S_=3, lag=5); sm.at(T); assert cc(sm.call) == "SETTLEMENT_DELAY_TOO_SMALL" and sm.stored() is None
     nt = W(c, clock=Clock(F - 1)); nt.g.final_store._time = None

@@ -6,7 +6,7 @@ real Gateway can be held to the same behaviour. Dependency schema is generic (G8
 Visibility is half-open: a row is eligible iff available_asof < consumer fence (G1)."""
 import json
 from dataclasses import dataclass, field, replace
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 from ..errors import Refusal
 from ..schema import objects as O
 from . import binding as B
@@ -74,6 +74,7 @@ class HealthSourceUnavailable(Exception):
 class SettlementPolicy:
     """SUPPLIED operational inputs (tests use clearly labelled synthetic values): S = versioned settlement delay; certified_max_visibility_lag = the lag S is certified to cover (None = no certification supplied: the Gateway holds, it never assumes one)."""
     settlement_delay: int; certified_max_visibility_lag: Optional[int] = None
+    historical_policy: Optional[Callable] = field(default=None, compare=False, repr=False)      # BATCH 104: OPTIONAL owning-source port `historical_policy(receipt_time) -> (S, certified lag, rules revision)`: the policy that was in force AT a recorded receipt time. Used ONLY for an admission whose original basis was not recorded (certification gap, earlier layout); absent/None/raising/malformed = the window is HELD, a newly supplied policy is never assumed to have been in force. SYNTHETIC in tests
 
 @dataclass(frozen=True)
 class AdmissionFacts:
@@ -209,6 +210,7 @@ class SimulatedGateway:
         done = self._outcomes.get(request_id)
         if done is not None:                                         # G4: retry returns the identical stored outcome
             return done
+        if self.legacy_fixture_scope is None: raise Refusal(request_id, code="LEGACY_REQUEST_ID_ROUTE_NOT_SCOPED_HELD")      # BATCH 104: this request-id route has NO admission, fence gate or settlement. It is a bounded legacy fixture route: a FRESH evaluation through it holds unless the gateway was explicitly scoped (`scope_legacy_fixture`); replay of an already stored outcome (above) is unchanged. Governed callers use `resolve_window`
         sel = self._select_policy(entry)
         return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id, resolver_policy_ref=sel)
 
@@ -416,21 +418,40 @@ class SimulatedGateway:
         from . import v038 as V
         if not is_ts(fence): raise Refusal("fence", code="SETTLEMENT_INPUT_MALFORMED")      # an invalid window is refused, never admitted and never given a final record
         fs, st = self.final_store, self.settlement
-        prior = fs.admission_basis_of(identity)
-        if prior is None:      # nothing recorded yet: the CURRENT certified policy must validate BEFORE anything is admitted, and is then stored WITH the first admission
-            _s = st.settlement_delay; V.check_settlement(fence, _s, st.certified_max_visibility_lag, fence + _s if type(_s) is int and is_ts(fence + _s) else fence)      # validates S / the certification (None = SETTLEMENT_BOUND_UNAVAILABLE hold, S below the lag = hold); no admission is minted on a hold
-            offer = (fence, _s, st.certified_max_visibility_lag, RULESET_REVISION)
-        else: offer = prior
-        admitted_at, now = fs.admit(identity, offer)
+        prior = fs.admission_basis_of(identity); offer = prior; cur_err = None
+        if prior is None:      # no stored basis: offer the CURRENT certified policy as the basis of a NEW admission, but only if it validates; it is never assumed for an admission that already exists without one
+            try:
+                _s = st.settlement_delay; V.check_settlement(fence, _s, st.certified_max_visibility_lag, fence + _s if type(_s) is int and is_ts(fence + _s) else fence)
+                offer = (fence, _s, st.certified_max_visibility_lag, RULESET_REVISION)
+            except Refusal as e: cur_err = e      # BATCH 104: the certification being unavailable no longer prevents recording the RECEIPT (below); it only means there is no current basis to store with it
+        admitted_at, now = fs.admit(identity, offer)      # BATCH 104: the first receipt is recorded durably (first writer wins) even with no certified policy; a clock that cannot be read raises here and leaves a durable unreceipted-attempt marker
         basis = fs.admission_basis_of(identity)      # the stored basis is the authority after admit (a competing writer's or an earlier process's record is adopted whole)
-        if basis is None: raise Refusal(str(identity), code="ADMISSION_BASIS_NOT_RECORDED_HELD")      # an admission recorded without its original basis (an earlier layout): the original fence/S/lag/revision cannot be established, so the window is held, never decided under the reader's configuration
+        if basis is None: basis = self._establish_original_basis(identity, admitted_at, fence, cur_err)      # receipt known, original policy not: established from the owning source or HELD; never backdated, never taken from the current policy
         b_fence, b_s, b_lag, b_rev = V.FinalResolutionStore.check_basis(basis)
         if b_rev != RULESET_REVISION: raise Refusal(str(identity), code="ADMISSION_BASIS_RULES_REVISION_UNKNOWN_HELD")      # a rule revision this code cannot apply
         if b_fence != fence: raise Refusal(str(identity), code="ADMISSION_BASIS_FENCE_DIFFERS")      # the identity was admitted for another fence
         due = V.check_settlement(b_fence, b_s, b_lag, b_fence + b_s if is_ts(b_fence + b_s) else b_fence)      # the ORIGINAL S and certification decide T, whatever the reader is configured with now
+        if admitted_at >= b_fence and fs.was_unreceipted(identity): raise Refusal(str(identity), code="ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD")      # BATCH 104: an EARLIER attempt was seen whose receipt time was unreadable; a reading at/after F is therefore not proof that this arrival was the first, so it is never converted to REQUEST_AFTER_CUTOFF; held (a reading before F is still timely)
         if now < due: raise Refusal(str(identity), code="RESOLUTION_BEFORE_SETTLEMENT")
         return {"admission": AdmissionFacts(admitted_at, b_s, b_lag), "late": admitted_at >= b_fence, "due": due, "now": now, "rules_revision": b_rev,
                 "identity_key": "%s/%s/%s/%s" % (identity.consumer_id, identity.manifest_or_dataset_binding_id, identity.scope, identity.window_fence_id)}
+    def _establish_original_basis(self, identity, admitted_at, fence, cur_err):
+        """BATCH 104. The receipt `admitted_at` is known but the policy and certification in force at that time were not recorded. They are established ONLY from the owning source (the supplied `historical_policy` port, asked for the recorded receipt time), then stored first-writer-wins. Anything else holds: no port, no answer, a raising or malformed answer. The current policy is never assumed and the receipt is never moved."""
+        from ..timestamps import is_ts
+        from . import v038 as V
+        st = self.settlement; port = getattr(st, "historical_policy", None); ident = str(identity)
+        if not callable(port):
+            if cur_err is not None: raise cur_err      # the current certification is unavailable too: its own hold names the gap
+            raise Refusal(ident, code="ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD")
+        try: got = port(admitted_at)
+        except Exception as e: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_PORT_RAISED_HELD") from e
+        if got is None: raise Refusal(ident, code="ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD")
+        try:
+            if type(got) is not tuple or len(got) != 3: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD")
+            h_s, h_lag, h_rev = got; basis = (fence, h_s, h_lag, h_rev); V.FinalResolutionStore.check_basis(basis)
+            V.check_settlement(fence, h_s, h_lag, fence + h_s if is_ts(fence + h_s) else fence)
+        except Refusal as e: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD") from e
+        return self.final_store.complete_basis(identity, basis)
     def _hs(self, name, *a):
         """The SUPPLIED Health source's answer. A provider exception is a TECHNICAL hold (the repository's `*_PORT_RAISED_HELD` convention): it is NOT a Health reading, never becomes a Health status or a stored non-delivery outcome (the window stays undecided and a retry re-asks), and masks nothing: a Refusal the source itself raises passes through unchanged."""
         try: return getattr(self.health_source, name)(*a)

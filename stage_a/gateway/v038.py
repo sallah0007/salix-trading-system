@@ -174,6 +174,7 @@ class FinalResolutionStore:
         self._facts: Dict[FinalResolutionIdentity, object] = {}
         self._adm: Dict[FinalResolutionIdentity, int] = {}      # Step 1 rev 1: governed time of FIRST admission per window identity (first writer wins)
         self._adm_basis: Dict[FinalResolutionIdentity, tuple] = {}      # BATCH 103: the ORIGINAL governed basis stored WITH the first admission: (fence, settlement delay, certified visibility lag, rule revision). A later reader never substitutes its own configuration
+        self._unreceipted = set()      # BATCH 104: identities for which a FIRST attempt was seen but its receipt time could not be read (no certified clock): a later reading is then NOT proof that the arrival was the first
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
     def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate):
@@ -227,11 +228,26 @@ class FinalResolutionStore:
         if type(identity) is not FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
         with self._lock:
             if basis is not None: self.check_basis(basis)
-            now = self._read_time(); at = self._adm.get(identity)
+            try: now = self._read_time()
+            except BaseException:
+                self.note_unreceipted(identity); raise      # BATCH 104: an attempt whose receipt time cannot be read is remembered; it is never converted into a time later
+            at = self._adm.get(identity)
             if at is None:
                 at = self._adm[identity] = now
                 if basis is not None: self._adm_basis[identity] = basis      # stored with the FIRST admission only; a later call's basis is ignored (first writer wins)
             return at, now
+    def note_unreceipted(self, identity):
+        """BATCH 104: remember that a first attempt for this identity was seen while no receipt time could be read (only while the identity has no admission)."""
+        with self._lock:
+            if identity not in self._adm: self._unreceipted.add(identity)
+    def was_unreceipted(self, identity):
+        with self._lock: return identity in self._unreceipted
+    def complete_basis(self, identity, basis):
+        """BATCH 104: record the ORIGINAL basis of an admission that was recorded without one, once an owning source has established it. First writer wins; a later call returns the stored basis; an identity with no admission has nothing to complete."""
+        with self._lock:
+            self.check_basis(basis)
+            if identity not in self._adm: raise Refusal("admission", code="ADMISSION_BASIS_WITHOUT_ADMISSION")
+            return self._adm_basis.setdefault(identity, basis)
     def admission_of(self, identity):
         with self._lock: return self._adm.get(identity)
     def _stamp_creation(self, out):

@@ -36,7 +36,7 @@ def test_a_pending_window_is_decided_under_its_stored_basis_whatever_the_readers
     w = W(c); w.at(F - 1); cc(w.call); g2 = _other(w, S, None)                                       # a reader whose own certification is absent
     nd = w.at(T).call(g2); assert (nd.admission.settlement_delay, nd.admission.certified_visibility_lag, nd.due_point) == (S, LAG, T)      # the ORIGINAL certification decided; the reader's gap neither blocks nor changes it
     w2 = W(c); w2.at(F - 1); cc(w2.call); g3 = _other(w2, 3, 1); nd2 = w2.at(T).call(g3); assert nd2.admission.settlement_delay == S      # a different reader policy: still the original basis
-    w3 = W(c, lag=None); w3.at(F - 1); g4 = w3.g; assert cc(w3.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and g4.final_store.admission_of(w3.w) is None      # and a FRESH identity with no certification is held with nothing admitted
+    w3 = W(c, lag=None); w3.at(F - 1); g4 = w3.g; assert cc(w3.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and g4.final_store.admission_of(w3.w) == F - 1      # BATCH 104: a FRESH identity with no certification is held, but its receipt is recorded
 
 @pytest.mark.parametrize("c", CONS)
 def test_committed_replay_does_not_depend_on_the_readers_configuration(c):
@@ -68,7 +68,7 @@ def test_an_admission_recorded_without_its_original_basis_is_held_never_decided_
     w = W(c); w.at(F - 1); cc(w.call); k = _adm_key(w); d = json.loads(w.raw._d[k][0]); d.pop("basis")
     w.raw._d[k] = (json.dumps(d, sort_keys=True, separators=(",", ":")).encode(),) + tuple(w.raw._d[k][1:])      # an earlier layout: time but no basis
     g2 = w.restart(); w.at(T + 100); e0 = g2.final_store.evaluations
-    assert cc(w.call, g2) == "ADMISSION_BASIS_NOT_RECORDED_HELD" and w.stored(g2) is None and g2.final_store.outcome_for(w.w) is None      # the original fence/S/lag/revision cannot be established: held, no decision, no re-minted time
+    assert cc(w.call, g2) == "ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD" and w.stored(g2) is None and g2.final_store.outcome_for(w.w) is None      # the original fence/S/lag/revision cannot be established: held, no decision, no re-minted time
     assert g2.final_store.admission_of(w.w) == F - 1
 
 @pytest.mark.parametrize("c", CONS)

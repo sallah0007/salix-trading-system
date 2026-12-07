@@ -6,6 +6,7 @@ from stage_a.storage.file_object_store import FileObjectStore
 from . import test_boundaries as TB
 from .test_r56_consumer_request import LA, MB, H, content, req
 from .test_r56_response_issue import registry, manifest, CTX, K, OWNING_FORMULAS
+G.SimulatedGateway.legacy_fixture_scope = "TEST_LEGACY_FIXTURE_SCOPE_PRE_REV1"      # BATCH 104: this child process uses the request-id fixture route (`resolve`), which holds unless explicitly scoped; the scope is labelled (the package conftest cannot reach a subprocess)
 def build(d, step=3, resolve=True, register=False):
     g = TB._gw(); g.publish(TB._row(step=step))
     if resolve: b = g.resolve("q", TB._entry(), TB.I, TB.I, step, 50, TB._health(), True, consumer_id="FW")      # the genuine outcome FIRST, on a Gateway with no registry

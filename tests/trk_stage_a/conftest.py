@@ -4,7 +4,7 @@ STRICT modules (name parts below) run on the governed default (the label is remo
 import pytest
 from stage_a.gateway import contracts as G
 
-STRICT_NAME_PARTS = ("rev1_five_decisions", "batch103")
+STRICT_NAME_PARTS = ("rev1_five_decisions", "batch103", "batch104")
 LEGACY_LABEL = "TEST_LEGACY_FIXTURE_SCOPE_PRE_REV1"
 G.SimulatedGateway._shipped_default_scope = G.SimulatedGateway.legacy_fixture_scope      # test-support only: the value the PRODUCTION code ships, captured before this package scopes itself as legacy
 G.SimulatedGateway.legacy_fixture_scope = LEGACY_LABEL      # package-wide explicit legacy scope (collected before any setUpClass)

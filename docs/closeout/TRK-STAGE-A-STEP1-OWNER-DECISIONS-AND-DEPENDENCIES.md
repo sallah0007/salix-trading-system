@@ -1,4 +1,4 @@
-# Tracker Step 1 — consolidated decision and dependency return (BATCH 100, corrected in BATCH 101, five decisions implemented in BATCH 102, admission order and outage proof in BATCH 103, 7 Dec 2026)
+# Tracker Step 1 — consolidated decision and dependency return (BATCH 100, corrected in BATCH 101, five decisions implemented in BATCH 102, admission order and outage proof in BATCH 103, certification-gap receipt in BATCH 104, 7 Dec 2026)
 
 Candidate: PR [#407](https://github.com/sallah0007/salix-trading-system/pull/407), branch [`r56-s37`](https://github.com/sallah0007/salix-trading-system/tree/r56-s37) (links below use the branch so they resolve while the PR is unmerged).
 Status: Coder finding, **not** a SALIX decision. Step 1 OPEN; A07 queued; A07/A02 open, all 100 qualifiers unawarded, QC34 ALERT(HOLD), Stage A HOLD, READY_TO_CODE NO. Sallah's final Tracker sign-off is pending and not given; delegated Manager or independent review is not that sign-off. Nothing here clears a gate, hold, acceptance or stage. A merge is a code event only.
@@ -13,7 +13,22 @@ Sources are cited by Drive ID and clause heading, in my own words; no governing-
 | Build Plan (Matrix V5 / V0.38) | `1CVUUPJ4GSOqQiDxZgsFjzu6_R0dKZU9Tn_nEnaBHyRo` | §5.7 NonDeliveryResolution, §5.8 HealthResolutionSnapshot |
 | Matrix V5 control | `1RRZD4i_81Q4L6koxqyNs4INELOuI8aKVupznM-aBmTc` | currentness: Matrix V5 + Contract V0.38 govern; implementation authority NO |
 
-## 00. BATCH 103 reconciliation (current; read this before section 0)
+## 000. BATCH 104 reconciliation (current; read this first)
+
+BATCH 104 (code, same PR #407, branch `r56-s37`, from 9e1076eb): (1) a FIRST receipt is recorded durably (first writer wins) even when certification is unavailable, and restoration after F never turns it into a late refusal; the original policy and certification are established ONLY from the owning source (a supplied historical-policy port asked for the recorded receipt time) or the window HOLDS; the current policy is never assumed and nothing is backdated; a first attempt whose clock could not be read is remembered durably, so a later reading at or after F is held, not converted to REQUEST_AFTER_CUTOFF (a reading before F is still timely); a genuinely new late request keeps the cutoff rule; (2) the `_ND_V6` comment is corrected (a BATCH 102 layout record replays unchanged; authoritative completion holds on the missing original due point), a non-iterable stored basis is a controlled IntegrityFailure on recovery, and the request-id `resolve()` route is a bounded legacy fixture route (a fresh evaluation holds unless explicitly scoped; replay unchanged); (3) G1/G4: the frozen Registry section 12 and Contract V0.38 failure-side field list were read from the supplied frozen text; neither assigns a causal-policy ID to an unevaluated refusal nor defines the vintage-requirement vocabulary, so both source-owner holds stay. 
+
+| Item | State after BATCH 104 |
+|---|---|
+| Certification gap (BATCH 103 MEDIUM) | CLOSED in code: receipt durable; original basis only from the owning source or hold; no backdating; unreadable-clock first attempts held, never late |
+| Old BATCH 102 layout | CLOSED: comment corrected; exact-layout regression; replay unchanged; authoritative completion holds |
+| Non-iterable stored basis | CLOSED: controlled IntegrityFailure on recovery |
+| Request-id `resolve()` route | BOUNDED: legacy fixture route; fresh evaluation holds unless scoped |
+| G1 label for an unevaluated refusal | OPEN, source owner (clauses read; no rule found); projection held |
+| G4 vintage vocabulary | OPEN, source owner (clauses read; no vocabulary found); missing vintage holds |
+
+Owner inputs now named: (a) an owning source for the policy and certification in force at a past receipt time; (b) an owning source for a receipt time that was unreadable at the first attempt; (c) G1 and G4 source-owner definitions. Nothing here clears a gate, hold or acceptance.
+
+## 00. BATCH 103 reconciliation (superseded where BATCH 104 says so; kept for history)
 
 BATCH 103 (code, same PR #407, branch `r56-s37`, from 3a1391d8): (1) a fresh identity with no settlement wired HOLDS (`SETTLEMENT_NOT_WIRED_HELD`); replay of committed decisions and explicitly labelled legacy fixtures are unchanged; (2) the certified due point T, the resolver's recorded observation and the time the Health source reported unavailability are three separate recorded facts; an outage is established at T only by a fresh governed reading exactly at T or attributable provider evidence for T, otherwise hold plus an idempotent escalation; (3) `Composition.deliver` and `deliver_ml` establish or recover governed admission and any committed result BEFORE any dependency or Health work (lazy supplier; a late or committed window never reaches it); (4) the first admission stores its original basis (fence, S, certified lag, rule revision); a restarted or competing Gateway adopts it, and an absent or contradictory basis holds. 
 

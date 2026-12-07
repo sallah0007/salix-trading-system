@@ -21,7 +21,7 @@ _V038_V1 = _V038_V0 | frozenset(("causal_policy_ref", "temporal_contract_ref")) 
 _ND_V3 = _ND_V2 | frozenset(("temporal_ref", "source_or_causal_policy_ref"))      # layout of #407 at 867e31ff (before the adopted policy reference and the creation time)
 _ND_V4 = _ND_V3 | frozenset(("resolver_policy_ref", "created_ts"))      # layout before `health_evidence_class` (BATCH 101): decodes with the class NOT RECORDED, bytes untouched
 _ND_V5 = _ND_V4 | frozenset(("health_evidence_class",))      # layout before the Step 1 revision 1 fields (rules_revision, admission, health_currentness, outage_basis, source_conflicts): decodes with them NOT RECORDED, bytes untouched, original interpretation kept
-_ND_V6 = _ND_V5 | frozenset(("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts"))      # layout of 3a1391d8 (BATCH 102): before due_point / outage_reported_at; decodes with them NOT RECORDED (such a record keeps recorded observation = the earlier T-valued reading and can complete only as before)
+_ND_V6 = _ND_V5 | frozenset(("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts"))      # layout of 3a1391d8 (BATCH 102): before due_point / outage_reported_at. Such a record is still READABLE and its immutable decision replays unchanged (bytes untouched); the two fields decode as NOT RECORDED. BATCH 104: authoritative completion of such a record HOLDS (`AUTHORITATIVE_COMPLETION_DUE_POINT_NOT_RECORDED_HELD`) because the ORIGINAL due point was never recorded and is not re-derived from any current policy; the earlier wording that it 'can complete only as before' was wrong. The synthetic projection is unchanged (tests: test_r56_step1_batch104_old_layout_and_legacy_routes)
 _V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_policy_ref / authoritative / verification
 _BIND_V0 = frozenset(("request_id", "entry", "delivered_feature_hash", "fence"))      # delivered Binding before the retained policy reference
 _ABS_V0 = frozenset(("request_id", "feature_id", "feature_version", "absence_handling_applied_ref"))      # absence before the retained policy reference
@@ -73,6 +73,8 @@ def _decision_only(j):
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _ident_key(identity): return "final-resolution/id/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _adm_key(identity): return "final-resolution/adm/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
+def _unk_key(identity): return "final-resolution/unk/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
+def _bas_key(identity): return "final-resolution/admbasis/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _pin_key(identity): return "final-resolution/pin/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _req_key(consumer_id, request_id): return "final-resolution/req/" + hashlib.sha256(_dump([consumer_id, request_id])).hexdigest()
 
@@ -124,7 +126,10 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
         with self._lock:
             self._check_held(identity)
             if basis is not None: self.check_basis(basis)
-            now = self._read_time(); at = self._adm.get(identity)
+            try: now = self._read_time()
+            except BaseException:
+                self.note_unreceipted(identity); raise      # BATCH 104: remembered durably (best effort; see note_unreceipted)
+            at = self._adm.get(identity)
             if at is not None: return at, now
             k = _adm_key(identity); body = {"identity": encode(identity), "admitted_at": now}
             if basis is not None: body["basis"] = list(basis)
@@ -145,6 +150,34 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             at, wb = winner[0] if winner else (now, basis); self._adm[identity] = at
             if wb is not None: self._adm_basis[identity] = wb
             return at, now
+    def note_unreceipted(self, identity):
+        """BATCH 104: durably remember that a first attempt was seen while no receipt time could be read. If that record cannot be written or read back, the identity is HELD (FINAL_RESOLUTION_RECOVERY_REQUIRED) until recover(): the uncertainty is never silently dropped."""
+        with self._lock:
+            if identity in self._adm or identity in self._unreceipted: return
+            self._unreceipted.add(identity)
+            rec = _dump({"identity": encode(identity)})
+            try: self._put(_unk_key(identity), rec, lambda b: _dump(json.loads(b)["identity"]) == _dump(encode(identity)))
+            except BaseException: self._held.add(identity)
+    def complete_basis(self, identity, basis):
+        """BATCH 104: durable, first-writer-wins completion of the ORIGINAL basis of an admission recorded without one (separate immutable record; the admission record is never rewritten). A competing writer or a restarted process adopts the winner's basis whole."""
+        if type(identity) is not V.FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
+        with self._lock:
+            self._check_held(identity); self.check_basis(basis)
+            if identity not in self._adm: raise Refusal("admission", code="ADMISSION_BASIS_WITHOUT_ADMISSION")
+            if identity in self._adm_basis: return self._adm_basis[identity]
+            winner = []
+            def same(b):
+                try:
+                    d = json.loads(b)
+                    if _dump(d["identity"]) != _dump(encode(identity)): return False
+                    winner.append(self.check_basis(tuple(d["basis"]))); return True
+                except Exception: return False
+            try: self._put(_bas_key(identity), _dump({"identity": encode(identity), "basis": list(basis)}), same)
+            except FinalResolutionWriteNotCommitted as e: raise (e.__cause__ or e)
+            except Refusal:
+                self._held.add(identity); raise
+            self._adm_basis[identity] = winner[0] if winner else basis
+            return self._adm_basis[identity]
     def resolve(self, request_id, identity, evaluate):
         if type(request_id) is not str or type(identity) is not V.FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: before any held-set / expected-commit lookup
         with self._lock:
@@ -213,7 +246,22 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 adms[ident] = d["admitted_at"]
                 if d.get("basis") is not None:
                     try: bases[ident] = self.check_basis(tuple(d["basis"]))
-                    except Refusal: raise IntegrityFailure("admission record basis invalid")      # a stored basis that is not a basis is an integrity failure, never silently dropped
+                    except (Refusal, TypeError, ValueError): raise IntegrityFailure("admission record basis invalid")      # BATCH 104: a non-iterable/garbled stored basis is a controlled integrity failure, never a raw TypeError      # a stored basis that is not a basis is an integrity failure, never silently dropped
+            unrec = set()
+            for k in self._o.list_prefix("final-resolution/unk/"):
+                got = self._o.get(k)
+                if got is None: raise IntegrityFailure("listed unreceipted-attempt record unreadable")
+                ident = decode(json.loads(got[0])["identity"])
+                if _unk_key(ident) != k: raise IntegrityFailure("unreceipted-attempt record key does not match its content")
+                unrec.add(ident)
+            for k in self._o.list_prefix("final-resolution/admbasis/"):
+                got = self._o.get(k)
+                if got is None: raise IntegrityFailure("listed basis record unreadable")
+                d = json.loads(got[0]); ident = decode(d["identity"])
+                if _bas_key(ident) != k or ident not in adms: raise IntegrityFailure("basis record key/content invalid or without an admission")
+                try: stored = self.check_basis(tuple(d["basis"]))
+                except (Refusal, TypeError, ValueError): raise IntegrityFailure("admission basis record invalid")
+                if bases.setdefault(ident, stored) != stored: raise IntegrityFailure("admission has two different original bases")
             for k in self._o.list_prefix("final-resolution/req/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed request binding unreadable")
@@ -225,6 +273,6 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if isinstance(rid, str) and rid:
                     key = (ident.consumer_id, rid)
                     if reqs.setdefault(key, ident) != ident: raise IntegrityFailure("request id associated with two identities")
-            self._by_identity, self._pins, self._facts, self._req_ids, self._adm, self._adm_basis = by, pins, facts, reqs, adms, bases
+            self._by_identity, self._pins, self._facts, self._req_ids, self._adm, self._adm_basis = by, pins, facts, reqs, adms, bases; self._unreceipted = unrec
             self._held.clear()
         return len(self._by_identity)
