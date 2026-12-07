@@ -158,6 +158,17 @@ class AggregateG4(unittest.TestCase):
             a = Agg(kind, i_mode=ORIG, j_mode=CORR); iss = a.issuer(); p = a.issue(iss, a.decl())
             a.reg.bind_sub("rqM-a2", "rqM"); self.assertEqual(code(iss.readback, "rqM-a2", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", kind)      # bound by the registry but NOT a stored member of the issued package
             iss._issued["rqX"] = iss._issued["rqM"]; self.assertEqual(code(iss.readback, "rqM-a", kind, p, CTX), "CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT", kind)
+    def test_O22_after_an_ordinary_restart_a_window_readback_is_held_until_the_authoritative_parent_is_recovered(self):      # Manager 8 Dec (O-22)
+        for kind in KINDS:
+            store = InMemoryObjectStore(); a = Agg(kind, i_mode=ORIG, j_mode=CORR, durable=store); p = a.issue(a.issuer(), a.decl())
+            fresh = Agg(kind, i_mode=ORIG, j_mode=CORR, durable=store); fresh.reg._m.clear(); fresh.reg._parent.clear(); e = fresh.issuer()      # a restarted process: no registry parentage, nothing issued in memory
+            self.assertEqual(code(e.readback, "rqM-a", kind, p, CTX), "CONSUMER_RESPONSE_PARENT_NOT_RECOVERED_HELD", kind)      # typed hold: parentage is never guessed
+            self.assertEqual(code(e.readback, "rqM-b", kind, p, CTX, a.out["b"]), "CONSUMER_RESPONSE_PARENT_NOT_RECOVERED_HELD", kind)
+            self.assertEqual(code(e.readback, "rqM-unrelated", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", kind)      # an id the durable record does not name is not held, it is not issued
+            e.recover("rqM")      # the normal recovery sequence: the AUTHORITATIVE parent first
+            self.assertIs(e.readback("rqM", kind, p, CTX) is not None, True); self.assertEqual(e.readback("rqM-a", kind, p, CTX).package_hash, p.package_hash, kind)
+            self.assertIs(e.readback("rqM-a", kind, p, CTX, fresh.out["a"]), e._issued["rqM"][0]); self.assertEqual(code(e.readback, "rqM-a", kind, p, CTX, fresh.out["b"]), "CONSUMER_RESPONSE_OUTCOME_NOT_THIS_WINDOWS", kind)      # the recovered process's own window outcome is accepted, its sibling is not
+            self.assertEqual(code(Agg(kind, i_mode=ORIG, j_mode=CORR).issuer().readback, "rqM-a", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", kind)      # no durable store at all: unchanged historical answer
     def test_the_stored_outcomes_themselves_carry_each_dependencys_mode_and_basis(self):
         a = Agg("FW", sv=True)
         self.assertEqual((a.out["a"].request_semantics.mode, a.out["b"].request_semantics.mode, a.out["b"].request_semantics.source_vintage_ref, a.out["a"].request_semantics.source_vintage_ref), (ORIG, CORR, SV, None))

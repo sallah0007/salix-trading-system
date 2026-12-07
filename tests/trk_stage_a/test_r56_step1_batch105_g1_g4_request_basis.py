@@ -269,12 +269,24 @@ class ReviewFindings(unittest.TestCase):
             self.assertEqual(e.exception.code, "GOVERNED_REF_REVOKED")
     def rig(self, kind, n):
         rg = wire(Rig103()); rg.reg.bind(kind, n); return rg
-    def test_F4_a_manifest_purpose_the_component_does_not_classify_refuses_a_named_mode_and_a_no_mode_caller_keeps_the_legacy_pin(self):
-        # re-review HIGH-2 (replaces the earlier 'claims nothing' expectation, which let an unclassified purpose deliver a corrected row)
-        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); rg.clock.t = DUE
-        got = go(rg, "ml", "rf4", "F4", vintage="CURRENT_CORRECTED", mpurpose="legacy-purpose"); self.assertNotEqual(got[0], "DELIVERED"); self.assertNotIsInstance(stored(rg, "ML", "F4"), G.Binding)      # a corrected mode under an unclassified purpose is never delivered
-        rg = wire(Rig103()); rg.clock.t = FENCE - 1; go(rg, "ml", "rf4b", "F4b", mpurpose="legacy-purpose"); rg.clock.t = DUE
-        go(rg, "ml", "rf4b", "F4b", mpurpose="legacy-purpose"); pin = rg.co.gateway.final_store.pin_of(rg.idn("ML", "F4b")); self.assertIsNone(pin[9]); self.assertFalse(any(isinstance(x, str) and x.startswith("REQUEST_BASIS") for x in pin))      # a no-mode caller: the identity pin is the legacy one
+    def test_F4_O20e_a_fresh_governed_request_with_an_unclassified_purpose_holds_for_every_row_mode_and_either_consumer(self):
+        # Manager 8 Dec (O-20e): neither a mode nor a basis, a named mode, and every stored row mode: HELD - no row of any mode fills the gap, and no absence/lateness is claimed
+        for which, kind in CALLS:
+            for rowmode in (ORIG, CORR, RECO):
+                for kw in ({}, dict(data_vintage_mode=CORR) if which == "fw" else dict(vintage=CORR)):
+                    n = "F4" + which + rowmode[8:11] + str(len(kw)); rg = wire(Rig103()); set_row_mode(rg, rowmode); got = timely(rg, which, "r" + n, n, mpurpose="odd-purpose", **kw)
+                    self.assertNotEqual(got[0], "DELIVERED", (which, rowmode, kw)); st = stored(rg, kind, n); self.assertNotIsInstance(st, G.Binding, (which, rowmode, kw))
+                    if not kw: self.assertEqual(st.request_semantics.basis_held, "REQUEST_PURPOSE_UNCLASSIFIED_HELD", (which, rowmode, kw)); self.assertEqual(st.reason, "REQUEST_VINTAGE_BASIS_UNRESOLVED")      # neither mode nor basis: the controlled hold
+                    else: self.assertEqual(st.request_semantics.purpose, "odd-purpose", (which, rowmode, kw)); self.assertIn("PURPOSE", st.reason)      # a named mode: the existing compact refusal of an unknown purpose
+                    with self.assertRaises(Refusal) as c: rg.co.gateway.complete_non_delivery_authoritative("r" + n, kind)
+                    self.assertEqual(c.exception.code, "AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # authority is held, not claimed
+    def test_F4_O20e_controls_as_known_original_delivers_substitutions_refuse_research_with_explicit_mode_delivers_and_the_legacy_scope_is_unchanged(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "C1", ref=R("pol")); self.assertEqual(timely(rg, which, "rc1", "C1", mpurpose="AS_KNOWN_REPLAY")[0], "DELIVERED", which)      # as-known + original row delivers
+            for rowmode in (CORR, RECO):
+                rg = wire(Rig103()); set_row_mode(rg, rowmode); self.assertNotEqual(timely(rg, which, "rc2", "C2", mpurpose="AS_KNOWN_REPLAY")[0], "DELIVERED", (which, rowmode))      # a substitution never fills an as-known request
+                rg = wire(Rig103()); rg.reg.bind(kind, "C3", ref=R("pol")); set_row_mode(rg, rowmode); mode = CORR if rowmode == CORR else RECO
+                self.assertEqual(timely(rg, which, "rc3", "C3", mpurpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", basis=basis(mode=mode, purpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", causal_policy_ref=R("pol")), vintage=mode)[0] if which == "ml" else timely(rg, which, "rc3", "C3", mpurpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", basis=basis(mode=mode, purpose="RESEARCH_CORRECTED" if rowmode == CORR else "RESEARCH_RECOMPUTED", causal_policy_ref=R("pol")))[0], "DELIVERED", (which, rowmode))      # legitimate research with explicit purpose and provenance delivers
     def test_F5_the_basis_supplied_at_first_arrival_is_pinned_before_T(self):
         for which, kind in CALLS:
             rg = self.rig(kind, "F5"); rg.clock.t = FENCE - 1; self.assertEqual(go(rg, which, "rf5", "F5", basis=basis(mode=CORR, purpose="RESEARCH_CORRECTED"), vintage=CORR)[0], "RESOLUTION_BEFORE_SETTLEMENT")
@@ -501,7 +513,7 @@ class HealthImpactAtSettlement(unittest.TestCase):
         rg = wire(Rig103()); rg.reg.bind(kind, n, ref=R("pol")); return rg
     def block(self, rg, use="BLOCK_PROVEN_DEPENDENCY", attest=True):
         rg.impact.use = use
-        if attest is not None: rg.c.impact_attested_at = (lambda due: attest) if not callable(attest) else attest
+        if attest is not None: rg.c.impact_attested_at = (lambda due, subject: attest) if not callable(attest) else attest
     def test_a_proven_block_attested_for_T_is_a_final_refusal_for_this_dependency_only_after_its_escalation(self):
         for which, kind in CALLS:
             rg = self.rig(kind, "H1"); self.block(rg); got = timely(rg, which, "rh1", "H1", basis=bp()); st = stored(rg, kind, "H1")
@@ -511,12 +523,22 @@ class HealthImpactAtSettlement(unittest.TestCase):
             rg.impact.use = "ALLOW_PROVEN_INDEPENDENT"; rg.reg.entries = [replace(e, binds=frozenset({rg.reg.sub(kind, "H1"), rg.reg.sub(kind, "H1b")})) if e.ref == R("pol") else e for e in rg.reg.entries]      # ONE shared causal policy, bound by the registry to each affected request (O-12)
             self.assertEqual(timely(rg, which, "rh1b", "H1b", basis=bp())[0], "DELIVERED", which)      # an unrelated dependency window is protected
     def test_missing_contradictory_or_raising_proof_is_held_and_escalated_with_no_final_outcome(self):
-        def raising(due): raise OSError("provider down")
+        def raising(due, subject=None): raise OSError("provider down")
         for which, kind in CALLS:
             for name, attest in (("none", None), ("false", False), ("raises", raising)):
                 n = "H2" + name; rg = self.rig(kind, n); self.block(rg, attest=attest); rg.clock.t = FENCE - 1; go(rg, which, "rh2" + n, n, basis=bp()); rg.clock.t = DUE
                 self.assertEqual(go(rg, which, "rh2" + n, n, basis=bp())[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD", (which, name)); self.assertIsNone(stored(rg, kind, n)); self.assertEqual([e.kind for e in rg.esc.ev], ["IMPACT_UNPROVEN_HOLD"], (which, name))
                 self.block(rg, attest=True); self.assertNotEqual(go(rg, which, "rh2" + n, n, basis=bp())[0], "DELIVERED", (which, name)); self.assertEqual(stored(rg, kind, n).reason, G.HEALTH_IMPACT_REASON)      # once the proof exists the window completes
+    def test_O20b_the_attestation_must_prove_the_exact_dependency_and_window_at_T(self):      # Manager 8 Dec: Health proof must cover the exact dependency/window at T
+        for which, kind in CALLS:
+            seen = []
+            def exact(n):
+                def f(due, subject): seen.append((due, subject)); return subject[4] == n
+                return f
+            for name, attest, final in (("other_window", exact("NOT-THIS-WINDOW"), False), ("legacy_one_arg", lambda due: True, False), ("this_window", exact("H3c"), True)):
+                n = "H3" + name[0]; rg = self.rig(kind, n); self.block(rg, attest=exact(n) if name == "this_window" else attest); rg.clock.t = FENCE - 1; go(rg, which, "rh3" + n, n, basis=bp()); rg.clock.t = DUE; got = go(rg, which, "rh3" + n, n, basis=bp())
+                if final: self.assertEqual(stored(rg, kind, n).reason, G.HEALTH_IMPACT_REASON, (which, name)); due, subj = seen[-1]; self.assertEqual((due, subj[0], subj[1], subj[2], subj[4]), (DUE, kind, rg.e.feature_id, rg.e.feature_version, n), which)      # the provider was asked about THIS consumer/dependency/window at T
+                else: self.assertEqual(got[0], "HEALTH_IMPACT_AT_SETTLEMENT_UNPROVEN_HELD", (which, name)); self.assertIsNone(stored(rg, kind, n), (which, name))      # held, no final record, no claim of absence
     def test_every_refuse_use_stays_a_hold_even_with_an_attestation(self):
         for which, kind in CALLS:
             for use in ("REFUSE_UNPROVEN_INDEPENDENCE", "REFUSE_CONSUMER_UNBOUND", "REFUSE_HEALTH_UNREADABLE", "REFUSE_ENTRY_NOT_IN_CONSUMER_CLOSURE"):

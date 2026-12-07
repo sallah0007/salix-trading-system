@@ -289,7 +289,7 @@ def _nonh1(c, rid="rq1", registered=True, **kw):
     """Non-H1 route (no consumer H1/H2): the governed request manifest is the owning source of the target consumer."""
     clock = Clock(F - 1); raw = InMemoryObjectStore(); g = fresh(raw, reg_ok(), clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc()
     reg = registry(); g.request_manifests = reg
-    if registered: reg.register(rid, manifest(consumer=c, **kw))
+    if registered: reg.register(rid, manifest(consumer=c, **dict(dict(purpose="RESEARCH_CORRECTED"), **kw)))
     w = V.FinalResolutionIdentity(c, "M1", "XAUUSD", "W9")
     def call(): return g.resolve_window(rid, w, _entry(), I, I, 3, F, _health(ok=True), data_vintage_mode="REVISED")
     return clock, g, w, call, rid
@@ -307,13 +307,13 @@ def test_on_a_route_without_an_h1_the_governed_manifest_supplies_the_target_cons
 @pytest.mark.parametrize("c", CONS)
 def test_contradictory_owning_sources_preserve_the_evidence_and_hold_authoritative_completion(c):
     w = W(c); other = "ML" if c == "FW" else "FW"
-    g = w.g; reg = registry(); g.request_manifests = reg; reg.register(w.rid, manifest(consumer=c)); w.h1["TARGET_CONSUMER"] = other      # H1 names another target than the governed manifest
+    g = w.g; reg = registry(); g.request_manifests = reg; reg.register(w.rid, manifest(consumer=c, purpose="RESEARCH_CORRECTED")); w.h1["TARGET_CONSUMER"] = other      # H1 names another target than the governed manifest
     w.at(F - 1); cc(w.call); nd = w.at(T).call()
     assert nd.target_consumer is None and nd.source_conflicts == ("target_consumer",) and nd.reason == "DATA_VINTAGE_MODE_MISMATCH"                      # neither value recorded as the fact; the contradiction is
     assert cc(w.syn) == "TO_V038_HELD_INPUT_NOT_SUPPLIED" and cc(w.auth) == "TO_V038_HELD_INPUT_NOT_SUPPLIED"                    # neither completion invents or picks a target
     assert "target_consumer" in w.g.complete_non_delivery(w.rid, c, **SYN, target_consumer=other).unbound_inputs
     assert cc(w.g.complete_non_delivery_authoritative, w.rid, c, target_consumer=other) in ("AUTHORITATIVE_COMPLETION_HAS_UNBOUND_INPUTS", "AUTHORITATIVE_COMPLETION_SOURCE_EVIDENCE_CONTRADICTORY_HELD")
-    w2 = W(c); reg2 = registry(); w2.g.request_manifests = reg2; reg2.register(w2.rid, manifest(consumer=c)); w2.h1["TARGET_CONSUMER"] = "BOTH"; w2.at(F - 1); cc(w2.call); assert w2.at(T).call().source_conflicts is None      # 'BOTH' names either consumer: no contradiction
+    w2 = W(c); reg2 = registry(); w2.g.request_manifests = reg2; reg2.register(w2.rid, manifest(consumer=c, purpose="RESEARCH_CORRECTED")); w2.h1["TARGET_CONSUMER"] = "BOTH"; w2.at(F - 1); cc(w2.call); assert w2.at(T).call().source_conflicts is None      # 'BOTH' names either consumer: no contradiction
 
 def test_the_observed_time_status_log_position_and_vintage_basis_are_never_defaulted_from_the_fence_the_clock_or_the_caller():
     from tests.trk_stage_a.test_v038_conformance import IDN, KEY, WM

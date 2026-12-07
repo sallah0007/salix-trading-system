@@ -378,7 +378,7 @@ class SimulatedGateway:
             return nd("NO_STATUS_AUTHORITY_FACT")                    # fail closed on the unread
         if require_current and st.status != CURRENT:
             return nd("CHAIN_STATUS_NOT_CURRENT:" + st.status, observed_state=st.status)       # CATCHING_UP where CURRENT required
-        if type(health) is _ImpactBlock: return self._health_impact(nd, settle, request_id, consumer_id, fence, health.exc)
+        if type(health) is _ImpactBlock: return self._health_impact(nd, settle, request_id, consumer_id, fence, health.exc, (consumer_id, entry.feature_id, entry.feature_version, (ctx or {}).get("scope"), (ctx or {}).get("window_fence_id"), (ctx or {}).get("manifest_or_dataset_binding_id")))
         if type(health) is _SupplierOutage:      # the supplier signalled 'unavailable' before a reading existed: judged at T on the settlement route (proof or hold + escalation), else only a technical hold
             if settle is None: raise Refusal("health supplier", code="HEALTH_SOURCE_UNAVAILABLE_HELD") from health.exc
             return self._health_outage(nd, settle, request_id, consumer_id, fence)
@@ -469,6 +469,7 @@ class SimulatedGateway:
             except Exception: _bm = RB.RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_UNREADABLE")
         _mp = getattr(_mf, "purpose", None) if _mf is not None else None
         basis = RB.merge(request_basis, _bm, (data_vintage_mode, second_mode), _mp if type(_mp) is str and _mp else None)      # O-16: EVERY supplied representation of the mode must agree whatever the argument order; the PURPOSE is owned by the admitted manifest; None = nothing supplied (legacy route, no claim)
+        if basis is None and self.settlement is not None and _mf is not None and type(_mp) is str and _mp and _mp not in RB.KNOWN_PURPOSES: basis = RB.RequestBasis(held="REQUEST_PURPOSE_UNCLASSIFIED_HELD", purpose=_mp, origin=RB.PURPOSE_FROM_MANIFEST)      # Manager 8 Dec (O-20e, adopted G4): a FRESH governed request whose admitted manifest purpose this component cannot classify holds (no row, of any mode, fills the gap; no absence is claimed); the explicitly separate legacy scope and stored outcomes are untouched
         _mode_eval = (basis.mode if not basis.held else None) if basis is not None else data_vintage_mode
         gov = [x.hex() if isinstance(x, bytes) else x for x in (entry.feature_id, entry.feature_version, entry.requirement_class, entry.expected_projection, instrument_id, timeframe_id, step_index, fence, require_current, data_vintage_mode, target_instrument)]
         if basis is not None: gov = gov + ["REQUEST_BASIS:" + repr(basis)]      # the request basis is part of the window's governing parameters: a later call naming the same window with a DIFFERENT basis is refused
@@ -604,13 +605,13 @@ class SimulatedGateway:
             if required: raise
         except Exception as e:
             if required: raise Refusal(type(e).__name__, code="HEALTH_ESCALATION_PORT_RAISED_HELD") from e
-    def _health_impact(self, nd, settle, request_id, consumer_id, fence, exc):
+    def _health_impact(self, nd, settle, request_id, consumer_id, fence, exc, subject=None):
         """O-9. The adopted Health refusal rule applied ONLY where evidence proves the condition for the DUE POINT: the impact supplier's own BLOCK_PROVEN_DEPENDENCY decision AND the provider's attributable attestation for T (`impact_attested_at(T) is True`). Missing, contradictory (attestation False), raising or indeterminate proof - and every REFUSE_* use (consumer unbound, independence unproven, Health unreadable, entry outside the closure) - is HELD with an escalation and NO final outcome; the window stays open for a retry. A recorded refusal always had its escalation sent. Only this dependency's window is affected."""
         proven = False
         if exc.use == "BLOCK_PROVEN_DEPENDENCY":
             att = getattr(self.health_source, "impact_attested_at", None)
             if callable(att):
-                try: proven = att(settle["due"]) is True
+                try: proven = subject is not None and att(settle["due"], subject) is True      # Manager 8 Dec (O-20b): the attestation is keyed by the EXACT dependency/window (consumer, feature id+version, scope, window, binding) at T; a provider answer that cannot take the subject (one argument) or proves only another dependency/window is NOT proof
                 except Exception: proven = False
         if not proven:
             self._emit_escalation("IMPACT_UNPROVEN_HOLD", settle, consumer_id, request_id, fence, False)

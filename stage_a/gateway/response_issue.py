@@ -351,7 +351,9 @@ class ResponseIssuer:
         if st is None and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id); st = self._issued.get(request_id)
         if st is None:
             pid = self._parent_for_sub(request_id)      # the ordinary FW desk and ML consume pass the WINDOW (sub-request) id: it resolves to its issued parent, never to another
-            if pid is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+            if pid is None:
+                if self._dur is not None and isinstance(request_id, str) and request_id in self.issued_sub_request_ids(): raise Refusal(request_id, code="CONSUMER_RESPONSE_PARENT_NOT_RECOVERED_HELD")      # O-22 (Manager 8 Dec): the durable record shows this id IS a member of an issued package, but its authoritative parent is not recovered in this process: automatic use is HELD (parentage is never guessed; recover the parent, then read back)
+                raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
             sub_of, st = request_id, self._issued[pid]; request_id = pid
         pkg, m, pins, subs, dhs = st
         if consumer_id != m.consumer: raise Refusal(repr(consumer_id), code="CONSUMER_RESPONSE_FOREIGN_CONSUMER")

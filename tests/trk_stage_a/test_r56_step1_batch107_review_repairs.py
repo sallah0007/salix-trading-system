@@ -94,3 +94,11 @@ class Repairs(unittest.TestCase):
             def bad(i): raise OSError("marker unreadable")
             rg.co.gateway.final_store.was_unreceipted = bad; rg.clock.t = FENCE - 1; go(rg, which, "ru2", "U2", basis=basis(causal_policy_ref=CPB)); rg.clock.t = DUE; go(rg, which, "ru2", "U2", basis=basis(causal_policy_ref=CPB))
             self.assertIsNone(getattr(stored(rg, kind, "U2").request_semantics, "request_causal_policy_ref", None), which)
+    def test_O20c_another_dependencys_row_and_an_after_fence_row_never_prove_absence_or_fill_the_request(self):      # Manager 8 Dec: no universal traversal order; the distinctions hold
+        from . import test_boundaries as TB
+        g = TB._gw(fid=TB.J, mvfid=TB.J)      # the ONLY published row belongs to ANOTHER dependency (J)
+        r = g.resolve("o20c1", TB._entry(), TB.I, TB.I, 3, 10, TB._health(), True, consumer_id="FW")
+        self.assertIsInstance(r, G.NonDeliveryResolution); self.assertEqual(r.reason, "REQUIRED_DEPENDENCY_ABSENT"); self.assertIsNone(getattr(r, "delivered_feature_hash", None))      # J's row neither fills I nor is cited as evidence for I
+        g2 = TB._gw(avail=50, visible=50)      # a row exists but became available AFTER the fence
+        r2 = g2.resolve("o20c2", TB._entry(), TB.I, TB.I, 3, 10, TB._health(), True, consumer_id="FW")
+        self.assertIsInstance(r2, G.NonDeliveryResolution); self.assertNotEqual(r2.reason, "REQUIRED_DEPENDENCY_ABSENT"); self.assertNotIsInstance(r2, G.Binding)      # a post-fence row is not-yet-available, never "absent" and never delivered
