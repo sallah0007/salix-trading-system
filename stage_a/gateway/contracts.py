@@ -112,11 +112,19 @@ class SimulatedGateway:
     def resolve(self, request_id: str, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int,
                 fence: int, health: HealthSnapshot, require_current: bool = True, data_vintage_mode: Optional[str] = None,
                 observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None, consumer_id: Optional[str] = None):
-        if self.request_manifests is not None: self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
+        self._check_request_authority(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
         done = self._outcomes.get(request_id)
         if done is not None:                                         # G4: retry returns the identical stored outcome
             return done
         return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id)
+
+    def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument):
+        """Contract V0.38 H1: CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed enumeration of other consumers exists in any source read, so the ONLY existing authorizing input is the issued-request manifest registry
+        (`request_manifests`: a validated manifest registered for this request naming this consumer). A consumer other than FW/ML therefore cannot obtain any outcome from the ordinary issuer without one; FW, ML and the unlabelled legacy
+        path (consumer_id None) are unchanged. This is evidence of an issued request, not a permission list: that list stays a held governed input."""
+        m = None if self.request_manifests is None else self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
+        if consumer_id is not None and consumer_id not in ("FW", "ML") and m is None:
+            raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_ISSUED_REQUEST")
 
     def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None):
         """Pure evaluation of one dependency at a fence. `_sink(request_id, outcome)` is the ONLY place an outcome is published: `resolve` passes the request-id cache; `resolve_window` passes an identity function so a provisional outcome is NOT visible to any consumer until the durable final store has confirmed it (R36)."""
@@ -231,7 +239,7 @@ class SimulatedGateway:
         Candidate/simulation only: the store is the single-process FinalResolutionStore (D10); `resolve` (request-id keyed) is unchanged and does NOT use the final store."""
         if self.final_store is None: raise Refusal("no final store", code="GATEWAY_FINAL_RESOLUTION_STORE_NOT_CONFIGURED")
         if not isinstance(request_id, str) or not request_id: raise Refusal("request_id", code="GATEWAY_REQUEST_ID_INVALID")
-        if self.request_manifests is not None: self.request_manifests.check(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument)
+        self._check_request_authority(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument)
         cid = getattr(identity, "consumer_id", None)
         gov = [x.hex() if isinstance(x, bytes) else x for x in (entry.feature_id, entry.feature_version, entry.requirement_class, entry.expected_projection, instrument_id, timeframe_id, step_index, fence, require_current, data_vintage_mode, target_instrument)]
         if consumer_h1 is not None or context_h2 is not None:                                    # R55: Event/Context delivery rides THIS final-resolution path (Registry p294 / Contract H1+H2): the validated H1 + H2 are pair-checked BEFORE any pin or evaluation and become part of the identity's GOVERNING parameters

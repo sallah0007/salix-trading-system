@@ -25,7 +25,7 @@ def test_authorization_only_by_governed_enumeration(monkeypatch):
     assert _code(V.check_h1, dict(fw, PACKAGE_CLASS="NEUTRAL_GOVERNED_PACKAGE")) is None   # control: the refusal is the enumeration's absence, not a blanket ban
 
 def test_other_consumer_label_is_shape_evidence_only_not_authorization_of_a_third_consumer():
-    """CHARACTERIZATION of a HELD gap, not a conformance claim. H1 says CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed enumeration of authorized consumers exists in any source read, so
+    """CHARACTERIZATION of a HELD gap in the SHAPE helper only (the ordinary issuer is gated separately: see test_r56_third_consumer_issue_gate). Not a conformance claim. H1 says CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed enumeration of authorized consumers exists in any source read, so
     check_h1 validates only that the label is an exact non-empty str; the earlier `CONSUMER_ID="OTHER"` positive fixture therefore proves the lane-class shape, NOT that a third consumer is authorized. If a governed
     consumer list is supplied, this test must change to refuse unlisted labels."""
     fw, _ = pair()

@@ -89,7 +89,7 @@ class NonDeliveryResolutionV038:
         if type(self.reason_codes) is not tuple or not self.reason_codes or any(type(c) is not str or not c for c in self.reason_codes): raise Refusal("reason_codes", code="NON_DELIVERY_REASON_CODES_MALFORMED")
         if self.bound_health_resolved_at is not None and not is_ts(self.bound_health_resolved_at): raise Refusal("bound_health_resolved_at", code="NON_DELIVERY_TIMESTAMP_MALFORMED")
         if self.bound_health_resolution_ref is not None and type(self.bound_health_resolution_ref) is not Ref: raise Refusal("bound_health_resolution_ref", code="NON_DELIVERY_HEALTH_EVIDENCE_MALFORMED")
-        if any(c in HEALTH_INFORMED_REASONS for c in self.reason_codes) and (self.bound_health_resolution_ref is None or self.bound_health_resolved_at is None):
+        if any(c in HEALTH_INFORMED_REASONS for c in tuple(self.reason_codes) + tuple(o.reason_code for o in self.omissions)) and (self.bound_health_resolution_ref is None or self.bound_health_resolved_at is None):
             raise Refusal("health-informed non-delivery without Health ref/time", code="NON_DELIVERY_HEALTH_EVIDENCE_REQUIRED")      # source: "BOUND_HEALTH_RESOLUTION_REF and BOUND_HEALTH_RESOLVED_AT where Health resolution is part of the failure decision"
         if self.status not in NON_DELIVERY_STATUSES:
             raise Refusal(self.status, code="BAD_NON_DELIVERY_STATUS")

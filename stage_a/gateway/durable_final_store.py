@@ -13,6 +13,8 @@ from . import v038 as V
 
 _CLASSES = {c.__name__: c for c in (C.Binding, C.NonDeliveryResolution, C.AbsenceApplied, O.DeliveredFeatureEntry, Ref, V.FinalResolutionIdentity, V.NonDeliveryResolutionV038, V.StructuredOmission, V.VisibilityWatermark, V.ExpectedDependencyKey)}
 
+_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: frozenset(("request_id", "feature_id", "feature_version", "reason", "fence"))}      # the compact outcome as stored before BATCH 86
+
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
     if isinstance(x, bytes): return {"$b": x.hex()}
@@ -29,8 +31,9 @@ def decode(j):
         if set(j) == {"$tu"} and isinstance(j["$tu"], list): return tuple(decode(i) for i in j["$tu"])
         if set(j) == {"$t", "f"} and j["$t"] in _CLASSES and isinstance(j["f"], dict):
             cls = _CLASSES[j["$t"]]
-            _fs = dataclasses.fields(cls); _allowed = {f.name for f in _fs}; _required = {f.name for f in _fs if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING}
-            if not (_required <= set(j["f"]) <= _allowed): raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")      # a record written before an OPTIONAL field existed still decodes (the field takes its declared default); unknown or missing-required fields refuse
+            _names = {f.name for f in dataclasses.fields(cls)}
+            if set(j["f"]) != _names and set(j["f"]) != _LEGACY_FIELD_SETS.get(cls):      # exact field set for EVERY class; the single exception is the identified historical layout of the compact NonDeliveryResolution (before its optional evidence fields), whose omitted fields take their declared defaults. A partial new layout or any other record missing a field (e.g. a V0.38 record without ISSUER) refuses
+                raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")
             return cls(**{k: decode(v) for k, v in j["f"].items()})
     raise Refusal("tag", code="FINAL_OUTCOME_CODEC_UNKNOWN_TAG")
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
