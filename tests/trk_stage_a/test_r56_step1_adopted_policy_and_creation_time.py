@@ -164,7 +164,7 @@ def test_a_supplied_time_that_contradicts_the_stored_reading_conflicts():
 def test_a_record_committed_under_the_previous_layout_replays_unchanged_with_not_recorded_time():
     raw = InMemoryObjectStore(); gw, _ = rig(None, None, raw=raw, wired=False); win(gw)
     k = D._ident_key(IDF); d = json.loads(raw.get(k)[0])
-    for n in ("created_ts", "resolver_policy_ref"): d["outcome"]["f"].pop(n, None)
+    for n in ("created_ts", "resolver_policy_ref", "health_evidence_class"): d["outcome"]["f"].pop(n, None)
     nb = D._dump(d); raw._d[k] = (nb, raw.get(k)[1])
     t = Tick(); gw2, _ = rig(Reg(ent()), t, raw=raw); gw2.final_store.recover()
     out = win(gw2, "w2"); assert out.created_ts is None and out.resolver_policy_ref is None and t.n == 0 and raw.get(k)[0] == nb

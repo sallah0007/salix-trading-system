@@ -29,7 +29,7 @@ def held(consumer, reg, tick, raw=None, ok=None, policy_id="tracker.gateway.reso
     """(BATCH 100) default failure is a NON-Health one (vintage mismatch): a Health-informed decision made on a shape-only snapshot cannot complete authoritatively, so the registry-readback tests use a decision Health did not inform; pass ok=False for the Health-informed case.
     FULLY HELD fixture: committed status projection (log position/ref), supplied observed time + vintage, consumer H1/H2 (target), committed identity. Returns (gateway, raw, identity, stored compact refusal)."""
     raw = raw or InMemoryObjectStore(); g = fresh(raw, reg, tick); g.binding_registry = breg
-    if hs is not None: g.allow_shape_only_health = False; g.health_source = hs[1]      # (snapshot, source): a journal-confirmed Health reading instead of the shape-only harness
+    if hs is not None and hs[1] is not None: g.allow_shape_only_health = False; g.health_source = hs[1]      # (snapshot, None) = a plain snapshot on the shape-only harness      # (snapshot, source): a journal-confirmed Health reading instead of the shape-only harness
     r = GD.Route(); s = r.store(evs=("E1",)); h1 = lane(consumer, ml=(consumer == "ML"), RESOLVER_POLICY_ID=policy_id, **GD.CTX); h2 = r.bind(s, h1)["h2"]
     w = V.FinalResolutionIdentity(consumer, h1.get("MANIFEST_OR_DATASET_BINDING_ID"), "XAUUSD", "W1")
     nd = g.resolve_window(h1["REQUEST_ID"], w, _entry(), I, I, 3, 20, (hs[0] if hs is not None else _health(ok=True if ok is None else ok)), observed_at=21, data_vintage_mode="ORIGINAL_AS_OBSERVED" if (ok is not None or hs is not None) else "REVISED", consumer_h1=h1, context_h2=h2)

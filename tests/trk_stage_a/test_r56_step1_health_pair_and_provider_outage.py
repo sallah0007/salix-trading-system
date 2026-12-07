@@ -102,3 +102,69 @@ def test_a_health_provider_exception_is_a_technical_hold_with_no_stored_outcome_
 def test_a_refusal_the_health_source_raises_itself_passes_through_unchanged():
     g = fresh(InMemoryObjectStore(), reg_ok(), Tick()); g.allow_shape_only_health = False; g.health_source = Src(confirm=Refusal("x", code="SOURCE_OWN_REFUSAL"))
     assert code(g.resolve_window, "w1", IDF, _entry(), I, I, 3, 10, core()) == "SOURCE_OWN_REFUSAL"
+
+# ---------------- BATCH 101: authoritative completion rests on what the ORIGINAL decision verified, before and after recovery ----------------
+import json, pathlib
+from stage_a.gateway import durable_final_store as D
+from tests.trk_stage_a.test_r56_step1_governed_completion_refs_and_policy_retention import GD
+FIX = json.loads((pathlib.Path(__file__).parent / "fixtures" / "r56_batch100_writer.json").read_text())
+SYN = dict(causal_policy_id="c", resolver_policy_id="p", temporal_contract_id="t")
+def reread(raw, tick=None):
+    """The ACTUAL fresh Gateway: new process, empty memory, the durable store recovered; its reading configuration is the harness default (shape-only ACCEPTED), i.e. deliberately NOT what the writer used."""
+    g = fresh(raw, reg_ok(), tick or Tick(9000)); g.final_store.recover(); return g
+def decide(consumer, kind, reason="HEALTH_UNACCEPTABLE"):
+    """(gateway, raw, identity, stored outcome) for a decision whose Health reading is journal-confirmed ('confirmed') or a plain shape-only snapshot ('shape'), for one of the three Health-informed reasons."""
+    if kind == "confirmed":
+        snap = {"HEALTH_UNACCEPTABLE": core(ok=False), "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE": core(ok=True, at=4), "HEALTH_NOT_RESOLVED_BEFORE_FENCE": core(ok=True, at=20)}[reason]
+        src = Src(current=(reason != "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE"))
+        return held(consumer, reg_ok(), Tick(), hs=(snap, src))
+    snap = {"HEALTH_UNACCEPTABLE": G.HealthSnapshot(R("hl"), 4, False), "HEALTH_NOT_RESOLVED_BEFORE_FENCE": G.HealthSnapshot(R("hl"), 20, True)}[reason]
+    return held(consumer, reg_ok(), Tick(), hs=(snap, None))
+
+@pytest.mark.parametrize("consumer", ["FW", "ML"])
+@pytest.mark.parametrize("reason", ["HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE"])
+def test_confirmed_health_decision_completes_authoritatively_on_the_fresh_gateway_whatever_it_is_configured_to_accept(consumer, reason):
+    g, raw, w, nd = decide(consumer, "confirmed", reason); assert nd.reason == reason and nd.health_evidence_class == "SOURCE_CONFIRMED"
+    before = dict(raw._d); g2 = reread(raw); assert g2.allow_shape_only_health is True            # the reader would accept shape-only; that must not matter in either direction
+    back = g2.final_store.outcome_for(w); assert back == nd and back.health_evidence_class == "SOURCE_CONFIRMED" and g2.final_store.evaluations == 0
+    a = g2.complete_non_delivery_authoritative(nd.request_id, consumer)
+    assert a.authoritative and (a.bound_health_resolution_ref, a.bound_health_resolved_at) == (nd.bound_health_resolution_ref, nd.bound_health_resolved_at) and raw._d == before and g2.final_store.evaluations == 0
+    assert g.complete_non_delivery_authoritative(nd.request_id, consumer).authoritative                   # and on the original Gateway (before recovery)
+
+@pytest.mark.parametrize("consumer", ["FW", "ML"])
+@pytest.mark.parametrize("reason", ["HEALTH_UNACCEPTABLE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE"])
+def test_a_shape_only_health_decision_is_never_authoritative_on_any_reader_before_or_after_recovery(consumer, reason):
+    g, raw, w, nd = decide(consumer, "shape", reason); assert nd.reason == reason and nd.health_evidence_class == "SHAPE_ONLY"
+    before = dict(raw._d); g2 = reread(raw)
+    for reader in (g, g2):
+        for strict in (False, True):
+            reader.allow_shape_only_health = not strict                                              # a stricter OR a looser reader changes nothing: the writer's verification decides
+            assert code(reader.complete_non_delivery_authoritative, nd.request_id, consumer) == "AUTHORITATIVE_COMPLETION_HEALTH_EVIDENCE_NOT_SOURCE_CONFIRMED"
+    syn = g2.complete_non_delivery(nd.request_id, consumer, **SYN)
+    assert syn.authoritative is False and (syn.bound_health_resolution_ref, syn.bound_health_resolved_at) == (nd.bound_health_resolution_ref, nd.bound_health_resolved_at)      # synthetic readback stays available
+    assert raw._d == before and g2.final_store.outcome_for(w) == nd and g2.final_store.evaluations == 0
+
+@pytest.mark.parametrize("consumer", ["FW", "ML"])
+@pytest.mark.parametrize("kind", ["confirmed", "shape_only"])
+def test_genuine_earlier_writer_health_decisions_stay_retrievable_unchanged_and_are_held_for_authority(consumer, kind):
+    d = FIX[consumer + "/" + kind]; raw = InMemoryObjectStore()
+    for k, (hx, ver) in d["raw"].items(): raw._d[k] = (bytes.fromhex(hx), ver)
+    assert all("health_evidence_class" not in bytes.fromhex(v[0]).decode() for v in d["raw"].values())      # REAL bytes of the previous writer: no class recorded
+    before = dict(raw._d); g2 = reread(raw)
+    assert code(g2.complete_non_delivery_authoritative, d["request_id"], consumer) == "AUTHORITATIVE_COMPLETION_HEALTH_EVIDENCE_NOT_SOURCE_CONFIRMED"      # ambiguous history: certification held, even for the confirmed one (unprovable)
+    syn = g2.complete_non_delivery(d["request_id"], consumer, **SYN)
+    assert syn.reason_codes == ("HEALTH_UNACCEPTABLE",) and syn.bound_health_resolved_at == 4 and syn.authoritative is False        # still readable
+    assert raw._d == before and g2.final_store.evaluations == 0                                                   # bytes unchanged, nothing re-evaluated
+
+@pytest.mark.parametrize("consumer", ["FW", "ML"])
+def test_a_failure_health_did_not_decide_is_unaffected_before_and_after_recovery_including_earlier_writer_bytes(consumer):
+    g, raw, w, nd = held(consumer, reg_ok(), Tick()); assert nd.health_evidence_class is None and nd.bound_health_resolution_ref is None
+    assert reread(raw).complete_non_delivery_authoritative(nd.request_id, consumer).authoritative
+    d = FIX[consumer + "/not_health"]; raw2 = InMemoryObjectStore()
+    for k, (hx, ver) in d["raw"].items(): raw2._d[k] = (bytes.fromhex(hx), ver)
+    a = reread(raw2).complete_non_delivery_authoritative(d["request_id"], consumer); assert a.authoritative and a.bound_health_resolution_ref is None
+
+def test_the_health_evidence_class_is_only_recorded_with_a_pair_and_has_no_other_values():
+    g, raw, w, nd = held("FW", reg_ok(), Tick(), ok=True); assert type(nd) is not G.NonDeliveryResolution or nd.health_evidence_class is None
+    for kind in ("confirmed", "shape"):
+        n = decide("FW", kind)[3]; assert n.bound_health_resolution_ref is not None and n.health_evidence_class in ("SOURCE_CONFIRMED", "SHAPE_ONLY")

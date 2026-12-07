@@ -19,10 +19,11 @@ _ND_V2 = _ND_V1 | frozenset(("consumer_id", "target_consumer", "manifest_or_data
 _V038_V0 = frozenset(("request_id", "identity", "status", "target_consumer", "eligibility_as_of_t", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "watermark", "omissions", "reason_codes", "created_ts", "issuer", "bound_health_resolution_ref", "bound_health_resolved_at"))      # before the two retained policy Refs
 _V038_V1 = _V038_V0 | frozenset(("causal_policy_ref", "temporal_contract_ref"))      # with the retained Refs, before `unbound_inputs`
 _ND_V3 = _ND_V2 | frozenset(("temporal_ref", "source_or_causal_policy_ref"))      # layout of #407 at 867e31ff (before the adopted policy reference and the creation time)
+_ND_V4 = _ND_V3 | frozenset(("resolver_policy_ref", "created_ts"))      # layout before `health_evidence_class` (BATCH 101): decodes with the class NOT RECORDED, bytes untouched
 _V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_policy_ref / authoritative / verification
 _BIND_V0 = frozenset(("request_id", "entry", "delivered_feature_hash", "fence"))      # delivered Binding before the retained policy reference
 _ABS_V0 = frozenset(("request_id", "feature_id", "feature_version", "absence_handling_applied_ref"))      # absence before the retained policy reference
-_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x

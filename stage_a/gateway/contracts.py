@@ -71,6 +71,8 @@ class NonDeliveryResolution:
     # Step 1 (adopted `tracker.gateway.resolver` v1; Option A creation time). resolver_policy_ref = the EXACT governed reference (type, id, version, hash) the new decision was made under (None when the Gateway had no admitted policy registry).
     # created_ts = the governed Tracker UTC time port reading retained from the WINNING finalization write (None = NOT_RECORDED: no admitted clock at that write, or a record from an earlier layout; it is never filled in later and such a record can never receive an authoritative V0.38 completion).
     resolver_policy_ref: Optional[Ref] = None; created_ts: Optional[int] = None
+    # BATCH 101: what the Gateway ITSELF verified about the Health reading at THIS decision, recorded ONLY with a Health pair: SOURCE_CONFIRMED (a Core snapshot the supplied Health source confirmed and bound to this dependency) or SHAPE_ONLY (a plain snapshot of the legacy harness). None = not recorded (a record from an earlier layout, or no Health pair). Authoritative completion rests on THIS stored fact, never on the reading Gateway's own configuration.
+    health_evidence_class: Optional[str] = None
 
 @dataclass(frozen=True)
 class AbsenceApplied:
@@ -236,12 +238,13 @@ class SimulatedGateway:
             if b is None: return nd("HEALTH_BINDING_UNBOUND")
             if (b.feature_id, b.feature_version, b.instrument_id, b.timeframe_id) != (entry.feature_id, entry.feature_version, instrument_id, timeframe_id): return nd("HEALTH_BINDING_MISMATCH")
         elif not self.allow_shape_only_health: return nd("HEALTH_SNAPSHOT_SHAPE_ONLY_NOT_ACCEPTED")        # a plain snapshot is not verified Health for any subject
+        _hec = "SOURCE_CONFIRMED" if type(health) is CoreHealthSnapshot else "SHAPE_ONLY"      # reached only after confirm/binding checks for a Core snapshot; a plain snapshot got here only through the legacy harness switch
         if not health.acceptable:
-            return nd("HEALTH_UNACCEPTABLE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
+            return nd("HEALTH_UNACCEPTABLE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at, health_evidence_class=_hec)
         if type(health) is CoreHealthSnapshot and not self._hs("snapshot_current_at_use", health, fence):
-            return nd("HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)             # issuance integrity is not current permission: re-read the CURRENT journal at use (quarantine/epoch/expiry/proof)
+            return nd("HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at, health_evidence_class=_hec)             # issuance integrity is not current permission: re-read the CURRENT journal at use (quarantine/epoch/expiry/proof)
         if health.resolved_at >= fence:
-            return nd("HEALTH_NOT_RESOLVED_BEFORE_FENCE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
+            return nd("HEALTH_NOT_RESOLVED_BEFORE_FENCE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at, health_evidence_class=_hec)
         d = B.build_delivered_entry(row, st.status, health.resolution_ref, health.resolved_at)
         return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence, _x(resolver_policy_ref, Ref)))
 
@@ -352,7 +355,7 @@ class SimulatedGateway:
         o, ident = self._stored_non_delivery(request_id, consumer_id)
         adm = RP.readback_completion_refs(self.policy_registry, o)
         out = V.to_v038(o, stored_identity=ident, admitted=adm, authoritative=True, **completion)
-        if self.allow_shape_only_health and getattr(o, "bound_health_resolution_ref", None) is not None:      # Contract V0.38 NON_DELIVERY_RESOLUTION: the Health pair is required where Health is part of the failure decision. A Gateway that accepts plain (shape-only) snapshots cannot say the stored pair came from journal-confirmed Health evidence, so it never certifies one as authoritative (the synthetic projection stays available)
+        if getattr(o, "bound_health_resolution_ref", None) is not None and getattr(o, "health_evidence_class", None) != "SOURCE_CONFIRMED":      # Contract V0.38: the Health pair is required where Health is part of the failure decision. Authority needs evidence attributable to the ORIGINAL decision: the class the writing Gateway recorded. A record without it (earlier layout) or recorded SHAPE_ONLY is HELD for authoritative completion whatever this reader is configured to accept; synthetic readback and retrieval are unaffected
             raise Refusal(request_id, code="AUTHORITATIVE_COMPLETION_HEALTH_EVIDENCE_NOT_SOURCE_CONFIRMED")
         return out
 
