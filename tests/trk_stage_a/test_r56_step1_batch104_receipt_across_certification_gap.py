@@ -150,3 +150,54 @@ def test_the_in_memory_store_remembers_an_attempt_whose_clock_was_unreadable_onl
     ck2 = BadClock(F - 1); fs2, i2 = _mem(ck2); fs2.admit(i2, None); ck2.down = True
     with pytest.raises(Refusal): fs2.admit(i2, None)                                          # a later unreadable clock after a receipt exists leaves no marker
     assert not fs2.was_unreceipted(i2)
+
+# ---------- review of 69d381c2: fence binding, cross-process marker, lost marker ----------
+def _call_nofence_route(w, g, fence):
+    """The non-H1 governed route (as Composition uses it): the caller supplies the fence."""
+    from tests.trk_stage_a.test_boundaries import _entry, I
+    return g.resolve_window(w.rid, w.w, _entry(), I, I, 3, fence, w.health, data_vintage_mode="REVISED")
+@pytest.mark.parametrize("c", CONS)
+def test_a_receipt_recorded_in_a_gap_is_bound_to_its_fence_a_retry_cannot_reframe_a_late_request_as_timely(c):
+    w = W(c, lag=None); w.at(F + 3)
+    with pytest.raises(Refusal): _call_nofence_route(w, w.g, F)                              # first attempt AT/AFTER F with no certification: receipt F+3 recorded for fence F
+    assert w.g.final_store.admission_of(w.w) == F + 3 and w.g.final_store.admission_fence_of(w.w) == F and w.g.final_store.admission_basis_of(w.w) is None
+    g2 = _gw(w, 3, 1, Hist((S, LAG, REV))); w.at(F + 4)
+    with pytest.raises(Refusal) as e: _call_nofence_route(w, g2, F + 100)                     # the retry names ANOTHER fence
+    assert e.value.code == "ADMISSION_BASIS_FENCE_DIFFERS" and w.stored(g2) is None
+    with pytest.raises(Refusal) as e2: _call_nofence_route(w, g2, F)
+    assert e2.value.code == "RESOLUTION_BEFORE_SETTLEMENT"; w.at(T + 1); nd = _call_nofence_route(w, g2, F)
+    assert nd.reason == G.LATE_ADMISSION_REASON and nd.admission.admitted_at == F + 3          # still the late refusal under its own fence
+
+@pytest.mark.parametrize("c", CONS)
+def test_a_receipt_with_neither_basis_nor_recorded_fence_is_held_never_tied_to_a_callers_fence(c):
+    w = W(c); w.at(F - 1); cc(w.call); k = [k for k in w.raw._d if k.startswith("final-resolution/adm/")][0]; d = json.loads(w.raw._d[k][0]); d.pop("basis"); d.pop("fence")
+    w.raw._d[k] = (json.dumps(d, sort_keys=True, separators=(",", ":")).encode(),) + tuple(w.raw._d[k][1:])      # the exact BATCH 102/103 layout: time only
+    g2 = _gw(w, 3, 1, Hist((S, LAG, REV))); w.at(T + 1)
+    assert cc(w.call, g2) == "ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD" and w.stored(g2) is None      # even with a historical answer: the window of that receipt is unknown
+
+@pytest.mark.parametrize("c", CONS)
+def test_the_unreceipted_marker_is_read_from_the_store_at_decision_time_by_another_unrecovered_process(c):
+    ck = BadClock(F - 1); w = W(c, clock=ck); ck.down = True; assert cc(w.call) == "ADMISSION_CLOCK_UNAVAILABLE"      # process A leaves a durable marker
+    ck.down = False; ck.t = T + 1; gB = _gw(w, recover=False)                                 # process B over the same store, never recovered
+    assert cc(w.call, gB) == "ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD" and w.stored(gB) is None   # NOT the late refusal
+@pytest.mark.parametrize("c", CONS)
+def test_a_marker_written_after_another_process_recovered_is_still_seen(c):
+    ck = BadClock(F - 1); w = W(c, clock=ck); gB = _gw(w); ck.down = True; assert cc(w.call) == "ADMISSION_CLOCK_UNAVAILABLE"      # B recovered BEFORE A wrote the marker
+    ck.down = False; ck.t = T + 1; assert cc(w.call, gB) == "ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD"
+@pytest.mark.parametrize("c", CONS)
+def test_an_unreadable_store_for_the_marker_is_a_hold_not_no_marker(c):
+    raw = Flaky("/unk/", "drop", blind=True); ck = BadClock(F - 1); w = W(c, raw=raw, clock=ck); ck.t = T + 1
+    assert cc(w.call) == "FINAL_RESOLUTION_RECOVERY_REQUIRED" and w.stored() is None
+
+@pytest.mark.parametrize("c", CONS)
+def test_a_marker_that_could_not_be_written_survives_recovery_in_the_same_process(c):
+    raw = Flaky("/unk/", "drop"); ck = BadClock(F - 1); w = W(c, raw=raw, clock=ck); ck.down = True
+    assert cc(w.call) == "ADMISSION_CLOCK_UNAVAILABLE"; ck.down = False; ck.t = T + 1
+    assert cc(w.call) == "FINAL_RESOLUTION_RECOVERY_REQUIRED"; raw.armed = False; w.g.final_store.recover()       # recovery clears the hold ...
+    assert cc(w.call) == "ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD" and w.stored() is None        # ... but not the uncertainty: still never the late refusal
+
+@pytest.mark.parametrize("c", CONS)
+def test_a_transient_clock_failure_in_a_process_that_has_not_loaded_an_existing_receipt_leaves_no_marker(c):
+    ck = BadClock(F + 3); w = W(c, clock=ck); assert cc(w.call) == "RESOLUTION_BEFORE_SETTLEMENT"      # a genuinely late FIRST receipt (F+3) exists in the store
+    gB = _gw(w, recover=False); ck.down = True; assert cc(w.call, gB) == "ADMISSION_CLOCK_UNAVAILABLE"      # B never loaded it; its failed reading is not a first attempt
+    ck.down = False; ck.t = T + 5; nd = w.call(gB); assert nd.reason == G.LATE_ADMISSION_REASON and nd.admission.admitted_at == F + 3      # still the ordinary late refusal, not a permanent unknown-receipt hold

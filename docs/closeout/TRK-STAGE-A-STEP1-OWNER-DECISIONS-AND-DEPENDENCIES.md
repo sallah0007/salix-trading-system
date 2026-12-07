@@ -26,6 +26,8 @@ BATCH 104 (code, same PR #407, branch `r56-s37`, from 9e1076eb): (1) a FIRST rec
 | G1 label for an unevaluated refusal | OPEN, source owner (clauses read; no rule found); projection held |
 | G4 vintage vocabulary | OPEN, source owner (clauses read; no vocabulary found); missing vintage holds |
 
+Review hardening: Review of 69d381c2 hardened this before the checkpoint: the receipt records its FENCE (a retry's own fence never re-frames it; a receipt with neither basis nor fence holds), the unreceipted marker is read from the store at decision time (not only the recovering process's memory), and a marker that could not be written stays flagged across `recover()` in the same process. Residuals: that last flag does not survive a process restart; a marker written concurrently with another process's decision cannot be seen by that decision.
+
 Owner inputs now named: (a) an owning source for the policy and certification in force at a past receipt time; (b) an owning source for a receipt time that was unreadable at the first attempt; (c) G1 and G4 source-owner definitions. Nothing here clears a gate, hold or acceptance.
 
 ## 00. BATCH 103 reconciliation (superseded where BATCH 104 says so; kept for history)

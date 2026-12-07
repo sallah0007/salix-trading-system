@@ -424,8 +424,11 @@ class SimulatedGateway:
                 _s = st.settlement_delay; V.check_settlement(fence, _s, st.certified_max_visibility_lag, fence + _s if type(_s) is int and is_ts(fence + _s) else fence)
                 offer = (fence, _s, st.certified_max_visibility_lag, RULESET_REVISION)
             except Refusal as e: cur_err = e      # BATCH 104: the certification being unavailable no longer prevents recording the RECEIPT (below); it only means there is no current basis to store with it
-        admitted_at, now = fs.admit(identity, offer)      # BATCH 104: the first receipt is recorded durably (first writer wins) even with no certified policy; a clock that cannot be read raises here and leaves a durable unreceipted-attempt marker
+        admitted_at, now = fs.admit(identity, offer, fence)      # BATCH 104: the first receipt is recorded durably (first writer wins) even with no certified policy; a clock that cannot be read raises here and leaves a durable unreceipted-attempt marker
         basis = fs.admission_basis_of(identity)      # the stored basis is the authority after admit (a competing writer's or an earlier process's record is adopted whole)
+        rf = fs.admission_fence_of(identity)
+        if basis is None and rf is None: raise Refusal(str(identity), code="ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD")      # BATCH 104 review HIGH-1: a receipt with neither a basis nor a recorded fence cannot be tied to a window: a retry's own fence is never taken for it
+        if rf is not None and rf != fence: raise Refusal(str(identity), code="ADMISSION_BASIS_FENCE_DIFFERS")      # the receipt was recorded for another fence; a retry never re-frames it
         if basis is None: basis = self._establish_original_basis(identity, admitted_at, fence, cur_err)      # receipt known, original policy not: established from the owning source or HELD; never backdated, never taken from the current policy
         b_fence, b_s, b_lag, b_rev = V.FinalResolutionStore.check_basis(basis)
         if b_rev != RULESET_REVISION: raise Refusal(str(identity), code="ADMISSION_BASIS_RULES_REVISION_UNKNOWN_HELD")      # a rule revision this code cannot apply

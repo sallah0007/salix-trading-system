@@ -174,6 +174,7 @@ class FinalResolutionStore:
         self._facts: Dict[FinalResolutionIdentity, object] = {}
         self._adm: Dict[FinalResolutionIdentity, int] = {}      # Step 1 rev 1: governed time of FIRST admission per window identity (first writer wins)
         self._adm_basis: Dict[FinalResolutionIdentity, tuple] = {}      # BATCH 103: the ORIGINAL governed basis stored WITH the first admission: (fence, settlement delay, certified visibility lag, rule revision). A later reader never substitutes its own configuration
+        self._adm_fence: Dict[FinalResolutionIdentity, int] = {}      # BATCH 104: the window fence the FIRST receipt was recorded for (a receipt without a basis still has a fence); a later caller's fence never replaces it
         self._unreceipted = set()      # BATCH 104: identities for which a FIRST attempt was seen but its receipt time could not be read (no certified clock): a later reading is then NOT proof that the arrival was the first
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
@@ -223,7 +224,7 @@ class FinalResolutionStore:
     def admission_basis_of(self, identity):
         """The basis recorded with this identity's FIRST admission, or None (no admission, or an admission recorded before bases were stored)."""
         with self._lock: return self._adm_basis.get(identity)
-    def admit(self, identity: FinalResolutionIdentity, basis=None):
+    def admit(self, identity: FinalResolutionIdentity, basis=None, fence=None):
         """Governed FIRST admission of a window identity: returns (admitted_at, now). `admitted_at` is the governed time port's reading at the FIRST admission of this identity and is returned unchanged to every later attempt (duplicate, concurrent, after restart in the durable subclass); `now` is this attempt's own fresh reading."""
         if type(identity) is not FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
         with self._lock:
@@ -234,8 +235,12 @@ class FinalResolutionStore:
             at = self._adm.get(identity)
             if at is None:
                 at = self._adm[identity] = now
+                if fence is not None: self._adm_fence[identity] = fence
                 if basis is not None: self._adm_basis[identity] = basis      # stored with the FIRST admission only; a later call's basis is ignored (first writer wins)
             return at, now
+    def admission_fence_of(self, identity):
+        """The fence recorded with this identity's FIRST receipt, or None (earlier layout / not recorded)."""
+        with self._lock: return self._adm_fence.get(identity)
     def note_unreceipted(self, identity):
         """BATCH 104: remember that a first attempt for this identity was seen while no receipt time could be read (only while the identity has no admission)."""
         with self._lock:

@@ -87,7 +87,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
     A failure AFTER the commit point (request binding) keeps the committed identity and outcome in memory (a retry returns it, never re-evaluates) and removes only the request binding it created."""
     def __init__(self, store, expected_commit=None, time_port=None):
         """`expected_commit(request_id, identity) -> bool` is an OPTIONAL SUPPLIED readback (e.g. over the existing durable issued-package records) saying whether a final resolution for this request was ALREADY committed. For an identity this store does not hold: True = the committed record is MISSING (deleted/lost) -> refused BEFORE evaluation and consume; False = genuinely fresh; anything else (non-bool, raising) = HELD. Absent port = legacy behaviour, unchanged. No global sentinel, no blanket deny."""
-        super().__init__(time_port); self._o = store; self._held = set()
+        super().__init__(time_port); self._o = store; self._held = set(); self._unconfirmed = set()
         if expected_commit is not None and not callable(expected_commit): raise Refusal("expected_commit", code="FINAL_RESOLUTION_EXPECTED_COMMIT_PORT_INVALID")
         self._expected = expected_commit
     def _put(self, key, rec, equal=None):
@@ -119,13 +119,14 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             except BaseException:
                 if not had: self._pins.pop(identity, None); self._facts.pop(identity, None)
                 raise
-    def admit(self, identity, basis=None):
+    def admit(self, identity, basis=None, fence=None):
         """Durable FIRST admission (put_if_absent, first writer wins; a restarted process returns the stored time AND the stored basis). BATCH 103: the record carries the ORIGINAL governed basis (fence, S, certified lag, rule revision) next to the time; a later reader or a competing writer adopts the winner's record whole and never substitutes its own configuration. A write that raised is read back: exact record = committed; proven absent = nothing was admitted (the original error propagates, a retry may
         mint the time); unreadable = the identity is HELD (no second time is ever minted) until `recover()`."""
         if type(identity) is not V.FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
         with self._lock:
             self._check_held(identity)
             if basis is not None: self.check_basis(basis)
+            if fence is not None: self._check_fence(fence)
             try: now = self._read_time()
             except BaseException:
                 self.note_unreceipted(identity); raise      # BATCH 104: remembered durably (best effort; see note_unreceipted)
@@ -133,6 +134,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             if at is not None: return at, now
             k = _adm_key(identity); body = {"identity": encode(identity), "admitted_at": now}
             if basis is not None: body["basis"] = list(basis)
+            if fence is not None: body["fence"] = fence
             rec = _dump(body); winner = []
             def same(b):
                 try:
@@ -141,23 +143,39 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                     v = d["admitted_at"]
                     if type(v) is not int or not 0 <= v <= 2**63 - 1: return False      # a stored value that is not a valid time is never adopted
                     wb = d.get("basis"); wb = None if wb is None else self.check_basis(tuple(wb))      # a stored basis that is not a valid basis is never adopted (Refusal -> not the winner)
-                    winner.append((v, wb)); return True
+                    wf = d.get("fence"); wf = None if wf is None else self._check_fence(wf)
+                    winner.append((v, wb, wf)); return True
                 except Exception: return False
             try: self._put(k, rec, same)
             except FinalResolutionWriteNotCommitted as e: raise (e.__cause__ or e)
             except Refusal:
                 self._held.add(identity); raise
-            at, wb = winner[0] if winner else (now, basis); self._adm[identity] = at
+            at, wb, wf = winner[0] if winner else (now, basis, fence); self._adm[identity] = at
             if wb is not None: self._adm_basis[identity] = wb
+            if wf is not None: self._adm_fence[identity] = wf
             return at, now
+    @staticmethod
+    def _check_fence(f):
+        from ..timestamps import is_ts
+        if not is_ts(f): raise Refusal("fence", code="ADMISSION_FENCE_MALFORMED")
+        return f
+    def was_unreceipted(self, identity):
+        """BATCH 104: read from the STORE at decision time (another process may have written the marker after this one recovered); an unreadable store is a hold, never 'no marker'."""
+        with self._lock:
+            if identity in self._unreceipted: return True
+            try: return self._o.get(_unk_key(identity)) is not None
+            except Exception as e: raise Refusal("unreceipted marker", code="FINAL_RESOLUTION_RECOVERY_REQUIRED") from e
     def note_unreceipted(self, identity):
         """BATCH 104: durably remember that a first attempt was seen while no receipt time could be read. If that record cannot be written or read back, the identity is HELD (FINAL_RESOLUTION_RECOVERY_REQUIRED) until recover(): the uncertainty is never silently dropped."""
         with self._lock:
             if identity in self._adm or identity in self._unreceipted: return
+            try:
+                if self._o.get(_adm_key(identity)) is not None: return      # a receipt already exists (written by another process): this failed reading is not a first attempt
+            except Exception: pass
             self._unreceipted.add(identity)
             rec = _dump({"identity": encode(identity)})
             try: self._put(_unk_key(identity), rec, lambda b: _dump(json.loads(b)["identity"]) == _dump(encode(identity)))
-            except BaseException: self._held.add(identity)
+            except BaseException: self._held.add(identity); self._unconfirmed.add(identity)      # the marker could not be confirmed durable: the conservative flag survives recover() (not a restart: named residual)
     def complete_basis(self, identity, basis):
         """BATCH 104: durable, first-writer-wins completion of the ORIGINAL basis of an admission recorded without one (separate immutable record; the admission record is never rewritten). A competing writer or a restarted process adopts the winner's basis whole."""
         if type(identity) is not V.FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
@@ -225,7 +243,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
         """Rebuild the in-memory maps from the object store (restart). Does not evaluate anything. TRANSACTIONAL: everything is read and validated into LOCAL maps first; only a fully validated recovery replaces the live maps and releases holds. A failed recovery changes nothing and keeps every hold.
         A committed identity whose outcome names the request that decided it (`request_id`, same consumer) re-derives that request's reservation even if its binding record was never written (request-binding phase fault); conflicting associations are an IntegrityFailure. Old outcomes are never rewritten."""
         with self._lock:
-            by, ids, pins, facts, reqs, adms, bases = {}, {}, {}, {}, {}, {}, {}
+            by, ids, pins, facts, reqs, adms, bases, fences = {}, {}, {}, {}, {}, {}, {}, {}
             for k in self._o.list_prefix("final-resolution/id/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed identity record unreadable")
@@ -244,6 +262,9 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 d = json.loads(got[0]); ident = decode(d["identity"])
                 if _adm_key(ident) != k or type(d["admitted_at"]) is not int or not 0 <= d["admitted_at"] <= 2**63 - 1: raise IntegrityFailure("admission record key/content invalid")
                 adms[ident] = d["admitted_at"]
+                if d.get("fence") is not None:
+                    try: fences[ident] = self._check_fence(d["fence"])
+                    except Refusal: raise IntegrityFailure("admission record fence invalid")
                 if d.get("basis") is not None:
                     try: bases[ident] = self.check_basis(tuple(d["basis"]))
                     except (Refusal, TypeError, ValueError): raise IntegrityFailure("admission record basis invalid")      # BATCH 104: a non-iterable/garbled stored basis is a controlled integrity failure, never a raw TypeError      # a stored basis that is not a basis is an integrity failure, never silently dropped
@@ -273,6 +294,6 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if isinstance(rid, str) and rid:
                     key = (ident.consumer_id, rid)
                     if reqs.setdefault(key, ident) != ident: raise IntegrityFailure("request id associated with two identities")
-            self._by_identity, self._pins, self._facts, self._req_ids, self._adm, self._adm_basis = by, pins, facts, reqs, adms, bases; self._unreceipted = unrec
+            self._by_identity, self._pins, self._facts, self._req_ids, self._adm, self._adm_basis, self._adm_fence = by, pins, facts, reqs, adms, bases, fences; self._unreceipted = unrec | self._unconfirmed
             self._held.clear()
         return len(self._by_identity)
