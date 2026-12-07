@@ -41,12 +41,25 @@ class CommittedRetrieval:
     record_format: str
     evidence: str = "TECHNICAL_RETRIEVAL_ONLY_NOT_VERIFIED"
     verified: bool = False
+class _Guarded:
+    """The supplied full source seen through the repository's `*_PORT_RAISED_HELD` convention: a provider exception is a TECHNICAL hold (`RESPONSE_ISSUE_FULL_SOURCE_PORT_RAISED_HELD`), never a package, never a Health or policy fact. A Refusal the source raises itself passes through; attributes that are not ports are passed through unchanged."""
+    def __init__(self, src): object.__setattr__(self, "_src", src)
+    def __getattr__(self, name):
+        v = getattr(self._src, name)
+        if not callable(v) or name.startswith("_"): return v
+        def call(*a, **k):
+            try: return v(*a, **k)
+            except Refusal: raise
+            except Exception as e: raise Refusal(type(e).__name__ + ":" + name, code="RESPONSE_ISSUE_FULL_SOURCE_PORT_RAISED_HELD") from e
+        call.__name__ = getattr(v, "__name__", name); return call
 class ResponseIssuer:
     def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
         self._g, self._r, self._h, self._c, self._s, self._rp, self._la, self._mb, self._deg = gateway, registry, hasher, content_of, successor_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted
         if full_source is not None and not all(callable(getattr(full_source, n, None)) for n in FULL_PORTS) or full_source is not None and not (isinstance(getattr(full_source, "raw_semantic_kinds", None), frozenset) and full_source.raw_semantic_kinds): raise Refusal("full_source", code="RESPONSE_ISSUER_FULL_SOURCE_INVALID")
         self._fs = full_source                      # OPTIONAL SUPPLIED p321 source readback (snapshot/lineage/tie-break/Event-Context/policy-hash/watermark ports). Used ONLY for a request whose manifest carries raw_semantic_requirements (the requested full path); the legacy path is untouched.
+        if full_source is not None: full_source = _Guarded(full_source)
+        self._fs = full_source
         self._fid = formula_identity_of; self._issued = {}; self._pstat = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
     def issued_sub_request_ids(self):
         """Readback over the EXISTING durable `issue/package/*` records (no new registry/key/checksum): the set of sub request ids already ISSUED. Each record is validated BEFORE it is trusted - the SUPPLIED hasher check (stale/changed body refuses), request id == key, sub_ids a duplicate-free list of [feature, version, non-blank str] whose (feature, version) population is EXACTLY the record's own manifest features. It does NOT require the final outcomes to exist (a lost outcome is the thing being checked). Any malformed/foreign/empty-population/stale record RAISES: a malformed record is never an absence, and the result is never silently empty because of one."""

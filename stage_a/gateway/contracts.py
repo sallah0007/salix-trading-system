@@ -231,14 +231,14 @@ class SimulatedGateway:
             return nd("HEALTH_SNAPSHOT_MALFORMED")                   # R56 Stage 2: truthy non-bool 'acceptable', bool/NaN/non-INT64 stamp, non-Ref ref or a non-snapshot object is never Health evidence; typed refusal, not a raw crash or a Binding
         from ..core.tracker_core import CoreHealthSnapshot
         if type(health) is CoreHealthSnapshot:                       # decided by TYPE, never by an optional marker field: Core snapshot must be journal-confirmed and bound to exactly this dependency
-            if self.health_source is None or not self.health_source.confirm_snapshot(health): return nd("HEALTH_SNAPSHOT_NOT_CONFIRMED")
+            if self.health_source is None or not self._hs("confirm_snapshot", health): return nd("HEALTH_SNAPSHOT_NOT_CONFIRMED")
             b = health.binding
             if b is None: return nd("HEALTH_BINDING_UNBOUND")
             if (b.feature_id, b.feature_version, b.instrument_id, b.timeframe_id) != (entry.feature_id, entry.feature_version, instrument_id, timeframe_id): return nd("HEALTH_BINDING_MISMATCH")
         elif not self.allow_shape_only_health: return nd("HEALTH_SNAPSHOT_SHAPE_ONLY_NOT_ACCEPTED")        # a plain snapshot is not verified Health for any subject
         if not health.acceptable:
             return nd("HEALTH_UNACCEPTABLE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
-        if type(health) is CoreHealthSnapshot and not self.health_source.snapshot_current_at_use(health, fence):
+        if type(health) is CoreHealthSnapshot and not self._hs("snapshot_current_at_use", health, fence):
             return nd("HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)             # issuance integrity is not current permission: re-read the CURRENT journal at use (quarantine/epoch/expiry/proof)
         if health.resolved_at >= fence:
             return nd("HEALTH_NOT_RESOLVED_BEFORE_FENCE", bound_health_resolution_ref=health.resolution_ref, bound_health_resolved_at=health.resolved_at)
@@ -325,6 +325,11 @@ class SimulatedGateway:
         self._window_issued.setdefault((cid, getattr(canon, "request_id", request_id)), canon)      # the outcome object names the request that first decided it; the identity record (not that request's binding) is the commit
         return self._window_issued.setdefault((cid, request_id), canon)
 
+    def _hs(self, name, *a):
+        """The SUPPLIED Health source's answer. A provider exception is a TECHNICAL hold (the repository's `*_PORT_RAISED_HELD` convention): it is NOT a Health reading, never becomes a Health status or a stored non-delivery outcome (the window stays undecided and a retry re-asks), and masks nothing: a Refusal the source itself raises passes through unchanged."""
+        try: return getattr(self.health_source, name)(*a)
+        except Refusal: raise
+        except Exception as e: raise Refusal(type(e).__name__, code="HEALTH_SOURCE_PORT_RAISED_HELD") from e
     def complete_non_delivery(self, request_id: str, consumer_id: Optional[str] = None, **completion):
         """OWNING CALLER for the V0.38 SYNTHETIC PROJECTION of a STORED ordinary refusal. It reads the stored outcome (replay/readback, never re-evaluates) and completes it with `v038.to_v038`.
         LIMIT (explicit): every value in `completion` that the Gateway did not itself hold is an UNBOUND caller input (policy ids, temporal contract id, created_ts, any identity/target/key/watermark part not held). Each is
@@ -346,7 +351,10 @@ class SimulatedGateway:
         if consumer_id is None: raise Refusal(request_id, code="AUTHORITATIVE_COMPLETION_REQUIRES_A_CONSUMER")
         o, ident = self._stored_non_delivery(request_id, consumer_id)
         adm = RP.readback_completion_refs(self.policy_registry, o)
-        return V.to_v038(o, stored_identity=ident, admitted=adm, authoritative=True, **completion)
+        out = V.to_v038(o, stored_identity=ident, admitted=adm, authoritative=True, **completion)
+        if self.allow_shape_only_health and getattr(o, "bound_health_resolution_ref", None) is not None:      # Contract V0.38 NON_DELIVERY_RESOLUTION: the Health pair is required where Health is part of the failure decision. A Gateway that accepts plain (shape-only) snapshots cannot say the stored pair came from journal-confirmed Health evidence, so it never certifies one as authoritative (the synthetic projection stays available)
+            raise Refusal(request_id, code="AUTHORITATIVE_COMPLETION_HEALTH_EVIDENCE_NOT_SOURCE_CONFIRMED")
+        return out
 
     def _stored_non_delivery(self, request_id, consumer_id):
         o = None; ident = None

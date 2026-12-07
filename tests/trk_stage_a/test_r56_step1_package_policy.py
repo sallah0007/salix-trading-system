@@ -268,7 +268,7 @@ def test_fresh_issue_and_verified_use_stay_held_when_the_evidence_is_missing_or_
     assert code(cold(raw, store)[0].readback, "rq1", "FW", p, CTX) == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD"
     assert code(cold(raw, store, src=Counting())[0].issue, "rq1", subs(False), query_asof=15) == "RESPONSE_ISSUE_OUTCOME_NOT_RESOLVED"      # outcomes not readable here: held too
     d = Down(); i, g2 = warm(raw, store, d)
-    with pytest.raises(RuntimeError): i.issue("rq1", subs(False), query_asof=15)                                    # an unavailable source never yields a package (an unclassified source error, still no effect)
+    assert code(i.issue, "rq1", subs(False), query_asof=15) == "RESPONSE_ISSUE_FULL_SOURCE_PORT_RAISED_HELD"          # an unavailable source never yields a package: the repository's technical `*_PORT_RAISED_HELD` hold (BATCH 100), not a guessed fact
     assert "rq1" not in i._issued and "rq1" not in i._r._m and store.d == before and d.n >= 1
     i, g2 = warm(raw, store, Counting({POL: "HASH-CHANGED"}))
     with pytest.raises(Refusal) as e: i.issue("rq1", subs(False), query_asof=15)
@@ -300,8 +300,8 @@ def test_the_fw_and_ml_receiving_methods_refuse_a_technical_retrieval_and_a_pack
     assert e.value.code == "RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD"                                              # ML: held at the same readback, before any ML effect
     with pytest.raises(Refusal) as e: ml(im, gm, dataclasses.replace(pm, package_hash="0"), om[0])
     assert e.value.code == "CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE"                                              # positive-control route, mismatching package
-    with pytest.raises(Exception) as e: ml(im, gm, pm, om[0])
-    assert not (isinstance(e.value, Refusal) and e.value.code.startswith(("CONSUMER_RESPONSE", "RESPONSE_ISSUE")))      # the same call with the matching package passes the package boundary (it then stops at the later, dummy authority: FIXTURE limit)
+    with pytest.raises(AttributeError) as e: ml(im, gm, pm, om[0])
+    assert "check_binding_request" in str(e.value)      # BOUND (BATCH 100): the matching package passes the package boundary (readback) and the call then stops at the FIXTURE `object()` authority. This control proves ONLY that `readback` accepted the package; it proves nothing about ML authority checks, row building, binding or writes, which are other owners' tests
 
 def test_genuine_batch96_full_record_is_retrieved_unchanged_on_a_fresh_instance_while_verified_use_stays_held():
     raw, store, d = load_old("governed_matching_full"); before = dict(store.d); rawb = dict(raw._d)
