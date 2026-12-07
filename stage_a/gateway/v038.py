@@ -58,8 +58,9 @@ from ..timestamps import is_ts, is_nonneg
 @dataclass(frozen=True)
 class VisibilityWatermark:
     """Tracker status-log position + resolver-observed time. Resolver observation only; never widens the causal set."""
-    status_log_position: int; observed_time: int
+    status_log_position: int; observed_time: int; status_log_ref: Optional[object] = None      # source: "Tracker status-log position/reference"; the reference is None where the projection exposes none
     def __post_init__(self):
+        if self.status_log_ref is not None and type(self.status_log_ref) not in (str, bytes): raise Refusal("status_log_ref", code="VISIBILITY_WATERMARK_MALFORMED")
         if not (is_nonneg(self.status_log_position) and is_ts(self.observed_time)): raise Refusal("watermark", code="VISIBILITY_WATERMARK_MALFORMED")      # R56: a NaN/float/bool/negative position made every later `>` comparison False (silently RESOLVER_FAULT)
 
 @dataclass(frozen=True)
@@ -279,16 +280,38 @@ def check_h1_ml_binding(fields: dict, bound_manifest_class, bound_generation_aut
     if not h1_is_ml(fields): raise Refusal("not an ML binding", code="H1_NOT_ML")
     if (fields["ML_MANIFEST_CLASS"], fields["GENERATION_AUTHORITY_CLASS"]) != (bound_manifest_class, bound_generation_authority_class): raise Refusal("H1 ML classes differ from the bound manifest/generation", code="H1_ML_CLASSES_NOT_THE_BOUND_ONES")
 
-def to_v038(nd: "C.NonDeliveryResolution", identity: FinalResolutionIdentity, key: ExpectedDependencyKey, wm: VisibilityWatermark,
-            target_consumer: str, causal_policy_id: str, resolver_policy_id: str, temporal_contract_id: str, created_ts: int,
+def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIdentity] = None, key: Optional[ExpectedDependencyKey] = None, wm: Optional[VisibilityWatermark] = None,
+            target_consumer: Optional[str] = None, causal_policy_id: Optional[str] = None, resolver_policy_id: Optional[str] = None, temporal_contract_id: Optional[str] = None, created_ts: Optional[int] = None,
             observed_state: Optional[str] = None, observed_asof: Optional[int] = None) -> NonDeliveryResolutionV038:
-    for _ev, _arg in (("observed_state", observed_state), ("observed_available_asof", observed_asof)):
-        if _arg is not None and getattr(nd, _ev, None) is not None and getattr(nd, _ev) != _arg: raise Refusal(_ev, code="TO_V038_EVIDENCE_CONFLICT")      # a caller argument may add a fact the Gateway did not hold, never contradict one it did
-    om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, getattr(nd, "observed_state", None) if observed_state is None else observed_state,
-                            getattr(nd, "observed_available_asof", None) if observed_asof is None else observed_asof, getattr(nd, "dependency_ref", None))
+    """Convert a stored compact outcome. Every value the Gateway HELD is taken from `nd`; a caller argument may supply a value the Gateway did not hold, never contradict one it did. Values that no source-backed input yields
+    (policy ids, temporal contract id, created_ts) have NO default: absent => refusal naming them. Health fields come only from nd."""
+    def pick(name, held, arg):
+        if held is not None and arg is not None and held != arg: raise Refusal(name, code="TO_V038_EVIDENCE_CONFLICT")
+        return held if held is not None else arg
+    for n, v in (("causal_policy_id", causal_policy_id), ("resolver_policy_id", resolver_policy_id), ("temporal_contract_id", temporal_contract_id), ("created_ts", created_ts)):
+        if v is None: raise Refusal(n, code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    g = lambda n: getattr(nd, n, None)
+    held_identity = FinalResolutionIdentity(g("consumer_id"), g("manifest_or_dataset_binding_id"), g("scope"), g("window_fence_id")) if (g("consumer_id") and g("scope") and g("window_fence_id")) else None
+    identity = pick("identity", held_identity, identity)
+    if identity is None: raise Refusal("identity", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    target_consumer = pick("target_consumer", g("target_consumer"), target_consumer)
+    if target_consumer is None: raise Refusal("target_consumer", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    held_key = None
+    if g("step_index") is not None and g("data_vintage_mode") is not None:
+        held_key = ExpectedDependencyKey(nd.feature_version, "STEP_INDEX", g("step_index"), g("data_vintage_mode"))
+    if held_key is not None and key is not None and (key.feature_version, key.time_kind, key.time_value, key.data_vintage_mode) != (held_key.feature_version, held_key.time_kind, held_key.time_value, held_key.data_vintage_mode):
+        raise Refusal("expected_key", code="TO_V038_EVIDENCE_CONFLICT")
+    key = held_key if held_key is not None else key
+    if key is None: raise Refusal("expected_key", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")      # step or vintage basis not held and not supplied
+    held_wm = VisibilityWatermark(g("status_log_position"), g("resolver_observed_time"), g("status_log_ref")) if (g("status_log_position") is not None and g("resolver_observed_time") is not None) else None
+    if held_wm is not None and wm is not None and (held_wm.status_log_position, held_wm.observed_time) != (wm.status_log_position, wm.observed_time): raise Refusal("watermark", code="TO_V038_EVIDENCE_CONFLICT")
+    wm = held_wm if held_wm is not None else wm
+    if wm is None: raise Refusal("RESOLUTION_VISIBILITY_WATERMARK", code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
+    observed_state = pick("observed_state", g("observed_state"), observed_state); observed_asof = pick("observed_available_asof", g("observed_available_asof"), observed_asof)
+    om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, observed_state, observed_asof, g("dependency_ref"))
     return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason), target_consumer, nd.fence,
                                      causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts,
-                                     bound_health_resolution_ref=getattr(nd, "bound_health_resolution_ref", None), bound_health_resolved_at=getattr(nd, "bound_health_resolved_at", None))      # Health fields come ONLY from the Gateway's own record; none is accepted from the caller
+                                     bound_health_resolution_ref=g("bound_health_resolution_ref"), bound_health_resolved_at=g("bound_health_resolved_at"))
 
 # ---- BOTH: one request, two consumers -> two separate packages, bindings and final resolutions -------------------------------
 # Connected Contract V0.37 H1: CONSUMER_ID = FW | ML | other authorized consumer; PACKAGE_CLASS = FW_PACKAGE | ML_PACKAGE | NEUTRAL...;

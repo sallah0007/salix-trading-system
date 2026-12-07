@@ -53,7 +53,8 @@ def test_durable_codec_roundtrips_the_evidence_and_still_reads_an_older_compact_
     from stage_a.gateway import durable_final_store as D
     nd = _bad(); assert D.decode(D.encode(nd)) == nd
     old = D.encode(G.NonDeliveryResolution("r", I, "f1", "X", 1))
-    for k in ("bound_health_resolution_ref", "bound_health_resolved_at", "observed_available_asof", "observed_state", "dependency_ref"): old["f"].pop(k, None)
+    for k in list(old["f"]):
+        if k not in ("request_id", "feature_id", "feature_version", "reason", "fence"): old["f"].pop(k)          # the first stored layout (five fields)
     assert D.decode(old).bound_health_resolved_at is None
 
 def _full_v038():
@@ -63,8 +64,15 @@ def _full_v038():
 def test_codec_scope_legacy_compact_only_and_strict_for_everything_else():
     from stage_a.gateway import durable_final_store as D
     legacy = D.encode(G.NonDeliveryResolution("r", I, "f1", "X", 1))
-    for k in ("observed_state", "observed_available_asof", "dependency_ref", "bound_health_resolution_ref", "bound_health_resolved_at"): legacy["f"].pop(k)
+    for k in list(legacy["f"]):
+        if k not in ("request_id", "feature_id", "feature_version", "reason", "fence"): legacy["f"].pop(k)
     assert D.decode(legacy) == G.NonDeliveryResolution("r", I, "f1", "X", 1)                             # historical compact layout still decodes
+    v1 = D.encode(G.NonDeliveryResolution("r", I, "f1", "X", 1))                                              # BATCH 86 ten-field layout also still decodes
+    for k in list(v1["f"]):
+        if k not in ("request_id", "feature_id", "feature_version", "reason", "fence", "observed_state", "observed_available_asof", "dependency_ref", "bound_health_resolution_ref", "bound_health_resolved_at"): v1["f"].pop(k)
+    assert D.decode(v1).reason == "X"
+    mixed = dict(v1, f=dict(v1["f"], consumer_id=None))                                                      # ten fields plus ONE new one is neither historical layout: refuses
+    with pytest.raises(Refusal): D.decode(mixed)
     cur = _full_v038(); assert D.decode(D.encode(cur)) == cur                                              # current V0.38 roundtrip
     for k in ("issuer", "watermark", "bound_health_resolved_at", "reason_codes"):                         # control: any missing field of a V0.38 record (issuer included) refuses; no default is materialized
         j = D.encode(cur); j["f"].pop(k)

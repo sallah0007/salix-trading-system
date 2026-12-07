@@ -59,6 +59,13 @@ class NonDeliveryResolution:
     request_id: str; feature_id: bytes; feature_version: str; reason: str; fence: int
     observed_state: Optional[str] = None; observed_available_asof: Optional[int] = None; dependency_ref: Optional[Ref] = None
     bound_health_resolution_ref: Optional[Ref] = None; bound_health_resolved_at: Optional[int] = None
+    # BATCH 88: the request/identity facts the Gateway actually held (None = not supplied/not held; never defaulted). consumer/target/identity from the caller's request context; step and vintage basis are the requested ones
+    consumer_id: Optional[str] = None; target_consumer: Optional[str] = None
+    manifest_or_dataset_binding_id: Optional[str] = None; scope: Optional[str] = None; window_fence_id: Optional[str] = None
+    step_index: Optional[int] = None; data_vintage_mode: Optional[str] = None; vintage_ref: Optional[Ref] = None
+    instrument_id: Optional[bytes] = None; timeframe_id: Optional[bytes] = None
+    # RESOLUTION_VISIBILITY_WATERMARK parts (Contract V0.38: Tracker status-log position/reference + resolver-observed time). NOT the currentness `watermark` used by STALE_WATERMARK.
+    status_log_position: Optional[int] = None; status_log_ref: Optional[object] = None; resolver_observed_time: Optional[int] = None
 
 @dataclass(frozen=True)
 class AbsenceApplied:
@@ -119,16 +126,32 @@ class SimulatedGateway:
         return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id)
 
     def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument):
-        """Contract V0.38 H1: CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed enumeration of other consumers exists in any source read, so the ONLY existing authorizing input is the issued-request manifest registry
-        (`request_manifests`: a validated manifest registered for this request naming this consumer). A consumer other than FW/ML therefore cannot obtain any outcome from the ordinary issuer without one; FW, ML and the unlabelled legacy
-        path (consumer_id None) are unchanged. This is evidence of an issued request, not a permission list: that list stays a held governed input."""
-        m = None if self.request_manifests is None else self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
-        if consumer_id is not None and consumer_id not in ("FW", "ML") and m is None:
-            raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_ISSUED_REQUEST")
+        """Contract V0.38 H1: CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed grant for any other consumer is supplied to, or checkable by, this issuer (a registered request manifest names a requester; it is NOT a grant),
+        so a consumer other than FW/ML is refused BEFORE any outcome lookup, pin, evaluation or binding, whether or not its request is registered. FW, ML and the unlabelled legacy path (consumer_id None) are unchanged."""
+        if consumer_id is not None and consumer_id not in ("FW", "ML"):
+            raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_GOVERNED_GRANT")
+        if self.request_manifests is not None: self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
 
-    def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None):
+    def _status_head(self):
+        """(position, reference) of the Tracker status log the resolver can see, only from an AUTHORITATIVE committed-journal projection that exposes its built head; otherwise None (explicitly absent). Not the currentness watermark."""
+        st = self.status
+        try:
+            h = getattr(st, "built_head", None)
+            if h is None or st.authoritative is not True: return None
+            pos, ref = h.seq, h.hash
+        except Exception: return None
+        if type(pos) is not int or pos < 0 or type(ref) not in (str, bytes): return None
+        return pos, ref
+
+    def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None, ctx=None):
         """Pure evaluation of one dependency at a fence. `_sink(request_id, outcome)` is the ONLY place an outcome is published: `resolve` passes the request-id cache; `resolve_window` passes an identity function so a provisional outcome is NOT visible to any consumer until the durable final store has confirmed it (R36)."""
-        ev = {}                                                       # evidence actually held so far; filled only when the fact exists
+        from ..timestamps import is_ts as _ists
+        def _x(v, t): return v if type(v) is t else None
+        ev = dict(consumer_id=_x(consumer_id, str), step_index=_x(step_index, int), data_vintage_mode=_x(data_vintage_mode, str), vintage_ref=_x(entry.vintage_ref, Ref), instrument_id=_x(instrument_id, bytes),
+                  timeframe_id=_x(timeframe_id, bytes), resolver_observed_time=observed_at if _ists(observed_at) else None)      # evidence actually held; None where not supplied
+        for _k, _t in (("target_consumer", str), ("manifest_or_dataset_binding_id", str), ("scope", str), ("window_fence_id", str)): ev[_k] = _x((ctx or {}).get(_k), _t)
+        _h = self._status_head()
+        if _h is not None: ev.update(status_log_position=_h[0], status_log_ref=_h[1])
         def nd(reason, **more):
             return _sink(request_id, NonDeliveryResolution(request_id, entry.feature_id, entry.feature_version, reason, fence, **dict(ev, **more)))
         from ..timestamps import is_ts
@@ -250,9 +273,12 @@ class SimulatedGateway:
         prior = self.final_store.pin_of(identity)
         if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
+        _h1 = consumer_h1 if isinstance(consumer_h1, dict) else (consumer_h1.thaw() if hasattr(consumer_h1, "thaw") else None)
+        _wctx = dict(manifest_or_dataset_binding_id=getattr(identity, "manifest_or_dataset_binding_id", None), scope=getattr(identity, "scope", None), window_fence_id=getattr(identity, "window_fence_id", None),
+                     target_consumer=(_h1 or {}).get("TARGET_CONSUMER"))       # identity and the SUPPLIED target (H1 TARGET_CONSUMER) only; absent stays None
         def evaluate():
             if prior is None: self.final_store.set_pin(identity, gov, {"observed_at": observed_at, "watermark": self.watermark})   # facts of the FIRST evaluation: immutable, never compared
-            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, lambda rid, o: o, target_instrument, cid)   # provisional: published nowhere
+            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, lambda rid, o: o, target_instrument, cid, _wctx)   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
         out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome

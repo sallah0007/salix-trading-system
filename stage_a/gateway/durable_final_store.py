@@ -13,7 +13,9 @@ from . import v038 as V
 
 _CLASSES = {c.__name__: c for c in (C.Binding, C.NonDeliveryResolution, C.AbsenceApplied, O.DeliveredFeatureEntry, Ref, V.FinalResolutionIdentity, V.NonDeliveryResolutionV038, V.StructuredOmission, V.VisibilityWatermark, V.ExpectedDependencyKey)}
 
-_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: frozenset(("request_id", "feature_id", "feature_version", "reason", "fence"))}      # the compact outcome as stored before BATCH 86
+_ND_V0 = frozenset(("request_id", "feature_id", "feature_version", "reason", "fence"))                                       # compact outcome as first stored
+_ND_V1 = _ND_V0 | frozenset(("observed_state", "observed_available_asof", "dependency_ref", "bound_health_resolution_ref", "bound_health_resolved_at"))      # BATCH 86 layout
+_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
@@ -32,7 +34,7 @@ def decode(j):
         if set(j) == {"$t", "f"} and j["$t"] in _CLASSES and isinstance(j["f"], dict):
             cls = _CLASSES[j["$t"]]
             _names = {f.name for f in dataclasses.fields(cls)}
-            if set(j["f"]) != _names and set(j["f"]) != _LEGACY_FIELD_SETS.get(cls):      # exact field set for EVERY class; the single exception is the identified historical layout of the compact NonDeliveryResolution (before its optional evidence fields), whose omitted fields take their declared defaults. A partial new layout or any other record missing a field (e.g. a V0.38 record without ISSUER) refuses
+            if set(j["f"]) != _names and frozenset(j["f"]) not in _LEGACY_FIELD_SETS.get(cls, ()):      # exact field set for EVERY class; the single exception is the identified historical layout of the compact NonDeliveryResolution (before its optional evidence fields), whose omitted fields take their declared defaults. A partial new layout or any other record missing a field (e.g. a V0.38 record without ISSUER) refuses
                 raise Refusal(j["$t"], code="FINAL_OUTCOME_CODEC_FIELDS_MISMATCH")
             return cls(**{k: decode(v) for k, v in j["f"].items()})
     raise Refusal("tag", code="FINAL_OUTCOME_CODEC_UNKNOWN_TAG")
