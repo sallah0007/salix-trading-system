@@ -42,6 +42,13 @@ class MLRow:
     @property
     def included(self): return self.row_exclusion_reason is None
 
+def _era_guard(bindings):
+    _eras = [getattr(b, "era", None) for b in bindings]
+    if any(x is not None for x in _eras):      # Contract V0.38 'Backfill / Live Era Disclosure': an ML row whose delivered rows are marked must have EVERY row marked with a known era (else its use is HELD), and a row spanning backfill-era and live-era values needs the MIXED_DECLARED declaration, which this row builder has no input for: refused, never silently pooled
+        from ..gateway.contracts import ERAS
+        if any(x not in ERAS for x in _eras): raise Refusal("era", code="ERA_LINEAGE_MISSING_HELD")
+        if len(set(_eras)) > 1: raise Refusal("era", code="ERA_MIXED_ROW_NOT_DECLARED")
+
 def build_row(row_id, generation_binding_ref, entries, outcomes, gateway, requested_vintage_mode, eligibility_reason,
               exclusion_reason_for_missing, tables=None, expected_request_ids=None, allow_unverified_hash=False):
     """entries: declared DependencyEntry list; outcomes: gateway outcomes in the same order. R22: the issuing Gateway is REQUIRED (no unverified/None path yields an included row).
@@ -86,15 +93,12 @@ def build_row(row_id, generation_binding_ref, entries, outcomes, gateway, reques
                 why = exclusion_reason_for_missing(o)
                 if not _tagged_reason(why): raise Refusal(repr(why)[:60], code="EXCLUSION_REASON_REQUIRED_FOR_REQUIRED_NON_DELIVERY")
                 why = _pin_reason(why, tables)   # R37: None/malformed reason can never make `included` True with an absent REQUIRED dependency
+                _era_guard(bindings)      # review 9 Dec L3: an excluded row's delivered bindings are era-classified too
                 return MLRow(row_id, generation_binding_ref, eligibility_reason, why, tuple(bindings), tuple(absences))
             raise Refusal("optional dependency non-delivery must resolve to AbsenceApplied", code="OPTIONAL_NON_DELIVERY")
         else:
             raise Refusal(type(o).__name__, code="UNKNOWN_OUTCOME_TYPE")           # raw values/fills are not representable
-    _eras = [getattr(b, "era", None) for b in bindings]
-    if any(x is not None for x in _eras):      # Contract V0.38 'Backfill / Live Era Disclosure': an ML row whose delivered rows are marked must have EVERY row marked with a known era (else its use is HELD), and a row spanning backfill-era and live-era values needs the MIXED_DECLARED declaration, which this row builder has no input for: refused, never silently pooled
-        from ..gateway.contracts import ERAS
-        if any(x not in ERAS for x in _eras): raise Refusal("era", code="ERA_LINEAGE_MISSING_HELD")
-        if len(set(_eras)) > 1: raise Refusal("era", code="ERA_MIXED_ROW_NOT_DECLARED")
+    _era_guard(bindings)
     return MLRow(row_id, generation_binding_ref, eligibility_reason, None, tuple(bindings), tuple(absences))
 
 def ancestry(m: ConsumerManifest, graph) -> list:

@@ -7,7 +7,7 @@ Visibility is half-open: a row is eligible iff available_asof < consumer fence (
 import json
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Optional, Tuple
-from ..errors import Refusal
+from ..errors import Refusal, IntegrityFailure
 from ..schema import objects as O
 from . import binding as B
 from ..schema.encoding import Ref, CodeTables
@@ -298,7 +298,7 @@ class SimulatedGateway:
             raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_GOVERNED_GRANT")
         if self.request_manifests is not None:
             try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
-            except Refusal: raise      # a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
+            except (Refusal, IntegrityFailure): raise      # (review 9 Dec L2: corruption is definitive, never 'retry later') a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
             except Exception as _le: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_LOOKUP_UNAVAILABLE_HELD") from _le      # O-24 (Manager 8 Dec): a registry that could not ANSWER is a TECHNICAL hold (typed, retryable, nothing committed); it is never a rejection, an absence or a purpose      # the governed request manifest (None where the registry holds none for this request): the owning source of the target consumer on routes without an H1
 
     def _status_head(self):
@@ -348,6 +348,7 @@ class SimulatedGateway:
         if not cands:
             if entry.requirement_class == OPTIONAL:                  # G9: only via the exact governed absence rule
                 return _sink(request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref, _x(resolver_policy_ref, Ref)))
+            # necessary precondition, NOT a completeness proof (review 9 Dec M1): the head proves status-log visibility, not that self.rows is complete; a row-store completeness witness is an OPEN input
             if settle is not None and self._status_head() is None: raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ABSENCE_POPULATION_UNPROVEN_HELD")      # Manager 8 Dec (population proof): on the settled route a DEFINITIVE absence is recorded only when the owning source proves the population complete for this dependency/scope/fence under the certified visibility rule (S certified at admission + the resolver's status-log visibility at T from an AUTHORITATIVE committed-journal projection). An empty or unreadable result alone is not that proof: a TECHNICAL hold (no final record, retryable), never a permanent absence claim
             return nd("REQUIRED_DEPENDENCY_ABSENT")                  # G3
         eligible = [r for r in cands if r.available_asof < fence]     # R36 (DOCX s7A RESOLVER DETERMINISM): select among the CAUSALLY VALID candidates, never by registration order; the last-published row may be a later (excluded) one

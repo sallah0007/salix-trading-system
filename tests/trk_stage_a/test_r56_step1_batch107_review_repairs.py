@@ -141,6 +141,22 @@ class Repairs(unittest.TestCase):
             rg = self._absent_rig(head=True, rows="late"); got = timely(rg, which, "ra5", "A5")      # the row became available AFTER the fence
             self.assertNotEqual(got[0], "DELIVERED", which); self.assertNotEqual(stored(rg, kind, "A5").reason, "REQUIRED_DEPENDENCY_ABSENT", which)      # not-yet-available is not absence
             rg = self._absent_rig(head=False, rows="late"); rg.clock.t = FENCE - 1; go(rg, which, "ra6", "A6"); rg.clock.t = DUE; go(rg, which, "ra6", "A6"); self.assertNotEqual(getattr(stored(rg, kind, "A6"), "reason", None), "REQUIRED_DEPENDENCY_ABSENT", which)      # and without the proof it is still never an absence claim
+    def test_O24c_registry_corruption_is_definitive_not_a_retryable_hold(self):      # independent review 9 Dec L2
+        from stage_a.errors import IntegrityFailure
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "M1", ref=R("pol")); rg.clock.t = FENCE - 1
+            def corrupt(*a, **k): raise IntegrityFailure("registry record corrupt")
+            rg.mr.check = corrupt
+            with self.assertRaises(IntegrityFailure): go(rg, which, "rmc", "M1")
+            self.assertIsNone(stored(rg, kind, "M1"), which)
+    def test_the_ml_excluded_row_path_is_era_classified_before_it_returns(self):      # independent review 9 Dec L3
+        from stage_a.ml import receiver as RX
+        from stage_a.gateway.contracts import Binding
+        b = lambda e: dataclasses.replace(Binding.__new__(Binding), era=e) if False else type("B", (), {"era": e})()
+        for eras, want in ((("LIVE", "BACKFILL"), "ERA_MIXED_ROW_NOT_DECLARED"), (("LIVE", None), "ERA_LINEAGE_MISSING_HELD"), (("LIVE", "LIVE"), None)):
+            try: RX._era_guard([b(e) for e in eras]); got = None
+            except Refusal as r: got = r.code
+            self.assertEqual(got, want, eras)
     def test_O24b_a_transient_manifest_lookup_is_a_typed_retryable_hold_a_definitive_rejection_is_final_and_a_missing_manifest_is_distinct(self):
         for which, kind in CALLS:
             rg = wire(Rig103()); rg.reg.bind(kind, "M1", ref=R("pol")); reg = rg.mr; orig = reg.check; down = {"on": True}
