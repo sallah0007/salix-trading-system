@@ -277,7 +277,7 @@ class SimulatedGateway:
         def _hq(name, *a):
             try: return self._hs(name, *a)
             except Refusal as r:
-                if r.code == "HEALTH_SOURCE_UNAVAILABLE_HELD" and settle is not None: raise _Outage() from r      # decision 5: the typed 'unavailable' signal is judged at the settlement point below; any other failure stays a technical hold
+                if r.code == "HEALTH_SOURCE_UNAVAILABLE_HELD" and isinstance(r.__cause__, HealthSourceUnavailable) and settle is not None: raise _Outage() from r      # decision 5: the typed 'unavailable' signal is judged at the settlement point below; any other failure stays a technical hold
                 raise
         def _health_part():
             if type(health) is CoreHealthSnapshot:                       # decided by TYPE, never by an optional marker field: Core snapshot must be journal-confirmed and bound to exactly this dependency
@@ -483,6 +483,7 @@ class SimulatedGateway:
             if basis not in OUTAGE_BASES or o.bound_health_resolution_ref is not None or o.bound_health_resolved_at is not None or o.health_evidence_class is not None: return "AUTHORITATIVE_COMPLETION_OUTAGE_EVIDENCE_NOT_RECORDED_HELD"
         elif basis is not None: return "AUTHORITATIVE_COMPLETION_OUTAGE_EVIDENCE_WITHOUT_OUTAGE_REASON_HELD"
         if o.bound_health_resolution_ref is not None and getattr(o, "health_currentness", None) not in CURRENTNESS_RESULTS: return "AUTHORITATIVE_COMPLETION_HEALTH_CURRENTNESS_NOT_RECORDED_HELD"
+        if o.bound_health_resolution_ref is not None and {"HEALTH_UNACCEPTABLE": "NOT_QUERIED", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE": "NOT_CURRENT"}.get(o.reason, o.health_currentness) != o.health_currentness: return "AUTHORITATIVE_COMPLETION_HEALTH_CURRENTNESS_CONTRADICTS_REASON_HELD"      # review LOW-3: the recorded currentness must agree with the reason
         return None
 
     def _stored_non_delivery(self, request_id, consumer_id):

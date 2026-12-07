@@ -361,6 +361,12 @@ def test_a_programming_exception_or_a_failed_store_write_or_missing_certificatio
     assert cc(nc.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and nc.stored() is None                                                  # no time certification: held before any outage question exists
 
 @pytest.mark.parametrize("c", CONS)
+def test_a_source_raised_refusal_carrying_the_outage_code_is_not_the_typed_outage_signal(c):
+    from stage_a.gateway.contracts import Refusal
+    w, src = _ow(c); w.at(F - 1); cc(w.call); src.crash = Refusal("x", code="HEALTH_SOURCE_UNAVAILABLE_HELD"); src.attest = True; w.at(T)   # a forged code string, not HealthSourceUnavailable
+    assert cc(w.call) == "HEALTH_SOURCE_UNAVAILABLE_HELD" and w.stored() is None and w.esc.ev == []                                    # a hold: no final outage record, no OUTAGE_FINAL_REFUSAL
+
+@pytest.mark.parametrize("c", CONS)
 def test_the_outage_refusal_needs_an_escalation_sent_first_and_a_late_admitted_window_never_reaches_it(c):
     for esc in (None, Esc(fail=RuntimeError("pager down"))):
         w, src = _ow(c, esc=esc); w.at(F - 1); cc(w.call); src.down = True; src.attest = True; w.at(T)
