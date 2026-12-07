@@ -7,6 +7,7 @@ from ..errors import Refusal
 from . import consumer_request as CR
 from . import contracts as G
 import dataclasses, json
+GOVERNED_EXACT, REPLAY_ONLY, LEGACY = "GOVERNED_EXACT_REF", "GOVERNED_REPLAY_ONLY_ID_KEYED", "LEGACY_UNGOVERNED"      # package policy status (see `ResponseIssuer.policy_status`)
 FULL_PORTS = ("snapshot_of", "lineage_of", "tie_break_of", "event_context_of", "policy_hash_of", "watermark_ref_of", "watermarks_current")
 def _t(x): return tuple(_t(i) for i in x) if isinstance(x, (list, tuple)) else x
 def _enc(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -38,7 +39,7 @@ class ResponseIssuer:
         self._g, self._r, self._h, self._c, self._s, self._rp, self._la, self._mb, self._deg = gateway, registry, hasher, content_of, successor_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted
         if full_source is not None and not all(callable(getattr(full_source, n, None)) for n in FULL_PORTS) or full_source is not None and not (isinstance(getattr(full_source, "raw_semantic_kinds", None), frozenset) and full_source.raw_semantic_kinds): raise Refusal("full_source", code="RESPONSE_ISSUER_FULL_SOURCE_INVALID")
         self._fs = full_source                      # OPTIONAL SUPPLIED p321 source readback (snapshot/lineage/tie-break/Event-Context/policy-hash/watermark ports). Used ONLY for a request whose manifest carries raw_semantic_requirements (the requested full path); the legacy path is untouched.
-        self._fid = formula_identity_of; self._issued = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
+        self._fid = formula_identity_of; self._issued = {}; self._pstat = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
     def issued_sub_request_ids(self):
         """Readback over the EXISTING durable `issue/package/*` records (no new registry/key/checksum): the set of sub request ids already ISSUED. Each record is validated BEFORE it is trusted - the SUPPLIED hasher check (stale/changed body refuses), request id == key, sub_ids a duplicate-free list of [feature, version, non-blank str] whose (feature, version) population is EXACTLY the record's own manifest features. It does NOT require the final outcomes to exist (a lost outcome is the thing being checked). Any malformed/foreign/empty-population/stale record RAISES: a malformed record is never an absence, and the result is never silently empty because of one."""
         if self._dur is None: raise Refusal("durable", code="RESPONSE_ISSUE_DURABLE_STORE_NOT_SUPPLIED_HELD")
@@ -72,7 +73,7 @@ class ResponseIssuer:
     def _full(self, m): return m.raw_semantic_requirements is not None
     def _need_full(self, m, request_id):
         if self._full(m) and self._fs is None: raise Refusal(request_id, code="RESPONSE_ISSUE_FULL_SOURCE_NOT_SUPPLIED_HELD")      # requested full path only; a legacy request never needs it
-    def _fields(self, m, pins_entries, rp=None):
+    def _fields(self, m, pins_entries, rp=None, exact=None):
         """The p321 fields derived from the REAL Gateway outcomes (entries) and the SUPPLIED source ports. Every port answer is read twice (drift refuses) and must be a non-blank str."""
         fs = self._fs
         def once(f, *a):
@@ -92,10 +93,22 @@ class ResponseIssuer:
             lin.append((k[0], k[1], sref(once(fs.lineage_of, e), "lineage_of")))
             t = once(fs.tie_break_of, e)
             if t is not None: tie.append((k[0], k[1], sref(t, "tie_break_of")))
-        return dict(request_policy_hash=sref(once(fs.policy_hash_of, m.policy), "policy_hash_of"), resolver_policy_hash=sref(once(fs.policy_hash_of, rp if rp is not None else self._rp), "policy_hash_of"), watermarks=(sref(once(fs.watermark_ref_of, w), "watermark_ref_of"),), lineage=tuple(sorted(lin)), tie_break=tuple(sorted(tie)), snapshots=tuple(sorted(snaps)))
-    def _kw(self, m=None):
+        return dict(request_policy_hash=sref(once(fs.policy_hash_of, m.policy), "policy_hash_of"), resolver_policy_hash=(self._exact_hash(exact) if exact is not None else sref(once(fs.policy_hash_of, rp if rp is not None else self._rp), "policy_hash_of")), watermarks=(sref(once(fs.watermark_ref_of, w), "watermark_ref_of"),), lineage=tuple(sorted(lin)), tie_break=tuple(sorted(tie)), snapshots=tuple(sorted(snaps)))
+    def _exact_hash(self, ref):
+        """The resolver-policy hash for the EXACT selected reference (type, id, version, hash), from the SUPPLIED source's reference-keyed port `resolver_policy_hash_of_ref`. An ID-only answer cannot say which version/hash it describes, so a GOVERNED full response is HELD (refused) when this port is not supplied or does not answer for the exact reference. Nothing is derived or reformatted here (no hash algorithm, byte convention or D13 choice)."""
+        f = getattr(self._fs, "resolver_policy_hash_of_ref", None)
+        if not callable(f): raise Refusal(ref.ref_type, code="RESPONSE_ISSUE_FULL_GOVERNED_POLICY_HASH_HELD_NO_EXACT_REF_PORT")
+        v = f(ref)
+        if f(ref) != v: raise Refusal(ref.ref_type, code="RESPONSE_ISSUE_FULL_SOURCE_DRIFTS")
+        if not (type(v) is str and v): raise Refusal(ref.ref_type, code="RESPONSE_ISSUE_FULL_SOURCE_HELD:resolver_policy_hash_of_ref")
+        return v
+    def _kw(self, m=None, exact=None):
         kw = self._kw0()
-        if m is not None and self._full(m) and self._fs is not None: kw.update(require_full=True, raw_semantic_kinds=self._fs.raw_semantic_kinds, policy_hash_of=self._fs.policy_hash_of, watermarks_current=self._fs.watermarks_current)
+        if m is not None and self._full(m) and self._fs is not None:
+            ph = self._fs.policy_hash_of
+            if exact is not None:                       # GOVERNED exact-reference package: the resolver policy's hash is the exact-reference answer; the ID-only lookup is never consulted for it
+                rid = exact.target_id.decode(); ph = lambda p, _b=self._fs.policy_hash_of: self._exact_hash(exact) if p == rid else _b(p)
+            kw.update(require_full=True, raw_semantic_kinds=self._fs.raw_semantic_kinds, policy_hash_of=ph, watermarks_current=self._fs.watermarks_current)
         return kw
     def _event_context(self, m):
         r = self._fs.event_context_of(m)
@@ -133,15 +146,15 @@ class ResponseIssuer:
         rp = sel.target_id.decode() if sel is not None else self._rp
         ex = {}
         if self._full(m):
-            ex = self._fields(m, ents, rp); ex["event_context"], ex["coverage_state"] = self._event_context(m)
+            ex = self._fields(m, ents, rp, sel); ex["event_context"], ex["coverage_state"] = self._event_context(m)
         pkg = CR.ResponsePackage(m.policy, rp, m.instrument, tuple(sorted(m.timeframes)), query_asof, tuple(feats), tuple(oms), "x", **ex)
         import dataclasses; pkg = dataclasses.replace(pkg, package_hash=self._h(self._c(pkg)))
-        CR.check_response(m, pkg, **self._kw(m))                 # required unavailable / silent omission / successor reference refuse BEFORE storing
+        CR.check_response(m, pkg, **self._kw(m, sel))                 # required unavailable / silent omission / successor reference refuse BEFORE storing
         if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs, sel)
-        self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); return pkg
+        self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); self._pstat[request_id] = GOVERNED_EXACT if sel is not None else LEGACY; return pkg
     def _persist(self, request_id, m, pkg, sub_ids, dhs, sel=None):
         rec = {"request_id": request_id, "manifest": dataclasses.asdict(m), "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
-        if sel is not None: rec["governed_resolver_policy"] = _ref_enc(sel)      # only a GOVERNED package carries it: a legacy package is written exactly as before
+        if sel is not None: rec["governed_resolver_policy"] = dict(_ref_enc(sel), format=2)      # only a GOVERNED package carries it: a legacy package is written exactly as before
         rec["check"] = self._h(rec)                                                                  # SUPPLIED hasher over the record body (self-check only; no layout claim)
         data = _enc(rec); key = "issue/package/" + request_id
         self._dur.put_if_absent(key, data); got = self._dur.get(key)
@@ -159,7 +172,7 @@ class ResponseIssuer:
             subs = {(a, b): c for a, b, c in rec["sub_ids"]}; dhs = {(a, b): c for a, b, c in rec["delivered"]}
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        self._need_full(m, request_id); m.validate(label_access_classes=self._la, missingness_behaviors=self._mb, require_full=self._full(m), raw_semantic_kinds=self._fs.raw_semantic_kinds if self._full(m) else None); CR.check_response(m, pkg, **self._kw(m))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
+        self._need_full(m, request_id); m.validate(label_access_classes=self._la, missingness_behaviors=self._mb, require_full=self._full(m), raw_semantic_kinds=self._fs.raw_semantic_kinds if self._full(m) else None)
         pins = {}
         for k, sub in subs.items():
             o = self._outcome(sub, m.consumer)
@@ -170,10 +183,24 @@ class ResponseIssuer:
             elif not (isinstance(o, G.NonDeliveryResolution) and any(e[:2] == k and e[2] == o.reason for e in pkg.omissions)): raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named
-        if _ref_enc(sel) != rec.get("governed_resolver_policy"): raise Refusal(request_id, code="CONSUMER_RESPONSE_RESOLVER_POLICY_CHANGED_SINCE_ISSUE")      # a record without the marker is a legacy package: its outcomes must be ungoverned too
+        sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
+        stat = self._classify(rec.get("governed_resolver_policy"), sel)
+        CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
-        self._issued[request_id] = (pkg, m, pins, subs, dhs); return pkg
+        self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
+    def _classify(self, marker, sel):
+        """Technical REPLAY of the original committed package is separate from an AFFIRMATIVE verification claim. Current-format record (marker format 2): the marker must equal the recovered exact reference, else refuse; the full-response hash is then bound to that exact reference. A marker-less record whose outcomes are ungoverned is a LEGACY package. A marker-less (or earlier-format) record whose outcomes ARE governed and whose package already names the selected policy is indistinguishable from a package written by an earlier correction (it wrote no marker) and from one whose marker was stripped: it is REPLAYED as originally committed (bytes untouched, its ID-keyed hash checked as originally issued) and is NOT reported as verified against the exact reference (`GOVERNED_REPLAY_ONLY_ID_KEYED`); stronger verification is held for it. A marker that contradicts the recovered outcomes always refuses."""
+        if marker is None: return LEGACY if sel is None else REPLAY_ONLY
+        if sel is None or not isinstance(marker, dict): raise Refusal("marker", code="CONSUMER_RESPONSE_RESOLVER_POLICY_CHANGED_SINCE_ISSUE")
+        body = {k: v for k, v in marker.items() if k != "format"}
+        if body != _ref_enc(sel): raise Refusal("marker", code="CONSUMER_RESPONSE_RESOLVER_POLICY_CHANGED_SINCE_ISSUE")
+        if marker.get("format") == 2: return GOVERNED_EXACT
+        if "format" in marker: raise Refusal("marker", code="DURABLE_ISSUE_RECORD_CORRUPT")
+        return REPLAY_ONLY
+    def policy_status(self, request_id):
+        """GOVERNED_EXACT_REF = verified against the exact selected reference (ID and, on the full path, the hash); GOVERNED_REPLAY_ONLY_ID_KEYED = replayed as originally committed, NOT affirmatively verified; LEGACY_UNGOVERNED. Refuses for a request not issued/recovered here."""
+        if request_id not in self._pstat: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
+        return self._pstat[request_id]
     def readback(self, request_id, consumer_id, package, context, outcome=None):
         st = self._issued.get(request_id)
         if st is None and self._dur is not None and self._dur.get("issue/package/" + request_id) is not None: self.recover(request_id); st = self._issued.get(request_id)
@@ -184,10 +211,10 @@ class ResponseIssuer:
         for f in ("build", "run", "attempt", "policy"):
             if context[f] != getattr(m, f): raise Refusal(f, code="CONSUMER_RESPONSE_CONTEXT_MISMATCH:" + f.upper())
         if package != pkg: raise Refusal(request_id, code="CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")
-        CR.check_response(m, pkg, **self._kw(m))
-        sel = selected_policy(list(pins.values()), pkg.resolver_policy)
+        sel = selected_policy(list(pins.values()), pkg.resolver_policy); xr = sel if self._pstat.get(request_id) == GOVERNED_EXACT else None
+        CR.check_response(m, pkg, **self._kw(m, xr))
         if self._full(m):                                         # re-derive every p321 field from the PINNED outcomes + the CURRENT gateway watermark and compare to the issued package
-            now = self._fields(m, [(k, o.entry) for k, o in pins.items() if isinstance(o, G.Binding)], pkg.resolver_policy); ec = self._event_context(m)
+            now = self._fields(m, [(k, o.entry) for k, o in pins.items() if isinstance(o, G.Binding)], pkg.resolver_policy, xr); ec = self._event_context(m)
             for f, v in now.items():
                 if f != "watermarks" and getattr(pkg, f) != v: raise Refusal(f, code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:" + f.upper())
             if (pkg.event_context, pkg.coverage_state) != ec: raise Refusal("event_context", code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:EVENT_CONTEXT")

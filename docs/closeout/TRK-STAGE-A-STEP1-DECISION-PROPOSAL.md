@@ -6,6 +6,7 @@ The three Step 1 decisions below were approved by the Trading Manager AI (delega
 Correction after Manager review (BATCH 95): authoritative completion now depends on a Gateway registry readback (no public input confers verified status); governed issuance verifies the CURRENT temporal reference on each new decision; the policy reference is retained on Binding and AbsenceApplied; only the governed clock supplies a creation time.
 Second correction (BATCH 96): the H1 resolver-policy ID is checked against the verified policy before anything is persisted; a known committed identity accepts no later change of creation time or policy.
 Third correction (BATCH 97): the response package names, and keys its full-response hash lookup by, the exact policy selected on the stored outcomes; conflicting configuration or mixed provenance refuses.
+Fourth correction (BATCH 98): the governed full-response hash is bound to the exact selected reference (held if it cannot be); earlier-writer packages replay as committed and are not reported as verified.
 Still held with their owners: clock provider/atomic primitive qualification, runtime registry instances and binary reference type, grants/principals, D13 hash bytes, D12-prime, the "stronger fail-closed" reason mapping and Health-unacceptable status, the slash reading. Step 1 stays OPEN pending Sallah's full sign-off and independent review; Step 2/A07 waits.
 
 # Step 1 — decision note for owner sign-off (PENDING ADOPTION; revised after Manager readback, PR comment 7471392769)
