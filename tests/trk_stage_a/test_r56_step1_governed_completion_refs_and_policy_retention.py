@@ -25,12 +25,12 @@ def fresh(raw, reg, tick=None, wired=True):
     if wired: g.set_policy_authority(reg, POL)
     return g
 
-def held(consumer, reg, tick, raw=None):
+def held(consumer, reg, tick, raw=None, ok=False, policy_id="tracker.gateway.resolver", breg=None):
     """FULLY HELD fixture: committed status projection (log position/ref), supplied observed time + vintage, consumer H1/H2 (target), committed identity. Returns (gateway, raw, identity, stored compact refusal)."""
-    raw = raw or InMemoryObjectStore(); g = fresh(raw, reg, tick)
-    r = GD.Route(); s = r.store(evs=("E1",)); h1 = lane(consumer, ml=(consumer == "ML"), **GD.CTX); h2 = r.bind(s, h1)["h2"]
+    raw = raw or InMemoryObjectStore(); g = fresh(raw, reg, tick); g.binding_registry = breg
+    r = GD.Route(); s = r.store(evs=("E1",)); h1 = lane(consumer, ml=(consumer == "ML"), RESOLVER_POLICY_ID=policy_id, **GD.CTX); h2 = r.bind(s, h1)["h2"]
     w = V.FinalResolutionIdentity(consumer, h1.get("MANIFEST_OR_DATASET_BINDING_ID"), "XAUUSD", "W1")
-    nd = g.resolve_window(h1["REQUEST_ID"], w, _entry(), I, I, 3, 20, _health(ok=False), observed_at=21, data_vintage_mode="ORIGINAL_AS_OBSERVED", consumer_h1=h1, context_h2=h2)
+    nd = g.resolve_window(h1["REQUEST_ID"], w, _entry(), I, I, 3, 20, _health(ok=ok), observed_at=21, data_vintage_mode="ORIGINAL_AS_OBSERVED", consumer_h1=h1, context_h2=h2)
     return g, raw, w, nd
 
 def code(f, *a, **k):

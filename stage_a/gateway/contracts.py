@@ -309,6 +309,10 @@ class SimulatedGateway:
                      target_consumer=(_h1 or {}).get("TARGET_CONSUMER"))       # identity and the SUPPLIED target (H1 TARGET_CONSUMER) only; absent stays None
         def evaluate():
             sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
+            if sel is not None and _h1 is not None:                                       # GOVERNED new window with an H1 handoff: the H1's own resolver-policy ID must be the verified policy's ID (Contract V0.38 H1 RESOLVER_POLICY_ID; P6) BEFORE the pin, the outcome or the H1 is written
+                from . import resolver_policy as _RP
+                _hid = _h1.get("RESOLVER_POLICY_ID")
+                if type(_hid) is not str or _hid != _RP.RESOLVER_POLICY_ID: raise Refusal(request_id, code="H1_RESOLVER_POLICY_ID_DIFFERS_FROM_SELECTED_POLICY")
             if prior is None: self.final_store.set_pin(identity, gov, {"observed_at": observed_at, "watermark": self.watermark})   # facts of the FIRST evaluation: immutable, never compared
             return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel)   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None

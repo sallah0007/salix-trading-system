@@ -128,15 +128,17 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if not had_id: self._by_identity.pop(identity, None)
                 if not had_rq: self._req_ids.pop((identity.consumer_id, request_id), None)
             rec = _dump({"identity": encode(identity), "outcome": encode(out)}); k = _ident_key(identity)
+            settled = had_id      # the store ALREADY holds (committed, confirmed or recovered) this identity: nothing about it may change any more
             winner = []
             def same_final(b, _id=identity, _out=out):
                 """REPLAY, not byte equality of a re-encoding: the stored record is the original immutable outcome and is NEVER rewritten. A record committed under an earlier known layout decodes to the same outcome (new optional fields None) and is the SAME decision; a different outcome, a different identity or a corrupt record is not.
-                The two decision-time facts of an ATTEMPT (the creation reading and the exact selected policy reference) are not part of WHAT was decided: when the stored record differs from this attempt only in them, the stored (winning) write is retained and its values replace this attempt's; this attempt's reading is discarded."""
+                Winner adoption applies ONLY to a genuinely unsettled attempt (the identity was not yet held here): a competing writer or an unconfirmed (lost-ack) write. The two decision-time facts of an ATTEMPT (the creation reading and the exact selected policy reference) are not part of WHAT was decided: when the stored record differs from this attempt only in them, the stored (winning) write is retained and its values replace this attempt's; this attempt's reading is discarded."""
                 try:
                     d = json.loads(b)      # TYPE-PRESERVING: compare canonical JSON text (true != 1, 1 != 1.0) after expanding only documented historical-layout defaults; decoded Python equality would treat them as equal
                     if _dump(d["identity"]) != _dump(encode(_id)): return False
                     st, mine = _expand_historical(d["outcome"]), encode(_out)
                     if _dump(st) == _dump(mine): return True
+                    if settled: return False      # a KNOWN committed outcome: a later change to its creation reading or policy (or anything else) is a conflict, never a winner to adopt
                     if _dump(_decision_only(st)) != _dump(_decision_only(mine)): return False
                     w = decode(st)
                     if type(w) is C.NonDeliveryResolution and w.created_ts is not None and (type(w.created_ts) is not int or not 0 <= w.created_ts <= 2**63 - 1): return False      # a stored reading that is not a valid time is never adopted
