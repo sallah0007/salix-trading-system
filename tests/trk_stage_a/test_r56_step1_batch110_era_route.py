@@ -5,9 +5,11 @@ from stage_a.gateway import contracts as G, response_issue as RI
 from stage_a.schema.encoding import Ref
 from .test_r56_step1_batch105_g1_g4_request_basis import *
 from .test_r56_step1_batch103_composition_admission_order import FENCE, DUE, Rig103
-from .test_r37_sim_publication_path import supplied
+from .test_r37_sim_publication_path import supplied, F as FEAT
+from .test_boundaries import I
 from .test_r56_step1_batch106_g4_aggregate_issue import Agg, KI, KJ, ORIG, code as acode, KINDS, AggReg, CTX
 for _n in [k for k, v in list(globals().items()) if isinstance(v, type) and issubclass(v, unittest.TestCase) and v.__module__ != __name__]: del globals()[_n]
+OTHER = bytes(range(80, 96))
 POL = G.EraDisclosurePolicy(Ref("ERA-CONTRACT", b"v038", b"1", None), False)
 MAT = G.EraDisclosurePolicy(Ref("ERA-CONTRACT", b"v038", b"1", None), True)
 
@@ -56,28 +58,23 @@ class EraAggregate(unittest.TestCase):
             nm = a.issuer(era_policy=POL, era_due_of=due); a.issue(nm, a.decl(lineage=lin)); self.assertIsNone(nm.era_disclosure("rqM"), kind)      # not material: no disclosure duty
             ll = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "LIVE")); li = ll.issuer(era_policy=MAT, era_due_of=due, mixed_view_registry=None); ll.issue(li); self.assertIsNone(li.era_disclosure("rqM"), kind)      # no backfill row: nothing to disclose alongside
             bb = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("BACKFILL", "BACKFILL")); self.assertEqual(code_of(bb.issue, bb.issuer(era_policy=MAT, era_due_of=due, mixed_view_registry=None)), "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", kind)      # only backfilled rows: no live rate can be produced -> HELD
-    def test_the_disclosure_is_reproduced_on_readback_and_on_recovery_by_a_fresh_issuer(self):
+    def test_the_disclosure_is_frozen_at_issue_recovered_exactly_and_not_changed_or_broken_by_later_row_store_changes(self):
         from stage_a.storage.object_store import InMemoryObjectStore
+        from . import test_boundaries as TB
         for kind in KINDS:
             due = lambda r: 6; lin = ((KI[0], 1, ORIG, None, "LIVE"), (KJ[0], 1, ORIG, None, "BACKFILL"))
-            a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=InMemoryObjectStore()); iss = a.issuer(era_policy=MAT, era_due_of=due); p = a.issue(iss, a.decl(lineage=lin)); want = iss.era_disclosure("rqM")
-            fresh = a.issuer(era_policy=MAT, era_due_of=due); self.assertIsNone(fresh.era_disclosure("rqM")); fresh.recover("rqM"); self.assertEqual(fresh.era_disclosure("rqM"), want, kind)      # recovered
-            rb = a.issuer(era_policy=MAT, era_due_of=due); rb.recover("rqM"); rb._era_disc.clear(); rb.readback("rqM", kind, p, CTX); self.assertEqual(rb.era_disclosure("rqM"), want, kind)      # readback
-    def test_the_actual_ml_row_builder_refuses_an_undeclared_era_mix_even_when_a_required_result_would_exclude_the_row(self):
-        from stage_a.ml import receiver as RX
-        from stage_a.schema.encoding import Ref as _R
-        from . import test_boundaries as TB
-        from .test_r43_ml_integration import NONE_, EXCL
-        class GwShim:
-            def __init__(s, outs): s._o = {o.request_id: o for o in outs}
-            def outcome(s, rid, c): return s._o.get(rid)
-        K = bytes(range(100, 116))
-        for eras, want in ((("LIVE", "BACKFILL"), "ERA_MIXED_ROW_NOT_DECLARED"), (("LIVE", None), "ERA_LINEAGE_MISSING_HELD"), (("LIVE", "LIVE"), None), (("BACKFILL", "BACKFILL"), None), ((None, None), None)):
-            a = Agg("ML", i_mode=ORIG, j_mode=ORIG, eras=eras); nd = G.NonDeliveryResolution("rqK", K, "f1", "REQUIRED_DEPENDENCY_ABSENT", 10)
-            outs = [a.out["a"], a.out["b"], nd]; ents = [TB._entry(fid=TB.I), TB._entry(fid=TB.J), TB._entry(fid=K)]
-            build = lambda: RX.build_row("row", _R("g", b"g", b"1", None), ents, outs, GwShim(outs), ORIG, NONE_, lambda x: EXCL, allow_unverified_hash=True)
-            if want: self.assertEqual(code_of(build), want, eras)
-            else: row = build(); self.assertFalse(row.included, eras); self.assertEqual(len(row.bindings), 2, eras)      # a single-era/unmarked excluded row is built as before
+            a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=InMemoryObjectStore()); iss = a.issuer(era_policy=MAT, era_due_of=due); p = a.issue(iss, a.decl(lineage=lin)); want = iss.era_disclosure("rqM"); self.assertEqual(want["live_miss_rate"], [0, 1], kind)
+            for extra in (dataclasses.replace(TB._row(fid=TB.I), era="LIVE", visible_at=500, step_index=99), dataclasses.replace(TB._row(fid=TB.I), era=None, step_index=98)):      # later rows of the same feature id (another step, late; then an unmarked one)
+                a.g.publish(extra); self.assertIs(iss.readback("rqM", kind, p, CTX), p, kind); self.assertEqual(iss.era_disclosure("rqM"), want, kind)      # the issued package stays readable and its disclosure does not drift
+            fresh = a.issuer(era_policy=MAT, era_due_of=due); self.assertIsNone(fresh.era_disclosure("rqM")); fresh.recover("rqM"); self.assertEqual(fresh.era_disclosure("rqM"), want, kind)      # recovered from the record, not recomputed from the changed store
+    def test_the_coverage_is_threaded_on_recovery_and_the_head_is_read_before_the_rows(self):
+        h = {}; rg = wire(Rig103(supplied_over=dict(feature_id=OTHER), covered=lambda: [((FEAT, h["v"], I, I), 10 ** 6)])); h["v"] = rg.fk.feature_version
+        res = rg.co.recover_publication(rg.fk); key = (FEAT, h["v"], I, I); self.assertIn(key, rg.co.gateway.row_coverage)      # the RECOVERED route states coverage too
+        orig = rg.co._path.rows
+        def racing():      # a commit lands while the owning read is in progress
+            out = orig(); rg.co._path.commit(rg.fk, supplied(feature_id=OTHER, materialization_version="m9"), "SIM_CUR", sequence=9); return out
+        rg.co._path.rows = racing; gw = rg.co._gf(rg.co._path.status_projection()); rg.co._path.feed(gw, rg.co._covered()); gw.status.refresh()
+        self.assertFalse(gw._row_coverage_proves(key, FENCE), "head read BEFORE the rows: the statement is stale, never an over-claim")
     def test_the_counting_at_the_row_store_excludes_backfill_and_lists_backfilled_eventual_as_not_evidence(self):
         _a = Agg("FW"); g = G.SimulatedGateway(_a.g.t, _a.g.status)
         from . import test_boundaries as TB

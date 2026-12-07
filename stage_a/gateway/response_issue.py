@@ -213,7 +213,7 @@ class ResponseIssuer:
             return None
         if len(marked) != len(eras) or any(e not in _C.ERAS for e in marked.values()): raise Refusal("era", code="ERA_LINEAGE_MISSING_HELD")
         return marked
-    def _disclose(self, request_id, pins):
+    def _disclose(self, pins):
         """Contract V0.38 'Backfill / Live Era Disclosure': where the era contract is selected AND availability performance is SUPPLIED as material AND a delivered row is BACKFILL, the live-era miss rate is disclosed from the owning row store's counting; it cannot be produced from backfilled rows (a BACKFILL / EVENTUAL value is never evidence of original availability), so no LIVE row or no supplied punctuality terms = HELD, never a default rate."""
         pol = self._era_policy
         if pol is None or not pol.availability_material: return None
@@ -225,7 +225,7 @@ class ResponseIssuer:
         except Refusal: raise
         except Exception as e: raise Refusal(type(e).__name__, code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD") from e
         if rep["live_rows"] < 1 or rep["unmarked_rows"]: raise Refusal("live era", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")      # a rate over zero live rows, or over a population with unmarked rows, is not a disclosure
-        rep = dict(rep, live_miss_rate=[rep["live_missed"], rep["live_rows"]]); self._era_disc[request_id] = rep; return rep
+        return dict(rep, live_miss_rate=[rep["live_missed"], rep["live_rows"]])
     def era_disclosure(self, request_id):
         """The live-era miss-rate disclosure produced for an issued/recovered package (None when the contract condition does not apply)."""
         return self._era_disc.get(request_id)
@@ -283,7 +283,7 @@ class ResponseIssuer:
                 if not o.reason: raise Refusal(repr(k), code="RESPONSE_ISSUE_OMISSION_REASON_MISSING")
                 oms.append((k[0], k[1], o.reason)); pins[k] = o
             else: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_KIND_UNSUPPORTED")
-        self._check_purpose(m, pins); mv = self._check_view(m, pins, mixed_declaration, True); self._disclose(request_id, pins)      # G4: BEFORE the package is built, hashed, stored or issued
+        self._check_purpose(m, pins); mv = self._check_view(m, pins, mixed_declaration, True); disc = self._disclose(pins)      # G4: BEFORE the package is built, hashed, stored or issued
         sel = selected_policy([pins[k] for k in sorted(keys)], self._rp)      # BEFORE the package is built, hashed, checked or written: the governed policy comes from the stored outcomes, the configuration may only agree
         rp = sel.target_id.decode() if sel is not None else self._rp
         ex = {}
@@ -292,12 +292,14 @@ class ResponseIssuer:
         pkg = CR.ResponsePackage(m.policy, rp, m.instrument, tuple(sorted(m.timeframes)), query_asof, tuple(feats), tuple(oms), "x", **ex)
         import dataclasses; pkg = dataclasses.replace(pkg, package_hash=self._h(self._c(pkg)))
         CR.check_response(m, pkg, **self._kw(m, sel))                 # required unavailable / silent omission / successor reference refuse BEFORE storing
-        if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs, sel, mv)
+        if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs, sel, mv, disc)
+        if disc is not None: self._era_disc[request_id] = disc
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); self._pstat[request_id] = GOVERNED_EXACT if sel is not None else LEGACY; return pkg
-    def _persist(self, request_id, m, pkg, sub_ids, dhs, sel=None, mv=None):
+    def _persist(self, request_id, m, pkg, sub_ids, dhs, sel=None, mv=None, disc=None):
         rec = {"request_id": request_id, "manifest": _manifest_enc(m), "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
         if sel is not None: rec["governed_resolver_policy"] = dict(_ref_enc(sel), format=2)      # only a GOVERNED package carries it: a legacy package is written exactly as before
         if mv is not None: rec["mixed_view"] = mv      # only a MIXED package carries its declaration: a homogeneous package is written exactly as before
+        if disc is not None: rec["era_disclosure"] = disc      # only a package issued under a material era disclosure carries it: FROZEN at issue, so a later row-store change can neither alter nor un-read an issued package; every other record is written exactly as before
         rec["check"] = self._h(rec)                                                                  # SUPPLIED hasher over the record body (self-check only; no layout claim)
         data = _enc(rec); key = "issue/package/" + request_id
         self._dur.put_if_absent(key, data); got = self._dur.get(key)
@@ -326,11 +328,12 @@ class ResponseIssuer:
             elif not (isinstance(o, G.NonDeliveryResolution) and any(e[:2] == k and e[2] == o.reason for e in pkg.omissions)): raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_CHANGED_SINCE_ISSUE")
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        self._check_purpose(m, pins); mv = self._check_recorded(m, pins, rec.get("mixed_view")); self._disclose(request_id, pins)      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
+        self._check_purpose(m, pins); mv = self._check_recorded(m, pins, rec.get("mixed_view"))      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
+        if rec.get("era_disclosure") is not None: self._era_disc[request_id] = rec["era_disclosure"]
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
     def retrieve_committed(self, request_id):
         """TECHNICAL cold retrieval of the ORIGINAL committed package from the durable record, with ZERO re-evaluations: no full-source port, no watermark/currentness lookup, no Gateway outcome read, no registry write and no store write (the bytes are untouched). Kept checks: the record's own self-check (supplied hasher), request id == key, the record decodes to this issuer's manifest/package types, the package's own hash, package<->manifest identity (policy, instrument, timeframes, feature population) and sub-request population, an already-registered manifest for this id equals the record's, and a current-format marker names the policy the package names. The result is a `CommittedRetrieval` (verified=False), never a package a consumer will accept: FW/ML use and historical checks still go through `recover`/`readback` and stay HELD while their evidence is missing or changed."""
@@ -390,7 +393,7 @@ class ResponseIssuer:
         for f in ("build", "run", "attempt", "policy"):
             if context[f] != getattr(m, f): raise Refusal(f, code="CONSUMER_RESPONSE_CONTEXT_MISMATCH:" + f.upper())
         if package != pkg: raise Refusal(request_id, code="CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")
-        self._check_recorded(m, pins, self._mixed.get(request_id)); self._disclose(request_id, pins)      # G4: readback re-derives the view's vintage classification from the PINNED outcomes and compares it to the declaration recorded at issue
+        self._check_recorded(m, pins, self._mixed.get(request_id))      # G4: readback re-derives the view's vintage classification from the PINNED outcomes and compares it to the declaration recorded at issue
         sel = selected_policy(list(pins.values()), pkg.resolver_policy); xr = sel if self._pstat.get(request_id) == GOVERNED_EXACT else None
         CR.check_response(m, pkg, **self._kw(m, xr))
         if self._full(m):                                         # re-derive every p321 field from the PINNED outcomes + the CURRENT gateway watermark and compare to the issued package
