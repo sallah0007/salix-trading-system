@@ -103,10 +103,11 @@ def test_after_an_unreadable_clock_a_reading_before_F_is_still_timely(c):
     nd = w.at(T).call(); assert nd.reason != "ADMITTED_AT_OR_AFTER_FENCE" and nd.admission.admitted_at == F - 1
 
 @pytest.mark.parametrize("c", CONS)
-def test_an_unwritable_unreceipted_marker_holds_the_identity_until_recovery(c):
-    raw = Flaky("/unk/", "drop"); ck = BadClock(F - 1); w = W(c, raw=raw, clock=ck); ck.down = True
-    assert cc(w.call) == "ADMISSION_CLOCK_UNAVAILABLE"; ck.down = False; ck.t = F + 4
-    assert cc(w.call) == "FINAL_RESOLUTION_RECOVERY_REQUIRED" and w.stored() is None      # the uncertainty could not be recorded: held, never silently late
+def test_an_attempt_whose_trace_cannot_be_written_stops_before_any_clock_reading_and_holds_the_identity(c):
+    raw = Flaky("/unk/", "drop"); ck = BadClock(F - 1); w = W(c, raw=raw, clock=ck); reads = []; orig = w.g.final_store._read_time
+    w.g.final_store._read_time = lambda: (reads.append(1), orig())[1]
+    assert cc(w.call) == "ADMISSION_ATTEMPT_TRACE_NOT_WRITTEN_HELD" and reads == []          # NO governed reading is taken without a trace
+    assert cc(w.call) == "FINAL_RESOLUTION_RECOVERY_REQUIRED" and reads == [] and w.g.final_store.admission_of(w.w) is None
 
 # ---------- ordinary late control ----------
 @pytest.mark.parametrize("c", CONS)
@@ -190,11 +191,10 @@ def test_an_unreadable_store_for_the_marker_is_a_hold_not_no_marker(c):
     assert cc(w.call) == "FINAL_RESOLUTION_RECOVERY_REQUIRED" and w.stored() is None
 
 @pytest.mark.parametrize("c", CONS)
-def test_a_marker_that_could_not_be_written_survives_recovery_in_the_same_process(c):
-    raw = Flaky("/unk/", "drop"); ck = BadClock(F - 1); w = W(c, raw=raw, clock=ck); ck.down = True
-    assert cc(w.call) == "ADMISSION_CLOCK_UNAVAILABLE"; ck.down = False; ck.t = T + 1
-    assert cc(w.call) == "FINAL_RESOLUTION_RECOVERY_REQUIRED"; raw.armed = False; w.g.final_store.recover()       # recovery clears the hold ...
-    assert cc(w.call) == "ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD" and w.stored() is None        # ... but not the uncertainty: still never the late refusal
+def test_a_trace_that_could_not_be_written_survives_recovery_in_the_same_process(c):
+    raw = Flaky("/unk/", "drop"); ck = BadClock(F - 1); w = W(c, raw=raw, clock=ck)
+    assert cc(w.call) == "ADMISSION_ATTEMPT_TRACE_NOT_WRITTEN_HELD"; raw.armed = False; ck.t = T + 1; w.g.final_store.recover()      # the store is back and the hold is released ...
+    assert cc(w.call) == "ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD" and w.stored() is None        # ... but the uncertainty is not: still never the late refusal, in this process
 
 @pytest.mark.parametrize("c", CONS)
 def test_a_transient_clock_failure_in_a_process_that_has_not_loaded_an_existing_receipt_leaves_no_marker(c):

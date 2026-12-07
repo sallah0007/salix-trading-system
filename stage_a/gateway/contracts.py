@@ -434,6 +434,9 @@ class SimulatedGateway:
         if b_rev != RULESET_REVISION: raise Refusal(str(identity), code="ADMISSION_BASIS_RULES_REVISION_UNKNOWN_HELD")      # a rule revision this code cannot apply
         if b_fence != fence: raise Refusal(str(identity), code="ADMISSION_BASIS_FENCE_DIFFERS")      # the identity was admitted for another fence
         due = V.check_settlement(b_fence, b_s, b_lag, b_fence + b_s if is_ts(b_fence + b_s) else b_fence)      # the ORIGINAL S and certification decide T, whatever the reader is configured with now
+        if admitted_at >= b_fence:      # the late path only: another attempt may hold an EARLIER governed reading, or an attempt may have begun whose time was never recorded
+            floor = fs.earliest_retired_reading(identity)
+            if floor is not None and floor < admitted_at: admitted_at = floor      # a governed reading recorded by an attempt that lost the write race but read the clock EARLIER: the arrival was no later than that reading
         if admitted_at >= b_fence and fs.was_unreceipted(identity): raise Refusal(str(identity), code="ADMISSION_FIRST_RECEIPT_UNKNOWN_HELD")      # BATCH 104: an EARLIER attempt was seen whose receipt time was unreadable; a reading at/after F is therefore not proof that this arrival was the first, so it is never converted to REQUEST_AFTER_CUTOFF; held (a reading before F is still timely)
         if now < due: raise Refusal(str(identity), code="RESOLUTION_BEFORE_SETTLEMENT")
         return {"admission": AdmissionFacts(admitted_at, b_s, b_lag), "late": admitted_at >= b_fence, "due": due, "now": now, "rules_revision": b_rev,

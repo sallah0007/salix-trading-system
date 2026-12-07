@@ -161,7 +161,8 @@ def test_an_uncertain_admission_write_is_resolved_first_never_re_admitted_with_a
     raw.armed = False; g2 = w.restart(); assert g2.final_store.admission_of(w.w) == F - 1 and w.call(g2).reason == "DATA_VINTAGE_MODE_MISMATCH"      # recovery finds the FIRST admission: still timely at T+5
     raw = Flaky("/adm/", "drop"); w = W(c, raw=raw); w.at(F - 1)
     with pytest.raises(OSError): w.call()                                                                                        # proven not written: nothing admitted, the original error is the answer
-    assert w.g.final_store.admission_of(w.w) is None and w.at(F + 3).call is not None
+    assert w.g.final_store.admission_of(w.w) is None      # BATCH 104b: the attempt's trace stays; its reading F-1 was retired with the marker, so a retry AFTER F is not turned into a late request (see test_r56_step1_batch104b_receipt_trace)
+    raw.armed = False; w.at(F + 3); assert cc(w.call) == "RESOLUTION_BEFORE_SETTLEMENT"; assert w.at(T).call().admission.admitted_at == F - 1
 
 @pytest.mark.parametrize("c", CONS)
 def test_missing_time_or_certification_holds_and_never_defaults(c):

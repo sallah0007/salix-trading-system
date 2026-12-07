@@ -247,6 +247,9 @@ class FinalResolutionStore:
             if identity not in self._adm: self._unreceipted.add(identity)
     def was_unreceipted(self, identity):
         with self._lock: return identity in self._unreceipted
+    def earliest_retired_reading(self, identity):
+        """In-memory store: no separate attempts exist (a lost attempt is a lost process); None."""
+        return None
     def complete_basis(self, identity, basis):
         """BATCH 104: record the ORIGINAL basis of an admission that was recorded without one, once an owning source has established it. First writer wins; a later call returns the stored basis; an identity with no admission has nothing to complete."""
         with self._lock:
