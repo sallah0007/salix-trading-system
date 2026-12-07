@@ -65,3 +65,5 @@ Not Sallah's: the slash interpretation, the "stronger fail-closed" definition an
 
 ## Ten Coder Reviewer lenses
 Software Architecture YES; Distributed Systems YES (once-only write, retry); Data Lineage YES (retained Refs, historic identity); Quant Research NA (no signal or statistic); ML Engineering NA; Market Data NA; Rights/Compliance YES (no private source text copied); Governance Currentness YES (functional owner is not an appointment; merge is not approval); Adversarial YES (forged strings, identity clock, caller-supplied IDs); Falsification YES (six mutants caught).
+
+**BATCH 102 note.** The five specification choices this proposal left open were decided by the Manager in Register revision 1 (7 Dec 2026) and are implemented as recorded in the consolidated return, section 0. Where the earlier D12' alternative recommended here differs (a fresh request during the settlement interval), the Register decision governs: such a request is late. This text is kept as history and is not a current rule.

@@ -20,9 +20,25 @@ GENUINE_LATE, SETTLEMENT_BREACH, RESOLVER_FAULT = "GENUINE_LATE", "SETTLEMENT_BR
 # authority reason applies"). Unknown reasons map to REJECTED_FAIL_CLOSED (fail closed on the unread).
 HEALTH_INFORMED_REASONS = ("HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE")      # Gateway reasons decided FROM a verified Health snapshot (contracts._compute); Health-unavailable reasons (malformed / not confirmed / unbound) are not in this set: no snapshot exists to carry
 _NOT_READY_REASONS = {"REQUIRED_DEPENDENCY_ABSENT", "NOT_AVAILABLE_BEFORE_FENCE", "LATE_VISIBILITY"}
-def status_for_reason(reason: str) -> str:
+_CHAIN_PREFIX = "CHAIN_STATUS_NOT_CURRENT:"
+_NOT_CURRENT_CHAIN_STATES = ("CATCHING_UP", "DEGRADED_NOT_CURRENT", "HALTED", "SUPERSEDED")      # Step 1 rev 1 decision 1: the exact known authoritative non-current chain states (tracker.chain_status); HALTED is terminal for that materialization, SUPERSEDED is a chain state, not a status
+_REJECTED_REASONS = frozenset(("FENCE_MALFORMED", "CROSS_INSTRUMENT_DENIED", "STALE_WATERMARK", "MULTIPLE_CANDIDATES", "DATA_VINTAGE_MODE_MISMATCH", "STATUS_SOURCE_SIMULATION_NOT_ALLOWED", "STATUS_SOURCE_NOT_COMMITTED_PROJECTION", "STATUS_SOURCE_CLASS_UNKNOWN",
+                               "STATUS_PROJECTION_UNAVAILABLE", "NO_STATUS_AUTHORITY_FACT", "HEALTH_SNAPSHOT_MALFORMED", "HEALTH_SNAPSHOT_NOT_CONFIRMED", "HEALTH_BINDING_UNBOUND", "HEALTH_BINDING_MISMATCH", "HEALTH_SNAPSHOT_SHAPE_ONLY_NOT_ACCEPTED",
+                               "HEALTH_UNACCEPTABLE", "HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE", "HEALTH_NOT_RESOLVED_BEFORE_FENCE", C.HEALTH_OUTAGE_REASON))      # every stronger authority failure the Gateway itself writes: REJECTED_FAIL_CLOSED (the three Health reasons: decision 2; the outage reason: decision 5)
+def reason_is_known(reason) -> bool:
+    """EXACT match against the reasons this Gateway writes (decision 1: unknown or malformed reasons and suffixes are never readiness, never delay and never certify evidence)."""
+    if type(reason) is not str: return False
+    if reason in _NOT_READY_REASONS or reason in _REJECTED_REASONS or reason == C.LATE_ADMISSION_REASON: return True
+    return reason.startswith(_CHAIN_PREFIX) and reason[len(_CHAIN_PREFIX):] in _NOT_CURRENT_CHAIN_STATES
+def status_for_reason(reason: str, rules_revision=None) -> str:
+    """Status of a stored reason, DERIVED at completion (never stored). `rules_revision` is the stored revision of the decision: None = the ORIGINAL (pre-rev-1) interpretation, kept unchanged for historical reads (prefix match for chain states; no REQUEST_AFTER_CUTOFF);
+    RULESET_REVISION = exact match only: unknown reasons and unknown chain-state suffixes are REJECTED_FAIL_CLOSED; the late-admission reason is REQUEST_AFTER_CUTOFF."""
     if not isinstance(reason, str) or not reason: return REJECTED                    # R56: a non-string/blank reason is the unread: fail closed, never an AttributeError/TypeError
-    if reason in _NOT_READY_REASONS or reason.startswith("CHAIN_STATUS_NOT_CURRENT:"):
+    if rules_revision == C.RULESET_REVISION:
+        if reason == C.LATE_ADMISSION_REASON: return AFTER_CUTOFF
+        if reason in _NOT_READY_REASONS or (reason.startswith(_CHAIN_PREFIX) and reason[len(_CHAIN_PREFIX):] in _NOT_CURRENT_CHAIN_STATES): return NOT_READY
+        return REJECTED
+    if reason in _NOT_READY_REASONS or reason.startswith(_CHAIN_PREFIX):
         return NOT_READY
     return REJECTED
 
@@ -156,6 +172,7 @@ class FinalResolutionStore:
         self._req_ids: Dict[tuple, FinalResolutionIdentity] = {}      # key = (consumer_id, request_id): H1 REQUEST_ID is consumer-local
         self._inflight = set()
         self._facts: Dict[FinalResolutionIdentity, object] = {}
+        self._adm: Dict[FinalResolutionIdentity, int] = {}      # Step 1 rev 1: governed time of FIRST admission per window identity (first writer wins)
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
     def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate):
@@ -187,6 +204,22 @@ class FinalResolutionStore:
                 raise
             finally:
                 self._inflight.discard(identity)
+    def _read_time(self):
+        """ONE reading of the governed Tracker time port for the admission route. No port = no certified time: the operation is HELD (never defaulted, never taken from a caller or a fence)."""
+        if self._time is None: raise Refusal("time port", code="ADMISSION_TIME_NOT_CERTIFIED_HELD")
+        from ..coordination import attempt_time as _AT
+        try: return _AT.mint_fresh(self._time, set())
+        except Refusal: raise
+        except Exception as e: raise Refusal("admission clock", code="ADMISSION_CLOCK_UNAVAILABLE") from e
+    def admit(self, identity: FinalResolutionIdentity):
+        """Governed FIRST admission of a window identity: returns (admitted_at, now). `admitted_at` is the governed time port's reading at the FIRST admission of this identity and is returned unchanged to every later attempt (duplicate, concurrent, after restart in the durable subclass); `now` is this attempt's own fresh reading."""
+        if type(identity) is not FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
+        with self._lock:
+            now = self._read_time(); at = self._adm.get(identity)
+            if at is None: at = self._adm[identity] = now
+            return at, now
+    def admission_of(self, identity):
+        with self._lock: return self._adm.get(identity)
     def _stamp_creation(self, out):
         """Compact refusals only (a Binding carries no creation time here). The creation time of a NEW compact record comes ONLY from this store's governed time port: an evaluator-supplied value (any non-None created_ts on the outcome it returns) is refused, whatever its value, so no caller can inject an official creation time at the store boundary.
         No port => the record keeps created_ts None (NOT_RECORDED) permanently. A port that raises or returns anything but a fresh non-negative int64 REFUSES this attempt (nothing is stored); it is never downgraded to NOT_RECORDED."""
@@ -379,7 +412,7 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
     if authoritative:
         if admitted is None or getattr(nd, "created_ts", None) is None or getattr(nd, "resolver_policy_ref", None) is None: raise Refusal("authoritative completion", code="AUTHORITATIVE_COMPLETION_NOT_ADMITTED")
         if unbound: raise Refusal(",".join(dict.fromkeys(unbound)), code="AUTHORITATIVE_COMPLETION_HAS_UNBOUND_INPUTS")
-    return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason), target_consumer, nd.fence,
+    return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason, g("rules_revision")), target_consumer, nd.fence,
                                      causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts,
                                      bound_health_resolution_ref=g("bound_health_resolution_ref"), bound_health_resolved_at=g("bound_health_resolved_at"),
                                      causal_policy_ref=g("source_or_causal_policy_ref"), temporal_contract_ref=g("temporal_ref"), unbound_inputs=tuple(dict.fromkeys(unbound)),
