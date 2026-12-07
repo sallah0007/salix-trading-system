@@ -212,13 +212,14 @@ class Composition:
         fk = self._owning_subject(result, entry, binding)                   # R56: the EXISTING exact-publication/subject guard runs BEFORE the supplier and any evidence sink (a refused request emits no carried-evidence record)
         if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
-        if health is not None:                                               # R49: the SAME supplier/relations as the ML path; requiredness derives from `entry`; the FW consumer manifest id is caller-named but must exist in the supplier's governed registry with kind FW
-            use, _imp = health.decide(consumer_manifest_id, "FW", entry)
-            if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
-                from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "FW", consumer_manifest_id, entry, use, _imp)
-            if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
-        health = self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
-        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, health)
+        def _dependency_work():                                              # BATCH 103 item 3: the impact decision, the carried-evidence record and Core `gateway_health` are DEPENDENCY/Health work: the Gateway runs this ONLY for a timely window it is about to evaluate (at/after T). A stored final decision (retry), a pending window before T and a late identity never reach it. The subject guard and the opted-in association check above stay BEFORE any of it.
+            if health is not None:                                               # R49: the SAME supplier/relations as the ML path; requiredness derives from `entry`; the FW consumer manifest id is caller-named but must exist in the supplier's governed registry with kind FW
+                use, _imp = health.decide(consumer_manifest_id, "FW", entry)
+                if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
+                    from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "FW", consumer_manifest_id, entry, use, _imp)
+                if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
+            return self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
+        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work))
         got = FWR.receive_verified(d, entry, instrument_id, timeframe_id, tables, self.gateway)
         if snapshot is not None:                                             # R53: the FW receiver refuses a delivered ROW the Core's resolved per-timeframe composition contradicts (the Gateway's final outcome stays immutable)
             from .row_snapshot import row_snapshot_blockers
@@ -231,11 +232,12 @@ class Composition:
         fk = self._owning_subject(result, entry, binding)                   # R56: same ordering as `deliver`
         if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
-        if health is not None:
-            use, _imp = health.decide(consumer_manifest_id, "ML", entry)
-            if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
-                from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "ML", consumer_manifest_id, entry, use, _imp)
-            if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
-        h = self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
-        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, h)
+        def _dependency_work():                                              # BATCH 103 item 3: same as `deliver`: impact/carried-evidence/Core Health work runs only when the Gateway evaluates a timely window
+            if health is not None:
+                use, _imp = health.decide(consumer_manifest_id, "ML", entry)
+                if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
+                    from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "ML", consumer_manifest_id, entry, use, _imp)
+                if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
+            return self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
+        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work))
         return MLR.build_row(row_id, generation_ref, [entry], [d], self.gateway, vintage_mode, omissions, exclusion_reason, tables=tables)

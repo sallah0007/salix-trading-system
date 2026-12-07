@@ -21,10 +21,11 @@ _V038_V1 = _V038_V0 | frozenset(("causal_policy_ref", "temporal_contract_ref")) 
 _ND_V3 = _ND_V2 | frozenset(("temporal_ref", "source_or_causal_policy_ref"))      # layout of #407 at 867e31ff (before the adopted policy reference and the creation time)
 _ND_V4 = _ND_V3 | frozenset(("resolver_policy_ref", "created_ts"))      # layout before `health_evidence_class` (BATCH 101): decodes with the class NOT RECORDED, bytes untouched
 _ND_V5 = _ND_V4 | frozenset(("health_evidence_class",))      # layout before the Step 1 revision 1 fields (rules_revision, admission, health_currentness, outage_basis, source_conflicts): decodes with them NOT RECORDED, bytes untouched, original interpretation kept
+_ND_V6 = _ND_V5 | frozenset(("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts"))      # layout of 3a1391d8 (BATCH 102): before due_point / outage_reported_at; decodes with them NOT RECORDED (such a record keeps recorded observation = the earlier T-valued reading and can complete only as before)
 _V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_policy_ref / authoritative / verification
 _BIND_V0 = frozenset(("request_id", "entry", "delivered_feature_hash", "fence"))      # delivered Binding before the retained policy reference
 _ABS_V0 = frozenset(("request_id", "feature_id", "feature_version", "absence_handling_applied_ref"))      # absence before the retained policy reference
-_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4, _ND_V5), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_LEGACY_FIELD_SETS = {C.Binding: (_BIND_V0,), C.AbsenceApplied: (_ABS_V0,), C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3, _ND_V4, _ND_V5, _ND_V6), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
@@ -116,27 +117,33 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             except BaseException:
                 if not had: self._pins.pop(identity, None); self._facts.pop(identity, None)
                 raise
-    def admit(self, identity):
-        """Durable FIRST admission (put_if_absent, first writer wins; a restarted process returns the stored time). A write that raised is read back: exact record = committed; proven absent = nothing was admitted (the original error propagates, a retry may admit); unreadable = the identity is HELD (`FINAL_RESOLUTION_RECOVERY_REQUIRED`) and no second admission time is ever minted until `recover()`."""
+    def admit(self, identity, basis=None):
+        """Durable FIRST admission (put_if_absent, first writer wins; a restarted process returns the stored time AND the stored basis). BATCH 103: the record carries the ORIGINAL governed basis (fence, S, certified lag, rule revision) next to the time; a later reader or a competing writer adopts the winner's record whole and never substitutes its own configuration. A write that raised is read back: exact record = committed; proven absent = nothing was admitted (the original error propagates, a retry may
+        mint the time); unreadable = the identity is HELD (no second time is ever minted) until `recover()`."""
         if type(identity) is not V.FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
         with self._lock:
             self._check_held(identity)
+            if basis is not None: self.check_basis(basis)
             now = self._read_time(); at = self._adm.get(identity)
             if at is not None: return at, now
-            k = _adm_key(identity); rec = _dump({"identity": encode(identity), "admitted_at": now}); winner = []
+            k = _adm_key(identity); body = {"identity": encode(identity), "admitted_at": now}
+            if basis is not None: body["basis"] = list(basis)
+            rec = _dump(body); winner = []
             def same(b):
                 try:
                     d = json.loads(b)
                     if _dump(d["identity"]) != _dump(encode(identity)): return False
                     v = d["admitted_at"]
                     if type(v) is not int or not 0 <= v <= 2**63 - 1: return False      # a stored value that is not a valid time is never adopted
-                    winner.append(v); return True
+                    wb = d.get("basis"); wb = None if wb is None else self.check_basis(tuple(wb))      # a stored basis that is not a valid basis is never adopted (Refusal -> not the winner)
+                    winner.append((v, wb)); return True
                 except Exception: return False
             try: self._put(k, rec, same)
             except FinalResolutionWriteNotCommitted as e: raise (e.__cause__ or e)
             except Refusal:
                 self._held.add(identity); raise
-            at = winner[0] if winner else now; self._adm[identity] = at
+            at, wb = winner[0] if winner else (now, basis); self._adm[identity] = at
+            if wb is not None: self._adm_basis[identity] = wb
             return at, now
     def resolve(self, request_id, identity, evaluate):
         if type(request_id) is not str or type(identity) is not V.FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: before any held-set / expected-commit lookup
@@ -185,7 +192,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
         """Rebuild the in-memory maps from the object store (restart). Does not evaluate anything. TRANSACTIONAL: everything is read and validated into LOCAL maps first; only a fully validated recovery replaces the live maps and releases holds. A failed recovery changes nothing and keeps every hold.
         A committed identity whose outcome names the request that decided it (`request_id`, same consumer) re-derives that request's reservation even if its binding record was never written (request-binding phase fault); conflicting associations are an IntegrityFailure. Old outcomes are never rewritten."""
         with self._lock:
-            by, ids, pins, facts, reqs, adms = {}, {}, {}, {}, {}, {}
+            by, ids, pins, facts, reqs, adms, bases = {}, {}, {}, {}, {}, {}, {}
             for k in self._o.list_prefix("final-resolution/id/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed identity record unreadable")
@@ -204,6 +211,9 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 d = json.loads(got[0]); ident = decode(d["identity"])
                 if _adm_key(ident) != k or type(d["admitted_at"]) is not int or not 0 <= d["admitted_at"] <= 2**63 - 1: raise IntegrityFailure("admission record key/content invalid")
                 adms[ident] = d["admitted_at"]
+                if d.get("basis") is not None:
+                    try: bases[ident] = self.check_basis(tuple(d["basis"]))
+                    except Refusal: raise IntegrityFailure("admission record basis invalid")      # a stored basis that is not a basis is an integrity failure, never silently dropped
             for k in self._o.list_prefix("final-resolution/req/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed request binding unreadable")
@@ -215,6 +225,6 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if isinstance(rid, str) and rid:
                     key = (ident.consumer_id, rid)
                     if reqs.setdefault(key, ident) != ident: raise IntegrityFailure("request id associated with two identities")
-            self._by_identity, self._pins, self._facts, self._req_ids, self._adm = by, pins, facts, reqs, adms
+            self._by_identity, self._pins, self._facts, self._req_ids, self._adm, self._adm_basis = by, pins, facts, reqs, adms, bases
             self._held.clear()
         return len(self._by_identity)

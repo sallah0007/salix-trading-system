@@ -55,9 +55,9 @@ class CountingRows(dict):
 
 class W:
     """One window (identity, H1/H2 for the consumer) over a durable store, a settable clock and a settlement-wired fresh Gateway."""
-    def __init__(self, c, clock=None, raw=None, src=None, esc="ok", health=None, vint="REVISED", S_=S, lag=LAG, rows=None, status=CS.CURRENT, cert=True):
+    def __init__(self, c, clock=None, raw=None, src=None, esc="ok", health=None, vint="REVISED", S_=S, lag=LAG, rows=None, status=CS.CURRENT, cert=True, legacy=False):
         self.c, self.clock, self.raw, self.src = c, clock or Clock(0), raw or InMemoryObjectStore(), src
-        self.esc = Esc() if esc == "ok" else esc; self.health, self.vint, self.S, self.lag, self.rows, self.status, self.cert = health or _health(ok=True), vint, S_, lag, rows, status, cert
+        self.esc = Esc() if esc == "ok" else esc; self.health, self.vint, self.S, self.lag, self.rows, self.status, self.cert, self.legacy = health or _health(ok=True), vint, S_, lag, rows, status, cert, legacy
         r = GD.Route(); s = r.store(evs=("E1",)); self.h1 = lane(c, ml=(c == "ML"), RESOLVER_POLICY_ID="tracker.gateway.resolver", **GD.CTX); self.h2 = r.bind(s, self.h1)["h2"]
         self.w = V.FinalResolutionIdentity(c, self.h1.get("MANIFEST_OR_DATASET_BINDING_ID"), "XAUUSD", "W1"); self.rid = self.h1["REQUEST_ID"]
         self.g = self.make(self.raw)
@@ -67,6 +67,7 @@ class W:
             j = jr(); commit(j, 1, self.status); p = StatusProjection(j, decode); p.refresh(); g.status = p
         if self.rows is not None: g.rows.clear(); [g.publish(r) for r in self.rows]
         if self.cert: g.set_settlement_authority(G.SettlementPolicy(self.S, self.lag))
+        elif self.legacy: g.scope_legacy_fixture("TEST_LEGACY_FIXTURE_BATCH103")      # explicit, labelled legacy scope; the default is the governed hold
         g.health_escalation = self.esc
         if self.src is not None: g.allow_shape_only_health = False; g.health_source = self.src
         return g
@@ -116,7 +117,7 @@ def test_a_timely_pending_window_stays_timely_after_restart_another_caller_and_a
     g2 = w.restart(); assert g2.final_store.admission_of(w.w) == F - 1                                                           # durable: the restarted process holds the SAME first admission
     other = w.restart(); assert cc(w.at(T - 1).call, other) == "RESOLUTION_BEFORE_SETTLEMENT"                                    # another caller attempt before T: still pending, admission unchanged
     nd = w.at(T + 10_000).call(g2)                                                                                              # the late worker (far after T): TIMELY, observed at T, not at its own clock
-    assert nd.reason == "LATE_VISIBILITY" and nd.resolver_observed_time == T and nd.admission.admitted_at == F - 1 and w.syn(g2).status == V.NOT_READY
+    assert nd.reason == "LATE_VISIBILITY" and nd.resolver_observed_time == T + 10_000 and nd.due_point == T and nd.admission.admitted_at == F - 1 and w.syn(g2).status == V.NOT_READY      # BATCH 103: the recorded observation is the delayed worker's ACTUAL reading; T is its own recorded fact (the evidence cutoff)
     ok = W(c, rows=[B._row(avail=4, visible=T - 1)], vint="ORIGINAL_AS_OBSERVED"); ok.at(F - 1); cc(ok.call); assert type(ok.at(T + 10_000).call()) is G.Binding      # visible before T: the same late worker delivers (the delay never changes the answer)
 
 @pytest.mark.parametrize("c", CONS)
@@ -164,7 +165,7 @@ def test_an_uncertain_admission_write_is_resolved_first_never_re_admitted_with_a
 
 @pytest.mark.parametrize("c", CONS)
 def test_missing_time_or_certification_holds_and_never_defaults(c):
-    n = W(c, lag=None); n.at(F - 1); assert cc(n.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and n.stored() is None and n.g.final_store.admission_of(n.w) == F - 1      # no certified lag: held; the ARRIVAL is still recorded
+    n = W(c, lag=None); n.at(F - 1); assert cc(n.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and n.stored() is None and n.g.final_store.admission_of(n.w) is None and n.g.final_store.admission_basis_of(n.w) is None      # BATCH 103: no certified lag = no basis to store, so NOTHING is admitted (an admission is only ever recorded WITH its original basis); the first CERTIFIED arrival mints the admission (named residual)
     n.at(T + 1); assert cc(n.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and n.stored() is None
     sm = W(c, S_=3, lag=5); sm.at(T); assert cc(sm.call) == "SETTLEMENT_DELAY_TOO_SMALL" and sm.stored() is None
     nt = W(c, clock=Clock(F - 1)); nt.g.final_store._time = None
@@ -179,9 +180,19 @@ def test_a_malformed_fence_is_refused_without_admission_or_a_final_record_and_a_
     assert cc(g.resolve_window, w.rid, w.w, _entry(), I, I, 3, F, w.health, observed_at=F + 1, data_vintage_mode="REVISED", consumer_h1=w.h1, context_h2=w.h2) == "OBSERVED_AT_IS_NOT_THE_SETTLEMENT_POINT"
     assert g.resolve_window(w.rid, w.w, _entry(), I, I, 3, F, w.health, observed_at=T, data_vintage_mode="REVISED", consumer_h1=w.h1, context_h2=w.h2).resolver_observed_time == T      # equal to T is the same fact, not a label
 
-def test_without_the_settlement_route_a_gateway_decides_as_before_and_says_so():
-    w = W("FW", cert=False); nd = w.at(5).call()
-    assert nd.reason == "DATA_VINTAGE_MODE_MISMATCH" and nd.rules_revision is None and nd.admission is None and w.g.final_store.admission_of(w.w) is None      # the PRE-REV-1 route: labelled by NOT carrying the revision, never relabelled later
+def test_without_the_settlement_route_a_fresh_governed_identity_holds_and_only_a_scoped_legacy_fixture_decides_as_before():
+    w = W("FW", cert=False)                                                                                                     # no SettlementPolicy wired, no legacy scope: the ordinary/default Gateway
+    n0 = w.g.final_store.evaluations; w.at(5); assert cc(w.call) == "SETTLEMENT_NOT_WIRED_HELD" and w.stored() is None and w.g.final_store.pin_of(w.w) is None      # nothing pinned, nothing decided, no admission minted
+    assert w.g.final_store.admission_of(w.w) is None and G.SimulatedGateway.legacy_fixture_scope is None                          # the class default is the governed one (strict module)
+    lg = W("FW", cert=False, legacy=True); nd = lg.at(5).call()
+    assert nd.reason == "DATA_VINTAGE_MODE_MISMATCH" and nd.rules_revision is None and nd.admission is None and lg.g.final_store.admission_of(lg.w) is None      # the explicitly scoped legacy fixture: labelled by NOT carrying the revision, never relabelled later
+    lg.g.legacy_fixture_scope = None; assert lg.at(9).call() == nd                                                               # an immutable prior final decision is REPLAYED even when the scope is gone (the hold applies to fresh identities only)
+    with pytest.raises(Refusal): lg.g.scope_legacy_fixture("")                                                                  # the scope needs a label
+
+@pytest.mark.parametrize("c", CONS)
+def test_a_missing_time_port_or_certification_holds_a_fresh_identity_and_never_selects_the_legacy_route(c):
+    nc = W(c, lag=None); nc.at(F - 1); assert cc(nc.call) == "SETTLEMENT_BOUND_UNAVAILABLE" and nc.stored() is None             # settlement wired but not certified: held (BATCH 102 behaviour kept)
+    nt = W(c); nt.g.final_store._time = None; assert cc(nt.call) == "ADMISSION_TIME_NOT_CERTIFIED_HELD" and nt.stored() is None  # no governed time port: held, never defaulted
 
 def test_optional_input_rules_still_apply_on_the_settlement_route():
     w = W("FW", rows=[]); e = _entry(opt=True); w.at(F - 1)
@@ -305,7 +316,7 @@ def test_contradictory_owning_sources_preserve_the_evidence_and_hold_authoritati
 
 def test_the_observed_time_status_log_position_and_vintage_basis_are_never_defaulted_from_the_fence_the_clock_or_the_caller():
     from tests.trk_stage_a.test_v038_conformance import IDN, KEY, WM
-    w = W("FW", cert=False, rows=[B._row(avail=F, visible=F)]); nd = w.call(vint=None)                                          # pre-rev-1 route, no observed time supplied, no vintage basis supplied
+    w = W("FW", cert=False, legacy=True, rows=[B._row(avail=F, visible=F)]); nd = w.call(vint=None)                                          # pre-rev-1 route, no observed time supplied, no vintage basis supplied
     assert nd.resolver_observed_time is None and nd.data_vintage_mode is None                                                    # nothing was defaulted at write time
     assert cc(w.g.complete_non_delivery_authoritative, w.rid, "FW") == "TO_V038_HELD_INPUT_NOT_SUPPLIED"                          # held, not completed from the fence / the current clock
     wm = V.VisibilityWatermark(nd.status_log_position or 0, nd.fence, None)
@@ -313,13 +324,13 @@ def test_the_observed_time_status_log_position_and_vintage_basis_are_never_defau
     s = w.g.complete_non_delivery(w.rid, "FW", **SYN, wm=wm, key=KEY); assert s.authoritative is False and {"watermark.observed_time", "expected_key.data_vintage_mode"} & set(s.unbound_inputs)
 
 def test_a_genuine_recorded_zero_is_a_valid_value_not_a_missing_one():
-    raw = InMemoryObjectStore(); j = jr(); st = B.C.ChainStatusAuthority(); w = W("FW", cert=False)
+    raw = InMemoryObjectStore(); j = jr(); st = B.C.ChainStatusAuthority(); w = W("FW", cert=False, legacy=True)
     nd = w.g.resolve_window("rz", dataclasses.replace(w.w, window_fence_id="Z"), _entry(), I, I, 3, F, w.health, observed_at=0, data_vintage_mode="ORIGINAL_AS_OBSERVED", consumer_h1=None, context_h2=None)
     assert nd.resolver_observed_time == 0 and nd.reason == "LATE_VISIBILITY"                                                    # recorded 0 (visible_at 4 >= 0), kept as 0
     assert nd.status_log_position is not None and type(nd.status_log_position) is int
 
 def test_without_an_authoritative_status_projection_no_log_position_is_recorded_or_invented():
-    g = B._gw(avail=4); g.final_store = V.FinalResolutionStore(time_port=Clock(5)); nd = g.resolve_window("rq", V.FinalResolutionIdentity("FW", None, "S", "W"), _entry(), I, I, 3, 10, _health(ok=True), observed_at=21, data_vintage_mode="REVISED")
+    g = B._gw(avail=4); g.scope_legacy_fixture("TEST_LEGACY_FIXTURE_BATCH103"); g.final_store = V.FinalResolutionStore(time_port=Clock(5)); nd = g.resolve_window("rq", V.FinalResolutionIdentity("FW", None, "S", "W"), _entry(), I, I, 3, 10, _health(ok=True), observed_at=21, data_vintage_mode="REVISED")
     assert nd.status_log_position is None and nd.status_log_ref is None and nd.resolver_observed_time == 21
 
 # =============================== DECISION 5: Health-source outage at T ===============================
@@ -385,7 +396,7 @@ def test_concurrent_callers_at_T_during_an_outage_finalize_once_and_the_escalati
 
 def test_the_outage_is_not_an_authority_for_a_forged_or_contradictory_record():
     w, src = _ow("FW"); w.at(F - 1); cc(w.call); src.down = True; nd = w.at(T).call(); assert w.auth().authoritative
-    for i, over in enumerate((dict(outage_basis=None), dict(outage_basis="BECAUSE_I_SAY_SO"), dict(bound_health_resolution_ref=R("hl"), bound_health_resolved_at=4), dict(admission=G.AdmissionFacts(F, S, LAG)), dict(resolver_observed_time=T + 1), dict(admission=None))):
+    for i, over in enumerate((dict(outage_basis=None), dict(outage_basis="BECAUSE_I_SAY_SO"), dict(bound_health_resolution_ref=R("hl"), bound_health_resolved_at=4), dict(admission=G.AdmissionFacts(F, S, LAG)), dict(resolver_observed_time=T - 1), dict(due_point=None), dict(outage_basis="OBSERVED_AT_SETTLEMENT_POINT", outage_reported_at=T + 3), dict(outage_reported_at=T - 1), dict(admission=None))):
         ident = dataclasses.replace(w.w, window_fence_id="X%d" % i); f = dataclasses.replace(nd, request_id="x%d" % i, window_fence_id=ident.window_fence_id, created_ts=None, **over)
         w.g.final_store.resolve(f.request_id, ident, lambda f=f: f); got = cc(w.g.complete_non_delivery_authoritative, f.request_id, "FW"); assert got.endswith("_HELD") or got == "AUTHORITATIVE_COMPLETION_HEALTH_EVIDENCE_NOT_SOURCE_CONFIRMED"      # fail closed on each contradiction; the stored forgery stays readable synthetically
 
@@ -409,10 +420,10 @@ def test_a_second_process_that_never_recovered_adopts_the_stored_first_admission
 def test_a_record_in_the_previous_layout_decodes_unchanged_is_never_relabelled_and_cannot_acquire_the_new_facts(c):
     import json
     w = W(c); w.at(F - 1); cc(w.call); nd = w.at(T).call(); key = [k for k in w.raw._d if k.startswith("final-resolution/id/")][0]
-    d = json.loads(w.raw._d[key][0]); [d["outcome"]["f"].pop(n) for n in ("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts")]
+    d = json.loads(w.raw._d[key][0]); [d["outcome"]["f"].pop(n) for n in ("rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts", "due_point", "outage_reported_at")]
     w.raw._d[key] = (json.dumps(d, sort_keys=True, separators=(",", ":")).encode(),) + tuple(w.raw._d[key][1:])      # the same decision as an earlier writer stored it
     g2 = w.restart(); back = g2.final_store.outcome_for(w.w)
-    assert back == dataclasses.replace(nd, rules_revision=None, admission=None, health_currentness=None, outage_basis=None, source_conflicts=None) and g2.final_store.evaluations == 0      # decodes with the new facts NOT RECORDED
+    assert back == dataclasses.replace(nd, rules_revision=None, admission=None, health_currentness=None, outage_basis=None, source_conflicts=None, due_point=None, outage_reported_at=None) and g2.final_store.evaluations == 0      # decodes with the new facts NOT RECORDED
     assert g2.complete_non_delivery(w.rid, c, **SYN).status == V.REJECTED and g2.complete_non_delivery_authoritative(w.rid, c).authoritative      # original interpretation and original authority (it never relied on the new facts); nothing was rewritten
 
 # =============================== the actual consumers: FW receiver and ML row builder read the new final outcomes unchanged ===============================

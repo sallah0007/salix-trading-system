@@ -1,4 +1,4 @@
-# Tracker Step 1 — consolidated decision and dependency return (BATCH 100, corrected in BATCH 101, five decisions implemented in BATCH 102, 7 Dec 2026)
+# Tracker Step 1 — consolidated decision and dependency return (BATCH 100, corrected in BATCH 101, five decisions implemented in BATCH 102, admission order and outage proof in BATCH 103, 7 Dec 2026)
 
 Candidate: PR [#407](https://github.com/sallah0007/salix-trading-system/pull/407), branch [`r56-s37`](https://github.com/sallah0007/salix-trading-system/tree/r56-s37) (links below use the branch so they resolve while the PR is unmerged).
 Status: Coder finding, **not** a SALIX decision. Step 1 OPEN; A07 queued; A07/A02 open, all 100 qualifiers unawarded, QC34 ALERT(HOLD), Stage A HOLD, READY_TO_CODE NO. Sallah's final Tracker sign-off is pending and not given; delegated Manager or independent review is not that sign-off. Nothing here clears a gate, hold, acceptance or stage. A merge is a code event only.
@@ -12,6 +12,21 @@ Sources are cited by Drive ID and clause heading, in my own words; no governing-
 | Integrated Blueprint V1.2 | `1xf9Lv0qCoUkGaJ5k_MBDvOzm_W19SosiDZMey454wRA` | Health sections (fail-closed use only; no status mapping) |
 | Build Plan (Matrix V5 / V0.38) | `1CVUUPJ4GSOqQiDxZgsFjzu6_R0dKZU9Tn_nEnaBHyRo` | §5.7 NonDeliveryResolution, §5.8 HealthResolutionSnapshot |
 | Matrix V5 control | `1RRZD4i_81Q4L6koxqyNs4INELOuI8aKVupznM-aBmTc` | currentness: Matrix V5 + Contract V0.38 govern; implementation authority NO |
+
+## 00. BATCH 103 reconciliation (current; read this before section 0)
+
+BATCH 103 (code, same PR #407, branch `r56-s37`, from 3a1391d8): (1) a fresh identity with no settlement wired HOLDS (`SETTLEMENT_NOT_WIRED_HELD`); replay of committed decisions and explicitly labelled legacy fixtures are unchanged; (2) the certified due point T, the resolver's recorded observation and the time the Health source reported unavailability are three separate recorded facts; an outage is established at T only by a fresh governed reading exactly at T or attributable provider evidence for T, otherwise hold plus an idempotent escalation; (3) `Composition.deliver` and `deliver_ml` establish or recover governed admission and any committed result BEFORE any dependency or Health work (lazy supplier; a late or committed window never reaches it); (4) the first admission stores its original basis (fence, S, certified lag, rule revision); a restarted or competing Gateway adopts it, and an absent or contradictory basis holds. 
+
+| Residual | State after BATCH 103 |
+|---|---|
+| G3 no settlement wired | CLOSED in code: fresh identities hold; replay and labelled legacy fixtures preserved |
+| G6/G7 observation and outage proof | CLOSED in code: three recorded times; outage proven only by a fresh reading at T or attributable evidence for T, else hold and escalate (stable key, at-least-once) |
+| Admission basis (22:32 finding) | CLOSED in code: basis persisted with the first admission; changed policy, competing writers and restart tested with an unchanged-policy control |
+| G1 label for an unevaluated refusal | OPEN, source owner: Contract V0.38 requires SOURCE/VINTAGE/CAUSAL_POLICY_ID without defining it for an unevaluated window; Registry clause not independently read (INSUFFICIENT_EVIDENCE); projection held |
+| G4 vintage | OPEN, source owner: no source vocabulary for `vintage_requirements`; missing vintage holds |
+| G2, G5, D10 | unchanged operational-input and single-process limits |
+
+New residuals: no admission is minted during a certification gap; `outage_attested_at` and the escalation port are synthetic shapes. Evidence: DERIVATION_CLASS = INDEPENDENTLY_DERIVED (full `python -m pytest tests -q`: 3548 passed, 70 subtests; 24 mutants caught); REPRODUCIBLE_BY_MANAGER = YES. Nothing here clears a gate, hold or acceptance.
 
 ## 0. BATCH 102 — Register entry revision 1: the five decisions, implemented together
 

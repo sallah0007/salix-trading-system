@@ -173,6 +173,7 @@ class FinalResolutionStore:
         self._inflight = set()
         self._facts: Dict[FinalResolutionIdentity, object] = {}
         self._adm: Dict[FinalResolutionIdentity, int] = {}      # Step 1 rev 1: governed time of FIRST admission per window identity (first writer wins)
+        self._adm_basis: Dict[FinalResolutionIdentity, tuple] = {}      # BATCH 103: the ORIGINAL governed basis stored WITH the first admission: (fence, settlement delay, certified visibility lag, rule revision). A later reader never substitutes its own configuration
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
     def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate):
@@ -211,12 +212,25 @@ class FinalResolutionStore:
         try: return _AT.mint_fresh(self._time, set())
         except Refusal: raise
         except Exception as e: raise Refusal("admission clock", code="ADMISSION_CLOCK_UNAVAILABLE") from e
-    def admit(self, identity: FinalResolutionIdentity):
+    @staticmethod
+    def check_basis(basis):
+        """A stored/offered admission basis is exactly (fence, S, certified lag, rule revision): int64-valid times, non-negative S and lag, a non-empty revision string. Anything else is not a basis."""
+        from ..timestamps import is_ts, is_nonneg
+        ok = type(basis) is tuple and len(basis) == 4 and is_ts(basis[0]) and is_nonneg(basis[1]) and is_nonneg(basis[2]) and type(basis[3]) is str and bool(basis[3])
+        if not ok: raise Refusal("admission basis", code="ADMISSION_BASIS_MALFORMED")
+        return basis
+    def admission_basis_of(self, identity):
+        """The basis recorded with this identity's FIRST admission, or None (no admission, or an admission recorded before bases were stored)."""
+        with self._lock: return self._adm_basis.get(identity)
+    def admit(self, identity: FinalResolutionIdentity, basis=None):
         """Governed FIRST admission of a window identity: returns (admitted_at, now). `admitted_at` is the governed time port's reading at the FIRST admission of this identity and is returned unchanged to every later attempt (duplicate, concurrent, after restart in the durable subclass); `now` is this attempt's own fresh reading."""
         if type(identity) is not FinalResolutionIdentity: raise Refusal("admit input", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")
         with self._lock:
+            if basis is not None: self.check_basis(basis)
             now = self._read_time(); at = self._adm.get(identity)
-            if at is None: at = self._adm[identity] = now
+            if at is None:
+                at = self._adm[identity] = now
+                if basis is not None: self._adm_basis[identity] = basis      # stored with the FIRST admission only; a later call's basis is ignored (first writer wins)
             return at, now
     def admission_of(self, identity):
         with self._lock: return self._adm.get(identity)

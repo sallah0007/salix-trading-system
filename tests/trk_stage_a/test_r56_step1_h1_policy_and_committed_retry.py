@@ -78,7 +78,7 @@ def test_a_clean_recovered_retry_still_returns_the_committed_outcome_with_zero_e
 def test_old_layout_bytes_are_preserved_on_a_recovered_retry():
     raw = InMemoryObjectStore(); gw = fresh(raw, None, Tick(), wired=False); first = window(gw, "w1")
     k = D._ident_key(IDF); d = json.loads(raw.get(k)[0])
-    for n in ("created_ts", "resolver_policy_ref", "health_evidence_class", "rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts"): d["outcome"]["f"].pop(n)
+    for n in ("created_ts", "resolver_policy_ref", "health_evidence_class", "rules_revision", "admission", "health_currentness", "outage_basis", "source_conflicts", "due_point", "outage_reported_at"): d["outcome"]["f"].pop(n)
     nb = D._dump(d); raw._d[k] = (nb, raw.get(k)[1])
     g2 = fresh(raw, reg_ok(), Tick(7)); g2.final_store.recover(); out = window(g2)
     assert out.created_ts is None and out.resolver_policy_ref is None and raw.get(k)[0] == nb and g2.final_store.evaluations == 0
