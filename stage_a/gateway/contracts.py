@@ -68,6 +68,9 @@ class NonDeliveryResolution:
     status_log_position: Optional[int] = None; status_log_ref: Optional[object] = None; resolver_observed_time: Optional[int] = None
     # the Refs the Gateway actually holds for the V0.38 SOURCE/VINTAGE/CAUSAL_POLICY_ID and TEMPORAL_CONTRACT_ID fields (entry.temporal_ref; the selected row's source_or_causal_policy_ref). Retained as evidence; NOT converted to ID strings (no source defines that mapping)
     temporal_ref: Optional[Ref] = None; source_or_causal_policy_ref: Optional[Ref] = None
+    # Step 1 (adopted `tracker.gateway.resolver` v1; Option A creation time). resolver_policy_ref = the EXACT governed reference (type, id, version, hash) the new decision was made under (None when the Gateway had no admitted policy registry).
+    # created_ts = the governed Tracker UTC time port reading retained from the WINNING finalization write (None = NOT_RECORDED: no admitted clock at that write, or a record from an earlier layout; it is never filled in later and such a record can never receive an authoritative V0.38 completion).
+    resolver_policy_ref: Optional[Ref] = None; created_ts: Optional[int] = None
 
 @dataclass(frozen=True)
 class AbsenceApplied:
@@ -94,6 +97,8 @@ class SimulatedGateway:
         self.allow_shape_only_health = allow_shape_only_health  # LEGACY shape-only harness switch: a plain HealthSnapshot proves nothing about any subject. Default False: denied.
         self.cross_instrument = None                            # R36: optional gateway.cross_instrument.CrossInstrumentPolicy; with `target_instrument` given and no policy/grant the dependency is DENIED (default cross-instrument deny)
         self.request_manifests = None                           # R56: optional gateway.consumer_request.ManifestRegistry (issued-request correlation checked before any resolve effect)
+        self.policy_registry = None                             # Step 1: SUPPLIED registry port (`entries_for`); None = no admitted registry (new decisions are not policy-checked, authoritative completion is refused)
+        self.resolver_policy_ref = None                         # the exact reference of the adopted resolver policy this Gateway decides under (set with `set_policy_authority`)
         self.final_store = None                                 # R35: optional v038.FinalResolutionStore; `resolve_window` is the ONLY path that uses it
         self.binding_registry = None                           # R55 E09-M1: optional gateway.binding_registry.FinalBindingRegistry (one final immutable H1 object per CBID)
         self._window_outcome: Dict[object, object] = {}       # identity -> the durably CONFIRMED outcome object
@@ -106,6 +111,21 @@ class SimulatedGateway:
         k = (row.feature_id, row.feature_version, row.instrument_id, row.timeframe_id)
         self.rows.setdefault(k, []).append(row)
     def set_watermark(self, w: int): self.watermark = w
+    def set_policy_authority(self, registry_port, resolver_policy_ref):
+        """Wire the SUPPLIED registry port and the exact adopted resolver-policy reference (`tracker.gateway.resolver` v1). Nothing is looked up here and no instance is created."""
+        from . import resolver_policy as RP
+        if registry_port is None or not callable(getattr(registry_port, "entries_for", None)): raise Refusal("registry port", code="GOVERNED_REF_PORT_NOT_SUPPLIED_HELD")
+        if type(resolver_policy_ref) is not Ref or resolver_policy_ref.ref_type != RP.RESOLVER_POLICY_REF_TYPE or resolver_policy_ref.target_id != RP.RESOLVER_POLICY_ID.encode() or resolver_policy_ref.target_version != RP.RESOLVER_POLICY_VERSION.encode():
+            raise Refusal("resolver policy ref", code="RESOLVER_POLICY_REF_NOT_THE_ADOPTED_ONE")
+        self.policy_registry, self.resolver_policy_ref = registry_port, resolver_policy_ref
+    def _select_policy(self, entry):
+        """A NEW decision's policy step, BEFORE any pin or evaluation. With an admitted registry: the CURRENT entry for the adopted resolver policy must verify exactly (any failure refuses the new decision, nothing is stored) and the dependency's temporal contract must not be superseded/revoked.
+        Returns the exact governed reference to store, or None when no registry is wired. A committed outcome never reaches here (retries and replay return the stored outcome without a registry read)."""
+        if self.policy_registry is None: return None
+        from . import resolver_policy as RP
+        sel = RP.select_resolver_policy(self.policy_registry, self.resolver_policy_ref)
+        if getattr(entry, "temporal_ref", None) is not None: RP.refuse_if_stale(self.policy_registry, entry.temporal_ref)
+        return sel
     def outcome(self, request_id, consumer_id=None):
         """Request-id keyed outcomes (legacy `resolve`) are global to this Gateway. WINDOW outcomes are consumer-local (H1: REQUEST_ID is consumer-local) and are visible only through a consumer-qualified read and only after the durable final store confirmed them."""
         if consumer_id is not None:
@@ -125,7 +145,8 @@ class SimulatedGateway:
         done = self._outcomes.get(request_id)
         if done is not None:                                         # G4: retry returns the identical stored outcome
             return done
-        return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id)
+        sel = self._select_policy(entry)
+        return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id, resolver_policy_ref=sel)
 
     def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument):
         """Contract V0.38 H1: CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed grant for any other consumer is supplied to, or checkable by, this issuer (a registered request manifest names a requester; it is NOT a grant),
@@ -145,12 +166,12 @@ class SimulatedGateway:
         if type(pos) is not int or pos < 0 or type(ref) not in (str, bytes): return None
         return pos, ref
 
-    def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None, ctx=None):
+    def _compute(self, request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, _sink, target_instrument=None, consumer_id=None, ctx=None, resolver_policy_ref=None):
         """Pure evaluation of one dependency at a fence. `_sink(request_id, outcome)` is the ONLY place an outcome is published: `resolve` passes the request-id cache; `resolve_window` passes an identity function so a provisional outcome is NOT visible to any consumer until the durable final store has confirmed it (R36)."""
         from ..timestamps import is_ts as _ists
         def _x(v, t): return v if type(v) is t else None
         ev = dict(consumer_id=_x(consumer_id, str), step_index=_x(step_index, int), data_vintage_mode=_x(data_vintage_mode, str), vintage_ref=_x(entry.vintage_ref, Ref), instrument_id=_x(instrument_id, bytes),
-                  timeframe_id=_x(timeframe_id, bytes), temporal_ref=_x(entry.temporal_ref, Ref), resolver_observed_time=observed_at if _ists(observed_at) else None)      # evidence actually held; None where not supplied
+                  timeframe_id=_x(timeframe_id, bytes), temporal_ref=_x(entry.temporal_ref, Ref), resolver_observed_time=observed_at if _ists(observed_at) else None, resolver_policy_ref=_x(resolver_policy_ref, Ref))      # evidence actually held; None where not supplied
         for _k, _t in (("target_consumer", str), ("manifest_or_dataset_binding_id", str), ("scope", str), ("window_fence_id", str)): ev[_k] = _x((ctx or {}).get(_k), _t)
         _h = self._status_head()
         if _h is not None: ev.update(status_log_position=_h[0], status_log_ref=_h[1])
@@ -279,8 +300,9 @@ class SimulatedGateway:
         _wctx = dict(manifest_or_dataset_binding_id=getattr(identity, "manifest_or_dataset_binding_id", None), scope=getattr(identity, "scope", None), window_fence_id=getattr(identity, "window_fence_id", None),
                      target_consumer=(_h1 or {}).get("TARGET_CONSUMER"))       # identity and the SUPPLIED target (H1 TARGET_CONSUMER) only; absent stays None
         def evaluate():
+            sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
             if prior is None: self.final_store.set_pin(identity, gov, {"observed_at": observed_at, "watermark": self.watermark})   # facts of the FIRST evaluation: immutable, never compared
-            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, lambda rid, o: o, target_instrument, cid, _wctx)   # provisional: published nowhere
+            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel)   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
         out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome

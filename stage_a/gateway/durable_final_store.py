@@ -4,7 +4,7 @@ maps from `list_prefix`, so a restarted process returns the SAME stored outcome 
 ENCODING STATUS: key names and the tagged-JSON outcome codec below are CANDIDATE, UNADMITTED internal encodings (FINAL_RESOLUTION_HASH / PACKAGE_HASH canonical bytes are open item D13). The codec only (de)serialises the closed set of Gateway outcome dataclasses
 it names; an unknown tag, a field-set mismatch or a type outside the set refuses (fail closed). Single process only (D10): this does not provide cross-process atomicity.
 Crash windows: outcome record is written BEFORE the request binding; a crash between them leaves an identity with no binding, which recover() accepts (a later request id simply binds); a binding whose identity record is absent is an IntegrityFailure on recover."""
-import dataclasses, hashlib, json
+import copy, dataclasses, hashlib, json
 from ..errors import Refusal, IntegrityFailure
 from ..schema.encoding import Ref
 from ..schema import objects as O
@@ -18,7 +18,9 @@ _ND_V1 = _ND_V0 | frozenset(("observed_state", "observed_available_asof", "depen
 _ND_V2 = _ND_V1 | frozenset(("consumer_id", "target_consumer", "manifest_or_dataset_binding_id", "scope", "window_fence_id", "step_index", "data_vintage_mode", "vintage_ref", "instrument_id", "timeframe_id", "status_log_position", "status_log_ref", "resolver_observed_time"))      # layout of #407 at 11be3522
 _V038_V0 = frozenset(("request_id", "identity", "status", "target_consumer", "eligibility_as_of_t", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "watermark", "omissions", "reason_codes", "created_ts", "issuer", "bound_health_resolution_ref", "bound_health_resolved_at"))      # before the two retained policy Refs
 _V038_V1 = _V038_V0 | frozenset(("causal_policy_ref", "temporal_contract_ref"))      # with the retained Refs, before `unbound_inputs`
-_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
+_ND_V3 = _ND_V2 | frozenset(("temporal_ref", "source_or_causal_policy_ref"))      # layout of #407 at 867e31ff (before the adopted policy reference and the creation time)
+_V038_V2 = _V038_V1 | frozenset(("unbound_inputs",))      # before resolver_policy_ref / authoritative / verification
+_LEGACY_FIELD_SETS = {C.NonDeliveryResolution: (_ND_V0, _ND_V1, _ND_V2, _ND_V3), V.NonDeliveryResolutionV038: (_V038_V0, _V038_V1, _V038_V2), V.VisibilityWatermark: (frozenset(("status_log_position", "observed_time")),)}      # the ONLY historical layouts that still decode; every other class/field set must match exactly
 
 def encode(x):
     if isinstance(x, bool) or x is None or isinstance(x, (int, str)): return x
@@ -57,6 +59,10 @@ def _expand_historical(j):
             return {"$t": j["$t"], "f": f}
     return j
 
+def _decision_only(j):
+    """The encoded outcome with the two attempt-time facts (creation reading, selected policy reference) neutralised, so two attempts at the SAME decision compare equal."""
+    if isinstance(j, dict) and j.get("$t") == "NonDeliveryResolution" and isinstance(j.get("f"), dict): return {"$t": j["$t"], "f": dict(j["f"], created_ts=None, resolver_policy_ref=None)}
+    return j
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _ident_key(identity): return "final-resolution/id/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _pin_key(identity): return "final-resolution/pin/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
@@ -69,9 +75,9 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
     A failure BEFORE the commit point (read-back proves the record absent) rolls the provisional memory state back; the original error is re-raised and nothing was published.
     A write that RAISED but whose read-back finds the exact record is treated as committed. If the read-back itself fails the identity is HELD (`FINAL_RESOLUTION_RECOVERY_REQUIRED`): no second evaluation, no outcome, until `recover()` rebuilds from the store.
     A failure AFTER the commit point (request binding) keeps the committed identity and outcome in memory (a retry returns it, never re-evaluates) and removes only the request binding it created."""
-    def __init__(self, store, expected_commit=None):
+    def __init__(self, store, expected_commit=None, time_port=None):
         """`expected_commit(request_id, identity) -> bool` is an OPTIONAL SUPPLIED readback (e.g. over the existing durable issued-package records) saying whether a final resolution for this request was ALREADY committed. For an identity this store does not hold: True = the committed record is MISSING (deleted/lost) -> refused BEFORE evaluation and consume; False = genuinely fresh; anything else (non-bool, raising) = HELD. Absent port = legacy behaviour, unchanged. No global sentinel, no blanket deny."""
-        super().__init__(); self._o = store; self._held = set()
+        super().__init__(time_port); self._o = store; self._held = set()
         if expected_commit is not None and not callable(expected_commit): raise Refusal("expected_commit", code="FINAL_RESOLUTION_EXPECTED_COMMIT_PORT_INVALID")
         self._expected = expected_commit
     def _put(self, key, rec, equal=None):
@@ -118,16 +124,23 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if not had_id: self._by_identity.pop(identity, None)
                 if not had_rq: self._req_ids.pop((identity.consumer_id, request_id), None)
             rec = _dump({"identity": encode(identity), "outcome": encode(out)}); k = _ident_key(identity)
+            winner = []
             def same_final(b, _id=identity, _out=out):
-                """REPLAY, not byte equality of a re-encoding: the stored record is the original immutable outcome and is NEVER rewritten. A record committed under an earlier known layout decodes to the same outcome (new optional fields None) and is the SAME decision; a different outcome, a different identity or an unreadable record is a conflict (IntegrityFailure)."""
+                """REPLAY, not byte equality of a re-encoding: the stored record is the original immutable outcome and is NEVER rewritten. A record committed under an earlier known layout decodes to the same outcome (new optional fields None) and is the SAME decision; a different outcome, a different identity or a corrupt record is not.
+                The two decision-time facts of an ATTEMPT (the creation reading and the exact selected policy reference) are not part of WHAT was decided: when the stored record differs from this attempt only in them, the stored (winning) write is retained and its values replace this attempt's; this attempt's reading is discarded."""
                 try:
                     d = json.loads(b)      # TYPE-PRESERVING: compare canonical JSON text (true != 1, 1 != 1.0) after expanding only documented historical-layout defaults; decoded Python equality would treat them as equal
-                    return _dump(d["identity"]) == _dump(encode(_id)) and _dump(_expand_historical(d["outcome"])) == _dump(encode(_out))
+                    if _dump(d["identity"]) != _dump(encode(_id)): return False
+                    st, mine = _expand_historical(d["outcome"]), encode(_out)
+                    if _dump(st) == _dump(mine): return True
+                    if _dump(_decision_only(st)) != _dump(_decision_only(mine)): return False
+                    winner.append(decode(st)); return True
                 except Exception: return False
             try: self._put(k, rec, same_final)
             except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
             except Refusal: undo(); self._held.add(identity); raise
             except BaseException: undo(); raise
+            if winner: out = winner[0]; self._by_identity[identity] = copy.deepcopy(out)      # the WINNING write is the one record: its creation reading and policy reference are the ones retained and returned
             rb = _dump({"consumer_id": identity.consumer_id, "request_id": request_id, "identity_key": k}); rk = _req_key(identity.consumer_id, request_id)
             try: self._put(rk, rb)
             except FinalResolutionWriteNotCommitted as e:

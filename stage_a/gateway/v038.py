@@ -4,12 +4,13 @@ STATUS: field-level conformance objects + pure rules for NON_DELIVERY_RESOLUTION
 OMISSIONS, RESOLUTION_VISIBILITY_WATERMARK, final-resolution identity, settlement delay and forensic classification.
 NOT built here, because no source gives bytes: FINAL_RESOLUTION_HASH / PACKAGE_HASH canonical encoding (open item D13).
 This is NOT a connection to a real Gateway; the resolver in contracts.py remains a simulation."""
-import copy
+import copy, dataclasses
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 from ..errors import Refusal
 from ..schema.encoding import Ref
 from . import contracts as C
+from . import resolver_policy as _RP
 
 NOT_READY, REJECTED, AFTER_CUTOFF = "NOT_READY_REQUIRED_DEPENDENCY", "REJECTED_FAIL_CLOSED", "REQUEST_AFTER_CUTOFF"
 NON_DELIVERY_STATUSES = (NOT_READY, REJECTED, AFTER_CUTOFF)          # V0.38: "the smallest status set"; SUPERSEDED is not one
@@ -80,6 +81,9 @@ class NonDeliveryResolutionV038:
     issuer: str = "TRACKER_CONSUMER_GATEWAY"
     bound_health_resolution_ref: Optional[Ref] = None; bound_health_resolved_at: Optional[int] = None
     unbound_inputs: Tuple[str, ...] = ()      # names of values supplied by the CALLER that the Gateway did not hold (never bound to a governed source); empty only for a record built entirely from held facts
+    resolver_policy_ref: Optional[Ref] = None      # Step 1: the EXACT governed reference of the adopted resolver policy the decision was made under (stored on the compact outcome at finalization)
+    authoritative: bool = False      # True ONLY for a completion whose every value is held or verified from an admitted entry (no unbound input) over a compact outcome with a recorded creation time and recorded policy; a synthetic projection is False
+    verification: Tuple[Tuple[str, str], ...] = ()      # how each recorded reference verified at completion: (reference type, CURRENT | HISTORICAL_SUPERSEDED)
     causal_policy_ref: Optional[Ref] = None; temporal_contract_ref: Optional[Ref] = None      # the Refs the Gateway held behind SOURCE/VINTAGE/CAUSAL_POLICY_ID and TEMPORAL_CONTRACT_ID (evidence; the ID strings are supplied and unverifiable against them: no source defines the mapping)
     def __post_init__(self):
         for n in ("request_id", "status", "target_consumer", "causal_policy_id", "resolver_policy_id", "temporal_contract_id", "issuer"):      # R56 s36 (Contract V0.38 NON_DELIVERY_RESOLUTION field list): exact non-empty str
@@ -94,6 +98,9 @@ class NonDeliveryResolutionV038:
         if type(self.unbound_inputs) is not tuple or any(type(n) is not str or not n for n in self.unbound_inputs): raise Refusal("unbound_inputs", code="NON_DELIVERY_UNBOUND_INPUTS_MALFORMED")
         for _n in ("causal_policy_ref", "temporal_contract_ref"):
             if getattr(self, _n) is not None and type(getattr(self, _n)) is not Ref: raise Refusal(_n, code="NON_DELIVERY_POLICY_REF_MALFORMED")
+        if type(self.authoritative) is not bool or (self.resolver_policy_ref is not None and type(self.resolver_policy_ref) is not Ref): raise Refusal("authoritative", code="NON_DELIVERY_AUTHORITATIVE_MALFORMED")
+        if type(self.verification) is not tuple or any(type(v) is not tuple or len(v) != 2 or type(v[0]) is not str or type(v[1]) is not str for v in self.verification): raise Refusal("verification", code="NON_DELIVERY_AUTHORITATIVE_MALFORMED")
+        if self.authoritative and (self.unbound_inputs or self.resolver_policy_ref is None or not self.verification): raise Refusal("authoritative completion", code="AUTHORITATIVE_COMPLETION_HAS_UNBOUND_INPUTS")      # fail closed: a record that claims authority carries none of the caller's unbound values
         if self.bound_health_resolution_ref is not None and type(self.bound_health_resolution_ref) is not Ref: raise Refusal("bound_health_resolution_ref", code="NON_DELIVERY_HEALTH_EVIDENCE_MALFORMED")
         if any(c in HEALTH_INFORMED_REASONS for c in tuple(self.reason_codes) + tuple(o.reason_code for o in self.omissions)) and (self.bound_health_resolution_ref is None or self.bound_health_resolved_at is None):
             raise Refusal("health-informed non-delivery without Health ref/time", code="NON_DELIVERY_HEALTH_EVIDENCE_REQUIRED")      # source: "BOUND_HEALTH_RESOLUTION_REF and BOUND_HEALTH_RESOLVED_AT where Health resolution is part of the failure decision"
@@ -139,8 +146,11 @@ class FinalResolutionStore:
     (it would otherwise recurse or double-evaluate), the request id is RESERVED for the identity before evaluation (nested or concurrent calls with the same request id and another identity are refused; a failed call releases only a reservation it created), an evaluator that raises stores nothing (the identity stays unresolved and a
     later call may evaluate again), and an evaluator that returns None is refused (None cannot be told apart from 'no outcome').
     Nothing here protects against two processes or a restart: the map is in memory. That is an unresolved provider decision."""
-    def __init__(self):
+    def __init__(self, time_port=None):
         import threading
+        from ..coordination import attempt_time as _AT
+        if time_port is not None: _AT.port_ok(time_port)          # the governed Tracker UTC time port (SUPPLIED; a `clocks.Clock` identity clock is refused). None = no admitted clock: compact refusals are finalized with an UNRECORDED creation time
+        self._time = time_port
         self._lock = threading.RLock()
         self._by_identity: Dict[FinalResolutionIdentity, object] = {}
         self._req_ids: Dict[tuple, FinalResolutionIdentity] = {}      # key = (consumer_id, request_id): H1 REQUEST_ID is consumer-local
@@ -168,6 +178,7 @@ class FinalResolutionStore:
                 out = evaluate()
                 if out is None:
                     raise Refusal(identity, code="EVALUATOR_RETURNED_NO_OUTCOME")
+                out = self._stamp_creation(out)                       # Option A: ONE reading of the governed time port for THIS finalization attempt (a retry of a committed outcome never gets here)
                 self._by_identity[identity] = copy.deepcopy(out)      # R35: the evaluator's object is NOT aliased into the immutable final store
                 return copy.deepcopy(self._by_identity[identity])
             except BaseException:
@@ -176,6 +187,14 @@ class FinalResolutionStore:
                 raise
             finally:
                 self._inflight.discard(identity)
+    def _stamp_creation(self, out):
+        """Compact refusals only (a Binding carries no creation time here). No port => the record keeps created_ts None (NOT_RECORDED) permanently. A port that raises or returns anything but a fresh non-negative int64 REFUSES this attempt (nothing is stored); it is never downgraded to NOT_RECORDED."""
+        if self._time is None or type(out) is not C.NonDeliveryResolution or out.created_ts is not None: return out
+        from ..coordination import attempt_time as _AT
+        try: t = _AT.mint_fresh(self._time, set())
+        except Refusal: raise
+        except Exception as e: raise Refusal("creation clock", code="CREATION_CLOCK_UNAVAILABLE") from e
+        return dataclasses.replace(out, created_ts=t)
     def outcomes(self):
         """Detached read-only list of (identity, outcome) in no promised order (callers sort)."""
         with self._lock: return [(i, copy.deepcopy(o)) for i, o in self._by_identity.items()]
@@ -287,15 +306,23 @@ def check_h1_ml_binding(fields: dict, bound_manifest_class, bound_generation_aut
 
 def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIdentity] = None, key: Optional[ExpectedDependencyKey] = None, wm: Optional[VisibilityWatermark] = None,
             target_consumer: Optional[str] = None, causal_policy_id: Optional[str] = None, resolver_policy_id: Optional[str] = None, temporal_contract_id: Optional[str] = None, created_ts: Optional[int] = None,
-            observed_state: Optional[str] = None, observed_asof: Optional[int] = None, stored_identity: Optional[FinalResolutionIdentity] = None) -> NonDeliveryResolutionV038:
+            observed_state: Optional[str] = None, observed_asof: Optional[int] = None, stored_identity: Optional[FinalResolutionIdentity] = None,
+            admitted=None, authoritative: bool = False) -> NonDeliveryResolutionV038:
     """Convert a stored compact outcome. Every value the Gateway HELD is taken from `nd`; a caller argument may supply a value the Gateway did not hold, never contradict one it did. Values that no source-backed input yields
     (policy ids, temporal contract id, created_ts) have NO default: absent => refusal naming them. Health fields come only from nd.
     `stored_identity` is the committed envelope identity the final store recovered for this window (earlier compact layouts do not carry it inside nd): it is HELD, governs the identity, is checked against any nd-held part, and any supplied identity must agree with it (a supplied manifest may be omitted, never differ, and never contradict a genuinely absent one)."""
-    unbound = ["causal_policy_id", "resolver_policy_id", "temporal_contract_id", "created_ts"]      # never held by the Gateway: always caller-supplied
+    unbound = []      # names of values the CALLER supplied that the Gateway did not hold and no admitted entry verified
     def pick(name, held, arg):
         if held is not None and arg is not None and held != arg: raise Refusal(name, code="TO_V038_EVIDENCE_CONFLICT")
         if held is None and arg is not None: unbound.append(name)
         return held if held is not None else arg
+    if admitted is not None and type(admitted) is not _RP.AdmittedIds: raise Refusal("admitted", code="TO_V038_ADMITTED_NOT_EXACT")
+    if authoritative and (admitted is None or getattr(nd, "created_ts", None) is None or getattr(nd, "resolver_policy_ref", None) is None): raise Refusal("authoritative completion", code="AUTHORITATIVE_COMPLETION_NOT_ADMITTED")      # checked FIRST: a record with no recorded creation time or policy can never complete authoritatively, whatever else is supplied
+    # ID strings come ONLY from verified entries when `admitted` is given (a supplied one must equal it); otherwise they are caller values, labelled unbound (a synthetic projection)
+    causal_policy_id = pick("causal_policy_id", getattr(admitted, "causal_policy_id", None), causal_policy_id)
+    resolver_policy_id = pick("resolver_policy_id", getattr(admitted, "resolver_policy_id", None), resolver_policy_id)
+    temporal_contract_id = pick("temporal_contract_id", getattr(admitted, "temporal_contract_id", None), temporal_contract_id)
+    created_ts = pick("created_ts", getattr(nd, "created_ts", None), created_ts)      # the stored winning-write reading is HELD; a different supplied value conflicts; a missing one is never invented
     for n, v in (("causal_policy_id", causal_policy_id), ("resolver_policy_id", resolver_policy_id), ("temporal_contract_id", temporal_contract_id), ("created_ts", created_ts)):
         if v is None: raise Refusal(n, code="TO_V038_HELD_INPUT_NOT_SUPPLIED")
     g = lambda n: getattr(nd, n, None)
@@ -344,10 +371,14 @@ def to_v038(nd: "C.NonDeliveryResolution", identity: Optional[FinalResolutionIde
     wm = VisibilityWatermark(pos, obs, ref)
     observed_state = pick("observed_state", g("observed_state"), observed_state); observed_asof = pick("observed_available_asof", g("observed_available_asof"), observed_asof)
     om = StructuredOmission(nd.feature_id, nd.feature_version, nd.reason, key, observed_state, observed_asof, g("dependency_ref"))
+    if authoritative:
+        if admitted is None or getattr(nd, "created_ts", None) is None or getattr(nd, "resolver_policy_ref", None) is None: raise Refusal("authoritative completion", code="AUTHORITATIVE_COMPLETION_NOT_ADMITTED")
+        if unbound: raise Refusal(",".join(dict.fromkeys(unbound)), code="AUTHORITATIVE_COMPLETION_HAS_UNBOUND_INPUTS")
     return NonDeliveryResolutionV038(nd.request_id, identity, status_for_reason(nd.reason), target_consumer, nd.fence,
                                      causal_policy_id, resolver_policy_id, temporal_contract_id, wm, (om,), (nd.reason,), created_ts,
                                      bound_health_resolution_ref=g("bound_health_resolution_ref"), bound_health_resolved_at=g("bound_health_resolved_at"),
-                                     causal_policy_ref=g("source_or_causal_policy_ref"), temporal_contract_ref=g("temporal_ref"), unbound_inputs=tuple(dict.fromkeys(unbound)))
+                                     causal_policy_ref=g("source_or_causal_policy_ref"), temporal_contract_ref=g("temporal_ref"), unbound_inputs=tuple(dict.fromkeys(unbound)),
+                                     resolver_policy_ref=g("resolver_policy_ref"), authoritative=bool(authoritative), verification=tuple(getattr(admitted, "verification", ())))
 
 # ---- BOTH: one request, two consumers -> two separate packages, bindings and final resolutions -------------------------------
 # Connected Contract V0.37 H1: CONSUMER_ID = FW | ML | other authorized consumer; PACKAGE_CLASS = FW_PACKAGE | ML_PACKAGE | NEUTRAL...;
