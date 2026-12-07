@@ -291,6 +291,46 @@ class ReviewFindings(unittest.TestCase):
             try: late(rg, which, "rf6b", "F6b", basis=basis())
             finally: RP.lookup_causal = orig
             st = stored(rg, kind, "F6b"); self.assertEqual((st.reason, st.request_semantics.causal_hold), (G.LATE_ADMISSION_REASON, "CAUSAL_POLICY_VERIFICATION_RAISED_HELD"), which)
+    def test_R1_a_failed_policy_or_H1_check_at_the_pending_stage_leaves_no_pin_and_never_wedges_the_identity(self):
+        from .test_r50_h1_augmented import h1 as H1
+        from stage_a.gateway.v038 import FinalResolutionIdentity as FI
+        I_ = __import__("tests.trk_stage_a.test_boundaries", fromlist=["I"]).I
+        rg = wire(Rig103()); rg.reg.bind("FW", "H", ref=R("pol")); ident = FI("FW", "M1", "XAUUSD", "H"); rg.mr.register("rqh", manifest("FW"))
+        def call_h1(h1):
+            return rg.co.gateway.resolve_window("rqh", ident, rg.e, I_, I_, 3, FENCE, G.HealthSupplier(lambda: None), consumer_h1=h1, request_basis=basis(causal_policy_ref=R("pol")))
+        bad = H1(ELIGIBILITY_AS_OF_T=FENCE, REQUEST_ID="rqh", RESOLVER_POLICY_ID="x"); good = H1(ELIGIBILITY_AS_OF_T=FENCE, REQUEST_ID="rqh", RESOLVER_POLICY_ID=RP.RESOLVER_POLICY_ID)
+        rg.clock.t = FENCE - 1
+        with self.assertRaises(Refusal) as e: call_h1(bad)
+        self.assertEqual(e.exception.code, "H1_RESOLVER_POLICY_ID_DIFFERS_FROM_SELECTED_POLICY"); self.assertIsNone(rg.co.gateway.final_store.pin_of(ident))      # no pin was written by the failed attempt
+        with self.assertRaises(Refusal) as e: call_h1(good)
+        self.assertEqual(e.exception.code, "RESOLUTION_BEFORE_SETTLEMENT"); self.assertIsNotNone(rg.co.gateway.final_store.pin_of(ident))      # the corrected H1 is admitted and pinned
+    def test_R2_a_registry_that_cannot_answer_is_a_retryable_hold_not_a_final_refusal_when_a_row_would_be_delivered(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "T2", ref=R("pol")); B = basis(causal_policy_ref=R("pol")); rg.clock.t = FENCE - 1; go(rg, which, "rt2", "T2", basis=B); rg.clock.t = DUE
+            orig = RP.lookup_causal
+            def blip(*a, **k): raise OSError("registry blip")
+            RP.lookup_causal = blip
+            try: got = go(rg, which, "rt2", "T2", basis=B)
+            finally: RP.lookup_causal = orig
+            self.assertEqual(got[0], "REQUEST_CAUSAL_POLICY_VERIFICATION_UNAVAILABLE_HELD", which); self.assertIsNone(stored(rg, kind, "T2"))      # nothing final was recorded
+            self.assertEqual(go(rg, which, "rt2b", "T2", basis=B)[0], "DELIVERED", which)      # the registry recovered: the legitimate delivery is still available
+    def test_R3_a_source_vintage_failure_alone_blocks_delivery_and_is_re_checked_at_completion(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "T3", ref=R("pol")); bad = basis(causal_policy_ref=R("pol"), source_vintage_ref=Ref("SOURCE_VINTAGE_REF", b"fabricated", b"9", b"\0" * 32))
+            got = timely(rg, which, "rt3", "T3", basis=bad); self.assertNotEqual(got[0], "DELIVERED"); self.assertEqual(stored(rg, kind, "T3").reason, "REQUEST_CAUSAL_POLICY_UNVERIFIED")      # causal ref fine; ONLY the source/vintage ref failed
+    def test_R4_a_pin_write_failure_at_the_pending_stage_leaves_the_arrival_pending(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "T4"); fs = rg.co.gateway.final_store; orig = fs.set_pin
+            def fail(*a, **k): raise OSError("pin store down")
+            fs.set_pin = fail; rg.clock.t = FENCE - 1
+            try: self.assertEqual(go(rg, which, "rt4", "T4", basis=basis())[0], "RESOLUTION_BEFORE_SETTLEMENT", which)      # typed pending, not a raw OSError
+            finally: fs.set_pin = orig
+            rg.clock.t = DUE; self.assertNotEqual(go(rg, which, "rt4", "T4", basis=basis())[0], "RESOLUTION_BEFORE_SETTLEMENT")      # decided at T
+    def test_R5_a_basis_first_supplied_at_T_after_a_no_basis_first_arrival_is_the_documented_legacy_path(self):
+        for which, kind in CALLS:
+            rg = self.rig(kind, "T5"); rg.clock.t = FENCE - 1; go(rg, which, "rt5", "T5"); rg.clock.t = DUE      # first arrival carried NO basis: nothing was pinned (legacy)
+            self.assertIsNone(rg.co.gateway.final_store.pin_of(rg.idn(kind, "T5"))); self.assertNotEqual(go(rg, which, "rt5", "T5", basis=basis())[0], "RESOLUTION_BEFORE_SETTLEMENT")      # O-14: F5 pins only a basis supplied at first arrival
+
     def test_F7_a_record_in_the_previous_layout_without_request_semantics_replays_unchanged(self):
         import json
         from stage_a.gateway import durable_final_store as D

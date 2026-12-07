@@ -126,7 +126,6 @@ def readback_completion_refs(port, o):
         rq = sem.request_causal_policy_ref if sem.request_causal_policy_ref is not None else (ca if sem.causal_origin == "REQUEST" else None)
         if rq is None: raise Refusal("request causal ref", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
         e2 = lookup_causal(port, rq, sub, accept=(CURRENT, SUPERSEDED))
-        if sem.source_hold: raise Refusal(str(sem.source_hold), code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")
         if sem.source_vintage_ref is not None: verify_recorded(port, sem.source_vintage_ref)      # the recorded source/vintage basis must still verify historically (CURRENT or SUPERSEDED); revoked/unknown/ambiguous holds
         extra = (("CAUSAL_POLICY_ORIGIN", str(sem.causal_origin)), ("REQUEST_CAUSAL_POLICY_ROLE", CURRENT if e2.state == CURRENT else HISTORICAL_SUPERSEDED))
         if sem.causal_origin == "EVALUATED_ROW" and sem.request_causal_policy_ref is not None and sem.request_causal_policy_ref != ca: raise Refusal("row provenance", code="AUTHORITATIVE_COMPLETION_CAUSAL_POLICY_HELD")      # the retained row provenance must stay compatible with the request

@@ -203,6 +203,12 @@ class SimulatedGateway:
         if type(tref) is not Ref: raise Refusal("temporal ref", code="GOVERNED_REF_MALFORMED")
         RP.require_current_ref(self.policy_registry, tref)
         return sel
+    def _check_h1_policy(self, request_id, h1, governed):
+        """GOVERNED new window with an H1 handoff: the H1's own resolver-policy ID must be the adopted policy's ID (Contract V0.38 H1 RESOLVER_POLICY_ID; P6) BEFORE the pin, the outcome or the H1 is written."""
+        if governed and h1 is not None:
+            from . import resolver_policy as _RP
+            _hid = h1.get("RESOLVER_POLICY_ID")
+            if type(_hid) is not str or _hid != _RP.RESOLVER_POLICY_ID: raise Refusal(request_id, code="H1_RESOLVER_POLICY_ID_DIFFERS_FROM_SELECTED_POLICY")
     def _request_semantics(self, basis, entry, identity):
         """G1/G4 at a NEW decision: build the `RequestBasisFacts` to record. The causal-policy reference the exact request/manifest pins is read back from the admitted registry by its FULL identity and must be bound by that registry to the causal-policy ROLE and to this consumer, dependency, scope and window. Candidates by origin: the manifest/request binding's own reference, the entry's vintage reference (ONLY when the basis names that origin) or the causal link the registry holds on the bound temporal contract (ONLY when the basis names that origin). A second supplied representation must agree.
         Anything missing, ambiguous, revoked, unknown, wrong-role, unbound or unverifiable records the compact refusal with `causal_hold` and NO reference: authoritative completion is then held. A mode word, a resolver-policy ID, an arbitrary vintage artifact or a placeholder is never a causal policy. No dependency or Health work happens here."""
@@ -314,6 +320,8 @@ class SimulatedGateway:
         ev.update(observed_available_asof=row.available_asof, dependency_ref=row.canonical_transition_ref)
         if sem is None: ev.update(source_or_causal_policy_ref=_x(row.source_or_causal_policy_ref, Ref))      # legacy route (no request basis): the selected row's own facts, as before
         elif distinct:
+            _tr = ("GOVERNED_REF_UNVERIFIABLE", "CAUSAL_POLICY_VERIFICATION_RAISED_HELD", "SOURCE_VINTAGE_VERIFICATION_RAISED_HELD", "GOVERNED_REF_PORT_NOT_SUPPLIED_HELD")
+            if sem.causal_hold in _tr or sem.source_hold in _tr: raise Refusal(str(sem.causal_hold or sem.source_hold), code="REQUEST_CAUSAL_POLICY_VERIFICATION_UNAVAILABLE_HELD")      # re-review M2: a registry that could not ANSWER is a retryable technical hold (no final record), exactly like the same fault in `_select_policy`; only a DEFINITIVE negative answer is a final refusal
             if (sem.causal_hold and sem.causal_hold != "CAUSAL_POLICY_REQUEST_REFERENCE_ABSENT_HELD") or sem.source_hold: return nd("REQUEST_CAUSAL_POLICY_UNVERIFIED")      # review F1: a request that PINNED a causal reference (or source/vintage basis) that did not verify cannot be shown compatible with the row: fail closed, never deliver. A basis that pins NO causal reference has nothing to be incompatible with.
             # G1: a row the Gateway SELECTED keeps its OWN causal reference, which must be compatible with the governed request; an ineligible row was never selected, so the REQUEST policy stays the recorded one
             if sem.request_causal_policy_ref is not None and _x(row.source_or_causal_policy_ref, Ref) != sem.request_causal_policy_ref: return nd("ROW_CAUSAL_POLICY_INCOMPATIBLE_WITH_REQUEST")
@@ -453,13 +461,13 @@ class SimulatedGateway:
             if self.settlement is None and self.legacy_fixture_scope is None: raise Refusal(request_id, code="SETTLEMENT_NOT_WIRED_HELD")      # BATCH 103 item 1 (decision 3): a FRESH governed identity never silently takes the earlier route because a port is missing; stored final decisions are replayed before this runs, and only an explicitly scoped legacy fixture may decide without settlement
             try: settle = self._admit(identity, fence) if self.settlement is not None else None
             except Refusal as _e:
-                if basis is not None and prior is None and _e.code == "RESOLUTION_BEFORE_SETTLEMENT": self.final_store.set_pin(identity, gov, {"observed_at": None, "watermark": self.watermark})      # review F5: the request basis supplied at the FIRST arrival is pinned with the admission, so a different basis before T is refused, not accepted (a legacy no-basis arrival is unchanged)
-                raise      # decision 3: governed FIRST admission, recorded before any registry/Health/status read (an outage elsewhere must not turn a timely arrival late); holds until T
+                if basis is not None and prior is None and _e.code == "RESOLUTION_BEFORE_SETTLEMENT":
+                    self._select_policy(entry); self._check_h1_policy(request_id, _h1, True)      # re-review M1: the checks that precede the pin at the decision run BEFORE the early pin, so a failure there leaves no pin and the identity is never wedged (the arrival is already recorded by `_admit`)
+                    try: self.final_store.set_pin(identity, gov, {"observed_at": None, "watermark": self.watermark})      # review F5: the request basis supplied at the FIRST arrival is pinned with the admission, so a different basis before T is refused; a legacy no-basis arrival is unchanged. A failed write leaves the arrival pending (the pin is written at the decision).
+                    except Exception: pass
+                raise
             sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
-            if sel is not None and _h1 is not None:                                       # GOVERNED new window with an H1 handoff: the H1's own resolver-policy ID must be the verified policy's ID (Contract V0.38 H1 RESOLVER_POLICY_ID; P6) BEFORE the pin, the outcome or the H1 is written
-                from . import resolver_policy as _RP
-                _hid = _h1.get("RESOLVER_POLICY_ID")
-                if type(_hid) is not str or _hid != _RP.RESOLVER_POLICY_ID: raise Refusal(request_id, code="H1_RESOLVER_POLICY_ID_DIFFERS_FROM_SELECTED_POLICY")
+            self._check_h1_policy(request_id, _h1, sel is not None)
             obs = observed_at
             if settle is not None:      # decision 4/3: the resolver's observation point of a settled window is T = F + S, derived from certified inputs; a caller label can neither supply nor contradict it
                 if observed_at is not None and observed_at != settle["due"]: raise Refusal(request_id, code="OBSERVED_AT_IS_NOT_THE_SETTLEMENT_POINT")

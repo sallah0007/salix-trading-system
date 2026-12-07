@@ -59,13 +59,12 @@ def merge(explicit, from_mf, mode_arg):
         for f in ("mode", "source_vintage_ref", "causal_policy_ref"):
             if getattr(first, f) != getattr(other, f) and getattr(first, f) is not None and getattr(other, f) is not None: return RequestBasis(held="REQUEST_BASIS_REPRESENTATIONS_DISAGREE")
         if first.query != other.query or first.purpose != other.purpose: return RequestBasis(held="REQUEST_BASIS_REPRESENTATIONS_DISAGREE")
-    derived = {c.causal_origin for c in cands if c.causal_origin in ("ENTRY_VINTAGE_REF", "TEMPORAL_CONTRACT_LINK")}      # at most one: the manifest side always carries MANIFEST_VINTAGE_REQUIREMENT
     if mode_arg is not None and mode_arg != first.mode: return RequestBasis(held="REQUEST_BASIS_MODE_REPRESENTATIONS_DISAGREE")
     def pick(f):
         for b in cands:
             if getattr(b, f) is not None: return getattr(b, f)
         return None
-    return RequestBasis(mode=first.mode, source_vintage_ref=pick("source_vintage_ref"), causal_policy_ref=pick("causal_policy_ref"), causal_origin=(next(iter(derived)) if derived else first.causal_origin), second_causal_policy_ref=pick("second_causal_policy_ref"),
+    return RequestBasis(mode=first.mode, source_vintage_ref=pick("source_vintage_ref"), causal_policy_ref=pick("causal_policy_ref"), causal_origin=first.causal_origin, second_causal_policy_ref=pick("second_causal_policy_ref"),
                         query=first.query, purpose=first.purpose, origin=first.origin)
 
 def semantic_refusal(b):
