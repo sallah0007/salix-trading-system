@@ -1,74 +1,56 @@
-# Step 1 — decision proposal for owner sign-off (PENDING ADOPTION)
+# Step 1 — decision note for owner sign-off (PENDING ADOPTION; revised after Manager readback, PR comment 7471392769)
 
-Coder finding only. Nothing here is adopted, no value is minted, no gate, hold, acceptance or stage changes, and a merge of this note clears nothing. Step 1 stays OPEN; Step 2 (A07) stays queued; D13 and the other held rows are unchanged. Base: PR #407 at f1a5e2df (CI-verified by the Manager). Evidence class for every statement below: **directly read** this session (I opened the texts); nothing is a count I derived. Sources are cited by Drive ID and heading, never copied.
+Coder finding only. Nothing here is adopted, no value is minted, no gate, hold, acceptance or stage changes, and a merge clears nothing. Step 1 stays OPEN; Step 2 (A07) waits for full Step 1 review; D13 and rows 4-9 of BATCH 89 are unchanged. No private source text is copied here: sources are cited by Drive ID, heading and (where the Manager gave them) Docs character offset, and every rule below is in my own words. Evidence class: **directly read** this session (not a count I derived). The Manager's Docs offsets are export-dependent; my text export places the same sentences at different offsets, so I verified each passage by its text and cite heading plus the Manager's offset.
 
-Sources opened: Connected Contract V0.38 (Drive `1neiQsQ9AG-QKdyMgOqJxXE026D0uY___yhfGaTlIJ8Y`; headings "GENUINELY NEW NARROW OUTPUT — NON_DELIVERY_RESOLUTION", "CLOCK CONSISTENCY", "A. CONSUMER_BINDING REQUIRED FIELD LIST", "B. HEALTH_RESOLUTION_SNAPSHOT — OPERATIVE SCHEMA", the Gateway ownership paragraph, the Registry-lookup paragraph); Build Plan (Drive `1CVUUPJ4GSOqQiDxZgsFjzu6_R0dKZU9Tn_nEnaBHyRo`, section 5.5A AVAILABLE_ASOF OWNERSHIP, section 11.1); Frozen Tracker architecture (Drive `1eZThdektQNUc5uCNOM96K_rquZYOBoPMonjI3kX4CHo`, headings on authority-transition evidence truth, authoritative write-path integrity, resolver determinism, historical replay / stale state); repo `tracker_identity/policy_registry.py`, `stage_a/coordination/attempt_time.py`, `stage_a/clocks.py`, `stage_a/timestamps.py`, `stage_a/gateway/v038.py`, `stage_a/schema/candidate_code_tables.py`.
-**Not found:** the Build Plan "Tracker common role" passage and a separate "Registry s12" text that the Manager's note cites. I could not open them (INSUFFICIENT_EVIDENCE); I rely on the Contract's own sentence that the Consumer Gateway is Tracker-owned.
+## 0. Corrections to the previous version (f1c6a4bf)
+1. **Ownership sources.** The "Tracker common role" sentence is in the Integrated Blueprint V1.2 (Drive `1xf9Lv0qCoUkGaJ5k_MBDvOzm_W19SosiDZMey454wRA`, Docs chars 740691 and 764766 per the Manager; I read the sentence that makes Tracker the Gateway owner), not the Build Plan. Registry section 12 "Consumer Gateway" is in the frozen Tracker Registry (Drive `1eZThdektQNUc5uCNOM96K_rquZYOBoPMonjI3kX4CHo`, char 33385; its requirement that the immutable response identify request/resolver policy IDs and hashes is at 34460). These identify the **functional owner**. They do **not** appoint a policy approver.
+2. **Roles.** The Gateway continues to issue the individual outcome (ISSUER stays the fixed Gateway value). Per the Manager's recommendation: Sallah approves the named policy; the Manager records its version. Proposed identifier (Manager's recommendation, **not adopted**): `tracker.gateway.resolver`, version `1`.
+3. **Time semantics.** The creation reading is the clock value carried by the write that wins the once-only commit. A losing attempt's reading is discarded. No one may call it the exact durable commit instant unless the supplied time port carries a documented timing guarantee (the existing per-attempt protocol only says: a fresh value per attempt, authoritative only if that write succeeds).
+4. **The slash.** Contract V0.38 (Drive `1neiQsQ9AG-QKdyMgOqJxXE026D0uY___yhfGaTlIJ8Y`, char 8829) lists "TEMPORAL_CONTRACT_ID / decision-window or fence identity". That line alone cannot show that one ID names both a reusable temporal contract and an individual window. I keep both facts distinguishable: in the code they are separate (`temporal_contract_id` and `identity.window_fence_id`). Interpretation belongs to the V0.38 source owner.
+5. **Existing v1 content.** The required-dependency degraded outcome and the optional-degraded condition (Contract char 9714) and the conditional Health evidence (char 28605) are cited below as existing frozen content, not as proposals. Undocumented reason cases and any stronger fail-closed rule stay explicit spec decisions.
 
-## 1. Resolver policy ID/version, governing record, and who issues vs approves
+## 1. Candidate v1 resolver policy text (DRAFT compilation of already-frozen rules; adopts nothing, creates no rule)
+Proposed name: `tracker.gateway.resolver` v1 (pending adoption). Clauses, each with its frozen locator:
+- **P1 One final outcome.** For one consumer, manifest/dataset binding, scope and decision-window/fence, the Gateway stores exactly one final outcome (a binding or a non-delivery record), never both; technical retries return the stored outcome. (Contract, section "exactly one final resolution", near char 9714+.)
+- **P2 Eligibility.** A required dependency is eligible only if its authoritative AVAILABLE_ASOF is strictly before the snapshot fence; settlement delay never widens the set; comparisons use the governed Tracker time source. (Contract, cutoff / clock-consistency sections.)
+- **P3 Required dependency.** If a REQUIRED dependency is missing or ineligible, including DEGRADED_NOT_CURRENT, the Gateway emits a non-delivery record with status NOT_READY_REQUIRED_DEPENDENCY and the applicable reason code, unless a stronger fail-closed authority reason applies. There is no degraded delivery state for a required dependency. (Contract char 9714; the generic-dependency-presence section.)
+- **P4 Optional dependency.** Optional degraded use is governed only by OPTIONAL_DEGRADED_POLICY_REF where it already applies; an optional missing/stale feature may degrade only if the immutable manifest explicitly permits it. (Contract char 9714; Frozen Tracker, consumer bind section.)
+- **P5 Health.** A required feature that is unavailable, stale, unhealthy or ineligible refuses the bind (Frozen Tracker, consumer bind section). A non-delivery decided from Health carries the bound Health resolution reference and resolved-at time. A bind-time Health snapshot is immutable, Gateway-minted, and records the resolver policy ID and version, the Health events actually resolved, the states, any UNKNOWN/degraded condition and the governed permission or consequence reference when use proceeded. (Contract char 28605.)
+- **P6 Policy identity.** Records name RESOLVER_POLICY_ID; the immutable response identifies request and resolver policy IDs and hashes. (Contract field lists; Registry s12, char 34460.)
+- **P7 Replay.** Replay keeps the exact historical policy identity; current authorization resolves current fresh policy state; a stale cached policy cannot authorize. (Frozen Tracker, historical-replay and authority-transition sections.)
+- **P8 Issuer.** ISSUER = TRACKER_CONSUMER_GATEWAY on every Gateway-issued record. Already enforced and tested.
+- **P9 Immutability.** A stored outcome and a Health snapshot are never rewritten; a late dependency never re-resolves an expired window.
 
-**The source already prescribes**
-- RESOLVER_POLICY_ID is a required field of NON_DELIVERY_RESOLUTION and of CONSUMER_BINDING. The Gateway-minted Health snapshot pairs RESOLVER_POLICY_ID with RESOLVER_POLICY_VERSION and RESOLVED_AT, and the response package carries request/resolver policy IDs and hashes.
-- ISSUER = TRACKER_CONSUMER_GATEWAY, a fixed value. It is **already wired and tested** (`v038.py` default and check; conformance tests). It names who minted the record, nothing else.
-- Policy approval is an authority transition that needs evidence resolving to authoritative current evidence ("signed != valid; authorized actor != verified evidence"). Historical replay keeps the exact governing identities of the time; a stale cached policy may not authorize.
+**Not part of v1 (held as explicit spec decisions):** what counts as a "stronger fail-closed authority reason"; the status for Health-unacceptable and other Gateway-integrity reasons; any optional-dependency handling beyond P4; the REQUEST_AFTER_CUTOFF trigger (D12-prime); the policy's hash bytes (adjacent to D13).
 
-**The source does not prescribe:** the ID string, the version scheme, where the governing record lives, who approves, or what bytes the policy hash covers. "Functional owner" (the Gateway) is not an approver.
+## 2. Cross-check: required-degraded outcome vs the actual ordinary mapping (`v038.status_for_reason`, `contracts._compute`)
+| Ordinary reason | Current status | Frozen clause | Result |
+|---|---|---|---|
+| REQUIRED_DEPENDENCY_ABSENT, NOT_AVAILABLE_BEFORE_FENCE, LATE_VISIBILITY | NOT_READY | P3 (missing/ineligible required) | conforms |
+| CHAIN_STATUS_NOT_CURRENT:DEGRADED_NOT_CURRENT | NOT_READY | P3 names it | **conforms** (new end-to-end test through the real Gateway) |
+| CHAIN_STATUS_NOT_CURRENT:CATCHING_UP / HALTED | NOT_READY | P3 "otherwise ineligible"; whether HALTED (terminal) is "stronger" is undefined | conforms to the default; HALTED question held |
+| HEALTH_UNACCEPTABLE, HEALTH_SNAPSHOT_NOT_CURRENT_AT_USE, HEALTH_NOT_RESOLVED_BEFORE_FENCE | REJECTED_FAIL_CLOSED | P3 default is NOT_READY "unless stronger"; P5 says refuse bind; neither defines the exception | **not uniquely determined; HELD** |
+| Health unavailable/integrity reasons (malformed, not confirmed, unbound, mismatch, shape-only) | REJECTED | same exception, undefined | HELD |
+| STALE_WATERMARK, STATUS_* source reasons, NO_STATUS_AUTHORITY_FACT, CROSS_INSTRUMENT_DENIED, FENCE_MALFORMED, MULTIPLE_CANDIDATES, DATA_VINTAGE_MODE_MISMATCH | REJECTED | no Gateway clause maps them | HELD (unknown reasons already fail closed) |
 
-**Proposed (pending adoption)**
-- Two separate roles on the record. ISSUER stays the constant above. POLICY_APPROVER is a different, named governed role. My suggestion: Manager records it in Drive, Owner approves. You name it.
-- Home: one entry per (RESOLVER_POLICY_ID, RESOLVER_POLICY_VERSION), following the existing `policy_registry.py` pattern (id+version key, hash derived from governed content, never edited in place, unknown refuses).
-- Candidate wording, **PROPOSED, NOT ADOPTED, not in code:** `RESOLVER_POLICY_ID = tracker.gateway.resolver`, `RESOLVER_POLICY_VERSION = 1` (same shape as the existing `tracker.identity.search` / `1`).
-- On adoption, `to_v038` and `complete_non_delivery` take the policy from a lookup only; the free-string parameter goes away; the retained Ref (id, version, hash) is stored beside the record like the existing causal/temporal Refs.
+**Result: no contradiction confirmed that a frozen clause uniquely determines, so no production code was changed.** The documented required-degraded outcome is now covered end to end (stored refusal, V0.38 completion, a negative control where the same dependency is CURRENT and is delivered). The code comment already labels the REJECTED group a proposed mapping. One observation, not a finding: `status_for_reason` receives only the reason text, and the ordinary path applies the status/Health checks to optional dependencies too; the optional-degraded reference is not read by the Gateway. Whether an optional dependency that is not current should degrade under policy is a spec decision.
 
-**Contradictions and gaps found**
-1. `policy_registry.py` is source-code resident ("new versions arrive by editing _ENTRIES"). A code merge is not governance, so it cannot be the approval act. The approval must be a governed Drive record; code may only mirror an already-approved entry. Until then any entry is PENDING and non-operative.
-2. The NON_DELIVERY field list carries RESOLVER_POLICY_ID only; the version appears only in the Health snapshot. Unless the ID string itself is version-unique, replay cannot tell which version applied. The Ref above closes this, but the Spec owner should confirm.
-3. That registry is the duplicate-search policy namespace. Reusing its namespace would conflate two policies.
-4. A name alone is a label over nothing. The version's content (what the Gateway does with Health states) must be adopted with it; I cannot author that content.
-5. `candidate_code_tables.py` has no RESOLVER_POLICY_REF type, and its tables are marked not admitted. Adding one is a held, versioned change.
+## 3. The three inputs (revised; owner choices are in section 5)
+**Resolver policy.** Prescribed: the field, its pairing with a version in the Health snapshot, the fixed Gateway issuer, and that approval is an evidence-checked authority transition. Not prescribed: ID, version scheme, record home, approver. Proposed: the named policy above approved by Sallah, version recorded by the Manager, home following the existing id+version registry pattern, with the version kept as a retained Ref (the field list has an ID without a version, so replay needs it). Gaps: the existing registry is a code table and a merge is not an approval; it is the duplicate-search namespace and must not be reused; candidate ref-type tables have no resolver-policy type and are marked not admitted; a name without adopted content is a label over nothing.
 
-## 2. Version-qualified Registry lookup for policy and temporal-contract Refs
+**Exact-version Ref lookup.** Prescribed: registry lookup gives identity/state, not values; Refs already carry type, id, version, hash. Proposed rule: exact key; the ID string comes only from the matched entry; unknown, unqualified, hash-mismatch, ambiguous and currentness-unreadable all refuse; stale: refuse for a new record, resolve the exact recorded version (marked historical) for replay. Supersession must ride the existing status-event/currentness authority, which the current policy registry lacks. Keep temporal-contract and window identities separate (section 0, item 4).
 
-**The source already prescribes:** Registry lookup returns identity/state/metadata authority and is not a value channel. The code `Ref` already carries type, id, version and optional hash. Replay preserves historic identities; ambiguity needs a deterministic, disclosed rule or an explicit MULTIPLE_CANDIDATES outcome (never registration or cache order); terminal state is returned and never reported as a false "not found".
+**Creation time.** Prescribed: the field; the governed Tracker time source for fence and AVAILABLE_ASOF; AVAILABLE_ASOF is Tracker-stamped at acceptance and not authored by other clocks (Build Plan 5.5A); int64 UTC nanoseconds. Proposed: the same admitted Tracker UTC port, no system-clock fallback (the identity clock is already refused), read once per commit attempt and retained by the winning write (Option A, needs a new additive record layout; historical layouts stay readable, unrewritten). Missing clock: the outcome still finalizes with creation time NOT_RECORDED and V0.38 completion permanently refuses that record (no backfill, because a later time is not the creation time). Option B stamps at first completion in a separate once-only record: no layout change, but not the Gateway's finalization reading. The clock admission is the same one that already holds CANONICAL_ACCEPTED_AT.
 
-**Not prescribed:** any Ref-to-ID mapping, which registry holds these entries, or what "stale" means for them. Row 2 of the BATCH 89 table stands.
+## 4. Synthetic interface receipts (fixtures only: no appointment, no admitted policy, no qualified clock, no grant)
+`tests/trk_stage_a/test_r56_step1_required_degraded_and_input_interfaces.py`, 10 tests, at the existing integration points (`to_v038`, `complete_non_delivery` inputs, `attempt_time` port): required+DEGRADED_NOT_CURRENT/CATCHING_UP/HALTED stored as NOT_READY and completed; CURRENT control is delivered; optional absence is not a non-delivery; resolver policy ID has no default, refuses blank/non-str/forged, a fixture is labelled unbound and never becomes the issuer; supplied ID strings never replace or derive from the retained Refs and stay labelled; created_ts has no default and only an exact int64 is accepted; the time-port protocol refuses a missing port, either identity clock and a repeated value. Falsification: six deliberate mutants (drop the status rule, default the policy ID, default created_ts, drop the unbound labels, derive the temporal ID from the Ref, accept an identity clock) are each caught. Passing proves fail-closed interface behaviour only; it adopts nothing.
 
-**Proposed rule (pending):** the lookup key is the full Ref (type, id, version, hash), exact. The ID string comes only from the matched entry; a caller-supplied ID must equal it, and then it is no longer listed as unbound.
+## 5. What only Sallah decides
+1. Approve (or change) the named policy `tracker.gateway.resolver` v1 with the candidate text in section 1, with the Manager recording its version.
+2. Adopt the exact-version lookup rule, including: refuse new records under a policy or contract version that is no longer current, but let replay resolve the exact recorded version.
+3. Creation time: read at first finalization and retained by the winning write (Option A), accepting that records finalized before a clock is admitted show NOT_RECORDED and can never receive a V0.38 completion; or choose Option B.
 
-| Case | Proposed behaviour |
-|---|---|
-| Unknown (no exact entry) | refuse `GOVERNED_REF_NOT_FOUND`; no "latest" guess; compact outcome stays, completion held |
-| Unqualified (empty version) | refuse; no implicit latest |
-| Hash differs from entry | refuse `GOVERNED_REF_HASH_MISMATCH` |
-| Ambiguous (two matches, or same id+version with different hash/ID text) | refuse `GOVERNED_REF_AMBIGUOUS`; never first-match; registry build refuses duplicates |
-| Stale (entry superseded or revoked) | **new record:** refuse. **replay/readback of a record that already cites it:** resolve exactly that recorded version, marked historical, never current authority |
-| Currentness unreadable | refuse, reported as distinct from unknown |
-
-**Contradictions and gaps found**
-1. The Contract line reads "TEMPORAL_CONTRACT_ID / decision-window or fence identity". If the slash means they are the same item, `window_fence_id` is already held and row 2 half-closes for the temporal ID. This is a question for the V0.38 Spec owner; I have not decided it.
-2. The existing registry has no superseded/revoked concept. Stale behaviour is new design and, per the Contract, must ride on the normal status-event/currentness authority, not a new store.
-3. The Ref type codes in the candidate tables are provisional.
-
-## 3. Creation time (CREATED_TS)
-
-**The source already prescribes:** CREATED_TS is a required field. Fence and AVAILABLE_ASOF comparisons use the governed Tracker time source (Contract, CLOCK CONSISTENCY). Build Plan 5.5A: the Tracker stamps AVAILABLE_ASOF from that source; the materializer, Composer, worker host clock, cache, database commit time or an external source may not author it. TIMESTAMP_UTC is signed int64 nanoseconds UTC. One final record per identity; retries return the stored record.
-
-**Not prescribed:** that CREATED_TS uses the same source (the sources bind AVAILABLE_ASOF and fence comparisons), when it is read, or what happens to records made before the field existed.
-
-**Proposed (pending)**
-- Same admitted Tracker UTC time port that stamps CANONICAL_ACCEPTED_AT, supplied to the Gateway. No SystemClock fallback; the existing refusal of an identity `Clock` stays. One clock domain, because comparing times from different domains is meaningless.
-- **Option A (my recommendation):** read once, at the moment the identity record is first committed (put_if_absent succeeds), stored with the record; replay and readback return the stored value and never read the clock. Needs a new compact layout (a version bump, additive, historical layouts stay readable and are never rewritten).
-- Option B: stamp on first V0.38 completion into a separate once-only record. No layout change, but that is not the Gateway's finalization time.
-- **Missing clock:** explicit, not silent. With no admitted port the outcome still finalizes with creation time recorded as NOT_RECORDED, and V0.38 completion refuses that record permanently (`CREATED_TS_NOT_RECORDED`). A later time would not be the creation time, so there is no backfill. This avoids turning a missing clock into a full Gateway outage. An invalid clock value (not an exact int64) refuses.
-- I add no ordering check between created time and the fence; no source asks for one.
-
-**Dependency:** `attempt_time.py` already holds qualified use until "an admitted trusted clock and a time-aware atomic primitive exist". The clock admission here is the same missing admission, so one decision serves both.
-
-## Held rows, by reference
-D13 FINAL_RESOLUTION_HASH bytes (row 4) is separate and unadvanced. It will cover the policy ID and creation time, so those must be settled before D13 can be certified. Rows 5-9 (observed-time/log-position defaults, vintage-basis mapping, target consumer without H1, grants for non-FW/ML consumers and neutral classes, NOT_READY/REJECTED mapping, D12-prime) are unchanged in BATCH 89.
-
-## What I wired
-Nothing new. The only admitted record in scope is ISSUER = TRACKER_CONSUMER_GATEWAY, which is already enforced and tested. No simulated provider was added; no duplicate test batch.
+Not Sallah's: the slash interpretation, the "stronger fail-closed" definition and the Health-unacceptable status (V0.38 source owner); the clock admission itself and D13.
 
 ## Ten Coder Reviewer lenses
-Software Architecture YES; Distributed Systems YES (once-only stamp, retry, restart); Data Lineage YES (Ref retention, historical replay); Quant Research NA (no signal or statistic involved); ML Engineering NA; Market Data NA; Rights/Compliance NA; Governance Currentness YES (code merge is not approval; stale/superseded rule); Adversarial YES (caller-supplied IDs, clock substitution, forged equality already exact-typed); Falsification YES (each refusal row above must be failing-first when adopted).
+Software Architecture YES; Distributed Systems YES (once-only write, retry); Data Lineage YES (retained Refs, historic identity); Quant Research NA (no signal or statistic); ML Engineering NA; Market Data NA; Rights/Compliance YES (no private source text copied); Governance Currentness YES (functional owner is not an appointment; merge is not approval); Adversarial YES (forged strings, identity clock, caller-supplied IDs); Falsification YES (six mutants caught).
