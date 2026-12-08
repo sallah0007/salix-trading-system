@@ -121,3 +121,6 @@ Common required evidence per the register: source/requirement/segment coverage l
 5. **Manager / QC assessors:** positive seven-home coverage, classification of the post-V240 governing writes, and the final seven-file QC (section 4); no wholesale counter recomputation.
 6. **Manager (scope and decision accounting):** the non-ML parts of the four original obligations (section 5): Stage B segment identities, quant/profile inventory, D23-D26/Q03 decisions, the 339-body coverage ledger.
 Nothing above is a next-row assignment; independent Step 2 items were all advanced in this pass.
+
+## 7. Staffing decision received (8 Dec, 22:45) and R06B
+Sallah declined the Owner-signs arrangement (P-A) and chose that Claude completes the stage and Codex does the final review and issues the Step 2 verdict, with Sallah keeping final whole-Tracker approval. Section 2.5 items (1) and (2) are therefore SUPERSEDED as questions: the exact P-B candidate (R06B), its dependency rebinding, successor cases and receipts are in `A07_R57_R06B_MANAGER_ASSESSOR_CANDIDATE.md`. Items (3) and (4) of 2.5 and combined-request items 2, 3 (Owner choice now made; incorporation still a Manager action), 4, 5 and 6 are unchanged. This is staffing, not a pass.
