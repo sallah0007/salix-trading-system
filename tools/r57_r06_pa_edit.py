@@ -47,9 +47,9 @@ def _v03_inputs_ok(candidate_author, return_author, assessor, separation_evidenc
     if not (_ident(candidate_author) and _ident(return_author) and _ident(assessor)): return False
     if len({candidate_author, return_author, assessor}) != 3: return False
     return separation_evidence is True
-def v03_original(candidate_author, return_author, assessor, separation_evidence=True):
+def v03_original(candidate_author, return_author, assessor, separation_evidence=None):      # NO default proof: omitting it is the no-proof path and refuses
     return "PASS" if _v03_inputs_ok(candidate_author, return_author, assessor, separation_evidence) else "REFUSE"
-def v03_owner_signs(candidate_author, return_author, assessor, separation_evidence=True):
+def v03_owner_signs(candidate_author, return_author, assessor, separation_evidence=None):
     """P-A: original V03 AND the Owner role is the single terminal assessor/writer."""
     return "PASS" if (assessor == OWNER and _v03_inputs_ok(candidate_author, return_author, assessor, separation_evidence)) else "REFUSE"
 R02 = {"candidate_author": "CLAUDE", "return_author": "CODEX"}
@@ -105,16 +105,35 @@ def _validate(argv, published=ORIG, cases_hash=CASES):
         for nm, pth in (("original", src), ("cases", opts.get("--cases"))):
             if pth is not None and os.path.realpath(out) == os.path.realpath(pth): raise Refusal("--out resolves to the %s input" % nm)
     return new, rep, out
+def _publish(out, data):
+    """Atomic, non-replacing publication: the COMPLETE validated bytes are written to a scratch file this call creates exclusively (same directory), flushed, fsynced and size-checked; only then is it hard-linked to `out` (link fails if `out` exists, so another process's output is never replaced and `out` never holds a partial file). The scratch file is removed on every path, and ONLY the scratch file this call created is ever removed."""
+    par = os.path.dirname(os.path.abspath(out)) or "."; tmp = os.path.join(par, ".%s.%d.%s.tmp" % (os.path.basename(out), os.getpid(), os.urandom(6).hex())); made = False
+    try:
+        try: fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600); made = True
+        except OSError as e: raise Refusal("cannot create scratch file: %s" % e)
+        try:
+            view = memoryview(data)
+            while view:
+                n = os.write(fd, view)
+                if n <= 0: raise Refusal("short write (no progress)")
+                view = view[n:]
+            os.fsync(fd)
+        except OSError as e: raise Refusal("write failed: %s" % e)
+        finally: os.close(fd)
+        if os.stat(tmp).st_size != len(data): raise Refusal("scratch file size differs from the validated bytes")
+        try: os.link(tmp, out)
+        except FileExistsError: raise Refusal("--out appeared before publication (not replaced): %s" % out)
+        except OSError as e: raise Refusal("cannot publish without replacing: %s" % e)
+    finally:
+        if made:
+            try: os.unlink(tmp)
+            except OSError: pass
 def main(argv, published=ORIG, cases_hash=CASES, stdout=None):
     stdout = stdout or sys.stdout
     try:
         new, rep, out = _validate(argv, published, cases_hash)
-        if out is not None:
-            try: fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)      # exclusive: concurrent creation or a late symlink loses, nothing is overwritten
-            except OSError as e: raise Refusal("cannot create --out exclusively: %s" % e)
-            with os.fdopen(fd, "wb") as f: f.write(new)
-            rep["written_to"] = out
+        if out is not None: _publish(out, new); rep["written_to"] = out
+        print(json.dumps(rep, indent=1), file=stdout); return 0
     except Refusal as e:
         print("REFUSED: %s" % e, file=sys.stderr); return 2
-    print(json.dumps(rep, indent=1), file=stdout); return 0
 if __name__ == "__main__": sys.exit(main(sys.argv[1:]))

@@ -55,14 +55,43 @@ class Cli(unittest.TestCase):
     def test_bad_arguments_refused(self):
         for a in ((), ("--out", "x"), (str(self.src), "--bogus", "x"), (str(self.src), "--out"), (str(self.src), "--out", "a", "--out", "b")): self.refused(*a)
     def test_missing_output_parent_refused(self): self.refused(self.src, "--out", self.p / "nodir" / "c.json")
-    def test_concurrent_creation_loses_without_overwrite(self):
-        o = self.p / "cand.json"; real = os.open
-        def racing(path, flags, mode=0o777):
-            if str(path) == str(o): open(path, "wb").write(b"theirs")      # another process creates the file between validation and creation
-            return real(path, flags, mode)
-        before = self.snap()
-        with mock.patch.object(PA.os, "open", racing): rc, out, err = self.run_main(self.src, "--out", o)
-        self.assertEqual((rc, out), (2, "")); self.assertEqual(o.read_bytes(), b"theirs")
+    def test_concurrent_output_created_before_publication_is_never_replaced_and_scratch_is_removed(self):
+        o = self.p / "cand.json"; real = os.link
+        def racing(src, dst, *a, **k):
+            if str(dst) == str(o): open(dst, "wb").write(b"theirs")      # another process publishes between validation and our link
+            return real(src, dst, *a, **k)
+        with mock.patch.object(PA.os, "link", racing): rc, out, err = self.run_main(self.src, "--out", o)
+        self.assertEqual((rc, out), (2, "")); self.assertEqual(o.read_bytes(), b"theirs"); self.assertEqual(sorted(f.name for f in self.p.iterdir()), ["cand.json", "cases.json", "orig.json"])      # no leftover scratch, nothing else touched
+    def test_write_failure_midway_leaves_no_final_file_and_a_retry_succeeds(self):
+        o = self.p / "cand.json"; real = os.write; calls = {"n": 0}
+        def failing(fd, data):
+            calls["n"] += 1
+            if calls["n"] == 1: return real(fd, bytes(data[:7]))      # short write, then
+            raise OSError(28, "No space left on device")
+        with mock.patch.object(PA.os, "write", failing): rc, out, err = self.run_main(self.src, "--out", o)
+        self.assertEqual((rc, out), (2, "")); self.assertIn("write failed", err); self.assertFalse(o.exists()); self.assertEqual(sorted(f.name for f in self.p.iterdir()), ["cases.json", "orig.json"])
+        rc, out, _ = self.run_main(self.src, "--out", o); self.assertEqual(rc, 0); self.assertEqual(o.read_bytes(), PA.edit(RAW, PUB)[0])      # the retry is not blocked by a partial file
+    def test_short_writes_that_make_progress_are_completed(self):
+        o = self.p / "cand.json"; real = os.write
+        def trickle(fd, data): return real(fd, bytes(data[:5]))
+        with mock.patch.object(PA.os, "write", trickle): rc, out, err = self.run_main(self.src, "--out", o)
+        self.assertEqual(rc, 0); self.assertEqual(o.read_bytes(), PA.edit(RAW, PUB)[0])
+    def test_zero_progress_write_refuses_without_hanging(self):
+        o = self.p / "cand.json"
+        with mock.patch.object(PA.os, "write", lambda fd, data: 0): rc, out, err = self.run_main(self.src, "--out", o)
+        self.assertEqual(rc, 2); self.assertFalse(o.exists()); self.assertEqual(sorted(f.name for f in self.p.iterdir()), ["cases.json", "orig.json"])
+    def test_real_file_size_limit_leaves_no_partial_candidate_and_retry_works(self):
+        import resource
+        big = json.dumps({"predicate_all_of": [{"id": "V03", "require": "x" * 1500}]}).encode(); bpub = (len(big), hashlib.sha256(big).hexdigest()); src = self.p / "big.json"; src.write_bytes(big); o = self.p / "cand.json"
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE); resource.setrlimit(resource.RLIMIT_FSIZE, (1024, hard))
+        try:
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err): rc = PA.main([str(src), "--out", str(o)], published=bpub, stdout=io.StringIO())
+        finally: resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        self.assertEqual(rc, 2); self.assertFalse(o.exists()); self.assertEqual([f.name for f in self.p.iterdir() if f.name.startswith(".")], [])
+        self.assertEqual(PA.main([str(src), "--out", str(o)], published=bpub, stdout=io.StringIO()), 0); self.assertEqual(o.read_bytes(), PA.edit(big, bpub)[0])
+    def test_pre_existing_scratch_name_of_another_process_is_not_removed(self):
+        o = self.p / "cand.json"; other = self.p / ".other.tmp"; other.write_bytes(b"theirs"); self.assertEqual(self.run_main(self.src, "--out", o)[0], 0); self.assertEqual(other.read_bytes(), b"theirs")
     def test_subprocess_nonpublished_input_exits_nonzero_and_writes_nothing(self):
         o = self.p / "cand.json"; r = subprocess.run([sys.executable, "-I", str(TOOL), str(self.src), "--out", str(o)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2); self.assertIn("REFUSED", r.stderr); self.assertFalse(o.exists()); self.assertEqual(self.src.read_bytes(), RAW)
@@ -73,16 +102,21 @@ class Model(unittest.TestCase):
             r = list(PA.run_cases(CASES, ev).values()); self.assertEqual(r[0], "PASS"); self.assertEqual(r[1:], ["REFUSE"] * 3)
     def test_missing_blank_or_non_identity_actors_refuse(self):
         for ev in (PA.v03_original, PA.v03_owner_signs):
-            for c, r, a in ((None, "CODEX", "OWNER"), ("CLAUDE", None, "OWNER"), ("", "CODEX", "OWNER"), ("CLAUDE", "  ", "OWNER"), (1, "CODEX", "OWNER"), ("CLAUDE", ["CODEX"], "OWNER"), ("CLAUDE", "CODEX", None)): self.assertEqual(ev(c, r, a), "REFUSE", (c, r, a))
+            for c, r, a in ((None, "CODEX", "OWNER"), ("CLAUDE", None, "OWNER"), ("", "CODEX", "OWNER"), ("CLAUDE", "  ", "OWNER"), (1, "CODEX", "OWNER"), ("CLAUDE", ["CODEX"], "OWNER"), ("CLAUDE", "CODEX", None)): self.assertEqual(ev(c, r, a, True), "REFUSE", (c, r, a))
     def test_overlap_between_any_actors_refuses_including_candidate_equals_return_author(self):
         for ev in (PA.v03_original, PA.v03_owner_signs):
-            self.assertEqual(ev("CLAUDE", "CLAUDE", "OWNER"), "REFUSE"); self.assertEqual(ev("OWNER", "CODEX", "OWNER"), "REFUSE"); self.assertEqual(ev("CLAUDE", "OWNER", "OWNER"), "REFUSE")
+            self.assertEqual(ev("CLAUDE", "CLAUDE", "OWNER", True), "REFUSE"); self.assertEqual(ev("OWNER", "CODEX", "OWNER", True), "REFUSE"); self.assertEqual(ev("CLAUDE", "OWNER", "OWNER", True), "REFUSE")
     def test_missing_or_non_boolean_proof_refuses(self):
         for ev in (PA.v03_original, PA.v03_owner_signs):
             for p in (None, "yes", 1, 0, [], False): self.assertEqual(ev("CLAUDE", "CODEX", "OWNER", p), "REFUSE", p)
     def test_owner_signs_refuses_every_non_owner_assessor_and_original_refuses_codex(self):
-        for a in ("CLAUDE", "CODEX", "SOMEONE"): self.assertEqual(PA.v03_owner_signs("CLAUDE", "CODEX", a), "REFUSE")
-        self.assertEqual(PA.v03_original("CLAUDE", "CODEX", "CODEX"), "REFUSE"); self.assertEqual(PA.v03_original("CLAUDE", "CODEX", "SOMEONE"), "PASS")
+        for a in ("CLAUDE", "CODEX", "SOMEONE"): self.assertEqual(PA.v03_owner_signs("CLAUDE", "CODEX", a, True), "REFUSE")
+        self.assertEqual(PA.v03_original("CLAUDE", "CODEX", "CODEX", True), "REFUSE"); self.assertEqual(PA.v03_original("CLAUDE", "CODEX", "SOMEONE", True), "PASS")
+        self.assertEqual(PA.v03_owner_signs("CLAUDE", "CODEX", "OWNER", True), "PASS")      # explicit True is appropriate only for the positive synthetic fixture
+    def test_omitting_the_proof_argument_refuses_in_both_predicates(self):
+        for ev in (PA.v03_original, PA.v03_owner_signs): self.assertEqual(ev("CLAUDE", "CODEX", "OWNER"), "REFUSE"); self.assertEqual(ev("CLAUDE", "CODEX", "OWNER", None), "REFUSE"); self.assertEqual(ev(candidate_author="CLAUDE", return_author="CODEX", assessor="OWNER"), "REFUSE")
+        import inspect
+        for ev in (PA.v03_original, PA.v03_owner_signs): self.assertIsNone(inspect.signature(ev).parameters["separation_evidence"].default)
     def test_unknown_mutation_shape_or_wrong_expected_verdict_is_refused(self):
         bad = json.loads(json.dumps(CASES)); bad["cases"][0]["mutation_parameters"]["operation_or_sequence"] = "other"
         with self.assertRaises(PA.Refusal): PA.run_cases(bad)
@@ -94,7 +128,7 @@ class Model(unittest.TestCase):
         def no_evidence(c, r, a, s=True): return "PASS" if len({c, r, a}) == 3 else "REFUSE"
         for mut, tag in ((no_return_excl, "P12-37"), (no_cand_excl, "P12-08"), (no_evidence, "P12-09")): self.assertEqual([v for k, v in PA.run_cases(CASES, mut).items() if tag in k], ["PASS"], tag)
         def accepts_equal_authors(c, r, a, s=True): return "PASS" if (a == "OWNER" and s is True) else "REFUSE"      # drops distinctness and identity checks
-        self.assertEqual(accepts_equal_authors(None, None, "OWNER"), "PASS"); self.assertEqual(PA.v03_owner_signs(None, None, "OWNER"), "REFUSE")
+        self.assertEqual(accepts_equal_authors(None, None, "OWNER"), "PASS"); self.assertEqual(PA.v03_owner_signs(None, None, "OWNER", True), "REFUSE")
 @unittest.skipUnless(os.environ.get("R06_ORIGINAL") and os.environ.get("R06_CASES"), "set R06_ORIGINAL and R06_CASES to the original V240 files")
 class RealBytes(unittest.TestCase):
     def test_real_original_and_case_table(self):
