@@ -246,7 +246,8 @@ class SimulatedGateway:
         if c is not None and c[0] == h: return c[1]
         fps = self._journal_row_fingerprints()
         v = None if fps is None else frozenset(repr(x) for x in fps)
-        self._crs = (h, v); return v
+        if v is not None: self._crs = (h, v)      # a failed read is never cached: a retry can complete (review F3)
+        return v
     def _cache_holds_committed_population(self):
         cs = self._committed_row_set()
         if cs is None: return False
@@ -431,17 +432,20 @@ class SimulatedGateway:
             return nd("CROSS_INSTRUMENT_DENIED")                       # DOCX s7A: default cross-instrument access = DENY; explicit grant only
         if self.watermark < fence:                                   # G7: stale currentness/revocation watermark
             return nd("STALE_WATERMARK")
-        _auth_unavail = False
+        _auth_unavail = False; _cache_incomplete = False
         try:
             cands = [r for r in self.rows.get((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), [])
-                     if r.step_index == step_index and r.published_projection_name == entry.expected_projection]
+                     if r.step_index == step_index and r.published_projection_name == entry.expected_projection
+                     and r.feature_id == entry.feature_id and r.feature_version == entry.feature_version and r.instrument_id == instrument_id and r.timeframe_id == timeframe_id]      # a row filed under another identity key is never this dependency's candidate (independent review F1)
             if settle is not None and self.unverified_rows_fixture_scope is None:      # Manager 8 Dec (row delivery) -- a gateway explicitly labelled as a literal-row FIXTURE keeps its bounded fixture behaviour; the default is governed: on the governed settled route ONLY rows of the owning committed journal can determine delivery, non-delivery or evidence; a direct cache publication or unverified handoff never does
                 _cs = self._committed_row_set()
                 if _cs is not None: cands = [r for r in cands if repr(self._row_fingerprint(r)) in _cs]
                 else: cands = []; _auth_unavail = True      # owning row authority cannot be read: NO row can determine delivery or absence; held below
+                if _cs is not None and not self._cache_holds_committed_population(): _cache_incomplete = True      # the cache no longer holds every committed row: it cannot decide delivery, MULTIPLE_CANDIDATES or absence (review F2)
         except Exception as _re:
             if settle is None: raise
             raise Refusal(request_id, code="REQUIRED_DEPENDENCY_POPULATION_UNREADABLE_HELD") from _re      # an unreadable population is never an empty one
+        if _cache_incomplete: raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD")
         if not cands:
             if _auth_unavail and not (entry.requirement_class != OPTIONAL and self._status_head() is None): raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_AUTHORITY_UNAVAILABLE_HELD")      # never an applied absence or a REQUIRED absence over rows that could not be authorised
             if entry.requirement_class == OPTIONAL:                  # G9: only via the exact governed absence rule

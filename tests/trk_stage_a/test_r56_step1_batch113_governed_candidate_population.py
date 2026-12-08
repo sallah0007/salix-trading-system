@@ -3,7 +3,8 @@ Synthetic fixtures only (simulation custody, supplied timing/Health); no provide
 import dataclasses, unittest
 from .test_r56_step1_batch105_g1_g4_request_basis import *
 from .test_r56_step1_batch103_composition_admission_order import FENCE, DUE, Rig103
-from .test_r37_sim_publication_path import supplied
+from .test_r37_sim_publication_path import supplied, F as FEAT
+from .test_boundaries import I
 for _n in [k for k, v in list(globals().items()) if isinstance(v, type) and issubclass(v, unittest.TestCase)]: del globals()[_n]
 
 class GovernedPopulation(unittest.TestCase):
@@ -51,4 +52,21 @@ class GovernedPopulation(unittest.TestCase):
             rg, gw, foreign = self.neighbour_rig(kind, "F1"); gw.scope_unverified_rows_fixture("TEST_FIXTURE_BATCH113"); gw.publish(foreign)
             self.assertEqual(timely(rg, which, "rf1", "F1")[0], "DELIVERED", which)      # explicit, labelled scope only
         with self.assertRaises(Exception): G.Gateway.scope_unverified_rows_fixture(rg.co.gateway, "")
+    def test_review_F1_a_journal_row_filed_under_another_identity_key_is_not_a_candidate(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103(supplied_over=dict(feature_id=bytes(range(80, 96))))); rg.reg.bind(kind, "I1"); gw = rg.co.gateway; row = rg.co._path.rows()[0]
+            gw.rows = {(FEAT, rg.fk.feature_version, I, I): [row]}      # a genuine journal row of ANOTHER feature, filed under the requested key
+            rg.clock.t = FENCE - 1; go(rg, which, "ri1", "I1"); rg.clock.t = DUE; got = go(rg, which, "ri1", "I1"); self.none_issued(rg, kind, "I1", which, got, "wrong-identity row")
+    def test_review_F2_an_altered_cache_population_cannot_decide_delivery(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "I2"); gw = rg.co.gateway; rg.co._path.commit(rg.fk, supplied(materialization_version="m2"), "SIM_CUR", sequence=2); gw.status.refresh()
+            for k in list(gw.rows): gw.rows[k] = gw.rows[k][:1]      # a committed row dropped from the cache in place
+            rg.clock.t = FENCE - 1; go(rg, which, "ri2", "I2"); rg.clock.t = DUE; got = go(rg, which, "ri2", "I2"); self.none_issued(rg, kind, "I2", which, got, "partial cache")
+    def test_review_F3_F4_a_failed_journal_read_is_not_cached_and_a_head_advance_refreshes_the_set(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); gw = rg.co.gateway; gw._crs = None; real = gw._journal_row_fingerprints; calls = []
+            gw._journal_row_fingerprints = lambda: (calls.append(1) or None) if not calls else real()
+            self.assertIsNone(gw._committed_row_set(), which); self.assertIsNotNone(gw._committed_row_set(), which)      # retry completes
+            before = gw._committed_row_set(); rg.co._path.commit(rg.fk, supplied(materialization_version="m3", step_index=9), "SIM_CUR", sequence=3); gw.status.refresh()
+            self.assertGreater(len(gw._committed_row_set()), len(before), which)      # keyed by the committed head
 if __name__ == "__main__": unittest.main()
