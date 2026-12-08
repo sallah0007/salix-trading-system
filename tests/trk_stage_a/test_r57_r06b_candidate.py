@@ -93,7 +93,7 @@ class V03Model(unittest.TestCase):
                 "owner-signature claim ignored": ('    if exc["owner_signature_claimed"] is not False: return "OWNER_SIGNATURE_CLAIMED"\n', ""), "unapproved overlap passes": ('    if exc is None: return "OVERLAP_NOT_APPROVED"\n', ""),
                 "third-party claim in record ignored": ('    if exc["third_party_approval_claimed"] is not False: return "THIRD_PARTY_APPROVAL_CLAIMED"\n', ""),
                 "role evidence not required": ('    if not all(_ref(exc[k]) for k in ("record_ref", "owner_direction_ref", "role_evidence_ref", "attempt_id")): return "EXCEPTION_ROLE_EVIDENCE_MISSING"\n', ""),
-                "references may be whitespace": ('return type(x) is str and x == x.strip() and len(x) >= 3 and any(c.isalnum() for c in x) and x.upper() not in PLACEHOLDERS', 'return type(x) is str and x != ""'),
+                "references may be whitespace": ('return type(x) is str and x == x.strip() and any(c.isalnum() for c in x) and x.upper() not in PLACEHOLDERS', 'return type(x) is str and x != ""'),
                 "owner may issue": ('    if role_of[a] != "MANAGER_REVIEWER": return "ISSUER_NOT_DECLARED_MANAGER"\n', ""),
                 "instance binding dropped": ('        if any(x.get("principal_label") != bind[x["role"]] for x in fx["actors"]): return "INSTANCE_ROLE_BINDING_MISMATCH"\n', ""),
                 "bound reviewer not required": ('        if role_of[ra] != "MANAGER_REVIEWER": return "RELIED_REVIEW_AUTHOR_NOT_BOUND_REVIEWER"\n', ""),
@@ -149,7 +149,8 @@ class AtomicPublication(Base):
         self.addCleanup(lambda: [setattr(self.mod.IO, k, v) for k, v in saved.items()])
     def test_the_published_set_is_complete_read_only_and_leaves_no_staging(self):
         self.assertEqual(self.go("build")[0], 0); self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted(self.mod.OUT.values())); self.assertEqual(self.stages(), [])
-        for p in self.out.iterdir(): self.assertEqual(p.stat().st_mode & 0o222, 0, p.name)
+        for p in self.out.iterdir(): self.assertEqual(p.stat().st_mode & 0o777, 0o400, p.name)
+        self.assertEqual(self.out.stat().st_mode & 0o777, 0o500)
     def test_a_write_error_on_a_later_file_publishes_nothing_and_a_retry_succeeds_identically(self):
         real = self.mod.IO.write; n = {"c": 0}
         def flaky(fd, data):
@@ -218,7 +219,7 @@ class RoleModelDirect(unittest.TestCase):
             self.assertEqual(self.r(dict(self.m.without(self.C, "overlap_exception"), assessor_actor_id="ACTOR-O"), bind), "ISSUER_NOT_DECLARED_MANAGER")
             self.assertEqual(self.r(dict(self.C, assessor_actor_id="ACTOR-O", relied_return_author_id="ACTOR-O"), bind), "ISSUER_NOT_DECLARED_MANAGER")
     def test_blank_whitespace_padded_and_placeholder_references_are_refused_everywhere(self):
-        for bad in ("", "   ", "\t\n", " X-1 ", "TBD", "n/a", "--", "ab", None, 7):
+        for bad in ("", "   ", "\t\n", " X-1 ", "TBD", "n/a", "--", None, 7):
             for k in ("owner_direction_ref", "role_evidence_ref", "record_ref"):
                 self.assertEqual(self.r(dict(self.C, overlap_exception=self.m.exception_record(self.RULE, **{k: bad}))), "EXCEPTION_ROLE_EVIDENCE_MISSING", (k, bad))
             self.assertEqual(self.r(self.m.relabel(self.C, **{"ACTOR-M": {"provenance_ref": bad}})), "NO_ROLE_PROVENANCE", bad)
@@ -234,4 +235,58 @@ class RoleModelDirect(unittest.TestCase):
         self.assertEqual(self.r(self.m.relabel(self.C, **{"ACTOR-M": {"principal_label": "OTHER"}}), bind=False), "PASS")   # the label binding is instance scope only
     def test_the_historic_original_rule_controls_are_not_changed_by_the_new_checks(self):
         res = self.m.run_cases(self.RULE, self.m.ORIG["rule"][2]); self.assertEqual([r for r in res if not r[3]], []); self.assertEqual([r[0] for r in res if r[0].startswith("ORIG-")], ["ORIG-V03-ON-APPROVED-OVERLAP", "ORIG-V03-SELF-AWARD", "ORIG-V03-OWNER-ASSESSOR-PASSES"])
+
+class OwnerOnlyPermissions(Base):
+    """The private packet must never be group/other accessible: staging, publication and cleanup, even under a permissive umask and a shared (0777) parent."""
+    def setUp(self):
+        super().setUp(); self.old_umask = os.umask(0); self.addCleanup(os.umask, self.old_umask); self.shared = self.d / "shared"; self.shared.mkdir(); os.chmod(self.shared, 0o777); self.target = self.shared / "packet"
+    def modes(self, root):
+        return {p.name: p.stat().st_mode & 0o777 for p in root.iterdir()}
+    def test_published_set_and_directory_are_owner_only_under_a_shared_parent_and_umask_zero(self):
+        self.assertEqual(self.go("build", out=self.target)[0], 0)
+        self.assertEqual(self.target.stat().st_mode & 0o777, 0o500); self.assertEqual(set(self.modes(self.target).values()), {0o400}); self.assertEqual([p for p in self.shared.iterdir() if p.name != "packet"], [])
+        for p in [self.target] + list(self.target.iterdir()): self.assertEqual(p.stat().st_mode & 0o077, 0, p.name)
+    def test_staging_directory_and_files_are_owner_only_while_being_written(self):
+        seen = []; real = self.mod.IO.write
+        def spy(fd, data):
+            for p in self.shared.iterdir():
+                if p.name.startswith(".r06b-stage-"): seen.append(p.stat().st_mode & 0o777); seen.extend(q.stat().st_mode & 0o777 for q in p.iterdir())
+            return real(fd, data)
+        self.mod.IO.write = spy; self.addCleanup(setattr, self.mod.IO, "write", real); self.assertEqual(self.go("build", out=self.target)[0], 0)
+        self.assertTrue(seen); self.assertEqual([m for m in seen if m & 0o077], [])
+    def test_a_newly_created_parent_is_owner_only_and_failed_builds_leave_no_group_readable_residue(self):
+        nested = self.shared / "new" / "deeper" / "packet"; self.assertEqual(self.go("build", out=nested)[0], 0); self.assertEqual((self.shared / "new").stat().st_mode & 0o077, 0)
+        def boom(fd, data): raise OSError(5, "I/O error")
+        real = self.mod.IO.write; self.mod.IO.write = boom; self.addCleanup(setattr, self.mod.IO, "write", real)
+        self.assertEqual(self.go("build", out=self.shared / "p2"), (2, "REFUSED:OUTPUT_WRITE_FAILED")); self.assertEqual(sorted(p.name for p in self.shared.iterdir()), ["new"])
+    def test_mutant_with_world_readable_modes_is_caught(self):
+        src = TOOL.read_text(); self.assertEqual(src.count("0o400"), 1); m = load(src.replace("0o400", "0o444").replace("os.chmod(stage, 0o500)", "os.chmod(stage, 0o555)")); pins, old = synth(self.orig); m.ORIG.update(pins); m.OLD.update(old)
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()): m.main(["build", "--orig", str(self.orig), "--out", str(self.target)])
+        self.assertNotEqual(set(self.modes(self.target).values()), {0o400})
+
+class PrincipalIdentity(unittest.TestCase):
+    """Principal identity (short distinct ids such as P, M, O) is separate from evidence-reference checking."""
+    RULE = "c" * 64
+    def setUp(self):
+        self.m = load(); C = self.m.pf01(self.RULE); ren = {"ACTOR-P": "P", "ACTOR-M": "M", "ACTOR-O": "O"}
+        self.C = dict(C, actors=[dict(a, principal_id=ren[a["principal_id"]]) for a in C["actors"]], candidate_author_id="P", relied_return_author_id="M", assessor_actor_id="M")
+    def test_short_distinct_ids_are_valid_in_both_models(self):
+        self.assertEqual(self.m.v03_r06b(self.C, self.RULE, "ATT-R06B-1", self.m.STEP2_BIND), "PASS")
+        self.assertEqual(self.m.v03_original(self.C), "ASSESSOR_IS_RETURN_AUTHOR"); self.assertEqual(self.m.v03_original(dict(self.C, assessor_actor_id="O")), "PASS"); self.assertEqual(self.m.v03_original(dict(self.C, assessor_actor_id="P")), "ASSESSOR_IS_CANDIDATE_AUTHOR")
+    def test_ids_must_still_be_distinct_nonempty_and_in_the_role_set(self):
+        for acts in ([dict(a, principal_id="M") for a in self.C["actors"]], [dict(a, principal_id="") if a["role"] == "OWNER" else a for a in self.C["actors"]]):
+            for f in (lambda x: self.m.v03_original(x), lambda x: self.m.v03_r06b(x, self.RULE, "ATT-R06B-1")): self.assertEqual(f(dict(self.C, actors=acts)), "ROLES_NOT_DISTINCT_PRINCIPALS")
+        self.assertEqual(self.m.v03_r06b(dict(self.C, assessor_actor_id="Z"), self.RULE, "ATT-R06B-1"), "ACTOR_NOT_IN_ROLE_SET")
+    def test_evidence_references_stay_strict_for_the_successor_and_wrong_issuers_still_refuse_with_short_ids(self):
+        bad = dict(self.C, actors=[dict(a, provenance_ref="  ") if a["role"] == "OWNER" else a for a in self.C["actors"]]); self.assertEqual(self.m.v03_r06b(bad, self.RULE, "ATT-R06B-1"), "NO_ROLE_PROVENANCE")
+        self.assertEqual(self.m.v03_r06b(dict(self.C, overlap_exception=self.m.exception_record(self.RULE, role_evidence_ref="   ")), self.RULE, "ATT-R06B-1"), "EXCEPTION_ROLE_EVIDENCE_MISSING")
+        self.assertEqual(self.m.v03_r06b(dict(self.m.without(self.C, "overlap_exception"), assessor_actor_id="O"), self.RULE, "ATT-R06B-1"), "ISSUER_NOT_DECLARED_MANAGER")
+        self.assertEqual(self.m.v03_r06b(dict(self.C, assessor_actor_id="P"), self.RULE, "ATT-R06B-1"), "ASSESSOR_IS_CANDIDATE_AUTHOR")
+    def test_short_valid_evidence_references_are_accepted(self):
+        self.assertEqual(self.m.v03_r06b(dict(self.C, overlap_exception=self.m.exception_record(self.RULE, role_evidence_ref="E1", owner_direction_ref="D1", record_ref="R1")), self.RULE, "ATT-R06B-1", self.m.STEP2_BIND), "PASS")
+    def test_the_original_model_keeps_its_original_nonempty_provenance_rule(self):
+        self.assertEqual(self.m.v03_original(dict(self.C, actors=[dict(a, provenance_ref="TBD") for a in self.C["actors"]])), "ASSESSOR_IS_RETURN_AUTHOR")   # a placeholder the successor refuses stays acceptable to the original model
+        self.assertEqual(self.m.v03_r06b(dict(self.C, actors=[dict(a, provenance_ref="TBD") for a in self.C["actors"]]), self.RULE, "ATT-R06B-1"), "NO_ROLE_PROVENANCE")
+        self.assertEqual(self.m.v03_original(dict(self.C, actors=[dict(a, provenance_ref="") for a in self.C["actors"]])), "NO_ROLE_PROVENANCE")
 if __name__ == "__main__": unittest.main()

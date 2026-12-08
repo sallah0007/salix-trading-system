@@ -89,14 +89,22 @@ def _drop(path):
                 except OSError: pass
         shutil.rmtree(path, ignore_errors=True)
     except OSError: pass
+def _mkparents(path):
+    """Create every MISSING ancestor owner-only (os.makedirs applies its mode to the leaf only, and the umask would apply to the rest); existing directories are never changed."""
+    missing = []
+    while not os.path.isdir(path): missing.append(path); path = os.path.dirname(path)
+    for d in reversed(missing):
+        try: os.mkdir(d, 0o700); os.chmod(d, 0o700)
+        except FileExistsError:
+            if not os.path.isdir(d): raise
 def publish(out, files):
     """Stage the COMPLETE set in a private sibling directory, then publish it with ONE directory rename. Any failure leaves nothing visible at `out`; a pre-existing non-empty `out` is never touched."""
-    parent = os.path.dirname(os.path.abspath(out)); os.makedirs(parent, exist_ok=True)
+    parent = os.path.dirname(os.path.abspath(out)); _mkparents(parent)
     stage = tempfile.mkdtemp(prefix=".r06b-stage-", dir=parent)
     try:
         for name, data in files.items(): _write_file(os.path.join(stage, name), data)
-        for name in files: os.chmod(os.path.join(stage, name), 0o444)
-        os.chmod(stage, 0o555)
+        for name in files: os.chmod(os.path.join(stage, name), 0o400)
+        os.chmod(stage, 0o500)   # owner-only throughout: the staging directory is created 0700 and files 0600, so nothing is ever group/other accessible
         try: IO.rename(stage, out)
         except OSError as e:
             if e.errno in (errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR, errno.EISDIR): raise Refuse("OUTPUT_NOT_NEW_EMPTY_DIRECTORY")
@@ -186,24 +194,28 @@ EXC_KEYS = {"record_ref", "bound_rule_sha256", "attempt_id", "scope", "assessor_
 STEP2_BIND = {"PRODUCTION_AUTHOR": "CLAUDE", "MANAGER_REVIEWER": "CODEX", "OWNER": "SALLAH"}
 PLACEHOLDERS = {"TBD", "TODO", "NA", "N/A", "NONE", "NULL", "NIL", "UNKNOWN", "PLACEHOLDER", "XXX", "TEST", "EMPTY"}
 def _ref(x):
-    """A meaningful reference: a string with no surrounding whitespace, at least 3 characters, at least one letter or digit, and not a placeholder word."""
-    return type(x) is str and x == x.strip() and len(x) >= 3 and any(c.isalnum() for c in x) and x.upper() not in PLACEHOLDERS
-_s = _ref
+    """A meaningful EVIDENCE reference (provenance, direction, role evidence, record, attempt): a string with no surrounding whitespace, at least one letter or digit, and not a placeholder word. Not used for principal identities."""
+    return type(x) is str and x == x.strip() and any(c.isalnum() for c in x) and x.upper() not in PLACEHOLDERS
+def _pid(x):
+    """A principal identity (approved-source requirement only): a non-empty string; distinctness is checked separately. Short ids such as P, M, O are valid."""
+    return type(x) is str and x != ""
 def v03_original(fx):
     """ORIGINAL V03 (historic generic three-role control, scope: the original R06 rule only): the assessor is neither the candidate author nor the relied-return author; three distinct provenance-backed actors."""
-    r = _roles(fx)
+    r = _roles(fx, strict=False)
     if r: return r
     a, c, ra = fx["assessor_actor_id"], fx["candidate_author_id"], fx["relied_return_author_id"]
     if a == c: return "ASSESSOR_IS_CANDIDATE_AUTHOR"
     if a == ra: return "ASSESSOR_IS_RETURN_AUTHOR"
     return "PASS"
-def _roles(fx):
+def _roles(fx, strict=True):
+    """Role set check. strict=True (R06B successor): meaningful evidence references. strict=False (the ORIGINAL model, kept as it was): any non-empty provenance string."""
+    ev = _ref if strict else _pid
     try:
         acts = fx["actors"]; ids = [a["principal_id"] for a in acts]; rs = [a["role"] for a in acts]
-        if sorted(rs) != sorted(ROLES) or len(set(ids)) != 3 or not all(_ref(i) for i in ids): return "ROLES_NOT_DISTINCT_PRINCIPALS"
-        if not all(_ref(a.get("provenance_ref")) for a in acts): return "NO_ROLE_PROVENANCE"
+        if sorted(rs) != sorted(ROLES) or len(set(ids)) != 3 or not all(_pid(i) for i in ids): return "ROLES_NOT_DISTINCT_PRINCIPALS"
+        if not all(ev(a.get("provenance_ref")) for a in acts): return "NO_ROLE_PROVENANCE"
         for k in ("assessor_actor_id", "candidate_author_id", "relied_return_author_id"):
-            if not _ref(fx[k]) or fx[k] not in ids: return "ACTOR_NOT_IN_ROLE_SET"
+            if not _pid(fx[k]) or fx[k] not in ids: return "ACTOR_NOT_IN_ROLE_SET"
     except (KeyError, TypeError, AttributeError): return "MALFORMED_ELIGIBILITY"
     return None
 BODY_FLAGS = (("third_party_independence_claimed", "THIRD_PARTY_INDEPENDENCE_CLAIMED"), ("third_party_approval_claimed", "THIRD_PARTY_APPROVAL_CLAIMED"), ("owner_signature_claimed", "OWNER_SIGNATURE_CLAIMED"))
