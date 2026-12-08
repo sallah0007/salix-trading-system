@@ -99,6 +99,23 @@ class RowCoverage(unittest.TestCase):
             g2.load_owned_rows([r8b, r8b], h2.seq, h2.hash); self.assertEqual(g2.row_coverage, {}, which)      # the eligible step-3 row WITHHELD and padded to the right count
             rg2.clock.t = FENCE - 1; go(rg2, which, "ry2", "Y2"); rg2.clock.t = DUE; self.assertEqual(go(rg2, which, "ry2", "Y2")[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", which); self.assertIsNone(stored(rg2, kind, "Y2"), which)      # no irreversible absence although an eligible committed row exists
             g2.row_coverage.clear(); g2.load_owned_rows(rows2, h2.seq, h2.hash); self.assertEqual(len(g2.row_coverage), 1, which)      # the genuine complete read still covers
+    def test_every_committed_row_field_the_gateway_uses_is_part_of_the_completeness_comparison(self):      # independent review LOW 1, 2, 3, 4 on 223e3d32
+        from stage_a.schema.encoding import Ref
+        fake = Ref("FAKE", b"\x01" * 4, b"\x02" * 4, b"\x03" * 4)
+        alter = dict(feature_id=OTHER, feature_version="zz", quant_manifest_hash=b"\x09" * 32, instrument_id=OTHER, timeframe_id=OTHER, materialization_version="zz", step_index=99, event_time=12345, logical_encoding_version="zz", published_projection_name="zz",
+                     published_projection_bits=b"zz", published_projection_hash=b"\x07" * 32, data_vintage_mode="zz", available_asof=77, visible_at=78, era="LIVE", fit_generation_ref=fake, source_or_causal_policy_ref=fake, canonical_transition_ref=fake)
+        for which, kind in CALLS:
+            rg = self.two_row_rig(kind, "Z1"); gw = rg.co.gateway; path = rg.co._path; rows = path.rows(); head = path._sj.head()
+            gw.row_coverage.clear(); gw.load_owned_rows(rows, head.seq, head.hash); self.assertEqual(len(gw.row_coverage), 1, which)      # control: the genuine read covers
+            for field, val in alter.items():
+                gw.row_coverage.clear(); gw.load_owned_rows([dataclasses.replace(rows[0], **{field: val})] + rows[1:], head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, (which, field))      # EVERY field matters
+            gw.row_coverage.clear(); gw.load_owned_rows(list(reversed(rows)), head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, (which, "order"))
+            gw.row_coverage.clear(); gw.load_owned_rows([dataclasses.replace(rows[0], step_index=float(rows[0].step_index), available_asof=float(rows[0].available_asof))] + rows[1:], head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, (which, "coerced types"))
+            class Foreign:      # a status authority whose journal cannot be read as simulation publication row facts
+                authoritative = True; simulation = False
+                def __init__(s, inner): s._i = inner; s.built_head = inner.built_head; s._j = inner._j
+                def __getattr__(s, k): return getattr(s._i, k)
+            keep = gw.status; gw.status = Foreign(keep); gw.row_coverage.clear(); gw.load_owned_rows(rows, head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, (which, "non-simulation journal")); gw.status = keep      # fail-closed when the journal cannot be read as complete row facts
     def test_the_head_hold_still_applies_first(self):
         for which, kind in CALLS:
             rg = self.owned_empty_rig(kind, "H1")

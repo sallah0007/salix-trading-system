@@ -218,7 +218,8 @@ class SimulatedGateway:
     @staticmethod
     def _row_fingerprint(r):
         return (r.feature_id.hex(), r.feature_version, r.quant_manifest_hash.hex(), r.instrument_id.hex(), r.timeframe_id.hex(), r.materialization_version, r.step_index, r.event_time, r.logical_encoding_version,
-                r.published_projection_name, r.published_projection_bits.hex(), r.published_projection_hash.hex(), r.data_vintage_mode, r.available_asof, r.visible_at, getattr(r, "era", None))
+                r.published_projection_name, r.published_projection_bits.hex(), r.published_projection_hash.hex(), r.data_vintage_mode, r.available_asof, r.visible_at, getattr(r, "era", None),
+                *(None if x is None else [x.ref_type, x.target_id.hex(), x.target_version.hex(), None if x.target_hash is None else x.target_hash.hex()] for x in (r.fit_generation_ref, r.source_or_causal_policy_ref, r.canonical_transition_ref)))
     def _journal_row_fingerprints(self):
         """The row facts of the AUTHORITATIVE committed status journal this Gateway reads, as fingerprints (sorted), or None when they cannot be read as complete row facts (a journal that is not a simulation publication journal, an unreadable or foreign record). Read from the committed records themselves, never from any caller."""
         try:
@@ -229,18 +230,19 @@ class SimulatedGateway:
                 if rec.kind != "SIM_STATUS_FACT": return None
                 w = json.loads(rec.body_json)["row"]
                 out.append((w["feature_id"], w["feature_version"], w["quant_manifest_hash"], w["instrument_id"], w["timeframe_id"], w["materialization_version"], w["step_index"], w["event_time"], w["logical_encoding_version"],
-                            w["published_projection_name"], w["published_projection_bits"], w["published_projection_hash"], w["data_vintage_mode"], w["available_asof"], w["visible_at"], w.get("era")))
-            return sorted(out, key=repr)
+                            w["published_projection_name"], w["published_projection_bits"], w["published_projection_hash"], w["data_vintage_mode"], w["available_asof"], w["visible_at"], w.get("era"), w["fit_generation_ref"], w["source_or_causal_policy_ref"], w["canonical_transition_ref"]))
+            return out      # journal (read) ORDER: the Gateway's selection fallback is order-dependent, so order is part of the comparison
         except Exception: return None
     def load_owned_rows(self, rows, cursor_seq, cursor_ref):
-        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown to BE the committed population (Manager 10 Dec; independent review HIGH): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the multiset of the handed rows' full content fingerprints must equal the row facts RE-READ from that committed journal (so duplicate padding, other-identity padding, withheld rows padded to the right count, and altered content all fail). Coverage is then stated only for the identities the rows carry. An incomplete, padded, stale or unverifiable handoff loads its rows and states no coverage; where the status journal cannot be read as complete row facts (not a simulation publication journal) no coverage results (a real provider/custody input, not assumed)."""
+        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown to BE the committed population (Manager 10 Dec; independent review HIGH): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the handed rows' full content fingerprints, in order, must equal the row facts RE-READ from that committed journal (so duplicate padding, other-identity padding, withheld rows padded to the right count, and altered content all fail). Coverage is then stated only for the identities the rows carry. An incomplete, padded, stale or unverifiable handoff loads its rows and states no coverage; where the status journal cannot be read as complete row facts (not a simulation publication journal) no coverage results (a real provider/custody input, not assumed)."""
         rows = list(rows)
         for r in rows: self.publish(r)
         h = self._status_head()
         if h is None or type(cursor_seq) is not int or isinstance(cursor_seq, bool) or (cursor_seq, cursor_ref) != h: return len(rows)
-        try: mine = sorted((self._row_fingerprint(r) for r in rows), key=repr)
+        try: mine = [self._row_fingerprint(r) for r in rows]
         except Exception: return len(rows)
-        if mine != self._journal_row_fingerprints(): return len(rows)
+        theirs = self._journal_row_fingerprints()
+        if theirs is None or repr(mine) != repr(theirs): return len(rows)      # content, ORDER and exact types (repr): a coerced or reordered handoff is not the committed population
         for key in dict.fromkeys((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) for r in rows): self._record_row_coverage(RowReadCoverage(key, cursor_seq, cursor_ref))
         return len(rows)
     def _record_row_coverage(self, cov):
