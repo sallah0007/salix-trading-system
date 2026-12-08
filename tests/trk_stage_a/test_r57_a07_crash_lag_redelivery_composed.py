@@ -197,3 +197,16 @@ class OrdinaryPathRequiresSingletonFitScope(unittest.TestCase):
         x = run(("M-P", "GP", ("XAUUSD", "EURUSD"), 12)); self.assertEqual(x.reason, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")      # pooled manifest NOT bound to the journal generation: not an isolation finding
         x = run(("M-E", "GE", ("EURUSD",), 12)); self.assertEqual(x.reason, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")      # absent for this instrument: generic
         self.assertEqual(GL.GenerationRegistry().scope_violations(event), ())
+
+    def test_a_valid_bound_ordinary_candidate_and_genuine_ambiguity_are_never_overwritten_by_the_isolation_diagnostic(self):
+        f = ledger(); event = ev(ts=15, instrument_id="EURUSD")
+        def run(*specs):
+            r = GL.GenerationRegistry()
+            for mid, gid, scope, t in specs: r.register_manifest(self._m(mid, scope, gid)); r.append_lifecycle(mid, "COMPLETE_CERTIFIED", t, "cert", "AUTH")
+            b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.READY, "G1")); return HR.reconstruct_redelivered(r, event, b)
+        x = run(("M-valid", "G1", ("EURUSD",), 12), ("M-pool", "G1", ("EURUSD", "XAUUSD"), 13)); self.assertEqual(out(x), (GL.RECONSTRUCTED_CANDIDATE, "M-valid"))      # same generation label on a pooled manifest does not suppress the sole ordinary candidate
+        x = run(("M-pool", "G1", ("EURUSD", "XAUUSD"), 12), ("M-valid", "G1", ("EURUSD",), 13)); self.assertEqual(out(x), (GL.RECONSTRUCTED_CANDIDATE, "M-valid"))      # independent of registration order
+        x = run(("M-a", "G1", ("EURUSD",), 12), ("M-b", "G1", ("EURUSD",), 13), ("M-pool", "G1", ("EURUSD", "XAUUSD"), 14)); self.assertEqual((x.outcome, x.reason), (GL.HELD_MISSED_OR_QUARANTINED, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE"))      # genuinely ambiguous ordinary set keeps its own reason
+        x = run(("M-pool", "G1", ("EURUSD", "XAUUSD"), 12)); self.assertEqual(x.reason, HR.ISOLATION)      # the failed bound-pool case still reports isolation
+        r = GL.GenerationRegistry(); r.register_manifest(self._m("M-pool", ("EURUSD", "XAUUSD"), "G1")); r.append_lifecycle("M-pool", "COMPLETE_CERTIFIED", 12, "cert", "AUTH")
+        rec, viol = r.reconstruct_with_scope(event, "PASS", "PASS"); self.assertEqual((rec.outcome, viol), (GL.MISSED, (("M-pool", "G1"),)))      # one observation: outcome and diagnostic agree

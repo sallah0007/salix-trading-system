@@ -167,6 +167,9 @@ class GenerationRegistry:
             if not isinstance(event, EventIdentity) or not (_i(event.forecast_ts) and _i(event.knowledge_boundary) and _s(event.instrument_id)): return ()
             t = min(event.forecast_ts, event.knowledge_boundary)
             return tuple((m, self._manifests[m].generation_id) for m in sorted(self._manifests) if self.eligible(m, t) and event.instrument_id in self._manifests[m].fit_instrument_set and not _ordinary_scope(self._manifests[m], event.instrument_id))
+    def reconstruct_with_scope(self, event, current_read_freshness, historical_slice_completeness):
+        """ONE registry observation (single critical section): the ordinary reconstruction AND the pooled-scope diagnostic computed from the same state, so the diagnostic cannot describe a different registry moment than the outcome it explains. Returns (Reconstruction, scope_violations)."""
+        with self._lock: return self.reconstruct_for_event(event, current_read_freshness, historical_slice_completeness), self.scope_violations(event)
     def annotated(self, event):
         """Later-revocation knowledge is read from the append-only ledger at USE; the stored record is never rewritten."""
         with self._lock:

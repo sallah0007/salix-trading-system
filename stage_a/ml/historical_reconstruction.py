@@ -64,22 +64,21 @@ def reconstruct_redelivered(registry, event, bound):
         if why is not None: return _held(why)
     return x
 ISOLATION = "ML_ORDINARY_PATH_REQUIRES_SINGLETON_FIT_INSTRUMENT_SET"
-def _isolation_held(registry, event, d):
-    """Held with the isolation reason ONLY when the journal's own generation is bound to a registry manifest that is eligible, contains the event instrument and is not the exact singleton. Unrelated pools, absent or ambiguous generations keep their ordinary outcomes."""
-    f = getattr(registry, "scope_violations", None)
-    if not callable(f): return None
-    try: v = f(event)
-    except Refusal: return None
-    return _held(ISOLATION) if any(g == d.generation_id for _, g in v) else None
+_DISAGREE = "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE"
+def _observe(registry, event, fresh, sl):
+    """(Reconstruction, scope violations) from ONE registry observation when the registry offers it; otherwise the plain reconstruction with no diagnostic."""
+    f = getattr(registry, "reconstruct_with_scope", None)
+    if callable(f):
+        x, v = f(event, fresh, sl); return x, tuple(v)
+    return registry.reconstruct_for_event(event, fresh, sl), ()
 def _resolve_decision(registry, event, d):
     fresh, sl = proof_tokens(d)
     if (fresh, sl) != ("PASS", "PASS"): return _held("CURRENT_READ_FRESHNESS_AND_HISTORICAL_SLICE_COMPLETENESS_NOT_BOTH_PASS")
     if d.status == H.MISSED:      # proofs hold and the journal proves there is NO single eligible generation: no candidate may be issued from registry-local state
         return GL.Reconstruction(GL.MISSED if d.reasons == ("NO_ELIGIBLE_GENERATION",) else GL.NOT_PROVABLY_RECONSTRUCTABLE, None, d.reasons[0])
-    x = registry.reconstruct_for_event(event, fresh, sl)
-    iso = _isolation_held(registry, event, d)      # Master p241: the journal-bound generation was fitted on a pooled set => say so, not a generic disagreement
-    if iso is not None: return iso
-    if x.outcome != GL.RECONSTRUCTED_CANDIDATE: return _held("JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")
+    x, viol = _observe(registry, event, fresh, sl)
+    bound_pool = any(g == d.generation_id for _, g in viol)      # Master p241: the journal-bound generation label is carried by a manifest fitted on a pooled set
+    if x.outcome != GL.RECONSTRUCTED_CANDIDATE: return _held(ISOLATION if (bound_pool and x.outcome == GL.MISSED) else _DISAGREE)      # no ordinary candidate at all => isolation reason; a genuinely ambiguous ordinary set keeps its own reason
     m = registry.manifest_of(x.manifest_id) if callable(getattr(registry, "manifest_of", None)) else None      # ML Core p310 binds MANIFEST_ID and GENERATION_ID separately
-    if m is None or getattr(m, "manifest_id", None) != x.manifest_id or type(getattr(m, "generation_id", None)) is not str or m.generation_id != d.generation_id: return _held("JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")
+    if m is None or getattr(m, "manifest_id", None) != x.manifest_id or type(getattr(m, "generation_id", None)) is not str or m.generation_id != d.generation_id: return _held(ISOLATION if bound_pool else _DISAGREE)      # the sole ordinary candidate is not the bound generation; a same-label ordinary candidate is never suppressed
     return x
