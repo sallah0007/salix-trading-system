@@ -123,6 +123,15 @@ class GovernedPopulation(unittest.TestCase):
                 else: gw.publish(twin)
                 got = iss._disclose({"d": b}) if True else None
                 self.assertEqual(got, control, (which, first)); self.assertEqual(control["live_miss_rate"], [1, 1], which)
+    def test_review_M1_M2_a_dropped_committed_live_row_holds_and_a_duplicate_in_a_neighbouring_bucket_is_not_counted(self):
+        from stage_a.errors import Refusal
+        for which, kind in CALLS:
+            rg, gw, MAT = self.era_rig(kind, "Y1"); timely(rg, which, "ry1", "Y1"); b = stored(rg, kind, "Y1"); iss = self.issuer(rg, gw, MAT); control = iss._disclose({"d": b}); k = next(iter(gw.rows))
+            gw.rows["NEIGHBOUR"] = [r for r in gw.rows[k]]      # every committed row ALSO filed in a neighbouring bucket
+            self.assertEqual(iss._disclose({"d": b}), control, which)      # not counted twice
+            del gw.rows["NEIGHBOUR"]; gw.rows[k] = [r for r in gw.rows[k] if r.era != "BACKFILL"]      # a committed row dropped from the cache (the cohort would silently lose a backfill count)
+            with self.assertRaises(Refusal) as c: iss._disclose({"d": b})
+            self.assertEqual(c.exception.code, "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", which)
     def after_fence(self, which, kind, n, repeat):
         rg = wire(Rig103(supplied_over=dict(available_asof=FENCE + 10, visible_at=FENCE + 10))); rg.reg.bind(kind, n); path = rg.co._path; gw = rg.co.gateway
         path.commit(rg.fk, supplied(materialization_version="m2", available_asof=FENCE + 20, visible_at=FENCE + 20), "SIM_CUR", sequence=2); gw.status.refresh(); gw.rows.clear(); gw.row_coverage.clear(); gw._rows_epoch += 1; path.feed(gw)
