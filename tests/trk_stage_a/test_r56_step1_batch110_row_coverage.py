@@ -28,8 +28,8 @@ class RowCoverage(unittest.TestCase):
                 rg = self.owned_empty_rig(kind, n); rg.clock.t = FENCE - 1; go(rg, which, "r" + n, n); rg.clock.t = DUE; mutate(rg); out = go(rg, which, "r" + n, n)
                 self.assertEqual(out[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", (which, label)); self.assertIsNone(stored(rg, kind, n), (which, label))
             key = lambda rg: (FEAT, rg.fk.feature_version, I, I)
-            held("foreign cursor basis", lambda rg: rg.co.gateway.record_row_coverage(G.RowReadCoverage(key(rg), 0, "0" * 64)), "P2")
-            held("foreign dependency", lambda rg: (rg.co.gateway.row_coverage.clear(), rg.co.gateway.record_row_coverage(G.RowReadCoverage((OTHER,) + key(rg)[1:], *rg.co.gateway._status_head()))), "P3")
+            held("foreign cursor basis", lambda rg: rg.co.gateway._record_row_coverage(G.RowReadCoverage(key(rg), 0, "0" * 64)), "P2")
+            held("foreign dependency", lambda rg: (rg.co.gateway.row_coverage.clear(), rg.co.gateway._record_row_coverage(G.RowReadCoverage((OTHER,) + key(rg)[1:], *rg.co.gateway._status_head()))), "P3")
             held("stale: rows published after the statement", lambda rg: rg.co.gateway.publish(rg.co.gateway.rows[next(iter(rg.co.gateway.rows))][0]), "P4")
             def advance(rg):      # the journal head moves after the statement
                 rg.co._path.commit(rg.fk, supplied(feature_id=OTHER, materialization_version="m2"), "SIM_CUR", sequence=2); rg.co.gateway.status.refresh()
@@ -59,6 +59,12 @@ class RowCoverage(unittest.TestCase):
             rg = wire(Rig103()); rg.reg.bind(kind, "U2"); gw = rg.co.gateway
             gw.rows = {k: [dataclasses.replace(r, available_asof=FENCE + 50, visible_at=FENCE + 50) for r in v] for k, v in gw.rows.items()}
             got = timely(rg, which, "ru2", "U2"); self.assertNotEqual(got[0], "DELIVERED", which); self.assertNotEqual(stored(rg, kind, "U2").reason, "REQUIRED_DEPENDENCY_ABSENT", which)      # not-yet-available is not absence
+    def test_no_public_gateway_api_can_create_coverage_for_an_identity_without_published_rows(self):      # independent review M-1
+        for which, kind in CALLS:
+            rg = wire(Rig103(supplied_over=dict(feature_id=OTHER))); gw = rg.co.gateway; rg.reg.bind(kind, "F1")
+            self.assertFalse(hasattr(gw, "record_row_coverage"))      # the public recorder is gone
+            n = gw.load_owned_rows([], *gw._status_head()); self.assertEqual(n, 0); self.assertEqual(set(k[0] for k in gw.row_coverage), {OTHER})      # handing over rows derives coverage ONLY for the identities those rows carry
+            rg.clock.t = FENCE - 1; go(rg, which, "rf1", "F1"); rg.clock.t = DUE; self.assertEqual(go(rg, which, "rf1", "F1")[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", which); self.assertIsNone(stored(rg, kind, "F1"), which)
     def test_the_head_hold_still_applies_first(self):
         for which, kind in CALLS:
             rg = self.owned_empty_rig(kind, "H1")

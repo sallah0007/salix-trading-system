@@ -215,8 +215,14 @@ class SimulatedGateway:
                 elif e == "BACKFILL": bf += 1; bfe += 1 if r.data_vintage_mode == "EVENTUAL" else 0
                 else: un += 1
         return dict(live_rows=live, live_missed=missed, backfill_rows=bf, backfill_eventual_not_evidence=bfe, unmarked_rows=un)
-    def record_row_coverage(self, cov):
-        """The OWNING source states, after loading its rows into this Gateway, what its eligible-row read covered. Recorded against the current row-view epoch; any later direct publish makes it stale."""
+    def load_owned_rows(self, rows, cursor_seq, cursor_ref):
+        """The ONLY public way coverage comes into being (independent review 10 Dec M-1): the OWNING source hands over the rows of its COMPLETE read together with the cursor/basis it read at; the Gateway publishes them and derives coverage ONLY for the identities those rows carry. No caller names a key, so coverage for an identity the source has published nothing under cannot be created through this API."""
+        rows = list(rows)
+        for r in rows: self.publish(r)
+        for key in dict.fromkeys((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) for r in rows): self._record_row_coverage(RowReadCoverage(key, cursor_seq, cursor_ref))
+        return len(rows)
+    def _record_row_coverage(self, cov):
+        """Private recorder (fixtures that need a specific statement call it explicitly). Recorded against the current row-view epoch; any later direct publish makes it stale."""
         if type(cov) is not RowReadCoverage or type(cov.key) is not tuple or len(cov.key) != 4 or type(cov.cursor_seq) is not int or isinstance(cov.cursor_seq, bool): raise Refusal("coverage", code="ROW_READ_COVERAGE_INVALID")
         self.row_coverage[cov.key] = (cov, self._rows_epoch)
     def _row_coverage_proves(self, key, fence):

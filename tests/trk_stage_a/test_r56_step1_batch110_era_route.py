@@ -93,7 +93,7 @@ class EraAggregate(unittest.TestCase):
                 st = InMemoryObjectStore(); ag = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=eras, durable=st); ag.issue(ag.issuer(**kw), ag.decl(lineage=lin) if decl else None); self.assertNotIn("era_disclosure", rec(st), (kind, label))      # byte stability: no key at all, not a null
             st = InMemoryObjectStore(); a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=st); a.issue(a.issuer(era_policy=MAT, era_due_of=due), a.decl(lineage=lin)); good = rec(st); H_ = a.issuer()._h
             def seal(r): r = dict(r); r.pop("check", None); r["check"] = H_(r); return r
-            for label, bad in (("inconsistent rate", dict(good["era_disclosure"], live_rows=1000)), ("not a dict", "x"), ("zero live rows", dict(good["era_disclosure"], live_rows=0, live_miss_rate=[0, 0])), ("unmarked rows", dict(good["era_disclosure"], unmarked_rows=3))):
+            for label, bad in (("inconsistent rate", dict(good["era_disclosure"], live_rows=1000)), ("not a dict", "x"), ("zero live rows", dict(good["era_disclosure"], live_rows=0, live_miss_rate=[0, 0])), ("unmarked rows", dict(good["era_disclosure"], unmarked_rows=3)), ("missed above live", dict(good["era_disclosure"], live_missed=2, live_miss_rate=[2, good["era_disclosure"]["live_rows"]]))):
                 a2 = planted(kind, seal(dict(good, era_disclosure=bad))); self.assertEqual(code_of(a2.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "DURABLE_ISSUE_RECORD_CORRUPT", (kind, label))
             r = dict(good); r.pop("era_disclosure"); a3 = planted(kind, seal(r))
             self.assertEqual(code_of(a3.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", kind)      # the record states an affirmative contemporaneous duty and its evidence is missing: HELD
@@ -121,6 +121,9 @@ class EraAggregate(unittest.TestCase):
             self.assertNotIn("era_duty", json.loads(st.get("issue/package/rqM")[0]), kind)
             later = a.issuer(era_policy=MAT, era_due_of=due); self.assertEqual(later.recover("rqM").package_hash, p.package_hash, kind); self.assertIsNone(later.era_disclosure("rqM"), kind); self.assertEqual(later.readback("rqM", kind, later._issued["rqM"][0], CTX), later._issued["rqM"][0], kind)      # ORIGINAL replay is unchanged by a policy configured since
             fresh = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); fi = fresh.issuer(era_policy=MAT, era_due_of=due); fresh.issue(fi, fresh.decl(lineage=lin)); self.assertIsNotNone(fi.era_disclosure("rqM"), kind)      # a FRESH governed evaluation under the material policy carries the duty
+    def test_a_repeated_owner_load_does_not_double_the_live_era_counts(self):
+        a = Agg("FW", i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); rows = [r for v in a.g.rows.values() for r in v]; before = a.g.live_era_report(lambda r: True, lambda r: 6)
+        a.g.load_owned_rows(rows, 0, "x"); a.g.load_owned_rows(rows, 0, "x"); self.assertEqual(a.g.live_era_report(lambda r: True, lambda r: 6), before)      # review T-2
     def test_the_counting_at_the_row_store_excludes_backfill_and_lists_backfilled_eventual_as_not_evidence(self):
         _a = Agg("FW"); g = G.SimulatedGateway(_a.g.t, _a.g.status)
         from . import test_boundaries as TB

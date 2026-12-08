@@ -68,7 +68,7 @@ class W:
         if self.rows is not None:
             g.rows.clear(); [g.publish(r) for r in self.rows]
             if not self.rows:      # FIXTURE owning source: states AFFIRMATIVE coverage of the (empty) population at the current status head (Manager 10 Dec, finding 1)
-                _h = g._status_head(); _r = B._row(); g.record_row_coverage(G.RowReadCoverage((_r.feature_id, _r.feature_version, _r.instrument_id, _r.timeframe_id), _h[0], _h[1]))
+                _h = g._status_head(); _r = B._row(); g._record_row_coverage(G.RowReadCoverage((_r.feature_id, _r.feature_version, _r.instrument_id, _r.timeframe_id), _h[0], _h[1]))
         if self.cert: g.set_settlement_authority(G.SettlementPolicy(self.S, self.lag))
         elif self.legacy: g.scope_legacy_fixture("TEST_LEGACY_FIXTURE_BATCH103")      # explicit, labelled legacy scope; the default is the governed hold
         g.health_escalation = self.esc
