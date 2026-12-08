@@ -42,3 +42,9 @@ D16 value of S, certified maximum visibility lag, provider and clock-domain guar
 - No code changed, so no new tests or mutants were needed. Adding tests for decisions already covered would duplicate existing coverage.
 - Lenses: MATHEMATICAL NA (no new invariants); DATA_SCIENCE NA; SOFTWARE_ARCHITECTURE YES; ADVERSARIAL YES (fail-open note above); TRADING_MICROSTRUCTURE YES (D14/D16); GOVERNANCE YES; FALSIFICATION YES (the three-field gap is a counterexample to "section 9.0 fully enforced").
 - Gates unchanged: A07 active, QC34 ALERT(HOLD), Stage A HOLD, READY_TO_CODE NO, strict fence, source and operational qualification and Sallah's final sign-off unchanged.
+
+## 6. Manager recordings incorporated (8 Dec, PR #408 comment 7511366134; MANAGER_CLAIM, not re-derived)
+- D9: code-side dependency mapping recorded. Queue row D9 delta updated; historical status kept. Grants no authority.
+- B05: Owner reservation recorded from frozen Master s6. Row delta updated; no downgrade authorized; the downgrade path stays unapproved.
+- B17: duty recorded (link component, specialist Health, contract Health, release identity); wire object and producer still undefined. Not inferred. Row stays open.
+- Health outage reason (decision 5): Manager reports `HEALTH_SOURCE_UNAVAILABLE_AT_SETTLEMENT` already implemented (contracts.py ~60, ~775) and 11 outage/recovery tests passing at 9eed8e0b. I read the constant and the supplier-outage path in contracts.py and found nothing different; kept as implemented.
