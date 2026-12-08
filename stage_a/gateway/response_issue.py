@@ -342,11 +342,11 @@ class ResponseIssuer:
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
         self._check_purpose(m, pins); mv = self._check_recorded(m, pins, rec.get("mixed_view"))      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
+        _ed = self._recovered_disclosure(rec, pins)      # STAGED with the other validations: a missing/malformed recorded disclosure is refused BEFORE the manifest is registered or anything is issued (Manager 10 Dec)
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
-        _ed = self._recovered_disclosure(rec, pins)
         if _ed is not None: self._era_disc[request_id] = _copy.deepcopy(_ed)
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
     def retrieve_committed(self, request_id):

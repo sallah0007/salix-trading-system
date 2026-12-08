@@ -65,6 +65,31 @@ class RowCoverage(unittest.TestCase):
             self.assertFalse(hasattr(gw, "record_row_coverage"))      # the public recorder is gone
             n = gw.load_owned_rows([], *gw._status_head()); self.assertEqual(n, 0); self.assertEqual(set(k[0] for k in gw.row_coverage), {OTHER})      # handing over rows derives coverage ONLY for the identities those rows carry
             rg.clock.t = FENCE - 1; go(rg, which, "rf1", "F1"); rg.clock.t = DUE; self.assertEqual(go(rg, which, "rf1", "F1")[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", which); self.assertIsNone(stored(rg, kind, "F1"), which)
+    def two_row_rig(self, kind, n, first=7, second=8):
+        """The owning journal holds TWO rows of the SAME identity (steps 7 and 8). The Gateway starts with an empty row view and a refreshed authoritative status projection."""
+        rg = wire(Rig103(supplied_over=dict(step_index=first))); rg.reg.bind(kind, n)
+        rg.co._path.commit(rg.fk, supplied(step_index=second, materialization_version="m2", available_asof=4, visible_at=4), "SIM_CUR", sequence=2); gw = rg.co.gateway; gw.status.refresh()
+        gw.rows.clear(); gw.row_coverage.clear(); gw._rows_epoch += 1; return rg
+    def test_a_same_identity_partial_handoff_at_the_current_cursor_is_not_a_complete_read_and_the_complete_handoff_is(self):      # Manager 10 Dec finding 1 (comment 7501767692)
+        for which, kind in CALLS:
+            rg = self.two_row_rig(kind, "X1"); gw = rg.co.gateway; path = rg.co._path; allrows = path.rows(); head = path._sj.head(); self.assertEqual(len(allrows), 2)
+            only7 = [r for r in allrows if r.step_index == 7]; self.assertEqual(len(only7), 1)
+            gw.load_owned_rows(only7, head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, which)      # PARTIAL (other step withheld) at the GENUINE current cursor: loaded, NOT covered
+            rg.clock.t = FENCE - 1; go(rg, which, "rx1", "X1"); rg.clock.t = DUE
+            self.assertEqual(go(rg, which, "rx1", "X1")[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", which); self.assertIsNone(stored(rg, kind, "X1"), which)      # no final result for the partial population
+            path.feed(gw); self.assertEqual(set(gw.row_coverage), {(FEAT, rg.fk.feature_version, I, I)}, which)      # the COMPLETE read: covered
+            self.assertNotEqual(go(rg, which, "rx1", "X1")[0], "DELIVERED", which); self.assertEqual(stored(rg, kind, "X1").reason, "REQUIRED_DEPENDENCY_ABSENT", which)      # covered EMPTY for the requested step 3
+            rg2 = self.two_row_rig(kind, "X2", first=3, second=8); p2 = rg2.co._path; g2 = rg2.co.gateway; rows2 = p2.rows(); h2 = p2._sj.head()      # (control) the REQUESTED step 3 has a committed row; a handoff withholding it must not finalize absence
+            g2.load_owned_rows([r for r in rows2 if r.step_index == 8], h2.seq, h2.hash); self.assertEqual(g2.row_coverage, {}, which)
+            rg2.clock.t = FENCE - 1; go(rg2, which, "rx2", "X2"); rg2.clock.t = DUE; self.assertEqual(go(rg2, which, "rx2", "X2")[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", which); self.assertIsNone(stored(rg2, kind, "X2"), which)
+            p2.feed(g2); self.assertEqual(go(rg2, which, "rx2", "X2")[0], "DELIVERED", which); self.assertIsInstance(stored(rg2, kind, "X2"), G.Binding)      # the COMPLETE read delivers the eligible row
+    def test_a_stale_or_wrong_cursor_handoff_states_no_coverage_even_when_complete_by_count(self):
+        for which, kind in CALLS:
+            rg = self.two_row_rig(kind, "X3"); gw = rg.co.gateway; path = rg.co._path; allrows = path.rows(); head = path._sj.head()
+            gw.load_owned_rows(allrows, head.seq - 1, head.hash); self.assertEqual(gw.row_coverage, {}, which)      # a cursor that is not the current head
+            gw.load_owned_rows(allrows, head.seq, "0" * 64); self.assertEqual(gw.row_coverage, {}, which)      # foreign basis
+            gw.load_owned_rows(allrows + allrows, head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, which)      # count above the committed head
+            gw.load_owned_rows(allrows, head.seq, head.hash); self.assertEqual(len(gw.row_coverage), 1, which)      # the genuine complete read
     def test_the_head_hold_still_applies_first(self):
         for which, kind in CALLS:
             rg = self.owned_empty_rig(kind, "H1")

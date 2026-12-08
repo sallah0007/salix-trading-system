@@ -216,9 +216,11 @@ class SimulatedGateway:
                 else: un += 1
         return dict(live_rows=live, live_missed=missed, backfill_rows=bf, backfill_eventual_not_evidence=bfe, unmarked_rows=un)
     def load_owned_rows(self, rows, cursor_seq, cursor_ref):
-        """The ONLY public way coverage comes into being (independent review 10 Dec M-1): the OWNING source hands over the rows of its COMPLETE read together with the cursor/basis it read at; the Gateway publishes them and derives coverage ONLY for the identities those rows carry. No caller names a key, so coverage for an identity the source has published nothing under cannot be created through this API."""
+        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown COMPLETE against the committed journal itself (Manager 10 Dec; independent review): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the number of rows handed over must equal that head's position (every committed record of the owning journal is exactly one row fact, so fewer rows is an incomplete population; the count is an arithmetic fact about the committed journal, not a claim by a named caller). Coverage is then stated only for the identities the rows carry. An incomplete, stale or unverifiable handoff loads its rows and states no coverage. Where the status journal is not the owning row journal this check cannot be made and no coverage results (a real provider/custody input, not assumed)."""
         rows = list(rows)
         for r in rows: self.publish(r)
+        h = self._status_head()
+        if h is None or type(cursor_seq) is not int or isinstance(cursor_seq, bool) or (cursor_seq, cursor_ref) != h or len(rows) != cursor_seq: return len(rows)
         for key in dict.fromkeys((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) for r in rows): self._record_row_coverage(RowReadCoverage(key, cursor_seq, cursor_ref))
         return len(rows)
     def _record_row_coverage(self, cov):
