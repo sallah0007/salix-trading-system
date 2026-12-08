@@ -97,8 +97,34 @@ class Adapter(unittest.TestCase):
         self.assertEqual(dec(f, event).decision.reasons[0], "CURRENT_READ_FRESHNESS_FAIL")      # the fresh decision also holds
         f.reindex(); self.assertEqual(out(HR.reconstruct_redelivered(r, event, b)), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))      # caught up: the ORIGINAL decision for the event is reconstructed (history not rewritten by the later revocation)
     def test_unavailable_owning_evidence_at_use_holds(self):
-        f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event); b._issue.journal = type("Dead", (), {"read_from": lambda s, n: (_ for _ in ()).throw(OSError("down")), "head": lambda s: (_ for _ in ()).throw(OSError("down"))})()
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); down = []
+        class Flaky:
+            def __init__(s, j): s.j = j
+            def __getattr__(s, n):
+                if down: raise OSError("down")
+                return getattr(s.j, n)
+        b = HR.decide_redelivered(Flaky(f.j), event, time_of=time_of, index_basis=f.basis(), eligible_states=EL, closure_rule=CR); self.assertEqual(b.decision.status, H.READY); down.append(1)
         x = HR.reconstruct_redelivered(r, event, b); self.assertEqual(out(x), HELD); self.assertIn(x.reason, ("OWNING_EVIDENCE_UNAVAILABLE_AT_USE_HELD", "OWNING_EVIDENCE_CHANGED_SINCE_THE_DECISION_HELD"))
+    def test_an_append_between_the_reread_and_candidate_acceptance_holds_and_catch_up_still_serves(self):
+        f = ledger(); event = ev(ts=15); b = dec(f, event); hook = []
+        class Racing(GL.GenerationRegistry):
+            def reconstruct_for_event(s, *a, **k):
+                if hook: hook.pop()()      # the Tracker journal appends at ENTRY to the registry call; the derived index lags
+                return super().reconstruct_for_event(*a, **k)
+        r = Racing(); r.register_manifest(gman("M-G1", "G1")); r.append_lifecycle("M-G1", "COMPLETE_CERTIFIED", 12, "cert", "AUTH")
+        hook.append(lambda: f.at(50, "G1", "t7", "SUPER", "REVOKED")); self.assertEqual(r.reconstruct_for_event(event, "PASS", "PASS").outcome, GL.RECONSTRUCTED_CANDIDATE)      # the registry alone answers a candidate
+        f2 = ledger(); b2 = dec(f2, event); hook.append(lambda: f2.at(50, "G1", "t7", "SUPER", "REVOKED"))
+        x = HR.reconstruct_redelivered(r, event, b2); self.assertEqual(out(x), HELD); self.assertEqual(x.reason, "OWNING_EVIDENCE_CHANGED_SINCE_THE_DECISION_HELD"); self.assertIsNone(r.published(event))
+        f2.reindex(); self.assertEqual(out(HR.reconstruct_redelivered(r, event, b2)), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))      # existing catch-up positive
+    def test_the_issued_record_is_immutable_and_binds_the_full_event_and_read_scope(self):
+        from dataclasses import FrozenInstanceError
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event); other = ev(ts=15, target_horizon_id="T2")
+        for attr, val in (("event", other), ("journal", object()), ("scope", ()), ("decision", b.decision), ("event_time", 1)):
+            with self.assertRaises(FrozenInstanceError): setattr(b._issue, attr, val)
+        with self.assertRaises(FrozenInstanceError): b.event = other
+        forged = replace(b, event=other)      # edited event on a carrier copy: the immutable issue still names the ORIGINAL horizon
+        x = HR.reconstruct_redelivered(r, other, forged); self.assertEqual(out(x), HELD); self.assertEqual(x.reason, "DECISION_BOUND_TO_A_DIFFERENT_EVENT_OR_SCOPE"); self.assertIsNone(r.published(other))
+        self.assertTrue(isinstance(b._issue.scope, tuple) and {k for k, _ in b._issue.scope} == {"time_of", "index_basis", "eligible_states", "closure_rule"})
     def test_a_copied_carrier_with_an_edited_decision_or_event_keeps_the_mint_but_is_held(self):
         f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event)
         for bad in (replace(b, decision=H.Decision(H.READY, "G2", (), b.decision.resolved_through)), replace(b, event=ev(ts=15, target_horizon_id="T2")), replace(b, event_time=14)):

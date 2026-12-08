@@ -14,10 +14,10 @@ _FRESH = ("CURRENT_READ_FRESHNESS_FAIL", "INDEX_BASIS_", "NO_LEDGER_ENTRIES", "L
 _SLICE = ("HISTORICAL_SLICE_COMPLETENESS_FAIL",)
 _NO_ELIGIBLE = ("NO_ELIGIBLE_GENERATION", "AMBIGUOUS_ELIGIBLE_GENERATIONS")
 
+@dataclass(frozen=True)
 class _Issue:
-    """Private issuing record: the journal, the lifecycle read arguments, the exact event and the decision AS ISSUED. Only `decide_redelivered` makes one."""
-    __slots__ = ("journal", "event", "event_time", "kw", "decision")
-    def __init__(self, journal, event, event_time, kw, decision): self.journal, self.event, self.event_time, self.kw, self.decision = journal, event, event_time, kw, decision
+    """Immutable private issuing record: the journal, the full event, its derived time, the complete read scope (the lifecycle read arguments as an immutable tuple) and the decision AS ISSUED. Only `decide_redelivered` makes one; none of it can be reassigned."""
+    journal: object; event: object; event_time: int; scope: tuple; decision: object
 @dataclass(frozen=True)
 class BoundDecision:
     event: object; event_time: int; decision: object; _issue: object = None
@@ -30,13 +30,13 @@ def _event_time(event):
 def decide_redelivered(journal, event, **kw):
     """The only mint of a BoundDecision: the real journal-backed decision for exactly this event's causal time. The issue keeps the journal and the read arguments so the decision is RE-READ from the owning source at use."""
     if "event_time" in kw: raise Refusal("event_time", code="ML_HISTORICAL_EVENT_TIME_IS_DERIVED_FROM_THE_EVENT")
-    t = _event_time(event); d = LE.reconstruct(journal, event_time=t, **kw); return BoundDecision(event, t, d, _Issue(journal, event, t, dict(kw), d))
+    t = _event_time(event); d = LE.reconstruct(journal, event_time=t, **kw); return BoundDecision(event, t, d, _Issue(journal, event, t, tuple(sorted(kw.items())), d))
 def _issued_and_current(bound, event):
     """None when the carrier is the exact issued decision for THIS event AND the owning journal still yields the identical decision now; else the HELD reason. A changed head, lagging index, unavailable journal or any copied/edited carrier holds. Valid historical reconstruction after catch-up is unchanged (the re-read gives the same decision)."""
     i = getattr(bound, "_issue", None)
     if type(bound) is not BoundDecision or type(i) is not _Issue: return "DECISION_NOT_BOUND_TO_AN_EVENT"
     if bound.event != i.event or bound.event_time != i.event_time or bound.decision != i.decision or bound.event != event or _event_time(event) != i.event_time: return "DECISION_BOUND_TO_A_DIFFERENT_EVENT_OR_SCOPE"
-    try: now = LE.reconstruct(i.journal, event_time=i.event_time, **i.kw)
+    try: now = LE.reconstruct(i.journal, event_time=i.event_time, **dict(i.scope))
     except Exception: return "OWNING_EVIDENCE_UNAVAILABLE_AT_USE_HELD"
     k = lambda d: (d.status, d.generation_id, d.reasons)      # the resolved-through basis legitimately advances with the head; the DECISION (status, generation, reasons) must be identical
     return None if k(now) == k(i.decision) else "OWNING_EVIDENCE_CHANGED_SINCE_THE_DECISION_HELD"
@@ -58,7 +58,11 @@ def reconstruct_redelivered(registry, event, bound):
     if not callable(getattr(registry, "reconstruct_for_event", None)): raise Refusal("registry", code="ML_HISTORICAL_RECONSTRUCTION_REGISTRY_REQUIRED")
     why = _issued_and_current(bound, event)
     if why is not None: return _held(why)
-    return _resolve_decision(registry, event, bound.decision)
+    x = _resolve_decision(registry, event, bound.decision)
+    if x.manifest_id is not None:      # a candidate is accepted ONLY if the owning basis is STILL the issued one after the registry read (an append between the first re-read and the registry call, or during it, holds)
+        why = _issued_and_current(bound, event)
+        if why is not None: return _held(why)
+    return x
 def _resolve_decision(registry, event, d):
     fresh, sl = proof_tokens(d)
     if (fresh, sl) != ("PASS", "PASS"): return _held("CURRENT_READ_FRESHNESS_AND_HISTORICAL_SLICE_COMPLETENESS_NOT_BOTH_PASS")
