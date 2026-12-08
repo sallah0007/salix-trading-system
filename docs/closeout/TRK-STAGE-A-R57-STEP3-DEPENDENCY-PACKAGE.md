@@ -17,10 +17,14 @@ Queue status counts: IMPLEMENTATION_ACTIONED 15, MANAGER_REVIEW_OR_RECORDING_REQ
 | S3-6 | Manager recordings and independent derivations | Manager / Owner / Codex | B17, B24, D4, D7, A07-1, A07-2, A07-4, TR-05, TR-09 | B17 wire object is a source decision (not inferred). Name the certified-ABSENT certifier (D7), have Codex re-derive the oracle (D4), confirm A07 qualifiers per D22/D24/D26 (A07-1), keep QC34 ALERT(HOLD) (A07-4). | independence claims, A07 awards, QC34, review of TR-05/TR-09 |
 
 ## Recorded or settled since the queue was written (history preserved in the status column)
-B05: RECORDED_8Dec: Owner reservation recorded from frozen Master, D12': SETTLED_BY_REGISTER: no new-request trigger is needed; unkno, D9: RECORDED_8Dec: Manager code-side mapping recorded (comment 7
+B05: RECORDED_8Dec: Owner reservation recorded from frozen Master s6; no downgrade authorized or proposed; downgrade path stays unapproved. Not outstanding. (Tracker B05 = reconstructability reservation; unrelated to Composer B05 manifest producer.), D1: INSTALL_POINT_RECORDED_ADMISSION_HELD: Manager recorded the prospective install point at code scope (tracker_identity.store._governed_construction_authority(verified) -> stage_a.tracker.ConstructionAuthorityBinding -> tracker_component.claims.ClaimService.authorizes; PR #408 comment 7511452954, MANAGER_CLAIM; 9 binding tests passed). Production default still refuses, installed=false. Principal/source admission and permission to install remain held., D12': DECIDED_AND_IMPLEMENTED: the trigger was positively decided by the Register (Manager: decision 3) and implemented (gateway/v038.py status_for_reason: exact-match unknown reasons REJECTED_FAIL_CLOSED, late admission REQUEST_AFTER_CUTOFF; Step 1 accepted at d4e845e2). The need for a new decision ended; only external qualification/history remains (S3-5). Original status kept as history., D9: RECORDED_8Dec: Manager code-side mapping recorded (comment 7511366134, receipt stands). Not outstanding. Grants no authority.
 
 ## Rows not in a decision group
-IMPLEMENTATION_ACTIONED / SOURCE_SUPPLIED rows need no decision: B02, B03, B07, B10, B13, B14, B21, B23, D11, D12, D14, D15, TR-06, TR-07, TR-10, TR-12, TR-13, TR-14, TR-15.
+Implemented/source-supplied and needing no decision: D12, D14, TR-06, TR-10.
+
+## Implemented at their scope, input or decision still required
+These rows are built and tested at their own scope; each still lists an input, instance or decision owned elsewhere in its held_input_owner_consequence field.
+B02, B03, B07, B10, B13, B14, B21, B23, D11, D15, TR-07, TR-12, TR-13, TR-14, TR-15.
 
 ## A07 decisions (separate)
 Row 11/12/15/16/18/20/21/95-97/98/100 duty is stated at master level; the historical detail needs an incorporation decision under ML Core V1.16 p459 (Manager). The redelivery caller and trigger identity, MISSED-versus-QUARANTINED taxonomy, closure producer, resolved-through epoch/version carrier and the upstream-model fields of rows 1-3 belong to the ML source/operating roles. None changes a qualifier: all 100 stay UR/unawarded.
