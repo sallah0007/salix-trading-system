@@ -118,3 +118,4 @@ def test_source_owned_era_is_threaded_through_the_accepted_row_route_only_when_m
     n = len(path._sj.read_from(1)); assert codeof(pub, p, fk, h1, sequence=2, era="SOMETIMES") == "SIM_PUBLICATION_INPUT_INVALID" and len(path._sj.read_from(1)) == n
     assert json.loads(pub(p, fk, h1, sequence=2, era="BACKFILL").body_json)["row"]["era"] == "BACKFILL"
     g = gw(path.status_projection()); path.feed(g); assert sorted(x.era or "" for v in g.rows.values() for x in v) == ["", "BACKFILL"]           # decoded by the accepted/recovered rows()
+    assert codeof(pub, p, fk, h1, sequence=2, era="LIVE") == "ROW_PUBLICATION_REPLAY_DIFFERS" and codeof(pub, p, fk, h1, sequence=2) == "ROW_PUBLICATION_REPLAY_DIFFERS"      # replay with another / no era is refused (review F4)

@@ -75,6 +75,36 @@ class EraAggregate(unittest.TestCase):
             out = orig(); rg.co._path.commit(rg.fk, supplied(feature_id=OTHER, materialization_version="m9"), "SIM_CUR", sequence=9); return out
         rg.co._path.rows = racing; gw = rg.co._gf(rg.co._path.status_projection()); rg.co._path.feed(gw, rg.co._covered()); gw.status.refresh()
         self.assertFalse(gw._row_coverage_proves(key, FENCE), "head read BEFORE the rows: the statement is stale, never an over-claim")
+    def test_the_actual_ml_row_builder_refuses_an_undeclared_era_mix_even_when_a_required_result_would_exclude_the_row(self):
+        from stage_a.ml import receiver as RX
+        from stage_a.schema.encoding import Ref as _R
+        from . import test_boundaries as TB
+        from .test_r43_ml_integration import NONE_, EXCL
+        class GwShim:
+            def __init__(s, outs): s._o = {o.request_id: o for o in outs}
+            def outcome(s, rid, c): return s._o.get(rid)
+        K = bytes(range(100, 116))
+        for eras, want in ((("LIVE", "BACKFILL"), "ERA_MIXED_ROW_NOT_DECLARED"), (("LIVE", None), "ERA_LINEAGE_MISSING_HELD"), (("LIVE", "LIVE"), None), (("BACKFILL", "BACKFILL"), None), ((None, None), None)):
+            a = Agg("ML", i_mode=ORIG, j_mode=ORIG, eras=eras); nd = G.NonDeliveryResolution("rqK", K, "f1", "REQUIRED_DEPENDENCY_ABSENT", 10)
+            outs = [a.out["a"], a.out["b"], nd]; ents = [TB._entry(fid=TB.I), TB._entry(fid=TB.J), TB._entry(fid=K)]
+            build = lambda: RX.build_row("row", _R("g", b"g", b"1", None), ents, outs, GwShim(outs), ORIG, NONE_, lambda x: EXCL, allow_unverified_hash=True)
+            if want: self.assertEqual(code_of(build), want, eras)
+            else: row = build(); self.assertFalse(row.included, eras); self.assertEqual(len(row.bindings), 2, eras)      # a single-era/unmarked excluded row is built as before
+    def test_records_without_a_disclosure_carry_no_era_key_and_a_recovered_disclosure_is_validated(self):
+        from stage_a.storage.object_store import InMemoryObjectStore
+        due = lambda r: 6; lin = ((KI[0], 1, ORIG, None, "LIVE"), (KJ[0], 1, ORIG, None, "BACKFILL"))
+        rec = lambda st: json.loads(st.get("issue/package/rqM")[0])
+        def planted(kind, r):
+            st = InMemoryObjectStore(); st.put_if_absent("issue/package/rqM", RI._enc(r)); return Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=st)
+        for kind in KINDS:
+            for label, eras, kw, decl in (("no policy", (None, None), {}, False), ("not material", ("LIVE", "BACKFILL"), dict(era_policy=POL, era_due_of=due), True), ("all LIVE", ("LIVE", "LIVE"), dict(era_policy=MAT, era_due_of=due, mixed_view_registry=None), False)):
+                st = InMemoryObjectStore(); ag = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=eras, durable=st); ag.issue(ag.issuer(**kw), ag.decl(lineage=lin) if decl else None); self.assertNotIn("era_disclosure", rec(st), (kind, label))      # byte stability: no key at all, not a null
+            st = InMemoryObjectStore(); a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=st); a.issue(a.issuer(era_policy=MAT, era_due_of=due), a.decl(lineage=lin)); good = rec(st); H_ = a.issuer()._h
+            def seal(r): r = dict(r); r.pop("check", None); r["check"] = H_(r); return r
+            for label, bad in (("inconsistent rate", dict(good["era_disclosure"], live_rows=1000)), ("not a dict", "x"), ("zero live rows", dict(good["era_disclosure"], live_rows=0, live_miss_rate=[0, 0])), ("unmarked rows", dict(good["era_disclosure"], unmarked_rows=3))):
+                a2 = planted(kind, seal(dict(good, era_disclosure=bad))); self.assertEqual(code_of(a2.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "DURABLE_ISSUE_RECORD_CORRUPT", (kind, label))
+            r = dict(good); r.pop("era_disclosure"); a3 = planted(kind, seal(r))
+            self.assertEqual(code_of(a3.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", kind)      # BACKFILL row, MATERIAL policy, no recorded disclosure: HELD, never silently 'no duty'
     def test_the_counting_at_the_row_store_excludes_backfill_and_lists_backfilled_eventual_as_not_evidence(self):
         _a = Agg("FW"); g = G.SimulatedGateway(_a.g.t, _a.g.status)
         from . import test_boundaries as TB

@@ -226,6 +226,17 @@ class ResponseIssuer:
         except Exception as e: raise Refusal(type(e).__name__, code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD") from e
         if rep["live_rows"] < 1 or rep["unmarked_rows"]: raise Refusal("live era", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")      # a rate over zero live rows, or over a population with unmarked rows, is not a disclosure
         return dict(rep, live_miss_rate=[rep["live_missed"], rep["live_rows"]])
+    def _recovered_disclosure(self, rec, pins):
+        """Recovery restores the FROZEN disclosure of the record and shape-checks it (independent review 10 Dec F1): a present value must be a dict whose counts are ints with live_rows >= 1, no unmarked rows and live_miss_rate == [live_missed, live_rows]; where THIS issuer's policy is material and a delivered row is BACKFILL, a record with NO disclosure is held, never read as 'no duty'."""
+        d = rec.get("era_disclosure"); pol = self._era_policy
+        if d is None:
+            era = self._era_class(pins)
+            if pol is not None and pol.availability_material and era is not None and "BACKFILL" in era.values(): raise Refusal("disclosure", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
+            return None
+        ints = ("live_rows", "live_missed", "backfill_rows", "backfill_eventual_not_evidence", "unmarked_rows")
+        ok = isinstance(d, dict) and set(d) == set(ints) | {"live_miss_rate"} and all(type(d[k]) is int and not isinstance(d[k], bool) and d[k] >= 0 for k in ints) and d["live_rows"] >= 1 and d["unmarked_rows"] == 0 and d["live_missed"] <= d["live_rows"] and d["live_miss_rate"] == [d["live_missed"], d["live_rows"]]
+        if not ok: raise Refusal("disclosure", code="DURABLE_ISSUE_RECORD_CORRUPT")
+        return d
     def era_disclosure(self, request_id):
         """The live-era miss-rate disclosure produced for an issued/recovered package (None when the contract condition does not apply)."""
         return self._era_disc.get(request_id)
@@ -333,7 +344,8 @@ class ResponseIssuer:
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
-        if rec.get("era_disclosure") is not None: self._era_disc[request_id] = rec["era_disclosure"]
+        _ed = self._recovered_disclosure(rec, pins)
+        if _ed is not None: self._era_disc[request_id] = _ed
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
     def retrieve_committed(self, request_id):
         """TECHNICAL cold retrieval of the ORIGINAL committed package from the durable record, with ZERO re-evaluations: no full-source port, no watermark/currentness lookup, no Gateway outcome read, no registry write and no store write (the bytes are untouched). Kept checks: the record's own self-check (supplied hasher), request id == key, the record decodes to this issuer's manifest/package types, the package's own hash, package<->manifest identity (policy, instrument, timeframes, feature population) and sub-request population, an already-registered manifest for this id equals the record's, and a current-format marker names the policy the package names. The result is a `CommittedRetrieval` (verified=False), never a package a consumer will accept: FW/ML use and historical checks still go through `recover`/`readback` and stay HELD while their evidence is missing or changed."""

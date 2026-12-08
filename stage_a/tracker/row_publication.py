@@ -79,7 +79,7 @@ class RowPublication:
                 if bd.get("origin", {}).get("row_content_hash") == row_hash: mine = (r, bd); break
                 if all(bd.get(n) == v for n, v in zip(spec["mv"], self._mv(sup, feature_key))): seqs.append(bd[spec["sequence_field"]]); asofs.append(bd[spec["available_asof_field"]])
             if mine is not None:
-                if mine[1][spec["status_field"]] != token: raise Refusal(row_hash, code="ROW_PUBLICATION_REPLAY_DIFFERS")
+                if mine[1][spec["status_field"]] != token or mine[1]["row"].get("era") != era: raise Refusal(row_hash, code="ROW_PUBLICATION_REPLAY_DIFFERS")      # replay is the SAME row, token and source-owned era (review 10 Dec F4)
                 return mine[0]
             if seqs and (type(sequence) is not int or sequence <= max(seqs)): raise Refusal(str(sequence), code="ROW_PUBLICATION_SEQUENCE_NOT_INCREASING")
             if asofs and sup.available_asof < max(asofs): raise Refusal(str(sup.available_asof), code="ROW_PUBLICATION_ASOF_DECREASED")        # chain-status rule: AVAILABLE_ASOF is non-decreasing per MV; a cold projection would refuse the whole journal
