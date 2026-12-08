@@ -161,6 +161,12 @@ class GenerationRegistry:
             ok = sorted(m for m in self._manifests if self.eligible(m, t) and _ordinary_scope(self._manifests[m], event.instrument_id))
             if len(ok) == 1: return Reconstruction(RECONSTRUCTED_CANDIDATE, ok[0], "EVIDENCE_TOKENS_SUPPLIED_NOT_VERIFIED")
             return Reconstruction(MISSED if not ok else NOT_PROVABLY_RECONSTRUCTABLE, None, "NO_PROVABLE_ELIGIBLE_GENERATION" if not ok else "AMBIGUOUS_GENERATIONS")
+    def scope_violations(self, event):
+        """Ordinary-path isolation diagnostic (Master p241: fail closed with an isolation violation): ((manifest_id, generation_id), ...) of manifests serving-eligible at the event's derived time whose FIT_INSTRUMENT_SET contains the event instrument but is not exactly that singleton. Read-only; it never makes a candidate and never opens a research route."""
+        with self._lock:
+            if not isinstance(event, EventIdentity) or not (_i(event.forecast_ts) and _i(event.knowledge_boundary) and _s(event.instrument_id)): return ()
+            t = min(event.forecast_ts, event.knowledge_boundary)
+            return tuple((m, self._manifests[m].generation_id) for m in sorted(self._manifests) if self.eligible(m, t) and event.instrument_id in self._manifests[m].fit_instrument_set and not _ordinary_scope(self._manifests[m], event.instrument_id))
     def annotated(self, event):
         """Later-revocation knowledge is read from the append-only ledger at USE; the stored record is never rewritten."""
         with self._lock:

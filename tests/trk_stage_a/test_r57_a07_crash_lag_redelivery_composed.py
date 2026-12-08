@@ -181,4 +181,19 @@ class OrdinaryPathRequiresSingletonFitScope(unittest.TestCase):
             r = GL.GenerationRegistry(); m = self._m("M-G1", scope, "G1"); r.register_manifest(m); r.append_lifecycle("M-G1", "COMPLETE_CERTIFIED", 12, "cert", "AUTH")
             b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.READY, "G1")); return HR.reconstruct_redelivered(r, event, b)
         self.assertEqual(out(go(("XAUUSD",))), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))
+        self.assertEqual(go(("XAUUSD", "EURUSD")).reason, HR.ISOLATION)      # Master p241: the isolation reason is kept, not a generic disagreement
         self.assertEqual(out(go(("XAUUSD", "EURUSD"))), HELD)      # the journal says READY for G1 but the registry offers no ordinary-path candidate (G1 was fitted pooled): held, never reconstructed
+
+    def test_the_isolation_reason_is_given_only_for_the_journal_bound_pooled_generation_and_other_outcomes_keep_their_reasons(self):
+        f = ledger(); event = ev(ts=15, instrument_id="XAUUSD")
+        def run(*specs, event=event):
+            r = GL.GenerationRegistry()
+            for mid, gid, scope, t in specs: r.register_manifest(self._m(mid, scope, gid)); r.append_lifecycle(mid, "COMPLETE_CERTIFIED", t, "cert", "AUTH")
+            b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.READY, "G1")); return HR.reconstruct_redelivered(r, event, b)
+        x = run(("M-G1", "G1", ("XAUUSD", "EURUSD"), 12)); self.assertEqual((x.outcome, x.reason), (GL.HELD_MISSED_OR_QUARANTINED, HR.ISOLATION))
+        x = run(("M-G1", "G1", ("XAUUSD", "EURUSD"), 12), ("M-S", "GS", ("XAUUSD",), 13)); self.assertEqual(x.reason, HR.ISOLATION)      # bound pooled G1 stays an isolation hold even with an unrelated singleton present (no substitution of GS)
+        x = run(("M-G1", "G1", ("XAUUSD",), 12), ("M-P", "GP", ("XAUUSD", "EURUSD"), 13)); self.assertEqual(out(x), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))      # valid singleton beside an UNRELATED pool: served
+        x = run(("M-G1", "G1", ("XAUUSD",), 12), ("M-G1b", "G1b", ("XAUUSD",), 13)); self.assertEqual((x.outcome, x.reason), (GL.HELD_MISSED_OR_QUARANTINED, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE"))      # ambiguous registry: ordinary reason kept
+        x = run(("M-P", "GP", ("XAUUSD", "EURUSD"), 12)); self.assertEqual(x.reason, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")      # pooled manifest NOT bound to the journal generation: not an isolation finding
+        x = run(("M-E", "GE", ("EURUSD",), 12)); self.assertEqual(x.reason, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")      # absent for this instrument: generic
+        self.assertEqual(GL.GenerationRegistry().scope_violations(event), ())
