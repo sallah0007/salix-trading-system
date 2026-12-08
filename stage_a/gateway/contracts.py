@@ -208,9 +208,14 @@ class SimulatedGateway:
         if gov:
             _o = self._committed_order()
             if _o is None or not self._cache_holds_committed_population(): raise Refusal("rows", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
+        _acc = set()
         for k, rows in self.rows.items():
-            for r in dict.fromkeys(rows):
-                if gov and (k != (r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) or repr(self._row_fingerprint(r)) not in _o[0]): continue
+            for r in (rows if gov else dict.fromkeys(rows)):
+                if gov:      # validate the correct bucket and TYPE-EXACT committed membership FIRST, then deduplicate accepted fingerprints (never Python-equal raw rows: 3.0 == 3)
+                    if k != (r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id): continue
+                    _fp = repr(self._row_fingerprint(r))
+                    if _fp not in _o[0] or _fp in _acc: continue
+                    _acc.add(_fp)
                 if not match(r): continue
                 e = getattr(r, "era", None)
                 if e == "LIVE":

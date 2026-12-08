@@ -112,6 +112,17 @@ class GovernedPopulation(unittest.TestCase):
             gw.status = Unreadable(gw.status)
             with self.assertRaises(Refusal) as c: iss._disclose({"d": b})
             self.assertEqual(c.exception.code, "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", which)
+    def test_a_float_step_row_published_before_or_after_the_committed_row_cannot_mask_the_live_miss(self):
+        for which, kind in CALLS:
+            for first in (True, False):
+                n = "X" + str(int(first)); rg, gw, MAT = self.era_rig(kind, n); timely(rg, which, "rx" + n, n); b = stored(rg, kind, n); iss = self.issuer(rg, gw, MAT); control = iss._disclose({"d": b})
+                lk = next(k for k in gw.rows); live = next(r for v in gw.rows.values() for r in v if r.era == "LIVE")
+                twin = dataclasses.replace(live, step_index=float(live.step_index))      # Python-equal to the committed row, but not the committed row
+                self.assertEqual(twin, live)
+                if first: gw.rows[lk] = [twin] + list(gw.rows[lk])
+                else: gw.publish(twin)
+                got = iss._disclose({"d": b}) if True else None
+                self.assertEqual(got, control, (which, first)); self.assertEqual(control["live_miss_rate"], [1, 1], which)
     def after_fence(self, which, kind, n, repeat):
         rg = wire(Rig103(supplied_over=dict(available_asof=FENCE + 10, visible_at=FENCE + 10))); rg.reg.bind(kind, n); path = rg.co._path; gw = rg.co.gateway
         path.commit(rg.fk, supplied(materialization_version="m2", available_asof=FENCE + 20, visible_at=FENCE + 20), "SIM_CUR", sequence=2); gw.status.refresh(); gw.rows.clear(); gw.row_coverage.clear(); gw._rows_epoch += 1; path.feed(gw)
