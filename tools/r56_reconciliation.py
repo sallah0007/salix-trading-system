@@ -29,6 +29,17 @@ DELTA = {
  "TR-13": "Root269 (reviewed link, section below): V0.38 retained H3 p286-306 structural carry (outcome_series / receive_outcome_series) and FW descriptor_binding supplied-field verdicts; does not certify H3 or real payload bindings; distinct from Gateway DeliveredFeatureEntry ownership",
  "TR-06": "Gateway Health snapshot/fence malformed refusals (#370/#374); only an issued delivery lands a final H1/CBID (#382/#383)",
 }
+S2 = {   # Step 2 re-trace at d4e845e2 (8 Dec 2026): cited tests re-run at the head; impact = whether Batch 109-113 touched the owning body
+ "B21": "STEP 2 retrace at d4e845e2: DIRECTLY AFFECTED by Batch 109-113 (gateway/contracts.py governed candidate population, response_issue.py era disclosure/recover); cited tests 38 passed plus batch113 (18) and the issue/recovery controls; real provider and response-package hash still held",
+ "B23": "STEP 2 retrace at d4e845e2: ml/receiver `_era_guard` added in Batch 109-113; cited tests 62 passed", "TR-14": "STEP 2 retrace at d4e845e2: ml/receiver `_era_guard` (Batch 109-113); cited tests 55 passed",
+ "TR-13": "STEP 2 retrace at d4e845e2: h1_record/outcome_series untouched; cited tests 24 passed", "TR-07": "STEP 2 retrace at d4e845e2: gateway consumers reached via the governed route (Batch 113); cited tests 18 passed",
+ "D14": "STEP 2 retrace at d4e845e2: fence arithmetic (available_asof < fence) untouched; governed after-fence evidence now in committed order; cited tests 31 passed", "D15": "STEP 2 retrace at d4e845e2: v038.py untouched; cited tests 7 passed",
+ "B02": "STEP 2 retrace at d4e845e2: owning body untouched by Batch 109-113; cited tests 76 passed; still held on B01 wire layout", "B03": "STEP 2 retrace at d4e845e2: untouched; cited tests 23 passed; held on B01",
+ "B07": "STEP 2 retrace at d4e845e2: untouched; cited tests 56 passed", "B10": "STEP 2 retrace at d4e845e2: untouched; cited tests 25 passed", "B13": "STEP 2 retrace at d4e845e2: untouched; cited tests 17 passed",
+ "B14": "STEP 2 retrace at d4e845e2: untouched; cited tests 45 passed", "TR-12": "STEP 2 retrace at d4e845e2: untouched; cited tests 10 passed",
+ "TR-15": "STEP 2 retrace at d4e845e2: untouched; the cited test stem `test_registration_atomicity` does not exist as a file (citation drift, recorded; atomic-publication behaviour is exercised by test_r41_atomic_publication and the full suite)",
+}
+for _k, _v in S2.items(): DELTA[_k] = (DELTA[_k] + " | " + _v) if _k in DELTA else _v
 HELD_FIX = {("B07", "typed operators stay unwired and ceilings unbound"): "[reconciled R56] typed fixed-shape operators ARE exercised on the supplied state-row / row-step path (stage_a/tracker/materialization/state_rows.py uses typed_shapes.Typed/validate_state_schema; test_r53_state_rows, test_r53_row_step_verifier); they are NOT wired into the manifest DAG evaluator (no import from the evaluator/manifest) and grammar, opcode codes, component pairing, values and qualification stay open; ceilings stay unbound"}
 rows = []
 for l in SRC.read_text().splitlines():
