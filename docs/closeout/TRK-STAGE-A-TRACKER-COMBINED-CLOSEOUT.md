@@ -1487,3 +1487,6 @@ Source basis (Manager text, not independently re-read by me): ML Core V1.16 p316
 
 ### CHECKPOINT 7 (Step 2: cross-component reconciliation against current sources; 8 Dec 2026)
 Recorded in `docs/closeout/TRK-STAGE-A-R57-CROSS-COMPONENT-RECONCILIATION.md`. The 7/8 Dec Register decisions and D14 are already implemented and accepted; no code change. Open and tightened: three News Hub V2 EVENT_RECORD entries lack key names (unenforced by design); D17 O2 condition now verified unmet, so O1 stays the recommendation (proposal only). D16 rule is source-supplied, value operational. Gates unchanged.
+
+### Checkpoint 8 (8 Dec 2026): Step 2 complete return
+See `docs/a07/A07_R57_STEP2_COMPLETE_RETURN.md`: A07-1 Coder side complete with the nine-group disposition batch and the direct writer/readback check at the operative Connected Contract (resolved by Matrix V5; Drive export text-equal to the copy read earlier); A07-2 Owner-signs proposal with the exact V03 edit (R06 13,903 B f9d9aa9a... recomputed; candidate 14,262 B 9ddc2f17...), `tools/r57_r06_pa_edit.py` and 11 tests; A07-3 blocked on a domain-wide Activity export or custodian receipt (only the 29 Oct two-file diagnostic exists); A07-4 QC34 criteria reconciled. Nothing adopted, awarded, waived, released or merged; all 100 qualifiers UR.
