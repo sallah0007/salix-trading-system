@@ -6,6 +6,9 @@ def load(src=None):
     m = types.ModuleType("r06b_t"); m.__file__ = str(TOOL); exec(compile(src if src is not None else TOOL.read_text(), str(TOOL), "exec"), m.__dict__); return m
 H = lambda b: hashlib.sha256(b).hexdigest()
 OLDV03 = "Old V03 stand-in text with the author exclusion."; OLDIR = "Stand-in relied return field; its author differs from the terminal assessor."
+def force_write(path, data):
+    """Published sets are read-only; a tamper must lift that first (CI is not root, so the permission is real there)."""
+    d = os.path.dirname(str(path)); os.chmod(d, 0o755); os.chmod(path, 0o644); pathlib.Path(path).write_bytes(data)
 def synth(d, dup=False):
     """Write four stand-in members into d, return (pins, old-hashes)."""
     body = {"id": "BODY-ID", "required_fields": {"independent_return_ref": OLDIR, "x": "y"}}
@@ -64,12 +67,12 @@ class Refusals(Base):
         self.go("build"); R = self.out / self.mod.OUT["rule"]; good = R.read_bytes(); self.assertEqual(self.go("verify")[0], 0)
         for edit, code in ((lambda s: s.replace(self.mod.NEW["V03"], "something else"), "NEW_TEXT_NOT_AS_SPECIFIED"), (lambda s: s.replace("RULE-ID", "x") if "RULE-ID" in s else s.replace('"scope', '"x'), None),
                            (lambda s: s.replace(H((self.out / self.mod.OUT["body"]).read_bytes()), "0" * 64), "REBINDING_DOES_NOT_MATCH_NEW_BODY_SCHEMA"), (lambda s: s.replace('"required_body_fields"', '"required_body_fields_"'), "RULE_CHANGED_PATH_SET_UNEXPECTED")):
-            R.write_bytes(edit(good.decode()).encode()); rc, err = self.go("verify")
+            force_write(R, edit(good.decode()).encode()); rc, err = self.go("verify")
             if code: self.assertEqual((rc, err), (2, "REFUSED:" + code))
-            R.write_bytes(good)
-        (self.out / self.mod.OUT["body"]).unlink(); self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_MEMBER_MISSING:body"))
+            force_write(R, good)
+        os.chmod(self.out, 0o755); (self.out / self.mod.OUT["body"]).unlink(); self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_MEMBER_MISSING:body"))
     def test_cases_refuse_when_the_successor_cases_are_not_the_reproducible_bytes(self):
-        self.go("build"); (self.out / self.mod.OUT["cases"]).write_bytes(b"{}"); self.assertEqual(self.go("cases"), (2, "REFUSED:SUCCESSOR_CASES_NOT_REPRODUCIBLE"))
+        self.go("build"); force_write(self.out / self.mod.OUT["cases"], b"{}"); self.assertEqual(self.go("cases"), (2, "REFUSED:SUCCESSOR_CASES_NOT_REPRODUCIBLE"))
 class V03Model(unittest.TestCase):
     RULE = "a" * 64
     def table(self, mod=None): m = mod or load(); return m, [(i, e, m.v03_r06b(fx, self.RULE, att, m.STEP2_BIND if b else None), att) for i, n, r, fx, e, att, b in m.case_table(self.RULE)]
