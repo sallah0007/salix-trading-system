@@ -14,6 +14,7 @@ from stage_a.identifiers import Scope, FeatureKey
 from stage_a.tracker import composition as CO, sim_publication_path as SP, row_acceptance as RA, accepted_manifest as AM
 from stage_a.tracker.materialization import row_store as RS
 from . import health_fixtures as HF
+G.SimulatedGateway.legacy_fixture_scope = "TEST_LEGACY_FIXTURE_SCOPE_PRE_REV1"      # BATCH 103: this child process builds pre-settlement fixture Gateways; the scope is explicit and labelled (the package conftest cannot reach a subprocess)
 from .fixtures import Rig
 from .test_boundaries import I, _entry, R
 from .test_r43_ml_integration import MLIntegration as MI_, NONE_, EXCL

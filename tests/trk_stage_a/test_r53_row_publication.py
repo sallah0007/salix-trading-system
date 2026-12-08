@@ -110,3 +110,12 @@ def test_unknown_landed_is_found_as_the_replay_and_unknown_absent_is_retried():
 
 def test_the_stale_preflight_control_a_sequential_exact_replay_is_one_effect():
     r, fk, path, rows, out, a, p1, p2 = two(); h0 = out[0][1].row_hash; acc(a, h0); x = p1.publish(fk, h0, "SIM_CUR", **kws()); assert p2.publish(fk, h0, "SIM_CUR", **kws()) == x and n_side(path) == 1
+
+def test_source_owned_era_is_threaded_through_the_accepted_row_route_only_when_marked_and_validated():
+    """Independent re-review 8 Dec M1: the R53 per-row route carries the source-owned era; an unmarked row commits the earlier bytes; an unknown era is refused before any append."""
+    r, fk, fj, path, rows, out, a, p = rig(); h0, h1 = out[0][1].row_hash, out[1][1].row_hash; acc(a, h0); acc(a, h1)
+    assert "era" not in json.loads(pub(p, fk, h0).body_json)["row"]                                                              # unmarked: exactly the earlier record bytes
+    n = len(path._sj.read_from(1)); assert codeof(pub, p, fk, h1, sequence=2, era="SOMETIMES") == "SIM_PUBLICATION_INPUT_INVALID" and len(path._sj.read_from(1)) == n
+    assert json.loads(pub(p, fk, h1, sequence=2, era="BACKFILL").body_json)["row"]["era"] == "BACKFILL"
+    g = gw(path.status_projection()); path.feed(g); assert sorted(x.era or "" for v in g.rows.values() for x in v) == ["", "BACKFILL"]           # decoded by the accepted/recovered rows()
+    assert codeof(pub, p, fk, h1, sequence=2, era="LIVE") == "ROW_PUBLICATION_REPLAY_DIFFERS" and codeof(pub, p, fk, h1, sequence=2) == "ROW_PUBLICATION_REPLAY_DIFFERS"      # replay with another / no era is refused (review F4)
