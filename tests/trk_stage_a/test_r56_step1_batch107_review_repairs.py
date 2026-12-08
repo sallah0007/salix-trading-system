@@ -108,7 +108,7 @@ class Repairs(unittest.TestCase):
             rg.mr._m["rr1"] = dataclasses.replace(rg.mr._m["rr1"], purpose="odd-purpose")      # the admitted purpose is now one this component cannot classify (as for a window decided before the hold existed)
             self.assertEqual(go(rg, which, "rr1", "R1")[0], "DELIVERED", which); self.assertIsInstance(stored(rg, kind, "R1"), G.Binding)      # REPLAY of the stored outcome, never PARAMETERS_DIFFER
             fresh = wire(Rig103()); self.assertNotEqual(timely(fresh, which, "rr2", "R2", mpurpose="odd-purpose")[0], "DELIVERED", which)      # control: a FRESH window under that purpose still holds
-    def test_O24c_registry_corruption_is_definitive_not_a_retryable_hold(self):      # independent review 9 Dec L2
+    def test_O24c_registry_corruption_is_definitive_not_a_retryable_hold(self):      # independent review 8 Dec L2
         from stage_a.errors import IntegrityFailure
         for which, kind in CALLS:
             rg = wire(Rig103()); rg.reg.bind(kind, "M1", ref=R("pol")); rg.clock.t = FENCE - 1
@@ -116,7 +116,7 @@ class Repairs(unittest.TestCase):
             rg.mr.check = corrupt
             with self.assertRaises(IntegrityFailure): go(rg, which, "rmc", "M1")
             self.assertIsNone(stored(rg, kind, "M1"), which)
-    def test_the_ml_excluded_row_path_is_era_classified_before_it_returns(self):      # independent review 9 Dec L3
+    def test_the_ml_excluded_row_path_is_era_classified_before_it_returns(self):      # independent review 8 Dec L3
         from stage_a.ml import receiver as RX
         from stage_a.gateway.contracts import Binding
         b = lambda e: dataclasses.replace(Binding.__new__(Binding), era=e) if False else type("B", (), {"era": e})()

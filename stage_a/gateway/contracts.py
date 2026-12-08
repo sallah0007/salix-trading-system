@@ -160,7 +160,7 @@ class Binding:
 
 @dataclass(frozen=True)
 class RowReadCoverage:
-    """Manager 10 Dec (finding 1): AFFIRMATIVE coverage statement from the OWNING eligible-row source for ONE dependency. `key` = (feature_id, feature_version, instrument_id, timeframe_id) of an identity the source itself publishes under; `cursor_seq`/`cursor_ref` = the source cursor/basis (the committed journal head) a COMPLETE read of the source was taken at. Derived by the owning source from its own read (SimulationPublicationPath.feed), never attested by a caller and never derived by the Gateway from its own (possibly unloaded) row view. The read is complete through the cursor, so it covers any fence: a later commit moves the head and makes the statement stale."""
+    """Manager 8 Dec (finding 1): AFFIRMATIVE coverage statement from the OWNING eligible-row source for ONE dependency. `key` = (feature_id, feature_version, instrument_id, timeframe_id) of an identity the source itself publishes under; `cursor_seq`/`cursor_ref` = the source cursor/basis (the committed journal head) a COMPLETE read of the source was taken at. Derived by the owning source from its own read (SimulationPublicationPath.feed), never attested by a caller and never derived by the Gateway from its own (possibly unloaded) row view. The read is complete through the cursor, so it covers any fence: a later commit moves the head and makes the statement stale."""
     key: tuple; cursor_seq: int; cursor_ref: object
 @dataclass(frozen=True)
 class EraDisclosurePolicy:
@@ -189,7 +189,7 @@ class SimulatedGateway:
         self._window_outcome: Dict[object, object] = {}       # identity -> the durably CONFIRMED outcome object
         self._window_issued: Dict[tuple, object] = {}         # (consumer_id, request_id) -> confirmed outcome; consumer-local namespace, never mixed with the legacy request-id cache
         self.rows: Dict[tuple, list] = {}
-        self.era_policy = None                                  # Manager 10 Dec (finding 2): SUPPLIED EraDisclosurePolicy; None = the contract is not selected here and nothing changes
+        self.era_policy = None                                  # Manager 8 Dec (finding 2): SUPPLIED EraDisclosurePolicy; None = the contract is not selected here and nothing changes
         self._rows_epoch = 0                                    # bumps on every publish: a coverage recorded before a later publish no longer describes the loaded view
         self.row_coverage: Dict[tuple, tuple] = {}              # dependency key -> (RowReadCoverage, epoch it was recorded at)
         self._outcomes: Dict[str, object] = {}
@@ -233,16 +233,37 @@ class SimulatedGateway:
                             w["published_projection_name"], w["published_projection_bits"], w["published_projection_hash"], w["data_vintage_mode"], w["available_asof"], w["visible_at"], w.get("era"), w["fit_generation_ref"], w["source_or_causal_policy_ref"], w["canonical_transition_ref"]))
             return out      # journal (read) ORDER: the Gateway's selection fallback is order-dependent, so order is part of the comparison
         except Exception: return None
-    def load_owned_rows(self, rows, cursor_seq, cursor_ref):
-        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown to BE the committed population (Manager 10 Dec; independent review HIGH): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the handed rows' full content fingerprints, in order, must equal the row facts RE-READ from that committed journal (so duplicate padding, other-identity padding, withheld rows padded to the right count, and altered content all fail). Coverage is then stated only for the identities the rows carry. An incomplete, padded, stale or unverifiable handoff loads its rows and states no coverage; where the status journal cannot be read as complete row facts (not a simulation publication journal) no coverage results (a real provider/custody input, not assumed)."""
-        rows = list(rows)
-        for r in rows: self.publish(r)
+    unverified_rows_fixture_scope: Optional[str] = None      # Manager 8 Dec (row delivery): a non-empty LABEL = a bounded FIXTURE gateway whose rows are literal (no readable owning journal) and which is explicitly scoped as such; the default (None) is the governed behaviour
+    def scope_unverified_rows_fixture(self, label: str):
+        """Explicit, labelled opt-in for a fixture gateway to decide SETTLED windows over literal rows when no owning committed journal can be read. Never selected by default, never used by the composed publication routes."""
+        if not isinstance(label, str) or not label: raise Refusal("label", code="UNVERIFIED_ROWS_FIXTURE_SCOPE_LABEL_REQUIRED")
+        self.unverified_rows_fixture_scope = label
+    def _committed_row_set(self):
+        """The set of row fingerprints (repr) of the AUTHORITATIVE committed journal this Gateway reads, cached per committed head; None when the owning rows cannot be read as complete row facts."""
         h = self._status_head()
-        if h is None or type(cursor_seq) is not int or isinstance(cursor_seq, bool) or (cursor_seq, cursor_ref) != h: return len(rows)
+        if h is None: return None
+        c = getattr(self, "_crs", None)
+        if c is not None and c[0] == h: return c[1]
+        fps = self._journal_row_fingerprints()
+        v = None if fps is None else frozenset(repr(x) for x in fps)
+        self._crs = (h, v); return v
+    def _cache_holds_committed_population(self):
+        cs = self._committed_row_set()
+        if cs is None: return False
+        try: have = {repr(self._row_fingerprint(r)) for v in self.rows.values() for r in v}
+        except Exception: return False
+        return cs <= have
+    def load_owned_rows(self, rows, cursor_seq, cursor_ref):
+        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown to BE the committed population (Manager 8 Dec; independent review HIGH): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the handed rows' full content fingerprints, in order, must equal the row facts RE-READ from that committed journal (so duplicate padding, other-identity padding, withheld rows padded to the right count, and altered content all fail). Coverage is then stated only for the identities the rows carry. An incomplete, padded, stale or unverifiable handoff loads its rows and states no coverage; where the status journal cannot be read as complete row facts (not a simulation publication journal) no coverage results (a real provider/custody input, not assumed)."""
+        rows = list(rows)
+        h = self._status_head(); theirs = self._journal_row_fingerprints() if h is not None else None
+        if theirs is None:      # the owning journal cannot be read as row facts: the rows are loaded as before (bounded fixture/legacy scope), NO coverage; the governed settled route will not decide over them without an explicit fixture scope
+            for r in rows: self.publish(r)
+            return len(rows)
         try: mine = [self._row_fingerprint(r) for r in rows]
-        except Exception: return len(rows)
-        theirs = self._journal_row_fingerprints()
-        if theirs is None or repr(mine) != repr(theirs): return len(rows)      # content, ORDER and exact types (repr): a coerced or reordered handoff is not the committed population
+        except Exception: return 0
+        if repr(mine) != repr(theirs) or type(cursor_seq) is not int or isinstance(cursor_seq, bool) or (cursor_seq, cursor_ref) != h: return 0      # an UNVERIFIED handoff never enters the candidate population (independent/Manager 8 Dec): neither rows nor coverage
+        for r in rows: self.publish(r)
         for key in dict.fromkeys((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) for r in rows): self._record_row_coverage(RowReadCoverage(key, cursor_seq, cursor_ref))
         return len(rows)
     def _record_row_coverage(self, cov):
@@ -369,7 +390,7 @@ class SimulatedGateway:
             raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_GOVERNED_GRANT")
         if self.request_manifests is not None:
             try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
-            except (Refusal, IntegrityFailure): raise      # (review 9 Dec L2: corruption is definitive, never 'retry later') a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
+            except (Refusal, IntegrityFailure): raise      # (review 8 Dec L2: corruption is definitive, never 'retry later') a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
             except Exception as _le: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_LOOKUP_UNAVAILABLE_HELD") from _le      # O-24 (Manager 8 Dec): a registry that could not ANSWER is a TECHNICAL hold (typed, retryable, nothing committed); it is never a rejection, an absence or a purpose      # the governed request manifest (None where the registry holds none for this request): the owning source of the target consumer on routes without an H1
 
     def _status_head(self):
@@ -410,18 +431,25 @@ class SimulatedGateway:
             return nd("CROSS_INSTRUMENT_DENIED")                       # DOCX s7A: default cross-instrument access = DENY; explicit grant only
         if self.watermark < fence:                                   # G7: stale currentness/revocation watermark
             return nd("STALE_WATERMARK")
+        _auth_unavail = False
         try:
             cands = [r for r in self.rows.get((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), [])
                      if r.step_index == step_index and r.published_projection_name == entry.expected_projection]
+            if settle is not None and self.unverified_rows_fixture_scope is None:      # Manager 8 Dec (row delivery) -- a gateway explicitly labelled as a literal-row FIXTURE keeps its bounded fixture behaviour; the default is governed: on the governed settled route ONLY rows of the owning committed journal can determine delivery, non-delivery or evidence; a direct cache publication or unverified handoff never does
+                _cs = self._committed_row_set()
+                if _cs is not None: cands = [r for r in cands if repr(self._row_fingerprint(r)) in _cs]
+                else: cands = []; _auth_unavail = True      # owning row authority cannot be read: NO row can determine delivery or absence; held below
         except Exception as _re:
             if settle is None: raise
             raise Refusal(request_id, code="REQUIRED_DEPENDENCY_POPULATION_UNREADABLE_HELD") from _re      # an unreadable population is never an empty one
         if not cands:
+            if _auth_unavail and not (entry.requirement_class != OPTIONAL and self._status_head() is None): raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_AUTHORITY_UNAVAILABLE_HELD")      # never an applied absence or a REQUIRED absence over rows that could not be authorised
             if entry.requirement_class == OPTIONAL:                  # G9: only via the exact governed absence rule
                 return _sink(request_id, AbsenceApplied(request_id, entry.feature_id, entry.feature_version, entry.absence_rule_ref, _x(resolver_policy_ref, Ref)))
-            # necessary precondition, NOT a completeness proof (review 9 Dec M1): the head proves status-log visibility, not that self.rows is complete; a row-store completeness witness is an OPEN input
+            # necessary precondition, NOT a completeness proof (review 8 Dec M1): the head proves status-log visibility, not that self.rows is complete; a row-store completeness witness is an OPEN input
             if settle is not None and self._status_head() is None: raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ABSENCE_POPULATION_UNPROVEN_HELD")
-            if settle is not None and not self._row_coverage_proves((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), fence): raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD")      # Manager 10 Dec: a readable head proves visibility of the status event, NOT that the eligible-row population was read; affirmative owning-source coverage at this dependency/fence/cursor or HOLD      # Manager 8 Dec (population proof): on the settled route a DEFINITIVE absence is recorded only when the owning source proves the population complete for this dependency/scope/fence under the certified visibility rule (S certified at admission + the resolver's status-log visibility at T from an AUTHORITATIVE committed-journal projection). An empty or unreadable result alone is not that proof: a TECHNICAL hold (no final record, retryable), never a permanent absence claim
+            if settle is not None and self.unverified_rows_fixture_scope is None and not self._cache_holds_committed_population(): raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD")      # the loaded cache lost/changed a committed row after coverage was stated: absence over it is unproven
+            if settle is not None and not self._row_coverage_proves((entry.feature_id, entry.feature_version, instrument_id, timeframe_id), fence): raise Refusal(request_id, code="REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD")      # Manager 8 Dec: a readable head proves visibility of the status event, NOT that the eligible-row population was read; affirmative owning-source coverage at this dependency/fence/cursor or HOLD      # Manager 8 Dec (population proof): on the settled route a DEFINITIVE absence is recorded only when the owning source proves the population complete for this dependency/scope/fence under the certified visibility rule (S certified at admission + the resolver's status-log visibility at T from an AUTHORITATIVE committed-journal projection). An empty or unreadable result alone is not that proof: a TECHNICAL hold (no final record, retryable), never a permanent absence claim
             return nd("REQUIRED_DEPENDENCY_ABSENT")                  # G3
         eligible = [r for r in cands if r.available_asof < fence]     # R36 (DOCX s7A RESOLVER DETERMINISM): select among the CAUSALLY VALID candidates, never by registration order; the last-published row may be a later (excluded) one
         distinct = list(dict.fromkeys(eligible))
@@ -495,7 +523,7 @@ class SimulatedGateway:
         except _Outage: return self._health_outage(nd, settle, request_id, consumer_id, fence)
         if _r is not None: return _r
         d = B.build_delivered_entry(row, st.status, health.resolution_ref, health.resolved_at)
-        if settle is not None and self.era_policy is not None and getattr(row, "era", None) not in ERAS: raise Refusal(request_id, code="ERA_PROVENANCE_MISSING_HELD")      # Manager 10 Dec: where the era contract is selected, a delivered row with no known source-owned era is HELD on new governed work (nothing committed); legacy/unselected unchanged
+        if settle is not None and self.era_policy is not None and getattr(row, "era", None) not in ERAS: raise Refusal(request_id, code="ERA_PROVENANCE_MISSING_HELD")      # Manager 8 Dec: where the era contract is selected, a delivered row with no known source-owned era is HELD on new governed work (nothing committed); legacy/unselected unchanged
         return _sink(request_id, Binding(request_id, d, O.delivered_hash(self.t, d), fence, _x(resolver_policy_ref, Ref), ev.get("request_semantics"), getattr(row, "era", None)))
 
     @staticmethod

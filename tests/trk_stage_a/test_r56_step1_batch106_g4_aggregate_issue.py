@@ -172,7 +172,7 @@ class AggregateG4(unittest.TestCase):
             self.assertIs(e.readback("rqM", kind, p, CTX) is not None, True); self.assertEqual(e.readback("rqM-a", kind, p, CTX).package_hash, p.package_hash, kind)
             self.assertIs(e.readback("rqM-a", kind, p, CTX, fresh.out["a"]), e._issued["rqM"][0]); self.assertEqual(code(e.readback, "rqM-a", kind, p, CTX, fresh.out["b"]), "CONSUMER_RESPONSE_OUTCOME_NOT_THIS_WINDOWS", kind)      # the recovered process's own window outcome is accepted, its sibling is not
             self.assertEqual(code(Agg(kind, i_mode=ORIG, j_mode=CORR).issuer().readback, "rqM-a", kind, p, CTX), "CONSUMER_RESPONSE_NOT_ISSUED", kind)      # no durable store at all: unchanged historical answer
-    def test_era_disclosure_allowed_denied_missing_lineage_and_single_era_controls_on_both_consumers(self):      # Manager 9 Dec: Contract V0.38 Backfill / Live Era Disclosure
+    def test_era_disclosure_allowed_denied_missing_lineage_and_single_era_controls_on_both_consumers(self):      # Manager 8 Dec: Contract V0.38 Backfill / Live Era Disclosure
         L, B = "LIVE", "BACKFILL"
         for kind in KINDS:
             lin = lambda ea, eb: ((KI[0], 1, ORIG, None, ea), (KJ[0], 1, ORIG, None, eb))

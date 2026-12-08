@@ -395,7 +395,7 @@ def set_row_mode(rg, mode):
     import dataclasses
     from stage_a.schema.encoding import CodeTables
     from .test_boundaries import ENUMS
-    g = rg.co.gateway; t = CodeTables(enums=dict(ENUMS, DATA_VINTAGE_MODE=dict(ENUMS["DATA_VINTAGE_MODE"], CURRENT_CORRECTED=7, CURRENT_RECOMPUTED=8)), ref_types={"R": 1}); g.t = t; rg.kw = dict(rg.kw, tables=t)      # FIXTURE code table that also knows the two current modes
+    g = rg.co.gateway; g.scope_unverified_rows_fixture("TEST_ROWMODE_RELABEL_FIXTURE_BATCH105"); t = CodeTables(enums=dict(ENUMS, DATA_VINTAGE_MODE=dict(ENUMS["DATA_VINTAGE_MODE"], CURRENT_CORRECTED=7, CURRENT_RECOMPUTED=8)), ref_types={"R": 1}); g.t = t; rg.kw = dict(rg.kw, tables=t)      # FIXTURE code table that also knows the two current modes
     for k, rows in list(g.rows.items()): g.rows[k] = [dataclasses.replace(r, data_vintage_mode=mode) for r in rows]
 
 class ManifestPurposeBinding(unittest.TestCase):

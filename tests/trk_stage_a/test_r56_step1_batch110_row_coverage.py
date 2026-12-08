@@ -1,4 +1,4 @@
-"""BATCH 110 (Manager 10 Dec, finding 1, comments 7499366859 / 7500587625): a readable status head alone cannot finalize REQUIRED_DEPENDENCY_ABSENT. Coverage is DERIVED by the OWNING source (SimulationPublicationPath.feed: head read before a complete read of its committed journal, stated only for identities it publishes under); no caller attests a key or a horizon. Real parts: publication journals, StatusProjection, Composition, durable final store, ordinary FW and ML entry points.
+"""BATCH 110 (Manager 8 Dec, finding 1, comments 7499366859 / 7500587625): a readable status head alone cannot finalize REQUIRED_DEPENDENCY_ABSENT. Coverage is DERIVED by the OWNING source (SimulationPublicationPath.feed: head read before a complete read of its committed journal, stated only for identities it publishes under); no caller attests a key or a horizon. Real parts: publication journals, StatusProjection, Composition, durable final store, ordinary FW and ML entry points.
 Settlement S, certified lag, clock and the entries are labelled SYNTHETIC fixtures; no provider, grant or gate is touched."""
 import dataclasses, unittest
 from stage_a.gateway import contracts as G
@@ -58,7 +58,7 @@ class RowCoverage(unittest.TestCase):
             got = timely(rg, which, "ru1", "U1"); self.assertNotEqual(got[0], "DELIVERED", which); self.assertIsNone(stored(rg, kind, "U1"), which)
             rg = wire(Rig103()); rg.reg.bind(kind, "U2"); gw = rg.co.gateway
             gw.rows = {k: [dataclasses.replace(r, available_asof=FENCE + 50, visible_at=FENCE + 50) for r in v] for k, v in gw.rows.items()}
-            got = timely(rg, which, "ru2", "U2"); self.assertNotEqual(got[0], "DELIVERED", which); self.assertNotEqual(stored(rg, kind, "U2").reason, "REQUIRED_DEPENDENCY_ABSENT", which)      # not-yet-available is not absence
+            got = timely(rg, which, "ru2", "U2"); self.assertNotEqual(got[0], "DELIVERED", which); self.assertIsNone(stored(rg, kind, "U2"), which)      # a cache that no longer holds the committed row (altered in place, outside the owning journal) is neither delivery nor absence: held, no final record
     def test_no_public_gateway_api_can_create_coverage_for_an_identity_without_published_rows(self):      # independent review M-1
         for which, kind in CALLS:
             rg = wire(Rig103(supplied_over=dict(feature_id=OTHER))); gw = rg.co.gateway; rg.reg.bind(kind, "F1")
@@ -70,7 +70,7 @@ class RowCoverage(unittest.TestCase):
         rg = wire(Rig103(supplied_over=dict(step_index=first))); rg.reg.bind(kind, n)
         rg.co._path.commit(rg.fk, supplied(step_index=second, materialization_version="m2", available_asof=4, visible_at=4), "SIM_CUR", sequence=2); gw = rg.co.gateway; gw.status.refresh()
         gw.rows.clear(); gw.row_coverage.clear(); gw._rows_epoch += 1; return rg
-    def test_a_same_identity_partial_handoff_at_the_current_cursor_is_not_a_complete_read_and_the_complete_handoff_is(self):      # Manager 10 Dec finding 1 (comment 7501767692)
+    def test_a_same_identity_partial_handoff_at_the_current_cursor_is_not_a_complete_read_and_the_complete_handoff_is(self):      # Manager 8 Dec finding 1 (comment 7501767692)
         for which, kind in CALLS:
             rg = self.two_row_rig(kind, "X1"); gw = rg.co.gateway; path = rg.co._path; allrows = path.rows(); head = path._sj.head(); self.assertEqual(len(allrows), 2)
             only7 = [r for r in allrows if r.step_index == 7]; self.assertEqual(len(only7), 1)

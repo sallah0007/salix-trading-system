@@ -110,7 +110,7 @@ class ResponseIssuer:
         if full_source is not None: full_source = _Guarded(full_source)
         self._fs = full_source
         self._mx = mixed_view_registry      # OPTIONAL SUPPLIED registry port (G4): the owning source of each consumer's explicit mixed-vintage allow-policy. None = default DENY of every mixed view.
-        self._era_policy, self._era_due_of, self._era_disc = era_policy, era_due_of, {}      # Manager 10 Dec (finding 2): SUPPLIED EraDisclosurePolicy / punctuality terms; None = the selected contract does not apply here (the earlier behaviour)
+        self._era_policy, self._era_due_of, self._era_disc = era_policy, era_due_of, {}      # Manager 8 Dec (finding 2): SUPPLIED EraDisclosurePolicy / punctuality terms; None = the selected contract does not apply here (the earlier behaviour)
         self._mixed = {}      # request_id -> the ENCODED mixed-view declaration of an issued/recovered package (None = homogeneous)
         self._fid = formula_identity_of; self._issued = {}; self._pstat = {}; self._dur = durable      # optional SUPPLIED object store (get / put_if_absent), e.g. storage.file_object_store.FileObjectStore
     def issued_sub_request_ids(self):
@@ -221,7 +221,7 @@ class ResponseIssuer:
         era = self._era_class(pins)
         if era is None or "BACKFILL" not in era.values(): return None
         if not callable(self._era_due_of) or not callable(getattr(self._g, "live_era_report", None)): raise Refusal("terms", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
-        scopes = {(o.entry.feature_id, o.entry.feature_version, o.entry.instrument_id, o.entry.timeframe_id, o.entry.step_index, o.entry.published_projection_name) for o in pins.values() if isinstance(o, G.Binding)}      # the EXACT delivered scope of each pinned row: feature id, version, instrument, timeframe, step and projection (review/Manager 10 Dec): a second version, instrument or window cannot enter the cohort
+        scopes = {(o.entry.feature_id, o.entry.feature_version, o.entry.instrument_id, o.entry.timeframe_id, o.entry.step_index, o.entry.published_projection_name) for o in pins.values() if isinstance(o, G.Binding)}      # the EXACT delivered scope of each pinned row: feature id, version, instrument, timeframe, step and projection (review/Manager 8 Dec): a second version, instrument or window cannot enter the cohort
         if not scopes: return None
         try: rep = self._g.live_era_report(lambda r: (r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id, r.step_index, r.published_projection_name) in scopes, self._era_due_of)
         except Refusal: raise
@@ -229,7 +229,7 @@ class ResponseIssuer:
         if rep["live_rows"] < 1 or rep["unmarked_rows"]: raise Refusal("live era", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")      # a rate over zero live rows, or over a population with unmarked rows, is not a disclosure
         return dict(rep, live_miss_rate=[rep["live_missed"], rep["live_rows"]])
     def _recovered_disclosure(self, rec, pins):
-        """Recovery restores the FROZEN disclosure of the record and shape-checks it (independent review 10 Dec F1): a present value must be a dict whose counts are ints with live_rows >= 1, no unmarked rows and live_miss_rate == [live_missed, live_rows]; where THIS issuer's policy is material and a delivered row is BACKFILL, a record with NO disclosure is held, never read as 'no duty'."""
+        """Recovery restores the FROZEN disclosure of the record and shape-checks it (independent review 8 Dec F1): a present value must be a dict whose counts are ints with live_rows >= 1, no unmarked rows and live_miss_rate == [live_missed, live_rows]; where THIS issuer's policy is material and a delivered row is BACKFILL, a record with NO disclosure is held, never read as 'no duty'."""
         d = rec.get("era_disclosure"); duty = rec.get("era_duty")
         if d is None:
             if duty is not None: raise Refusal("disclosure", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")      # the record states an affirmative contemporaneous duty and its evidence is missing: HELD
@@ -342,7 +342,7 @@ class ResponseIssuer:
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
         self._check_purpose(m, pins); mv = self._check_recorded(m, pins, rec.get("mixed_view"))      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
-        _ed = self._recovered_disclosure(rec, pins)      # STAGED with the other validations: a missing/malformed recorded disclosure is refused BEFORE the manifest is registered or anything is issued (Manager 10 Dec)
+        _ed = self._recovered_disclosure(rec, pins)      # STAGED with the other validations: a missing/malformed recorded disclosure is refused BEFORE the manifest is registered or anything is issued (Manager 8 Dec)
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched

@@ -62,12 +62,12 @@ class W:
         self.w = V.FinalResolutionIdentity(c, self.h1.get("MANIFEST_OR_DATASET_BINDING_ID"), "XAUUSD", "W1"); self.rid = self.h1["REQUEST_ID"]
         self.g = self.make(self.raw)
     def make(self, raw):
-        g = fresh(raw, reg_ok(), self.clock)
+        g = fresh(raw, reg_ok(), self.clock); g.scope_unverified_rows_fixture("TEST_LITERAL_ROWS_FIXTURE_REV1")      # explicit, labelled fixture scope: literal rows, no owning journal
         if self.status != CS.CURRENT:
             j = jr(); commit(j, 1, self.status); p = StatusProjection(j, decode); p.refresh(); g.status = p
         if self.rows is not None:
             g.rows.clear(); [g.publish(r) for r in self.rows]
-            if not self.rows:      # FIXTURE owning source: states AFFIRMATIVE coverage of the (empty) population at the current status head (Manager 10 Dec, finding 1)
+            if not self.rows:      # FIXTURE owning source: states AFFIRMATIVE coverage of the (empty) population at the current status head (Manager 8 Dec, finding 1)
                 _h = g._status_head(); _r = B._row(); g._record_row_coverage(G.RowReadCoverage((_r.feature_id, _r.feature_version, _r.instrument_id, _r.timeframe_id), _h[0], _h[1]))
         if self.cert: g.set_settlement_authority(G.SettlementPolicy(self.S, self.lag))
         elif self.legacy: g.scope_legacy_fixture("TEST_LEGACY_FIXTURE_BATCH103")      # explicit, labelled legacy scope; the default is the governed hold
@@ -290,7 +290,7 @@ def test_no_health_pair_or_currentness_is_invented_for_a_failure_health_did_not_
 # =============================== DECISION 4: no invented defaults; owning sources ===============================
 def _nonh1(c, rid="rq1", registered=True, **kw):
     """Non-H1 route (no consumer H1/H2): the governed request manifest is the owning source of the target consumer."""
-    clock = Clock(F - 1); raw = InMemoryObjectStore(); g = fresh(raw, reg_ok(), clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc()
+    clock = Clock(F - 1); raw = InMemoryObjectStore(); g = fresh(raw, reg_ok(), clock); g.scope_unverified_rows_fixture("TEST_LITERAL_ROWS_FIXTURE_REV1"); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc()
     reg = registry(); g.request_manifests = reg
     if registered: reg.register(rid, manifest(consumer=c, **dict(dict(purpose="RESEARCH_CORRECTED"), **kw)))
     w = V.FinalResolutionIdentity(c, "M1", "XAUUSD", "W9")
@@ -409,7 +409,7 @@ def test_the_in_memory_store_also_keeps_the_first_admission_and_the_gateway_runs
     clock = Clock(F - 1); st = V.FinalResolutionStore(time_port=clock); i = V.FinalResolutionIdentity("FW", None, "S", "W")
     assert st.admit(i) == (F - 1, F - 1); clock.t = F + 5; assert st.admit(i) == (F - 1, F + 5) and st.admission_of(i) == F - 1                  # first writer wins; `now` is this attempt's own reading
     assert cc(V.FinalResolutionStore().admit, i) == "ADMISSION_TIME_NOT_CERTIFIED_HELD"
-    g = B._gw(avail=4); g.final_store = V.FinalResolutionStore(time_port=Clock(F - 1)); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); j = V.FinalResolutionIdentity("FW", None, "S", "W2")
+    g = B._gw(avail=4); g.scope_unverified_rows_fixture("TEST_LITERAL_ROWS_FIXTURE_REV1"); g.final_store = V.FinalResolutionStore(time_port=Clock(F - 1)); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); j = V.FinalResolutionIdentity("FW", None, "S", "W2")
     assert cc(g.resolve_window, "rq", j, _entry(), I, I, 3, F, _health(ok=True), data_vintage_mode="REVISED") == "RESOLUTION_BEFORE_SETTLEMENT"
     g.final_store._time.t = T; nd = g.resolve_window("rq", j, _entry(), I, I, 3, F, _health(ok=True), data_vintage_mode="REVISED"); assert nd.admission.admitted_at == F - 1 and nd.created_ts is not None
 

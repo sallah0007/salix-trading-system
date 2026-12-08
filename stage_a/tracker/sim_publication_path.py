@@ -26,7 +26,7 @@ class SuppliedRowInputs:
     feature_id: bytes; instrument_id: bytes; timeframe_id: bytes; materialization_version: str; step_index: int; event_time: int; logical_encoding_version: str
     published_projection_name: str; published_projection_bits: bytes; published_projection_hash: bytes; fit_generation_ref: Optional[Ref]; data_vintage_mode: str
     available_asof: int; visible_at: int; source_or_causal_policy_ref: Ref; canonical_transition_ref: Ref
-    era: Optional[str] = None      # Manager 10 Dec (finding 2): SOURCE-OWNED era evidence (Contract V0.38 Backfill / Live Era Disclosure); None = not marked (the earlier rows, whose committed bytes carry no era key)
+    era: Optional[str] = None      # Manager 8 Dec (finding 2): SOURCE-OWNED era evidence (Contract V0.38 Backfill / Live Era Disclosure); None = not marked (the earlier rows, whose committed bytes carry no era key)
 def _ref(r): return None if r is None else [r.ref_type, r.target_id.hex(), r.target_version.hex(), None if r.target_hash is None else r.target_hash.hex()]
 def _unref(x): return None if x is None else Ref(x[0], bytes.fromhex(x[1]), bytes.fromhex(x[2]), None if x[3] is None else bytes.fromhex(x[3]))
 class SimulationPublicationPath:
@@ -99,6 +99,6 @@ class SimulationPublicationPath:
     def status_projection(self):
         p = StatusProjection(self._sj, self._decode, simulation=True, source_guard=self.source_current); p.refresh(); return p
     def feed(self, gateway):
-        """Load the committed rows into the Gateway and state the OWNING read's coverage, DERIVED here and never caller-attested (Manager 10 Dec): the side-journal head is read BEFORE the rows (a later append can only make the statement stale), the whole committed journal is read through it, and coverage is stated ONLY for the dependency keys (feature id, version, instrument, timeframe) this source has itself published rows under, i.e. keys whose identity the source can establish. For such a key the eligible population of ANY request step/projection/fence is exactly what that complete read returned, so an empty answer is a proven empty one. A key the source has published nothing under is NOT covered (no governed identity binding from a dependency to an empty owning namespace exists in this component): its absence stays a hold."""
+        """Load the committed rows into the Gateway and state the OWNING read's coverage, DERIVED here and never caller-attested (Manager 8 Dec): the side-journal head is read BEFORE the rows (a later append can only make the statement stale), the whole committed journal is read through it, and coverage is stated ONLY for the dependency keys (feature id, version, instrument, timeframe) this source has itself published rows under, i.e. keys whose identity the source can establish. For such a key the eligible population of ANY request step/projection/fence is exactly what that complete read returned, so an empty answer is a proven empty one. A key the source has published nothing under is NOT covered (no governed identity binding from a dependency to an empty owning namespace exists in this component): its absence stays a hold."""
         head = self._sj.head(); rs = self.rows()
         return gateway.load_owned_rows(rs, head.seq, head.hash)

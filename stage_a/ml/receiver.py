@@ -93,7 +93,7 @@ def build_row(row_id, generation_binding_ref, entries, outcomes, gateway, reques
                 why = exclusion_reason_for_missing(o)
                 if not _tagged_reason(why): raise Refusal(repr(why)[:60], code="EXCLUSION_REASON_REQUIRED_FOR_REQUIRED_NON_DELIVERY")
                 why = _pin_reason(why, tables)   # R37: None/malformed reason can never make `included` True with an absent REQUIRED dependency
-                _era_guard(bindings)      # review 9 Dec L3: an excluded row's delivered bindings are era-classified too
+                _era_guard(bindings)      # review 8 Dec L3: an excluded row's delivered bindings are era-classified too
                 return MLRow(row_id, generation_binding_ref, eligibility_reason, why, tuple(bindings), tuple(absences))
             raise Refusal("optional dependency non-delivery must resolve to AbsenceApplied", code="OPTIONAL_NON_DELIVERY")
         else:
