@@ -204,8 +204,13 @@ class SimulatedGateway:
     def live_era_report(self, match, due_of):
         """Contract V0.38 'Backfill / Live Era Disclosure', counting at the OWNING row store over SUPPLIED terms: `match(row)` selects the exact scoped cohort (the caller derives it from the delivered rows' own key/step/projection); `due_of(row)` is the supplied punctuality deadline. Only LIVE-era rows count toward punctual availability (miss = visible after its due); BACKFILL rows never prove original availability, and a BACKFILL EVENTUAL value is listed as not-evidence; unmarked rows are reported, never silently counted."""
         live = missed = bf = bfe = un = 0
+        gov = self.unverified_rows_fixture_scope is None      # governed report: ONLY rows of the owning committed journal, in a complete correctly-bucketed cache, are evidence (Manager 8 Dec, live_era_report)
+        if gov:
+            _o = self._committed_order()
+            if _o is None or not self._cache_holds_committed_population(): raise Refusal("rows", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
         for k, rows in self.rows.items():
             for r in dict.fromkeys(rows):
+                if gov and (k != (r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) or repr(self._row_fingerprint(r)) not in _o[0]): continue
                 if not match(r): continue
                 e = getattr(r, "era", None)
                 if e == "LIVE":
@@ -238,22 +243,38 @@ class SimulatedGateway:
         """Explicit, labelled opt-in for a fixture gateway to decide SETTLED windows over literal rows when no owning committed journal can be read. Never selected by default, never used by the composed publication routes."""
         if not isinstance(label, str) or not label: raise Refusal("label", code="UNVERIFIED_ROWS_FIXTURE_SCOPE_LABEL_REQUIRED")
         self.unverified_rows_fixture_scope = label
-    def _committed_row_set(self):
-        """The set of row fingerprints (repr) of the AUTHORITATIVE committed journal this Gateway reads, cached per committed head; None when the owning rows cannot be read as complete row facts."""
+    def _committed_order(self):
+        """(set of row fingerprints (repr), {identity key: [repr in committed journal order]}) of the AUTHORITATIVE committed journal, cached per committed head; None when the owning rows cannot be read as complete row facts (a failed read is never cached)."""
         h = self._status_head()
         if h is None: return None
         c = getattr(self, "_crs", None)
+        h = (h, id(self.status))      # keyed by the committed head AND the status source object (a swapped source never reuses the other's set)
         if c is not None and c[0] == h: return c[1]
         fps = self._journal_row_fingerprints()
-        v = None if fps is None else frozenset(repr(x) for x in fps)
-        if v is not None: self._crs = (h, v)      # a failed read is never cached: a retry can complete (review F3)
-        return v
+        if fps is None: return None
+        by = {}
+        for x in fps: by.setdefault((x[0], x[1], x[3], x[4]), {})[repr(x)] = None
+        v = (frozenset(repr(x) for x in fps), {k: list(d) for k, d in by.items()})
+        self._crs = (h, v); return v
+    def _committed_row_set(self):
+        o = self._committed_order(); return None if o is None else o[0]
+    def _verified_cache(self):
+        """{identity key: [row fingerprints (repr) in CACHE order]} of the cached rows that (a) sit in the bucket of their OWN identity and (b) are rows of the committed journal; None when not provable."""
+        o = self._committed_order()
+        if o is None: return None
+        out = {}
+        try:
+            for k, v in self.rows.items():
+                for r in v:
+                    if k != (r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id): continue      # a row in a neighbouring bucket is not where selection looks: it does not count
+                    fp = self._row_fingerprint(r); rp = repr(fp)
+                    if rp in o[0]: out.setdefault((fp[0], fp[1], fp[3], fp[4]), {})[rp] = None
+        except Exception: return None
+        return {k: list(d) for k, d in out.items()}
     def _cache_holds_committed_population(self):
-        cs = self._committed_row_set()
-        if cs is None: return False
-        try: have = {repr(self._row_fingerprint(r)) for v in self.rows.values() for r in v}
-        except Exception: return False
-        return cs <= have
+        """The cache holds EVERY committed row in its correct identity bucket and in committed (journal) order for each bucket (selection fallbacks are order-dependent)."""
+        o = self._committed_order(); vc = self._verified_cache()
+        return o is not None and vc is not None and all(vc.get(k) == lst for k, lst in o[1].items())
     def load_owned_rows(self, rows, cursor_seq, cursor_ref):
         """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown to BE the committed population (Manager 8 Dec; independent review HIGH): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the handed rows' full content fingerprints, in order, must equal the row facts RE-READ from that committed journal (so duplicate padding, other-identity padding, withheld rows padded to the right count, and altered content all fail). Coverage is then stated only for the identities the rows carry. An incomplete, padded, stale or unverifiable handoff loads its rows and states no coverage; where the status journal cannot be read as complete row facts (not a simulation publication journal) no coverage results (a real provider/custody input, not assumed)."""
         rows = list(rows)
@@ -439,7 +460,13 @@ class SimulatedGateway:
                      and r.feature_id == entry.feature_id and r.feature_version == entry.feature_version and r.instrument_id == instrument_id and r.timeframe_id == timeframe_id]      # a row filed under another identity key is never this dependency's candidate (independent review F1)
             if settle is not None and self.unverified_rows_fixture_scope is None:      # Manager 8 Dec (row delivery) -- a gateway explicitly labelled as a literal-row FIXTURE keeps its bounded fixture behaviour; the default is governed: on the governed settled route ONLY rows of the owning committed journal can determine delivery, non-delivery or evidence; a direct cache publication or unverified handoff never does
                 _cs = self._committed_row_set()
-                if _cs is not None: cands = [r for r in cands if repr(self._row_fingerprint(r)) in _cs]
+                if _cs is not None:
+                    _pos = {rp: i for lst in self._committed_order()[1].values() for i, rp in enumerate(lst)}      # position in the owning journal's governed order, per identity
+                    _seen = {}
+                    for r in cands:
+                        rp = repr(self._row_fingerprint(r))
+                        if rp in _pos: _seen.setdefault(rp, r)
+                    cands = [_seen[rp] for rp in sorted(_seen, key=_pos.get)]      # deduplicated, in COMMITTED order: re-publishing a cached row can never reorder the evidence (review 3 / observed-time finding)
                 else: cands = []; _auth_unavail = True      # owning row authority cannot be read: NO row can determine delivery or absence; held below
                 if _cs is not None and not self._cache_holds_committed_population(): _cache_incomplete = True      # the cache no longer holds every committed row: it cannot decide delivery, MULTIPLE_CANDIDATES or absence (review F2)
         except Exception as _re:

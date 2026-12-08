@@ -126,7 +126,7 @@ class EraAggregate(unittest.TestCase):
         a = Agg("FW", i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); rows = [r for v in a.g.rows.values() for r in v]; before = a.g.live_era_report(lambda r: True, lambda r: 6)
         a.g.load_owned_rows(rows, 0, "x"); a.g.load_owned_rows(rows, 0, "x"); self.assertEqual(a.g.live_era_report(lambda r: True, lambda r: 6), before)      # review T-2
     def test_the_counting_at_the_row_store_excludes_backfill_and_lists_backfilled_eventual_as_not_evidence(self):
-        _a = Agg("FW"); g = G.SimulatedGateway(_a.g.t, _a.g.status)
+        _a = Agg("FW"); g = G.SimulatedGateway(_a.g.t, _a.g.status); g.scope_unverified_rows_fixture("TEST_LITERAL_ROWS_FIXTURE_ERA_COUNT")
         from . import test_boundaries as TB
         mk = lambda era, vis, mode="ORIGINAL_AS_OBSERVED", fid=TB.I: dataclasses.replace(TB._row(fid=fid, vint=mode), era=era, visible_at=vis)
         for r in (mk("LIVE", 4), mk("LIVE", 9), mk("BACKFILL", 99), mk("BACKFILL", 1, "EVENTUAL"), mk(None, 3)): g.publish(dataclasses.replace(r, step_index=r.step_index + len(g.rows.get((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id), []))))

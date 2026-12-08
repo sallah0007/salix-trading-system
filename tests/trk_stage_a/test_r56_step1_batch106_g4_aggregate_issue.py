@@ -29,7 +29,7 @@ def tables():
 class Agg:
     """One governed parent manifest with two REQUIRED dependencies (I, J), each resolved through its own sub-request window under the REAL Gateway; the J row is published under `j_mode`."""
     def __init__(self, kind, i_mode=ORIG, j_mode=CORR, *, sv=False, durable=None, mx=True, structured=False, eras=(None, None)):
-        self.kind = kind; g = TB._gw(vint=i_mode); self.g = g; g.t = tables()
+        self.kind = kind; g = TB._gw(vint=i_mode); g.scope_unverified_rows_fixture("TEST_LITERAL_ROWS_FIXTURE_AGG"); self.g = g; g.t = tables()
         g.status.append(TB.C.StatusFact((TB.J, "f1", TB.I, TB.I, "m1"), 1, TB.C.CURRENT, 1, False))      # the J dependency's own status fact
         g.publish(TB._row(fid=TB.J, vint=j_mode)); g.final_store = FinalResolutionStore()
         for _fid, _era in ((TB.I, eras[0]), (TB.J, eras[1])):      # per-row ERA marking (Contract V0.38 Backfill / Live Era Disclosure); None = unmarked (the earlier rows)

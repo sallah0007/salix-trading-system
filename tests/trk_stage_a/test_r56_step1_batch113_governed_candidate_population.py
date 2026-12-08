@@ -57,6 +57,14 @@ class GovernedPopulation(unittest.TestCase):
             rg = wire(Rig103(supplied_over=dict(feature_id=bytes(range(80, 96))))); rg.reg.bind(kind, "I1"); gw = rg.co.gateway; row = rg.co._path.rows()[0]
             gw.rows = {(FEAT, rg.fk.feature_version, I, I): [row]}      # a genuine journal row of ANOTHER feature, filed under the requested key
             rg.clock.t = FENCE - 1; go(rg, which, "ri1", "I1"); rg.clock.t = DUE; got = go(rg, which, "ri1", "I1"); self.none_issued(rg, kind, "I1", which, got, "wrong-identity row")
+    def test_review_LOW1_a_genuine_journal_row_of_another_instrument_or_timeframe_filed_under_the_requested_key_is_not_a_candidate(self):
+        for which, kind in CALLS:
+            for fld, val in (("instrument_id", bytes(range(1, 17))), ("timeframe_id", bytes(range(2, 18)))):
+                try: rg = wire(Rig103(supplied_over={fld: val}))
+                except Exception: continue      # the fixture may refuse a foreign id at publication; then the case is unreachable
+                n = "L" + fld[:3]; rg.reg.bind(kind, n); gw = rg.co.gateway; row = rg.co._path.rows()[0]; self.assertEqual(getattr(row, fld), val)
+                gw.rows = {(FEAT, rg.fk.feature_version, I, I): [row]}; gw._crs = None
+                rg.clock.t = FENCE - 1; go(rg, which, "r" + n, n); rg.clock.t = DUE; got = go(rg, which, "r" + n, n); self.none_issued(rg, kind, n, which, got, fld)
     def test_review_F2_an_altered_cache_population_cannot_decide_delivery(self):
         for which, kind in CALLS:
             rg = wire(Rig103()); rg.reg.bind(kind, "I2"); gw = rg.co.gateway; rg.co._path.commit(rg.fk, supplied(materialization_version="m2"), "SIM_CUR", sequence=2); gw.status.refresh()
@@ -69,4 +77,53 @@ class GovernedPopulation(unittest.TestCase):
             self.assertIsNone(gw._committed_row_set(), which); self.assertIsNotNone(gw._committed_row_set(), which)      # retry completes
             before = gw._committed_row_set(); rg.co._path.commit(rg.fk, supplied(materialization_version="m3", step_index=9), "SIM_CUR", sequence=3); gw.status.refresh()
             self.assertGreater(len(gw._committed_row_set()), len(before), which)      # keyed by the committed head
+
+    # ---- Manager 8 Dec 14:15/14:17 (comment 7504545557): governed era evidence, journal order, misfiled bucket ----
+    def era_rig(self, kind, n, late_live=True):
+        from stage_a.gateway import contracts as GC
+        from stage_a.gateway import response_issue as RI
+        from stage_a.schema.encoding import Ref
+        rg = wire(Rig103(supplied_over=dict(era="BACKFILL"))); rg.reg.bind(kind, n); path = rg.co._path; gw = rg.co.gateway; MAT = GC.EraDisclosurePolicy(Ref("ERA-CONTRACT", b"v038", b"1", None), True); gw.set_era_policy(MAT)
+        if late_live:
+            path.commit(rg.fk, supplied(materialization_version="m2", era="LIVE", available_asof=FENCE + 50, visible_at=FENCE + 50), "SIM_CUR", sequence=2); gw.status.refresh(); gw.rows.clear(); gw.row_coverage.clear(); gw._rows_epoch += 1; path.feed(gw)
+        return rg, gw, MAT
+    def issuer(self, rg, gw, MAT):
+        from stage_a.gateway import response_issue as RI
+        return RI.ResponseIssuer(gateway=gw, registry=rg.mr, hasher=lambda b: b"h" * 32, content_of=lambda *a: b"", successor_of=lambda f, v: None, formula_identity_of=lambda e: "F", resolver_policy="tracker.gateway.resolver", label_access_classes=frozenset({"LA"}), missingness_behaviors=frozenset({"MB"}), era_policy=MAT, era_due_of=lambda r: FENCE)
+    def disclose(self, rg, gw, MAT, kind, n, which):
+        timely(rg, which, "re" + n, n); b = stored(rg, kind, n); self.assertEqual(type(b).__name__, "Binding", which); return self.issuer(rg, gw, MAT)._disclose({"d": b})
+    def test_governed_era_evidence_counts_only_committed_rows_and_ignores_a_foreign_live_row(self):
+        for which, kind in CALLS:
+            rg, gw, MAT = self.era_rig(kind, "E1"); control = self.disclose(rg, gw, MAT, kind, "E1", which); self.assertEqual((control["live_rows"], control["live_missed"], control["live_miss_rate"]), (1, 1, [1, 1]), which)
+            row = next(iter(gw.rows.values()))[0]; gw.publish(dataclasses.replace(row, materialization_version="mX", era="LIVE", visible_at=1, available_asof=1))      # same scope, never journaled, on time
+            rg2 = self.issuer(rg, gw, MAT); self.assertEqual(rg2._disclose({"d": stored(rg, kind, "E1")}), control, which)      # counts unchanged
+            gw.publish(dataclasses.replace(row, materialization_version="mY", era=None)); self.assertEqual(rg2._disclose({"d": stored(rg, kind, "E1")}), control, which)      # an unmarked foreign row cannot hold it either
+    def test_governed_era_evidence_holds_without_the_owning_journal_or_with_a_misfiled_row(self):
+        from stage_a.errors import Refusal
+        for which, kind in CALLS:
+            rg, gw, MAT = self.era_rig(kind, "E2"); self.disclose(rg, gw, MAT, kind, "E2", which); b = stored(rg, kind, "E2"); iss = self.issuer(rg, gw, MAT)
+            k = next(k for k in gw.rows if gw.rows[k] and gw.rows[k][0].era == "BACKFILL"); gw.rows[("MISFILED",) + k[1:]] = gw.rows.pop(k)
+            with self.assertRaises(Refusal) as c: iss._disclose({"d": b})
+            self.assertEqual(c.exception.code, "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", which)
+            rg, gw, MAT = self.era_rig(kind, "E3"); self.disclose(rg, gw, MAT, kind, "E3", which); b = stored(rg, kind, "E3"); iss = self.issuer(rg, gw, MAT)
+            class Unreadable:
+                def __init__(s, i): s._i = i; s.simulation = False
+                def __getattr__(s, k): return getattr(s._i, k)
+            gw.status = Unreadable(gw.status)
+            with self.assertRaises(Refusal) as c: iss._disclose({"d": b})
+            self.assertEqual(c.exception.code, "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", which)
+    def after_fence(self, which, kind, n, repeat):
+        rg = wire(Rig103(supplied_over=dict(available_asof=FENCE + 10, visible_at=FENCE + 10))); rg.reg.bind(kind, n); path = rg.co._path; gw = rg.co.gateway
+        path.commit(rg.fk, supplied(materialization_version="m2", available_asof=FENCE + 20, visible_at=FENCE + 20), "SIM_CUR", sequence=2); gw.status.refresh(); gw.rows.clear(); gw.row_coverage.clear(); gw._rows_epoch += 1; path.feed(gw)
+        if repeat: k = next(iter(gw.rows)); gw.publish(gw.rows[k][0])      # an ordinary public publish repeats the FIRST genuine row at the end of the cache
+        timely(rg, which, "ra" + n, n); return stored(rg, kind, n)
+    def test_repeating_a_cached_row_cannot_rewrite_the_after_fence_explanation(self):
+        for which, kind in CALLS:
+            a = self.after_fence(which, kind, "A1", False); b = self.after_fence(which, kind, "A2", True)
+            self.assertEqual(a.reason, "NOT_AVAILABLE_BEFORE_FENCE", which); self.assertEqual((a.reason, a.observed_available_asof, a.dependency_ref), (b.reason, b.observed_available_asof, b.dependency_ref), which)
+            self.assertEqual(a.observed_available_asof, FENCE + 20, which)      # the committed (journal) order governs: the last committed row, not the last published
+    def test_a_committed_row_moved_to_a_neighbouring_bucket_is_never_final_absence(self):
+        for which, kind in CALLS:
+            rg = wire(Rig103()); rg.reg.bind(kind, "M1"); gw = rg.co.gateway; k = next(iter(gw.rows)); gw.rows[("MISFILED",) + k[1:]] = gw.rows.pop(k)
+            rg.clock.t = FENCE - 1; go(rg, which, "rm1", "M1"); rg.clock.t = DUE; got = go(rg, which, "rm1", "M1"); self.none_issued(rg, kind, "M1", which, got, "misfiled bucket")
 if __name__ == "__main__": unittest.main()
