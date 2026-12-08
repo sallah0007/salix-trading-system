@@ -8,7 +8,7 @@ H = lambda b: hashlib.sha256(b).hexdigest()
 OLDV03 = "Old V03 stand-in text with the author exclusion."; OLDIR = "Stand-in relied return field; its author differs from the terminal assessor."
 def force_write(path, data):
     """Published sets are read-only; a tamper must lift that first (CI is not root, so the permission is real there)."""
-    d = os.path.dirname(str(path)); os.chmod(d, 0o755); os.chmod(path, 0o644); pathlib.Path(path).write_bytes(data)
+    d = os.path.dirname(str(path)); os.chmod(d, 0o700); os.chmod(path, 0o600); pathlib.Path(path).write_bytes(data)
 def synth(d, dup=False):
     """Write four stand-in members into d, return (pins, old-hashes)."""
     body = {"id": "BODY-ID", "required_fields": {"independent_return_ref": OLDIR, "x": "y"}}
@@ -70,7 +70,7 @@ class Refusals(Base):
             force_write(R, edit(good.decode()).encode()); rc, err = self.go("verify")
             if code: self.assertEqual((rc, err), (2, "REFUSED:" + code))
             force_write(R, good)
-        os.chmod(self.out, 0o755); (self.out / self.mod.OUT["body"]).unlink(); self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_MEMBER_MISSING:body"))
+        os.chmod(self.out, 0o700); (self.out / self.mod.OUT["body"]).unlink(); self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_MEMBER_MISSING:body"))
     def test_cases_refuse_when_the_successor_cases_are_not_the_reproducible_bytes(self):
         self.go("build"); force_write(self.out / self.mod.OUT["cases"], b"{}"); self.assertEqual(self.go("cases"), (2, "REFUSED:SUCCESSOR_CASES_NOT_REPRODUCIBLE"))
 class V03Model(unittest.TestCase):
@@ -109,14 +109,14 @@ class SetCompleteness(Base):
     """verify and cases (and so reproduce) must refuse an incomplete, inconsistent or altered six-file set."""
     def setUp(self): super().setUp(); self.assertEqual(self.go("build")[0], 0); self.keys = list(self.mod.OUT)
     def mutate(self, key, fn):
-        p = self.out / self.mod.OUT[key]; os.chmod(self.out, 0o755); os.chmod(p, 0o644); good = p.read_bytes(); p.write_bytes(fn(good)); return p, good
+        p = self.out / self.mod.OUT[key]; os.chmod(self.out, 0o700); os.chmod(p, 0o600); good = p.read_bytes(); p.write_bytes(fn(good)); return p, good
     def test_every_missing_member_is_refused_by_verify_and_cases(self):
         for k in self.keys:
-            p = self.out / self.mod.OUT[k]; os.chmod(self.out, 0o755); keep = p.read_bytes(); p.unlink()
+            p = self.out / self.mod.OUT[k]; os.chmod(self.out, 0o700); keep = p.read_bytes(); p.unlink()
             for cmd in ("verify", "cases"): self.assertEqual(self.go(cmd), (2, "REFUSED:OUTPUT_MEMBER_MISSING:" + k), (cmd, k))
-            p.write_bytes(keep)
+            p.write_bytes(keep); os.chmod(p, 0o600)
     def test_an_extra_member_or_a_symlinked_member_is_refused(self):
-        os.chmod(self.out, 0o755); (self.out / "extra.txt").write_text("x")
+        os.chmod(self.out, 0o700); (self.out / "extra.txt").write_text("x")
         for cmd in ("verify", "cases"): self.assertEqual(self.go(cmd), (2, "REFUSED:OUTPUT_UNEXPECTED_MEMBER"))
         (self.out / "extra.txt").unlink(); p = self.out / self.mod.OUT["change_list"]; keep = p.read_bytes(); p.unlink(); os.symlink(self.d / "elsewhere", p); (self.d / "elsewhere").write_bytes(keep)
         for cmd in ("verify", "cases"): self.assertEqual(self.go(cmd), (2, "REFUSED:OUTPUT_MEMBER_MISSING:change_list"))
@@ -289,4 +289,41 @@ class PrincipalIdentity(unittest.TestCase):
         self.assertEqual(self.m.v03_original(dict(self.C, actors=[dict(a, provenance_ref="TBD") for a in self.C["actors"]])), "ASSESSOR_IS_RETURN_AUTHOR")   # a placeholder the successor refuses stays acceptable to the original model
         self.assertEqual(self.m.v03_r06b(dict(self.C, actors=[dict(a, provenance_ref="TBD") for a in self.C["actors"]]), self.RULE, "ATT-R06B-1"), "NO_ROLE_PROVENANCE")
         self.assertEqual(self.m.v03_original(dict(self.C, actors=[dict(a, provenance_ref="") for a in self.C["actors"]])), "NO_ROLE_PROVENANCE")
+
+class OwnerOnlyCustodyAtReadback(Base):
+    """verify / cases / reproduce (the readback used for filing) require owner-only custody; `integrity` is separate byte evidence that never claims custody."""
+    def setUp(self): super().setUp(); self.assertEqual(self.go("build")[0], 0)
+    def old_modes(self):
+        for p in self.out.iterdir(): os.chmod(p, 0o444)
+        os.chmod(self.out, 0o555)
+    def test_fresh_set_passes_all_readback_commands_and_says_custody_was_checked(self):
+        import io, contextlib
+        for cmd in ("verify", "cases"): self.assertEqual(self.go(cmd)[0], 0)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): self.mod.main(["verify", "--orig", str(self.orig), "--out", str(self.out)])
+        self.assertIn('"owner_only_custody_checked": true', buf.getvalue())
+    def test_the_old_0555_0444_output_is_refused_by_verify_cases_and_reproduce_but_its_bytes_remain_checkable(self):
+        self.old_modes()
+        self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_CUSTODY_NOT_OWNER_ONLY:dir")); self.assertEqual(self.go("cases"), (2, "REFUSED:OUTPUT_CUSTODY_NOT_OWNER_ONLY:dir")); os.chmod(self.out, 0o500); self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_CUSTODY_NOT_OWNER_ONLY:member:rule"))
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): rc = self.mod.main(["integrity", "--orig", str(self.orig), "--out", str(self.out)])
+        self.assertEqual(rc, 0); self.assertIn('"owner_only_custody_checked": false', buf.getvalue()); self.assertIn('"valid_for_filing": false', buf.getvalue())
+    def test_directory_alone_and_each_member_alone_with_any_group_or_other_bit_is_refused(self):
+        for bits in (0o040, 0o004, 0o050, 0o005, 0o070, 0o007):
+            os.chmod(self.out, 0o500 | bits); self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_CUSTODY_NOT_OWNER_ONLY:dir"), oct(bits)); os.chmod(self.out, 0o500)
+        for k in self.mod.OUT:
+            p = self.out / self.mod.OUT[k]
+            for bits in (0o040, 0o004, 0o020, 0o002):
+                os.chmod(p, 0o400 | bits); self.assertEqual(self.go("cases"), (2, "REFUSED:OUTPUT_CUSTODY_NOT_OWNER_ONLY:member:" + k), (k, oct(bits))); os.chmod(p, 0o400)
+        self.assertEqual(self.go("verify")[0], 0)
+    def test_an_unreadable_wrong_owner_is_refused(self):
+        real = os.geteuid; self.mod.os.geteuid = lambda: real() + 12345
+        try: self.assertEqual(self.go("verify"), (2, "REFUSED:OUTPUT_CUSTODY_NOT_OWNED_BY_CALLER:dir"))
+        finally: self.mod.os.geteuid = real
+    def test_mutant_without_the_custody_check_is_caught(self):
+        src = TOOL.read_text(); o = "    if custody: check_custody(out)\n"; self.assertEqual(src.count(o), 1); m = load(src.replace(o, "")); pins, old = synth(self.orig); m.ORIG.update(pins); m.OLD.update(old); self.old_modes()
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()): rc = m.main(["verify", "--orig", str(self.orig), "--out", str(self.out)])
+        self.assertEqual(rc, 0, "the mutant accepts the unsafe modes, which proves the custody tests can fail")
 if __name__ == "__main__": unittest.main()

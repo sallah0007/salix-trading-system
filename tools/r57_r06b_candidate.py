@@ -6,6 +6,7 @@ Usage (always `python -I`):
   python -I tools/r57_r06b_candidate.py verify    --orig DIR --out DIR        re-verifies originals, the exact changed-path set, rebinding and readability
   python -I tools/r57_r06b_candidate.py cases     --orig DIR --out DIR        runs the V03 reference model over original-rule and R06B cases
   python -I tools/r57_r06b_candidate.py reproduce --orig DIR --out NEWDIR     build + verify + cases
+  python -I tools/r57_r06b_candidate.py integrity --orig DIR --out DIR        byte integrity ONLY (custody not checked, not valid for filing); verify/cases/reproduce also require owner-only custody
 Output: identities, byte counts, hashes, counts and case ids ONLY. No private source text is ever printed or committed; the originals are pinned by size and SHA256 and old values by SHA256."""
 import argparse, copy, errno, hashlib, json, os, re, shutil, sys, tempfile, types
 
@@ -112,10 +113,20 @@ def publish(out, files):
     except Refuse: _drop(stage); raise
     except OSError: _drop(stage); raise Refuse("OUTPUT_WRITE_FAILED")
     except BaseException: _drop(stage); raise
-def check_set(out):
-    """The output directory must be exactly the six expected regular files."""
+def check_custody(out):
+    """Owner-only custody of the private packet: the directory and every member are owned by the calling account and carry no group or other permission bits. Mode bits are meaningful only on POSIX;
+    elsewhere this check cannot be made and the caller must not claim custody."""
+    if os.name != "posix": raise Refuse("CUSTODY_CANNOT_BE_CHECKED_ON_THIS_PLATFORM")
+    me = os.geteuid()
+    for label, path in [("dir", out)] + [("member:" + k, os.path.join(out, OUT[k])) for k in OUT]:
+        st = os.lstat(path)
+        if st.st_uid != me: raise Refuse("OUTPUT_CUSTODY_NOT_OWNED_BY_CALLER:" + label)
+        if st.st_mode & 0o077: raise Refuse("OUTPUT_CUSTODY_NOT_OWNER_ONLY:" + label)
+def check_set(out, custody=True):
+    """The output directory must be exactly the six expected regular files; with custody=True (the filing/readback default) it must also be owner-only."""
     check_out_dir(out, False); raws = {k: read_out(out, k) for k in OUT}
     if set(os.listdir(out)) != set(OUT.values()): raise Refuse("OUTPUT_UNEXPECTED_MEMBER")
+    if custody: check_custody(out)
     return raws
 def same_dir(a, b): return os.path.realpath(a) == os.path.realpath(b)
 
@@ -356,8 +367,8 @@ def cmd_build(orig, out, p):
     files, _ = build_all(raws)     # everything is built in memory first; a refusal leaves nothing behind
     publish(out, files)
     print(json.dumps({"built": {n: [len(b), H(b)] for n, b in files.items()}, "originals_verified": sorted(ORIG)}, indent=1))
-def _verify_core(orig, out):
-    raws = {k: read_member(orig, k) for k in ORIG}; outs = check_set(out)
+def _verify_core(orig, out, custody=True):
+    raws = {k: read_member(orig, k) for k in ORIG}; outs = check_set(out, custody)
     rule_new, body_new = outs["rule"], outs["body"]; r0, b0 = load_strict(raws["rule"]), load_strict(raws["body"]); r1, b1 = load_strict(rule_new), load_strict(body_new)
     pr = sorted(diff_paths(r0, r1)); pb = sorted(diff_paths(b0, b1))
     if pr != expected_rule_paths(r0): raise Refuse("RULE_CHANGED_PATH_SET_UNEXPECTED")
@@ -379,8 +390,12 @@ def _verify_core(orig, out):
     return raws, outs, pr, pb
 def cmd_verify(orig, out, p):
     raws, outs, pr, pb = _verify_core(orig, out)
-    print(json.dumps({"verified": True, "set_complete_and_exact": sorted(OUT.values()), "rule_changed_paths": len(pr), "body_changed_paths": len(pb), "rebinding_matches_new_body": True, "closed_schema_untouched": True,
+    print(json.dumps({"verified": True, "owner_only_custody_checked": True, "set_complete_and_exact": sorted(OUT.values()), "rule_changed_paths": len(pr), "body_changed_paths": len(pb), "rebinding_matches_new_body": True, "closed_schema_untouched": True,
                       "new_rule_sha256": H(outs["rule"]), "new_body_sha256": H(outs["body"]), "originals_intact": True}, indent=1))
+def cmd_integrity(orig, out, p):
+    """BYTE INTEGRITY ONLY (separate evidence): same exact-set and byte checks as verify, but custody is NOT checked and NOT claimed. Not valid for filing."""
+    raws, outs, pr, pb = _verify_core(orig, out, custody=False)
+    print(json.dumps({"byte_integrity_verified": True, "owner_only_custody_checked": False, "valid_for_filing": False, "set_complete_and_exact": sorted(OUT.values()), "new_rule_sha256": H(outs["rule"]), "new_body_sha256": H(outs["body"])}, indent=1))
 def cmd_cases(orig, out, p):
     raws, outs, _, _ = _verify_core(orig, out)     # a cases run is only meaningful on the complete, exact, unaltered set
     res = run_cases(H(outs["rule"]), ORIG["rule"][2]); bad = [r for r in res if not r[3]]
@@ -388,12 +403,13 @@ def cmd_cases(orig, out, p):
     print(json.dumps({"cases_run_on_reference_model": len(res), "mismatches": len(bad)}))
     if bad: raise Refuse("CASE_MISMATCH")
 def main(argv=None, out=None):
-    ap = argparse.ArgumentParser(prog="r57_r06b_candidate"); ap.add_argument("cmd", choices=("build", "verify", "cases", "reproduce")); ap.add_argument("--orig", required=True); ap.add_argument("--out", required=True)
+    ap = argparse.ArgumentParser(prog="r57_r06b_candidate"); ap.add_argument("cmd", choices=("build", "verify", "cases", "reproduce", "integrity")); ap.add_argument("--orig", required=True); ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     try:
         if a.cmd in ("build", "reproduce"): cmd_build(a.orig, a.out, None)
         if a.cmd in ("verify", "reproduce"): cmd_verify(a.orig, a.out, None)
         if a.cmd in ("cases", "reproduce"): cmd_cases(a.orig, a.out, None)
+        if a.cmd == "integrity": cmd_integrity(a.orig, a.out, None)
     except Refuse as e: print("REFUSED:" + e.code, file=sys.stderr); return 2
     return 0
 if __name__ == "__main__": sys.exit(main())
