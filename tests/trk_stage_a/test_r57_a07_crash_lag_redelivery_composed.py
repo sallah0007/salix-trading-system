@@ -149,3 +149,36 @@ class Adapter(unittest.TestCase):
         with self.assertRaises(Refusal) as c: HR.reconstruct_redelivered(object(), event, dec(f, event))
         self.assertEqual(c.exception.code, "ML_HISTORICAL_RECONSTRUCTION_REGISTRY_REQUIRED")
 def BoundForge(event): return HR.BoundDecision(event, 15, H.Decision(H.READY, "G1", (), 3), None)
+
+class OrdinaryPathRequiresSingletonFitScope(unittest.TestCase):
+    """Master p237-241: on the ordinary path FIT_INSTRUMENT_SET must EQUAL {INSTRUMENT_ID}; membership of a pooled set is not enough. No research route exists here, so a pooled manifest is never served, snapshotted or reconstructed. Single-instrument behaviour and the other fail-closed outcomes are unchanged."""
+    @staticmethod
+    def _m(mid, scope, gid=None):
+        m = man(mid); return GL.CertifiedGenerationManifest(mid, m.manifest_hash, m.components, gid or "gen-" + mid, scope)
+    def _reg(self, *specs):
+        r = GL.GenerationRegistry()
+        for mid, scope, t in specs: r.register_manifest(self._m(mid, scope)); r.append_lifecycle(mid, "COMPLETE_CERTIFIED", t, "cert", "AUTH")
+        return r
+    def test_snapshot_refuses_a_pooled_manifest_for_either_member_instrument_and_serves_the_exact_singleton(self):
+        r = self._reg(("POOL", ("XAUUSD", "EURUSD"), 10), ("EU", ("EURUSD",), 11))
+        for inst in ("EURUSD", "XAUUSD"):
+            with self.assertRaises(Refusal) as x: r.snapshot("r-" + inst, ev(ts=100, instrument_id=inst), "POOL", 100)
+            self.assertEqual(x.exception.code, "ML_ORDINARY_PATH_REQUIRES_SINGLETON_FIT_INSTRUMENT_SET"); self.assertIsNone(r.issued_snapshot("r-" + inst))
+        self.assertEqual(r.snapshot("r-ok", ev(ts=100, instrument_id="EURUSD"), "EU", 100).manifest_id, "EU")
+        with self.assertRaises(Refusal) as y: r.snapshot("r-out", ev(ts=100, instrument_id="GBPUSD"), "POOL", 100)
+        self.assertEqual(y.exception.code, "ML_INSTRUMENT_NOT_IN_MANIFEST_SCOPE")      # the existing non-member refusal is kept
+        with self.assertRaises(Refusal) as z: r.snapshot("r-wrong", ev(ts=100, instrument_id="XAUUSD"), "EU", 100)
+        self.assertEqual(z.exception.code, "ML_INSTRUMENT_NOT_IN_MANIFEST_SCOPE")
+    def test_reconstruction_never_returns_a_pooled_candidate_and_a_valid_singleton_is_not_made_ambiguous_by_it(self):
+        pooled = self._reg(("POOL", ("XAUUSD", "EURUSD"), 10)); e = ev(ts=50, instrument_id="EURUSD")
+        x = pooled.reconstruct_for_event(e, "PASS", "PASS"); self.assertEqual((x.outcome, x.manifest_id), (GL.MISSED, None))
+        both = self._reg(("POOL", ("XAUUSD", "EURUSD"), 10), ("EU", ("EURUSD",), 11))
+        y = both.reconstruct_for_event(e, "PASS", "PASS"); self.assertEqual((y.outcome, y.manifest_id), (GL.RECONSTRUCTED_CANDIDATE, "EU"))
+        only = self._reg(("EU", ("EURUSD",), 11)); z = only.reconstruct_for_event(e, "PASS", "PASS"); self.assertEqual((z.outcome, z.manifest_id), (GL.RECONSTRUCTED_CANDIDATE, "EU"))      # the EURUSD-only control still works
+    def test_the_tracker_facing_redelivery_composition_holds_a_pooled_manifest_and_accepts_the_singleton(self):
+        f = ledger(); event = ev(ts=15, instrument_id="XAUUSD")
+        def go(scope):
+            r = GL.GenerationRegistry(); m = self._m("M-G1", scope, "G1"); r.register_manifest(m); r.append_lifecycle("M-G1", "COMPLETE_CERTIFIED", 12, "cert", "AUTH")
+            b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.READY, "G1")); return HR.reconstruct_redelivered(r, event, b)
+        self.assertEqual(out(go(("XAUUSD",))), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))
+        self.assertEqual(out(go(("XAUUSD", "EURUSD"))), HELD)      # the journal says READY for G1 but the registry offers no ordinary-path candidate (G1 was fitted pooled): held, never reconstructed
