@@ -1,0 +1,40 @@
+"""Generates docs/closeout/TRK-STAGE-A-R57-STEP3-DEPENDENCY-PACKAGE.md and ...STEP4-EVIDENCE-PREPARATION.md from the committed 62-row queue CSV and the CURRENT bytes of the pinned files.
+Coder findings and recommendations only: CODER FINDING != SALIX DECISION. Clears no gate/hold/acceptance/stage. Usage: python tools/r57_step3_step4_package.py"""
+import csv, hashlib, os, collections
+Q = list(csv.DictReader(open("docs/closeout/TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv", encoding="utf-8")))
+rows = [r for r in Q if r["status"] in ("SOURCE_DESIGN_DECISION_REQUIRED","OPERATIONAL_INSTANCE_OR_QUALIFICATION_REQUIRED","MANAGER_REVIEW_OR_RECORDING_REQUIRED","SOURCE_SUPPLIED","IMPLEMENTATION_ACTIONED")]
+by = {r["row"]: r for r in rows}
+G = [  # (id, title, owner, rows, recommendation, blocks)
+("S3-1","Principal appointment and resolver install point","Owner (D2 appoints) / Manager (D1 records install point)",["D1","D2","B22","TR-02"],"Appoint the minimum principal set that D2 names and record the D1 install point, so the qualified resolver can stop returning False. Until then accept_finding and TR-02 stay held.","qualified resolver, accept_finding principal admission, TR-02 admission"),
+("S3-2","Normative bytes: wire layouts, ENUM/REF_TYPE/opcode assignments, QuantManifest bytes","Spec owner (A02/Spec function)",["D3","D13","B01","B06","TR-01","TR-03","TR-04"],"Approve the R54_DECISION envelope/code-table proposal where it matches the source, or supply the normative bytes. All current hashes stay labelled CANDIDATE until then.","pipeline wiring of admit_observation, durable record encoding, normative hash pins"),
+("S3-3","Health profile, thresholds and non-required-consumer rule","Health function (D17/D18); Spec function (B16)",["D17","D18","B15","TR-08","B16"],"Supply the per-subject profile home and thresholds. For B16 the Coder recommends keeping UNDETERMINED non-required consumers fail-closed (current behaviour) unless the Spec owner states otherwise.","Health EXPECTATION admission, subject coverage"),
+("S3-4","Specification statements the code cannot invent","Spec function / Research function",["B04","B08","B09","B11","B12","D6","D8","D12'"],"Decide each missing statement (battery content, similarity detector scope, response-package reference, allowed lifecycle edges, ADD-4 ledger schema, section-27 applicability and keys, DIRECT_TRACKER_FEATURE selector, new-request trigger). Recommendations are in the queue column held_input_owner_consequence.","the named prototype/fail-closed paths only"),
+("S3-5","Provider and operational qualification","Platform / Registry / Research / Drive admin / Manager-Owner (D16)",["B18","B19","B20","D5","D16","A07-3","TR-11","D10"],"Qualify providers (restore/split-brain, evidence store, battery instance), measure SETTLEMENT_DELAY, supply the Drive Activity export. D10 engineering is complete in code; its provider proof is operational.","source/operational qualification, any promotion beyond simulation"),
+("S3-6","Manager recordings and independent derivations","Manager / Owner / Codex",["B05","B17","B24","D4","D7","D9","A07-1","A07-2","A07-4","TR-05","TR-09"],"Record the reservations and mappings, name the certified-ABSENT certifier (D7), have Codex re-derive the oracle (D4), confirm A07 qualifiers per D22/D24/D26 (A07-1), keep QC34 ALERT(HOLD) (A07-4).","independence claims, A07 awards, QC34, review of TR-05/TR-09"),
+]
+import re
+def blob12(f):
+    d = open(f, "rb").read(); return hashlib.sha1(b"blob %d\0" % len(d) + d).hexdigest()[:12]      # the algorithm of the queue/R54/R56 pins: git blob SHA-1, 12 hex
+def old_pins():
+    out = {}
+    for r in Q:
+        for m in re.finditer(r"(\S+\.py) ([0-9a-f]{12})", r["status"]): out[(r["row"], m.group(1))] = m.group(2)
+    return out
+def pins():
+    fs = ["stage_a/gateway/contracts.py","stage_a/gateway/response_issue.py","stage_a/ml/receiver.py","stage_a/ml/historical_reconstruction.py","stage_a/tracker/sim_publication_path.py","stage_a/tracker/row_publication.py","stage_a/gateway/durable_final_store.py","stage_a/health/blast_radius.py","stage_a/tracker/health_wiring.py","stage_a/tracker/composition.py","stage_a/health/adapters.py","stage_a/health/b0_producer.py","stage_a/gateway/outcome_series.py","stage_a/fw/receiver.py","stage_a/fw/descriptor_binding.py"]
+    return [(f, hashlib.sha256(open(f,"rb").read()).hexdigest()) for f in fs if os.path.exists(f)]
+s3 = ["# TRK Stage A - Step 3 dependency package (generated, R57)\n","Coder findings and recommendations only; CODER FINDING != SALIX DECISION. Nothing here decides, waives or clears a gate. Source: `TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv` (62 component rows) plus the A07 evidence record.\n",
+"Queue status counts: " + ", ".join(f"{k} {v}" for k, v in sorted(collections.Counter(r["status"] for r in rows).items())) + ".\n","\n## Genuine missing decisions (grouped; each row stays in the queue with its own consequence)\n","| Group | Decision / input | Owner | Rows | Coder recommendation | Blocks |","|---|---|---|---|---|---|"]
+seen = set()
+for g in G:
+    for x in g[3]: assert x in by, x; seen.add(x)
+    s3.append(f"| {g[0]} | {g[1]} | {g[2]} | {', '.join(g[3])} | {g[4]} | {g[5]} |")
+rest = sorted(set(by) - seen)
+s3 += ["", "## Rows not in a decision group", f"IMPLEMENTATION_ACTIONED / SOURCE_SUPPLIED rows need no decision: {', '.join(rest)}.", "", "## A07 decisions (separate)", "Row 11/12/15/16/18/20/21/95-97/98/100 duty is stated at master level; the historical detail needs an incorporation decision under ML Core V1.16 p459 (Manager). The redelivery caller and trigger identity, MISSED-versus-QUARANTINED taxonomy, closure producer, resolved-through epoch/version carrier and the upstream-model fields of rows 1-3 belong to the ML source/operating roles. None changes a qualifier: all 100 stay UR/unawarded."]
+open("docs/closeout/TRK-STAGE-A-R57-STEP3-DEPENDENCY-PACKAGE.md","w",encoding="utf-8").write("\n".join(s3)+"\n")
+s4 = ["# TRK Stage A - Step 4 evidence preparation (generated, R57)\n","Preparation for the independent component closeout. This is NOT the closeout, NOT sign-off and NOT a gate clearance; Sallah's sign-off and source/operational qualification keep their status.\n","\n## Evidence index","- Step 1 (D11/D12): PR #407, accepted by the Manager at `d4e845e24ccf8d8c7f648bb31a5f612b9c7ea19d` (tree `4877fb436cc806a183d135749eeff49a6ca3eea0`).","- Step 2 (A07): PR #408 branch `r56-s38`; evidence record `docs/a07/A07_R57_STEP2_G1_EVIDENCE_AND_ACTIONED_ROW_RETRACE.md`; 100-row register `docs/a07/A07_R57_ALL100_V116_ANCHOR_REGISTER.csv`; archived R55 comparison `docs/a07/archive/`.","- Component queue: `TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv` (62 rows).","- Step 3 package: `TRK-STAGE-A-R57-STEP3-DEPENDENCY-PACKAGE.md`.","\n## Queue pins re-derived with the ORIGINAL algorithm (git blob SHA-1, first 12 hex)","An earlier statement that these pins were stale compared them with the wrong algorithm (SHA-256) and is WITHDRAWN. Result:","| Queue row | File | Pin | Current | Status |","|---|---|---|---|---|"]
+s4 += [f"| {k[0]} | `{k[1]}` | `{v}` | `{blob12(k[1])}` | {'MATCH' if blob12(k[1]) == v else 'CONTENT CHANGED since the pin (RE-REVIEW REQUIRED)'} |" for k, v in sorted(old_pins().items())]
+s4 += ["", "## Current sha256 of key implementation files (new in R57; a different algorithm from the pins above)","| File | sha256 |","|---|---|"]
+s4 += [f"| `{f}` | `{h}` |" for f, h in pins()]
+s4 += ["", "## Reproduction", "`python -B -m pytest tests -q` (CI job on the PR merge ref). Pinned audit tables regenerate with `python tools/r54_manual_audit.py > docs/closeout/TRK-STAGE-A-R54-MANUAL-AUDIT.md` (and the row/E03 audits); `python tools/r56_reconciliation.py` regenerates the full reconciliation table; this file regenerates with `python tools/r57_step3_step4_package.py`.", "", "## Separate and unchanged", "A07 awards (none), QC34 ALERT(HOLD), Stage A HOLD, READY_TO_CODE NO, Rescue holds, strict fence, source/operational qualification and final Owner sign-off."]
+open("docs/closeout/TRK-STAGE-A-R57-STEP4-EVIDENCE-PREPARATION.md","w",encoding="utf-8").write("\n".join(s4)+"\n")

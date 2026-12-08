@@ -1,41 +1,48 @@
-"""A07 Step 2 (rows 20/21/98; Manager comment 7505844400): the held-back cases of ML Core V1.16 p548-553 (pre-snapshot crash + lifecycle replica/view lag + changed authority + redelivery), p1606 (index lag after revocation: present trust) and p1650 (pre-snapshot crash with an incomplete historical slice while the resolver is otherwise caught up) kept DISTINCT, composed over the REAL journal-backed decision (tracker.lifecycle_eligibility, R42) and the REAL registry reconstruction (ml.generation_lifecycle, R29). The two components are composed by `ml/historical_reconstruction.py` (mapping only); there is still no redelivery service or operational caller in the repository, and the owning carrier and closure producer remain named gaps. Synthetic fixtures; no qualification run; no award; clears no gate."""
+"""A07 Step 2 (rows 20/21/98; Manager comment 7505844400): the held-back cases of ML Core V1.16 p548-553 (pre-snapshot crash + lifecycle replica/view lag + changed authority + redelivery), p1606 (index lag after revocation: present trust) and p1650 (pre-snapshot crash with an incomplete historical slice while the resolver is otherwise caught up) kept DISTINCT, composed over the REAL journal-backed decision (tracker.lifecycle_eligibility, R42) and the REAL registry reconstruction (ml.generation_lifecycle, R29). The two components are composed by `ml/historical_reconstruction.py` (mapping only); there is still no redelivery service or operational caller in the repository, and the owning carrier and closure producer remain named gaps. Synthetic fixtures; no qualification run; no award; clears no gate. Checkpoint-3 review 7506950729 repair: the decision is bound to the original event and ONE generation; journal/registry disagreement is held; real matching, no-eligible, ambiguous, conflicting-generation and wrong event/scope cases run through the real adapter."""
 import unittest
-from stage_a.ml import generation_lifecycle as GL
+from dataclasses import replace
+from stage_a.errors import Refusal
+from stage_a.ml import generation_lifecycle as GL, historical_reconstruction as HR
 from stage_a.tracker import lifecycle_eligibility as LE, historical_eligibility as H
-from .test_r42_lifecycle_eligibility import ledger, rec, CR, RV, time_of
+from .test_r42_lifecycle_eligibility import ledger, CR, RV, time_of, EL
 from .test_r29_generation_lifecycle import man, ev
 
-from stage_a.ml import historical_reconstruction as HR
-tokens = HR.proof_tokens      # the production mapping (was test-local glue in checkpoint 2)
-
-def registry():
+def dec(f, event, **k):
+    a = dict(time_of=time_of, index_basis=f.basis(), eligible_states=EL, closure_rule=CR); a.update(k); return HR.decide_redelivered(f.j, event, **a)
+def gman(manifest_id, generation_id):      # manifest id and ACTUAL generation id are deliberately different strings (ML Core p310 binds them separately); the journal ledger names generations "G1", "G2"
+    m = man(manifest_id); return GL.CertifiedGenerationManifest(manifest_id, m.manifest_hash, m.components, generation_id, m.fit_instrument_set)
+def registry(*extra):
     r = GL.GenerationRegistry()
-    for i, t in (("G1", 12), ("G2", 22)): r.register_manifest(man(i)); r.append_lifecycle(i, "COMPLETE_CERTIFIED", t, "cert", "AUTH")
+    for g, t in (("G1", 12), ("G2", 22)) + extra: r.register_manifest(gman("M-" + g, g)); r.append_lifecycle("M-" + g, "COMPLETE_CERTIFIED", t, "cert", "AUTH")
     return r
+def only_g(g, t=12, manifest_id=None, generation_id=None):
+    mid = manifest_id or "M-" + g; r = GL.GenerationRegistry(); r.register_manifest(gman(mid, generation_id or g)); r.append_lifecycle(mid, "COMPLETE_CERTIFIED", t, "cert", "AUTH"); return r
+HELD = (GL.HELD_MISSED_OR_QUARANTINED, None)
+def out(x): return (x.outcome, x.manifest_id)
 
 class CrashLagRedelivery(unittest.TestCase):
     def test_p548_553_pre_snapshot_crash_with_lag_changed_authority_and_redelivery_is_missed_never_reconstructed_under_a_stale_answer(self):
-        f = ledger(); r = registry(); event = ev(ts=15)
-        d = rec(f); self.assertEqual((d.status, d.generation_id), (H.READY, "G1")); x = HR.reconstruct_redelivered(r, event, d)      # control: fresh and closed
-        self.assertEqual((x.outcome, x.manifest_id), (GL.RECONSTRUCTED_CANDIDATE, "G1")); self.assertIsNone(r.published(event))             # a candidate only; nothing published, no snapshot persisted (the crash)
-        f.at(50, "G1", "t7", "SUPER", "REVOKED"); r.append_lifecycle("G1", "REVOKED", 50, "late", "AUTH")      # authority changes AFTER the crash; the derived view/index lags
-        for redelivery in (1, 2):      # the historical event is redelivered, twice
-            d = rec(f); self.assertEqual((d.status, d.generation_id), (H.MISSED, "")); self.assertIn("CURRENT_READ_FRESHNESS_FAIL", d.reasons)
-            x = HR.reconstruct_redelivered(r, event, d); self.assertEqual((x.outcome, x.manifest_id), (GL.HELD_MISSED_OR_QUARANTINED, None), redelivery)      # no current-generation fallback although G2 is current-eligible
-            self.assertIsNone(r.published(event), redelivery); self.assertTrue(r.eligible("G2"))      # no retroactive regeneration; the current generation was NOT substituted
-        f.reindex(); d = rec(f); self.assertEqual((d.status, d.generation_id), (H.READY, "G1"))      # caught up: the ORIGINAL decision, not rewritten by the later revocation
-        self.assertEqual(r.reconstruct_for_event(event, *tokens(d)).manifest_id, "G1")
+        f = ledger(); r = only_g("G1"); event = ev(ts=15)
+        b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.READY, "G1")); x = HR.reconstruct_redelivered(r, event, b)      # control: fresh, closed, journal and registry name the SAME generation
+        self.assertEqual(out(x), (GL.RECONSTRUCTED_CANDIDATE, "M-G1")); self.assertIsNone(r.published(event))
+        r.register_manifest(gman("M-G2", "G2")); r.append_lifecycle("M-G2", "COMPLETE_CERTIFIED", 22, "cert", "AUTH")
+        f.at(50, "G1", "t7", "SUPER", "REVOKED"); r.append_lifecycle("M-G1", "REVOKED", 50, "late", "AUTH")      # authority changes AFTER the crash; the derived view/index lags
+        for redelivery in (1, 2):
+            b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.MISSED, "")); self.assertIn("CURRENT_READ_FRESHNESS_FAIL", b.decision.reasons)
+            self.assertEqual(out(HR.reconstruct_redelivered(r, event, b)), HELD, redelivery)      # no current-generation fallback although G2 is current-eligible
+            self.assertIsNone(r.published(event), redelivery); self.assertTrue(r.eligible("M-G2"))
+        f.reindex(); b = dec(f, event); self.assertEqual((b.decision.status, b.decision.generation_id), (H.READY, "G1"))      # caught up: the ORIGINAL decision, not rewritten by the later revocation
     def test_p1606_index_lag_after_revocation_is_detected_for_present_trust_and_is_a_separate_case(self):
         f = ledger(); tr = lambda: LE.trust(f.j, "G1", time_of=time_of, index_basis=f.basis(), revoked_states=RV); self.assertEqual(tr(), "TRUSTED")
-        f.at(50, "G1", "t7", "SUPER", "REVOKED"); self.assertEqual(tr(), "UNKNOWN_STALE"); f.reindex(); self.assertEqual(tr(), "REVOKED")      # present trust, not event reconstruction
+        f.at(50, "G1", "t7", "SUPER", "REVOKED"); self.assertEqual(tr(), "UNKNOWN_STALE"); f.reindex(); self.assertEqual(tr(), "REVOKED")
     def test_p1650_pre_snapshot_crash_with_an_incomplete_slice_is_held_even_when_the_resolver_is_fully_caught_up(self):
-        f = ledger(); r = registry(); event = ev(ts=40)
-        d = rec(f, event_time=40); self.assertNotIn("CURRENT_READ_FRESHNESS_FAIL", d.reasons); self.assertTrue(any(x.startswith("HISTORICAL_SLICE_COMPLETENESS_FAIL") for x in d.reasons))      # index current, slice not closed
-        x = HR.reconstruct_redelivered(r, event, d); self.assertEqual((x.outcome, x.manifest_id), (GL.HELD_MISSED_OR_QUARANTINED, None))
-        f.at(41, "G3", "t8", None, "CAND"); f.reindex(); d = rec(f, event_time=40); self.assertFalse(any(x.startswith("HISTORICAL_SLICE") for x in d.reasons))      # slice proven closed later
-        x = HR.reconstruct_redelivered(r, event, d); self.assertEqual((d.status, d.reasons), (H.MISSED, ("NO_ELIGIBLE_GENERATION",))); self.assertEqual((x.outcome, x.manifest_id), (GL.NOT_PROVABLY_RECONSTRUCTABLE, None)); self.assertIsNone(r.published(event))      # slice now proven closed: the proof gate passes, the registry answers its exact outcome (review 7506404138)
+        f = ledger(); r = registry(); event = ev(ts=40); b = dec(f, event); d = b.decision
+        self.assertNotIn("CURRENT_READ_FRESHNESS_FAIL", d.reasons); self.assertTrue(any(x.startswith("HISTORICAL_SLICE_COMPLETENESS_FAIL") for x in d.reasons))
+        self.assertEqual(out(HR.reconstruct_redelivered(r, event, b)), HELD)
+        f.at(41, "G3", "t8", None, "CAND"); f.reindex(); b = dec(f, event); self.assertFalse(any(x.startswith("HISTORICAL_SLICE") for x in b.decision.reasons))
+        x = HR.reconstruct_redelivered(r, event, b); self.assertEqual((b.decision.status, b.decision.reasons), (H.MISSED, ("NO_ELIGIBLE_GENERATION",))); self.assertEqual(out(x), (GL.MISSED, None)); self.assertIsNone(r.published(event))
 
-class Mapping(unittest.TestCase):
+class Adapter(unittest.TestCase):
     D = lambda s, st, *r: H.Decision(st, "G1" if st == H.READY else "", tuple(r), 3)
     def test_the_mapping_is_exact_and_fails_closed(self):
         D = self.D
@@ -43,20 +50,56 @@ class Mapping(unittest.TestCase):
         self.assertEqual(HR.proof_tokens(D(H.MISSED, "CURRENT_READ_FRESHNESS_FAIL")), ("FAIL", "PASS"))
         self.assertEqual(HR.proof_tokens(D(H.MISSED, "HISTORICAL_SLICE_COMPLETENESS_FAIL:X")), ("PASS", "FAIL"))
         self.assertEqual(HR.proof_tokens(D(H.MISSED, "CURRENT_READ_FRESHNESS_FAIL", LE.CLOSURE_HELD)), ("FAIL", "FAIL"))
-        self.assertEqual(HR.proof_tokens(D(H.MISSED, "NO_ELIGIBLE_GENERATION")), ("PASS", "PASS"))      # proofs hold; the registry answers MISSED
-        for bad in (D(H.MISSED, "SOMETHING_UNKNOWN"), D(H.READY, "CURRENT_READ_FRESHNESS_FAIL"), H.Decision("WEIRD", "", (), 0), H.Decision(H.MISSED, "", ["x"], 0), None, "PASS", (H.MISSED, ())): self.assertEqual(HR.proof_tokens(bad), ("FAIL", "FAIL"), bad)
-    def test_after_closure_with_no_eligible_generation_the_exact_registry_outcome_and_no_publication(self):
-        f = ledger(); r = registry(); event = ev(ts=40); f.at(41, "G3", "t8", None, "CAND"); f.reindex(); d = rec(f, event_time=40)
-        self.assertEqual((d.status, d.generation_id, d.reasons), (H.MISSED, "", ("NO_ELIGIBLE_GENERATION",))); self.assertEqual(HR.proof_tokens(d), ("PASS", "PASS"))
-        x = HR.reconstruct_redelivered(r, event, d); self.assertEqual((x.outcome, x.manifest_id), (GL.NOT_PROVABLY_RECONSTRUCTABLE, None)); self.assertIsNone(r.published(event))
+        self.assertEqual(HR.proof_tokens(D(H.MISSED, "NO_ELIGIBLE_GENERATION")), ("PASS", "PASS"))
+        for bad in (D(H.MISSED), D(H.MISSED, "SOMETHING_UNKNOWN"), D(H.MISSED, "NO_ELIGIBLE_GENERATION", "AMBIGUOUS_ELIGIBLE_GENERATIONS"), D(H.READY, "CURRENT_READ_FRESHNESS_FAIL"), H.Decision(H.READY, "", (), 3), H.Decision(H.MISSED, "G1", ("NO_ELIGIBLE_GENERATION",), 3), H.Decision("WEIRD", "", (), 0), H.Decision(H.MISSED, "", ["x"], 0), None, "PASS", (H.MISSED, ())): self.assertEqual(HR.proof_tokens(bad), ("FAIL", "FAIL"), bad)
+    def test_matching_history_control_returns_a_candidate_only_for_the_same_generation_and_publishes_nothing(self):
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); x = HR.reconstruct_redelivered(r, event, dec(f, event)); self.assertEqual(out(x), (GL.RECONSTRUCTED_CANDIDATE, "M-G1")); self.assertNotEqual(x.outcome, "AUTHORITATIVE"); self.assertIsNone(r.published(event))
+    def test_conflicting_generation_journal_ready_g1_registry_only_g2_is_held_never_g2(self):
+        f = ledger(); event = ev(ts=15); r = only_g("G2", 10); self.assertEqual(r.reconstruct_for_event(event, "PASS", "PASS").manifest_id, "M-G2")      # the registry alone WOULD return G2
+        b = dec(f, event); self.assertEqual(b.decision.generation_id, "G1"); x = HR.reconstruct_redelivered(r, event, b); self.assertEqual(out(x), HELD); self.assertEqual(x.reason, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE"); self.assertIsNone(r.published(event))
+    def test_the_manifest_is_checked_by_its_own_generation_id_not_by_matching_the_manifest_id_string(self):
+        f = ledger(); event = ev(ts=15); b = dec(f, event); self.assertEqual(b.decision.generation_id, "G1")
+        ok = HR.reconstruct_redelivered(only_g("G1", manifest_id="MANIFEST-ZZ-17"), event, b)      # DIFFERENT manifest id, actual generation matches: passes
+        self.assertEqual(out(ok), (GL.RECONSTRUCTED_CANDIDATE, "MANIFEST-ZZ-17"))
+        bad = only_g("G1", manifest_id="G1", generation_id="gen-G1")      # SAME-SPELLED manifest id "G1", wrong actual generation (the review's clean-case shape): held
+        self.assertEqual(bad.reconstruct_for_event(event, "PASS", "PASS").manifest_id, "G1")      # the registry alone would return it
+        x = HR.reconstruct_redelivered(bad, event, b); self.assertEqual(out(x), HELD); self.assertEqual(x.reason, "JOURNAL_AND_REGISTRY_GENERATION_DISAGREE"); self.assertIsNone(bad.published(event))
+    def test_journal_ready_but_registry_has_no_or_ambiguous_candidate_is_held(self):
+        f = ledger(); event = ev(ts=15)
+        amb = GL.GenerationRegistry()
+        for i, t in (("G1", 12), ("G3", 13)): amb.register_manifest(gman("M-" + i, i)); amb.append_lifecycle("M-" + i, "COMPLETE_CERTIFIED", t, "cert", "AUTH")
+        self.assertEqual(amb.reconstruct_for_event(event, "PASS", "PASS").outcome, GL.NOT_PROVABLY_RECONSTRUCTABLE)
+        for r in (GL.GenerationRegistry(), amb): self.assertEqual(out(HR.reconstruct_redelivered(r, event, dec(f, event))), HELD)
+    def test_no_eligible_journal_outcome_issues_no_candidate_even_when_the_registry_holds_one_local_candidate(self):
+        f = ledger(); event = ev(ts=40); f.at(41, "G3", "t8", None, "CAND"); f.reindex(); b = dec(f, event); self.assertEqual((b.decision.status, b.decision.reasons), (H.MISSED, ("NO_ELIGIBLE_GENERATION",)))
+        r = only_g("G1"); self.assertEqual(r.reconstruct_for_event(event, "PASS", "PASS").outcome, GL.RECONSTRUCTED_CANDIDATE)      # the registry alone WOULD issue a candidate
+        x = HR.reconstruct_redelivered(r, event, b); self.assertEqual(out(x), (GL.MISSED, None)); self.assertIsNone(r.published(event))
+    def test_ambiguous_journal_outcome_issues_no_candidate(self):
+        f = ledger(); event = ev(ts=15); b = dec(f, event); amb = replace(b, decision=H.Decision(H.MISSED, "", ("AMBIGUOUS_ELIGIBLE_GENERATIONS",), b.decision.resolved_through))
+        r = only_g("G1"); x = HR.reconstruct_redelivered(r, event, amb); self.assertEqual(out(x), (GL.NOT_PROVABLY_RECONSTRUCTABLE, None)); self.assertIsNone(r.published(event))
+    def test_malformed_missed_decision_with_no_reasons_is_held(self):
+        f = ledger(); event = ev(ts=15); b = dec(f, event); bad = replace(b, decision=H.Decision(H.MISSED, "", (), 3)); self.assertEqual(out(HR.reconstruct_redelivered(only_g("G1"), event, bad)), HELD)
+    def test_a_decision_for_another_event_or_scope_is_never_used(self):
+        f = ledger(); e15 = ev(ts=15); b = dec(f, e15); r = only_g("G1")
+        for other in (ev(ts=25), ev(ts=15, instrument_id="EURUSD"), ev(ts=15, target_horizon_id="T2"), ev(ts=15, knowledge_boundary=14)):
+            x = HR.reconstruct_redelivered(r, other, b); self.assertEqual(out(x), HELD, other); self.assertEqual(x.reason, "DECISION_BOUND_TO_A_DIFFERENT_EVENT_OR_SCOPE")
+        self.assertEqual(out(HR.reconstruct_redelivered(r, e15, b)), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))
+    def test_an_instrument_outside_the_registry_scope_is_held_for_a_bound_decision(self):
+        f = ledger(); e = ev(ts=15, instrument_id="EURUSD"); self.assertEqual(out(HR.reconstruct_redelivered(only_g("G1"), e, dec(f, e))), HELD)      # journal READY G1, registry fit set is XAUUSD only
+    def test_an_unbound_or_forged_decision_is_held(self):
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event)
+        for bad in (b.decision, None, replace(b, _mint=object()), BoundForge(event)): self.assertEqual(out(HR.reconstruct_redelivered(r, event, bad)), HELD)
+    def test_time_is_derived_from_the_event_and_cannot_be_supplied(self):
+        f = ledger()
+        with self.assertRaises(Refusal) as c: dec(f, ev(ts=15), event_time=25)
+        self.assertEqual(c.exception.code, "ML_HISTORICAL_EVENT_TIME_IS_DERIVED_FROM_THE_EVENT")
+        b = dec(f, ev(ts=100, knowledge_boundary=15)); self.assertEqual(b.event_time, 15)      # min(forecast_ts, knowledge_boundary)
     def test_an_epoch_bound_with_an_unrecorded_epoch_fails_both_proofs_and_reconstructs_nothing(self):
-        f = ledger(); r = registry(); event = ev(ts=15); d = rec(f, epoch_bound=1)
-        self.assertEqual(d.status, H.MISSED); self.assertIn("EPOCH_NOT_RECORDED_HELD", d.reasons); self.assertEqual(HR.proof_tokens(d), ("FAIL", "FAIL"))
-        x = HR.reconstruct_redelivered(r, event, d); self.assertEqual((x.outcome, x.manifest_id), (GL.HELD_MISSED_OR_QUARANTINED, None)); self.assertIsNone(r.published(event))
-    def test_the_only_path_never_selects_a_generation_and_needs_a_registry(self):
-        from stage_a.errors import Refusal
-        r = registry(); event = ev(ts=15)
-        x = HR.reconstruct_redelivered(r, event, self.D(H.MISSED, "CURRENT_READ_FRESHNESS_FAIL")); self.assertEqual((x.outcome, x.manifest_id), (GL.HELD_MISSED_OR_QUARANTINED, None))
-        x = HR.reconstruct_redelivered(r, event, self.D(H.READY)); self.assertEqual(x.outcome, GL.RECONSTRUCTED_CANDIDATE); self.assertNotEqual(x.outcome, "AUTHORITATIVE")
-        with self.assertRaises(Refusal): HR.reconstruct_redelivered(object(), event, self.D(H.READY))
-if __name__ == "__main__": unittest.main()
+        f = ledger(); event = ev(ts=15); b = dec(f, event, epoch_bound=1)
+        self.assertIn("EPOCH_NOT_RECORDED_HELD", b.decision.reasons); self.assertEqual(HR.proof_tokens(b.decision), ("FAIL", "FAIL"))
+        r = only_g("G1"); self.assertEqual(out(HR.reconstruct_redelivered(r, event, b)), HELD); self.assertIsNone(r.published(event))
+    def test_a_registry_without_the_reconstruction_method_is_refused(self):
+        f = ledger(); event = ev(ts=15)
+        with self.assertRaises(Refusal) as c: HR.reconstruct_redelivered(object(), event, dec(f, event))
+        self.assertEqual(c.exception.code, "ML_HISTORICAL_RECONSTRUCTION_REGISTRY_REQUIRED")
+def BoundForge(event): return HR.BoundDecision(event, 15, H.Decision(H.READY, "G1", (), 3), None)
