@@ -33,3 +33,6 @@ The Drive connector available to the Coder exposes file metadata, revisions and 
 
 ## 5. Concrete record inconsistencies noted by the Manager addendum (for the 41/100 reconciliation; none awarded here)
 NL-0187 (comparison text describes shadow counters while its oracle concerns display visibility: bounded record repair), NL-0186 (immutable prospective record does not by itself prove no reader observes a partial record; consumer-side partial-observation exclusion is a Tracker-side residual, see closeout NL0186), NL-0223 (current trust with freshness evidence is distinct from mandatory append-only annotation), NL-0143/0167 and NL-0162, NL-0174/0187 (field-mandate and compatibility-exception scope questions). Source-owned 35 cited qualifier rows are not awarded by lexical similarity. Rescue stays visible. Normal independently reviewed HTML archive/pointer process applies only when applicable and is not triggered by this repository note.
+
+## Correction note (8 Dec 2026)
+Section 2 item 2 above drops the author-differs-from-assessor requirement for the relied return, while R46 option A keeps it; the two proposals disagree. Both are superseded for the V03 role question by `A07_R57_R06_V03_ROLE_ELIGIBILITY_CHALLENGE.md`, which shows that Codex cannot also be the terminal assessor under Option A and states the remaining Owner/Manager choice (P-A or P-B).
