@@ -90,6 +90,15 @@ class RowCoverage(unittest.TestCase):
             gw.load_owned_rows(allrows, head.seq, "0" * 64); self.assertEqual(gw.row_coverage, {}, which)      # foreign basis
             gw.load_owned_rows(allrows + allrows, head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, which)      # count above the committed head
             gw.load_owned_rows(allrows, head.seq, head.hash); self.assertEqual(len(gw.row_coverage), 1, which)      # the genuine complete read
+    def test_padding_or_altering_a_handoff_to_the_committed_count_does_not_assert_completeness(self):      # independent review HIGH on 486d6cce
+        for which, kind in CALLS:
+            rg = self.two_row_rig(kind, "Y1"); gw = rg.co.gateway; path = rg.co._path; allrows = path.rows(); head = path._sj.head(); r7 = [r for r in allrows if r.step_index == 7][0]; r8 = [r for r in allrows if r.step_index == 8][0]
+            for label, padded in (("duplicate padding", [r7, r7]), ("other-identity padding", [r7, dataclasses.replace(r7, feature_id=OTHER)]), ("wrong content", [dataclasses.replace(r, step_index=99) for r in allrows]), ("altered bits", [dataclasses.replace(r7, published_projection_bits=b"zz"), r8]), ("era altered", [dataclasses.replace(r7, era="LIVE"), r8])):
+                gw.row_coverage.clear(); gw.load_owned_rows(padded, head.seq, head.hash); self.assertEqual(gw.row_coverage, {}, (which, label))
+            rg2 = self.two_row_rig(kind, "Y2", first=3, second=8); p2 = rg2.co._path; g2 = rg2.co.gateway; rows2 = p2.rows(); h2 = p2._sj.head(); r8b = [r for r in rows2 if r.step_index == 8][0]
+            g2.load_owned_rows([r8b, r8b], h2.seq, h2.hash); self.assertEqual(g2.row_coverage, {}, which)      # the eligible step-3 row WITHHELD and padded to the right count
+            rg2.clock.t = FENCE - 1; go(rg2, which, "ry2", "Y2"); rg2.clock.t = DUE; self.assertEqual(go(rg2, which, "ry2", "Y2")[0], "REQUIRED_DEPENDENCY_ROW_COVERAGE_UNPROVEN_HELD", which); self.assertIsNone(stored(rg2, kind, "Y2"), which)      # no irreversible absence although an eligible committed row exists
+            g2.row_coverage.clear(); g2.load_owned_rows(rows2, h2.seq, h2.hash); self.assertEqual(len(g2.row_coverage), 1, which)      # the genuine complete read still covers
     def test_the_head_hold_still_applies_first(self):
         for which, kind in CALLS:
             rg = self.owned_empty_rig(kind, "H1")

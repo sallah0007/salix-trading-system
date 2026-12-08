@@ -236,7 +236,7 @@ class ResponseIssuer:
             return None      # issued without a duty: the ISSUANCE-TIME evidence governs replay; a policy configured since is a separate, fresh qualification (never read back into history)
         if duty is not True: raise Refusal("disclosure", code="DURABLE_ISSUE_RECORD_CORRUPT")
         ints = ("live_rows", "live_missed", "backfill_rows", "backfill_eventual_not_evidence", "unmarked_rows")
-        ok = isinstance(d, dict) and set(d) == set(ints) | {"live_miss_rate"} and all(type(d[k]) is int and not isinstance(d[k], bool) and d[k] >= 0 for k in ints) and d["live_rows"] >= 1 and d["unmarked_rows"] == 0 and d["live_missed"] <= d["live_rows"] and d["live_miss_rate"] == [d["live_missed"], d["live_rows"]]
+        ok = isinstance(d, dict) and set(d) == set(ints) | {"live_miss_rate"} and all(type(d[k]) is int and not isinstance(d[k], bool) and d[k] >= 0 for k in ints) and d["live_rows"] >= 1 and d["unmarked_rows"] == 0 and d["live_missed"] <= d["live_rows"] and type(d["live_miss_rate"]) is list and all(type(x) is int for x in d["live_miss_rate"]) and d["live_miss_rate"] == [d["live_missed"], d["live_rows"]]
         if not ok: raise Refusal("disclosure", code="DURABLE_ISSUE_RECORD_CORRUPT")
         return d
     def era_disclosure(self, request_id):

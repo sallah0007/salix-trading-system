@@ -215,12 +215,32 @@ class SimulatedGateway:
                 elif e == "BACKFILL": bf += 1; bfe += 1 if r.data_vintage_mode == "EVENTUAL" else 0
                 else: un += 1
         return dict(live_rows=live, live_missed=missed, backfill_rows=bf, backfill_eventual_not_evidence=bfe, unmarked_rows=un)
+    @staticmethod
+    def _row_fingerprint(r):
+        return (r.feature_id.hex(), r.feature_version, r.quant_manifest_hash.hex(), r.instrument_id.hex(), r.timeframe_id.hex(), r.materialization_version, r.step_index, r.event_time, r.logical_encoding_version,
+                r.published_projection_name, r.published_projection_bits.hex(), r.published_projection_hash.hex(), r.data_vintage_mode, r.available_asof, r.visible_at, getattr(r, "era", None))
+    def _journal_row_fingerprints(self):
+        """The row facts of the AUTHORITATIVE committed status journal this Gateway reads, as fingerprints (sorted), or None when they cannot be read as complete row facts (a journal that is not a simulation publication journal, an unreadable or foreign record). Read from the committed records themselves, never from any caller."""
+        try:
+            st = self.status; j = st._j
+            if getattr(st, "simulation", False) is not True: return None
+            h = j.head(); out = []
+            for rec in (j.read_from(1) if h.seq else []):
+                if rec.kind != "SIM_STATUS_FACT": return None
+                w = json.loads(rec.body_json)["row"]
+                out.append((w["feature_id"], w["feature_version"], w["quant_manifest_hash"], w["instrument_id"], w["timeframe_id"], w["materialization_version"], w["step_index"], w["event_time"], w["logical_encoding_version"],
+                            w["published_projection_name"], w["published_projection_bits"], w["published_projection_hash"], w["data_vintage_mode"], w["available_asof"], w["visible_at"], w.get("era")))
+            return sorted(out, key=repr)
+        except Exception: return None
     def load_owned_rows(self, rows, cursor_seq, cursor_ref):
-        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown COMPLETE against the committed journal itself (Manager 10 Dec; independent review): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the number of rows handed over must equal that head's position (every committed record of the owning journal is exactly one row fact, so fewer rows is an incomplete population; the count is an arithmetic fact about the committed journal, not a claim by a named caller). Coverage is then stated only for the identities the rows carry. An incomplete, stale or unverifiable handoff loads its rows and states no coverage. Where the status journal is not the owning row journal this check cannot be made and no coverage results (a real provider/custody input, not assumed)."""
+        """Rows loaded from the OWNING source's read at a cursor. Loading rows is ordinary and always happens; COVERAGE is derived only when the handoff is shown to BE the committed population (Manager 10 Dec; independent review HIGH): the cursor must equal the head of the authoritative committed status journal this Gateway reads, AND the multiset of the handed rows' full content fingerprints must equal the row facts RE-READ from that committed journal (so duplicate padding, other-identity padding, withheld rows padded to the right count, and altered content all fail). Coverage is then stated only for the identities the rows carry. An incomplete, padded, stale or unverifiable handoff loads its rows and states no coverage; where the status journal cannot be read as complete row facts (not a simulation publication journal) no coverage results (a real provider/custody input, not assumed)."""
         rows = list(rows)
         for r in rows: self.publish(r)
         h = self._status_head()
-        if h is None or type(cursor_seq) is not int or isinstance(cursor_seq, bool) or (cursor_seq, cursor_ref) != h or len(rows) != cursor_seq: return len(rows)
+        if h is None or type(cursor_seq) is not int or isinstance(cursor_seq, bool) or (cursor_seq, cursor_ref) != h: return len(rows)
+        try: mine = sorted((self._row_fingerprint(r) for r in rows), key=repr)
+        except Exception: return len(rows)
+        if mine != self._journal_row_fingerprints(): return len(rows)
         for key in dict.fromkeys((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) for r in rows): self._record_row_coverage(RowReadCoverage(key, cursor_seq, cursor_ref))
         return len(rows)
     def _record_row_coverage(self, cov):
