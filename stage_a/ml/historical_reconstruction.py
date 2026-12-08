@@ -14,17 +14,32 @@ _FRESH = ("CURRENT_READ_FRESHNESS_FAIL", "INDEX_BASIS_", "NO_LEDGER_ENTRIES", "L
 _SLICE = ("HISTORICAL_SLICE_COMPLETENESS_FAIL",)
 _NO_ELIGIBLE = ("NO_ELIGIBLE_GENERATION", "AMBIGUOUS_ELIGIBLE_GENERATIONS")
 
+class _Issue:
+    """Private issuing record: the journal, the lifecycle read arguments, the exact event and the decision AS ISSUED. Only `decide_redelivered` makes one."""
+    __slots__ = ("journal", "event", "event_time", "kw", "decision")
+    def __init__(self, journal, event, event_time, kw, decision): self.journal, self.event, self.event_time, self.kw, self.decision = journal, event, event_time, kw, decision
 @dataclass(frozen=True)
 class BoundDecision:
-    event: object; event_time: int; decision: object; _mint: object = None
-_MINT = object()
+    event: object; event_time: int; decision: object; _issue: object = None
+def _i(x): return type(x) is int and x >= 0
+def _s(x): return type(x) is str and bool(x)
 def _event_time(event):
-    if not isinstance(event, GL.EventIdentity) or type(event.forecast_ts) is not int or type(event.knowledge_boundary) is not int or not isinstance(event.instrument_id, str) or not event.instrument_id: raise Refusal("event identity", code="ML_EVENT_IDENTITY_INCOMPLETE")
+    """The registry's own identity rules (generation_lifecycle snapshot/reconstruct): non-negative int forecast_ts/knowledge_boundary, non-empty instrument and target-horizon ids, source_event_id absent or a string."""
+    if not isinstance(event, GL.EventIdentity) or not (_i(event.forecast_ts) and _i(event.knowledge_boundary) and _s(event.instrument_id) and _s(event.target_horizon_id)) or not (event.source_event_id is None or _s(event.source_event_id)): raise Refusal("event identity", code="ML_EVENT_IDENTITY_INCOMPLETE")
     return min(event.forecast_ts, event.knowledge_boundary)
 def decide_redelivered(journal, event, **kw):
-    """The only mint of a BoundDecision: the real journal-backed decision for exactly this event's causal time."""
+    """The only mint of a BoundDecision: the real journal-backed decision for exactly this event's causal time. The issue keeps the journal and the read arguments so the decision is RE-READ from the owning source at use."""
     if "event_time" in kw: raise Refusal("event_time", code="ML_HISTORICAL_EVENT_TIME_IS_DERIVED_FROM_THE_EVENT")
-    t = _event_time(event); return BoundDecision(event, t, LE.reconstruct(journal, event_time=t, **kw), _MINT)
+    t = _event_time(event); d = LE.reconstruct(journal, event_time=t, **kw); return BoundDecision(event, t, d, _Issue(journal, event, t, dict(kw), d))
+def _issued_and_current(bound, event):
+    """None when the carrier is the exact issued decision for THIS event AND the owning journal still yields the identical decision now; else the HELD reason. A changed head, lagging index, unavailable journal or any copied/edited carrier holds. Valid historical reconstruction after catch-up is unchanged (the re-read gives the same decision)."""
+    i = getattr(bound, "_issue", None)
+    if type(bound) is not BoundDecision or type(i) is not _Issue: return "DECISION_NOT_BOUND_TO_AN_EVENT"
+    if bound.event != i.event or bound.event_time != i.event_time or bound.decision != i.decision or bound.event != event or _event_time(event) != i.event_time: return "DECISION_BOUND_TO_A_DIFFERENT_EVENT_OR_SCOPE"
+    try: now = LE.reconstruct(i.journal, event_time=i.event_time, **i.kw)
+    except Exception: return "OWNING_EVIDENCE_UNAVAILABLE_AT_USE_HELD"
+    k = lambda d: (d.status, d.generation_id, d.reasons)      # the resolved-through basis legitimately advances with the head; the DECISION (status, generation, reasons) must be identical
+    return None if k(now) == k(i.decision) else "OWNING_EVIDENCE_CHANGED_SINCE_THE_DECISION_HELD"
 
 def proof_tokens(decision):
     if type(decision) is not H.Decision or type(decision.reasons) is not tuple or not all(type(r) is str for r in decision.reasons) or type(decision.generation_id) is not str: return "FAIL", "FAIL"
@@ -39,16 +54,18 @@ def proof_tokens(decision):
 
 def _held(why): return GL.Reconstruction(GL.HELD_MISSED_OR_QUARANTINED, None, why)
 def reconstruct_redelivered(registry, event, bound):
-    """The ONLY redelivery/resume/backlog resolution path: the original governed decision, under both proofs, bound to this event and to ONE generation; never the current generation, never a registry-chosen one."""
+    """The ONLY redelivery/resume/backlog resolution path: the original governed decision, issued for this event, re-read from the owning journal at use, under both proofs, and bound to ONE generation; never the current generation, never a registry-chosen one."""
     if not callable(getattr(registry, "reconstruct_for_event", None)): raise Refusal("registry", code="ML_HISTORICAL_RECONSTRUCTION_REGISTRY_REQUIRED")
-    if type(bound) is not BoundDecision or bound._mint is not _MINT: return _held("DECISION_NOT_BOUND_TO_AN_EVENT")
-    if bound.event != event or bound.event_time != _event_time(event): return _held("DECISION_BOUND_TO_A_DIFFERENT_EVENT_OR_SCOPE")
-    d = bound.decision; fresh, sl = proof_tokens(d)
+    why = _issued_and_current(bound, event)
+    if why is not None: return _held(why)
+    return _resolve_decision(registry, event, bound.decision)
+def _resolve_decision(registry, event, d):
+    fresh, sl = proof_tokens(d)
     if (fresh, sl) != ("PASS", "PASS"): return _held("CURRENT_READ_FRESHNESS_AND_HISTORICAL_SLICE_COMPLETENESS_NOT_BOTH_PASS")
     if d.status == H.MISSED:      # proofs hold and the journal proves there is NO single eligible generation: no candidate may be issued from registry-local state
         return GL.Reconstruction(GL.MISSED if d.reasons == ("NO_ELIGIBLE_GENERATION",) else GL.NOT_PROVABLY_RECONSTRUCTABLE, None, d.reasons[0])
     x = registry.reconstruct_for_event(event, fresh, sl)
     if x.outcome != GL.RECONSTRUCTED_CANDIDATE: return _held("JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")
-    m = registry.manifest_of(x.manifest_id) if callable(getattr(registry, "manifest_of", None)) else None      # ML Core p310 binds MANIFEST_ID and GENERATION_ID separately: the manifest id is NOT the generation id
-    if m is None or getattr(m, "manifest_id", None) != x.manifest_id or type(getattr(m, "generation_id", None)) is not str or m.generation_id != d.generation_id: return _held("JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")      # compare the manifest's OWN immutable generation_id with the journal-selected generation; no governed identity relation exists in source to map otherwise
+    m = registry.manifest_of(x.manifest_id) if callable(getattr(registry, "manifest_of", None)) else None      # ML Core p310 binds MANIFEST_ID and GENERATION_ID separately
+    if m is None or getattr(m, "manifest_id", None) != x.manifest_id or type(getattr(m, "generation_id", None)) is not str or m.generation_id != d.generation_id: return _held("JOURNAL_AND_REGISTRY_GENERATION_DISAGREE")
     return x

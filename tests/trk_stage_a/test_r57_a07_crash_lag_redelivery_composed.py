@@ -76,9 +76,10 @@ class Adapter(unittest.TestCase):
         x = HR.reconstruct_redelivered(r, event, b); self.assertEqual(out(x), (GL.MISSED, None)); self.assertIsNone(r.published(event))
     def test_ambiguous_journal_outcome_issues_no_candidate(self):
         f = ledger(); event = ev(ts=15); b = dec(f, event); amb = replace(b, decision=H.Decision(H.MISSED, "", ("AMBIGUOUS_ELIGIBLE_GENERATIONS",), b.decision.resolved_through))
-        r = only_g("G1"); x = HR.reconstruct_redelivered(r, event, amb); self.assertEqual(out(x), (GL.NOT_PROVABLY_RECONSTRUCTABLE, None)); self.assertIsNone(r.published(event))
+        r = only_g("G1"); x = HR._resolve_decision(r, event, amb.decision); self.assertEqual(out(x), (GL.NOT_PROVABLY_RECONSTRUCTABLE, None)); self.assertIsNone(r.published(event))      # the post-issue resolution step; the public path additionally re-reads the journal (next test)
+        self.assertEqual(out(HR.reconstruct_redelivered(r, event, amb)), HELD)      # an edited carrier never passes the public path
     def test_malformed_missed_decision_with_no_reasons_is_held(self):
-        f = ledger(); event = ev(ts=15); b = dec(f, event); bad = replace(b, decision=H.Decision(H.MISSED, "", (), 3)); self.assertEqual(out(HR.reconstruct_redelivered(only_g("G1"), event, bad)), HELD)
+        f = ledger(); event = ev(ts=15); b = dec(f, event); bad = replace(b, decision=H.Decision(H.MISSED, "", (), 3)); self.assertEqual(out(HR._resolve_decision(only_g("G1"), event, bad.decision)), HELD); self.assertEqual(out(HR.reconstruct_redelivered(only_g("G1"), event, bad)), HELD)
     def test_a_decision_for_another_event_or_scope_is_never_used(self):
         f = ledger(); e15 = ev(ts=15); b = dec(f, e15); r = only_g("G1")
         for other in (ev(ts=25), ev(ts=15, instrument_id="EURUSD"), ev(ts=15, target_horizon_id="T2"), ev(ts=15, knowledge_boundary=14)):
@@ -88,7 +89,26 @@ class Adapter(unittest.TestCase):
         f = ledger(); e = ev(ts=15, instrument_id="EURUSD"); self.assertEqual(out(HR.reconstruct_redelivered(only_g("G1"), e, dec(f, e))), HELD)      # journal READY G1, registry fit set is XAUUSD only
     def test_an_unbound_or_forged_decision_is_held(self):
         f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event)
-        for bad in (b.decision, None, replace(b, _mint=object()), BoundForge(event)): self.assertEqual(out(HR.reconstruct_redelivered(r, event, bad)), HELD)
+        for bad in (b.decision, None, replace(b, _issue=object()), BoundForge(event)): self.assertEqual(out(HR.reconstruct_redelivered(r, event, bad)), HELD)
+    def test_ordinary_delayed_use_re_reads_the_owning_journal_and_holds_a_stale_earlier_decision_then_serves_after_catch_up(self):
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event); self.assertEqual(b.decision.generation_id, "G1")
+        f.at(50, "G1", "t7", "SUPER", "REVOKED")      # a later lifecycle change is appended; the derived index LAGS
+        x = HR.reconstruct_redelivered(r, event, b); self.assertEqual(out(x), HELD); self.assertEqual(x.reason, "OWNING_EVIDENCE_CHANGED_SINCE_THE_DECISION_HELD"); self.assertIsNone(r.published(event))      # the earlier unchanged decision is NOT used against a newer head
+        self.assertEqual(dec(f, event).decision.reasons[0], "CURRENT_READ_FRESHNESS_FAIL")      # the fresh decision also holds
+        f.reindex(); self.assertEqual(out(HR.reconstruct_redelivered(r, event, b)), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))      # caught up: the ORIGINAL decision for the event is reconstructed (history not rewritten by the later revocation)
+    def test_unavailable_owning_evidence_at_use_holds(self):
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event); b._issue.journal = type("Dead", (), {"read_from": lambda s, n: (_ for _ in ()).throw(OSError("down")), "head": lambda s: (_ for _ in ()).throw(OSError("down"))})()
+        x = HR.reconstruct_redelivered(r, event, b); self.assertEqual(out(x), HELD); self.assertIn(x.reason, ("OWNING_EVIDENCE_UNAVAILABLE_AT_USE_HELD", "OWNING_EVIDENCE_CHANGED_SINCE_THE_DECISION_HELD"))
+    def test_a_copied_carrier_with_an_edited_decision_or_event_keeps_the_mint_but_is_held(self):
+        f = ledger(); event = ev(ts=15); r = only_g("G1"); b = dec(f, event)
+        for bad in (replace(b, decision=H.Decision(H.READY, "G2", (), b.decision.resolved_through)), replace(b, event=ev(ts=15, target_horizon_id="T2")), replace(b, event_time=14)):
+            x = HR.reconstruct_redelivered(r, bad.event, bad); self.assertEqual(out(x), HELD); self.assertIsNone(r.published(event))
+        self.assertEqual(out(HR.reconstruct_redelivered(r, event, replace(b))), (GL.RECONSTRUCTED_CANDIDATE, "M-G1"))      # an exact unedited copy is the same issue
+    def test_the_complete_event_identity_is_required_under_the_registrys_rules(self):
+        f = ledger()
+        for bad in (ev(ts=15, target_horizon_id=""), ev(ts=15, target_horizon_id=None), ev(ts=15, instrument_id=""), ev(ts=-1), ev(ts=15, knowledge_boundary=True), ev(ts=15, source_event_id=7), "event", None):
+            with self.assertRaises(Refusal) as c: dec(f, bad)
+            self.assertEqual(c.exception.code, "ML_EVENT_IDENTITY_INCOMPLETE")
     def test_time_is_derived_from_the_event_and_cannot_be_supplied(self):
         f = ledger()
         with self.assertRaises(Refusal) as c: dec(f, ev(ts=15), event_time=25)
