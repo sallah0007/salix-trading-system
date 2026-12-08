@@ -27,7 +27,7 @@ class RecordFields(unittest.TestCase):
         for bad in (None, [], "E1", {}): self.assertIsNotNone(code(N.check_event_record, bad), bad)
 
 class PublishRoute(unittest.TestCase):
-    store = _R.store; bind = _R.bind
+    store = _R.store; bind = _R.bind      # fixtures borrowed; the borrowed class itself is removed below so its own tests are not collected twice
     def test_delivered_refs_are_exactly_the_usable_stored_events_and_a_withheld_event_is_never_a_ref(self):
         late = ev("E2", ACTUAL_VALUE="1", ACTUAL_PUBLICLY_AVAILABLE_AT=3, ACTUAL_SALIX_RECEIVED_AT=30, ACTUAL_AVAILABLE_ASOF=30)
         s = self.store(evs=("E1",)); s.put(late)
@@ -42,4 +42,5 @@ class PublishRoute(unittest.TestCase):
         self.assertEqual(gcode(CD.bind_event_context, None, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9), "H2_CONTEXT_RESOLVER_PORT_UNBOUND_HELD")
         s = self.store(); forged = lambda *a: {"verdict": "USABLE", "daily_context": {"CONTEXT_REQUIREMENT_CLASS": "REQUIRED"}, "used_event_refs": ["E1"], "withheld": []}
         self.assertEqual(gcode(CD.bind_event_context, forged, lane("FW", **CTX), requirement="REQUIRED", daily_ident="D", event_idents=["E1"], window_start=1, window_end=9), "H2_CONTEXT_RESOLVER_RESULT_INVALID")   # an incomplete resolver result cannot produce H2
+del _R
 if __name__ == "__main__": unittest.main()
