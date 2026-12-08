@@ -160,8 +160,8 @@ class Binding:
 
 @dataclass(frozen=True)
 class RowReadCoverage:
-    """Manager 10 Dec (finding 1): AFFIRMATIVE coverage statement from the OWNING eligible-row source for ONE dependency. `key` = (feature_id, feature_version, instrument_id, timeframe_id); `through_fence` = the latest fence the owning read covers; `cursor_seq`/`cursor_ref` = the source cursor/basis (the committed status-journal head) the read was taken at. Supplied by the owning source, never derived by the Gateway from its own (possibly unloaded) row view."""
-    key: tuple; through_fence: int; cursor_seq: int; cursor_ref: object
+    """Manager 10 Dec (finding 1): AFFIRMATIVE coverage statement from the OWNING eligible-row source for ONE dependency. `key` = (feature_id, feature_version, instrument_id, timeframe_id) of an identity the source itself publishes under; `cursor_seq`/`cursor_ref` = the source cursor/basis (the committed journal head) a COMPLETE read of the source was taken at. Derived by the owning source from its own read (SimulationPublicationPath.feed), never attested by a caller and never derived by the Gateway from its own (possibly unloaded) row view. The read is complete through the cursor, so it covers any fence: a later commit moves the head and makes the statement stale."""
+    key: tuple; cursor_seq: int; cursor_ref: object
 @dataclass(frozen=True)
 class EraDisclosurePolicy:
     """SUPPLIED selection of Contract V0.38 'Backfill / Live Era Disclosure' for a Gateway/issuer: `contract_ref` = the selected contract reference it applies under (supplied, never inferred); `availability_material` = the SUPPLIED determination that availability performance is scientifically material (the Contract's condition for the live-era miss-rate disclosure). Neither is defaulted: no policy supplied = the earlier behaviour."""
@@ -202,11 +202,11 @@ class SimulatedGateway:
         if type(policy) is not EraDisclosurePolicy or type(policy.contract_ref) is not Ref or type(policy.availability_material) is not bool: raise Refusal("era policy", code="ERA_POLICY_INVALID")
         self.era_policy = policy
     def live_era_report(self, match, due_of):
-        """Contract V0.38 'Backfill / Live Era Disclosure', counting at the OWNING row store over SUPPLIED terms: `match(key)` selects the dependency populations; `due_of(row)` is the supplied punctuality deadline. Only LIVE-era rows count toward punctual availability (miss = visible after its due); BACKFILL rows never prove original availability, and a BACKFILL EVENTUAL value is listed as not-evidence; unmarked rows are reported, never silently counted."""
+        """Contract V0.38 'Backfill / Live Era Disclosure', counting at the OWNING row store over SUPPLIED terms: `match(row)` selects the exact scoped cohort (the caller derives it from the delivered rows' own key/step/projection); `due_of(row)` is the supplied punctuality deadline. Only LIVE-era rows count toward punctual availability (miss = visible after its due); BACKFILL rows never prove original availability, and a BACKFILL EVENTUAL value is listed as not-evidence; unmarked rows are reported, never silently counted."""
         live = missed = bf = bfe = un = 0
         for k, rows in self.rows.items():
-            if not match(k): continue
             for r in dict.fromkeys(rows):
+                if not match(r): continue
                 e = getattr(r, "era", None)
                 if e == "LIVE":
                     live += 1; d = due_of(r)
@@ -217,7 +217,7 @@ class SimulatedGateway:
         return dict(live_rows=live, live_missed=missed, backfill_rows=bf, backfill_eventual_not_evidence=bfe, unmarked_rows=un)
     def record_row_coverage(self, cov):
         """The OWNING source states, after loading its rows into this Gateway, what its eligible-row read covered. Recorded against the current row-view epoch; any later direct publish makes it stale."""
-        if type(cov) is not RowReadCoverage or type(cov.key) is not tuple or len(cov.key) != 4 or type(cov.cursor_seq) is not int or isinstance(cov.cursor_seq, bool) or not is_ts_(cov.through_fence): raise Refusal("coverage", code="ROW_READ_COVERAGE_INVALID")
+        if type(cov) is not RowReadCoverage or type(cov.key) is not tuple or len(cov.key) != 4 or type(cov.cursor_seq) is not int or isinstance(cov.cursor_seq, bool): raise Refusal("coverage", code="ROW_READ_COVERAGE_INVALID")
         self.row_coverage[cov.key] = (cov, self._rows_epoch)
     def _row_coverage_proves(self, key, fence):
         """True only for coverage of THIS dependency, through at least this fence, taken at the CURRENT status-journal head, over the CURRENT loaded row view. Absent/unreadable/partial/stale/foreign -> False."""
@@ -225,7 +225,7 @@ class SimulatedGateway:
             got = self.row_coverage.get(key)
             if got is None: return False
             cov, ep = got; h = self._status_head()
-            return h is not None and ep == self._rows_epoch and cov.key == key and is_ts_(fence) and cov.through_fence >= fence and (cov.cursor_seq, cov.cursor_ref) == h
+            return h is not None and ep == self._rows_epoch and cov.key == key and is_ts_(fence) and (cov.cursor_seq, cov.cursor_ref) == h
         except Exception: return False
     def set_watermark(self, w: int): self.watermark = w
     def set_policy_authority(self, registry_port, resolver_policy_ref):

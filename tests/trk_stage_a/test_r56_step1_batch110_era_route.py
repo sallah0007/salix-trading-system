@@ -64,17 +64,9 @@ class EraAggregate(unittest.TestCase):
         for kind in KINDS:
             due = lambda r: 6; lin = ((KI[0], 1, ORIG, None, "LIVE"), (KJ[0], 1, ORIG, None, "BACKFILL"))
             a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=InMemoryObjectStore()); iss = a.issuer(era_policy=MAT, era_due_of=due); p = a.issue(iss, a.decl(lineage=lin)); want = iss.era_disclosure("rqM"); self.assertEqual(want["live_miss_rate"], [0, 1], kind)
-            for extra in (dataclasses.replace(TB._row(fid=TB.I), era="LIVE", visible_at=500, step_index=99), dataclasses.replace(TB._row(fid=TB.I), era=None, step_index=98)):      # later rows of the same feature id (another step, late; then an unmarked one)
+            for extra in (dataclasses.replace(TB._row(fid=TB.I), era="LIVE", visible_at=500), dataclasses.replace(TB._row(fid=TB.I), era=None)):      # later rows of the SAME scope (late; then unmarked), published after issue
                 a.g.publish(extra); self.assertIs(iss.readback("rqM", kind, p, CTX), p, kind); self.assertEqual(iss.era_disclosure("rqM"), want, kind)      # the issued package stays readable and its disclosure does not drift
             fresh = a.issuer(era_policy=MAT, era_due_of=due); self.assertIsNone(fresh.era_disclosure("rqM")); fresh.recover("rqM"); self.assertEqual(fresh.era_disclosure("rqM"), want, kind)      # recovered from the record, not recomputed from the changed store
-    def test_the_coverage_is_threaded_on_recovery_and_the_head_is_read_before_the_rows(self):
-        h = {}; rg = wire(Rig103(supplied_over=dict(feature_id=OTHER), covered=lambda: [((FEAT, h["v"], I, I), 10 ** 6)])); h["v"] = rg.fk.feature_version
-        res = rg.co.recover_publication(rg.fk); key = (FEAT, h["v"], I, I); self.assertIn(key, rg.co.gateway.row_coverage)      # the RECOVERED route states coverage too
-        orig = rg.co._path.rows
-        def racing():      # a commit lands while the owning read is in progress
-            out = orig(); rg.co._path.commit(rg.fk, supplied(feature_id=OTHER, materialization_version="m9"), "SIM_CUR", sequence=9); return out
-        rg.co._path.rows = racing; gw = rg.co._gf(rg.co._path.status_projection()); rg.co._path.feed(gw, rg.co._covered()); gw.status.refresh()
-        self.assertFalse(gw._row_coverage_proves(key, FENCE), "head read BEFORE the rows: the statement is stale, never an over-claim")
     def test_the_actual_ml_row_builder_refuses_an_undeclared_era_mix_even_when_a_required_result_would_exclude_the_row(self):
         from stage_a.ml import receiver as RX
         from stage_a.schema.encoding import Ref as _R
@@ -104,15 +96,39 @@ class EraAggregate(unittest.TestCase):
             for label, bad in (("inconsistent rate", dict(good["era_disclosure"], live_rows=1000)), ("not a dict", "x"), ("zero live rows", dict(good["era_disclosure"], live_rows=0, live_miss_rate=[0, 0])), ("unmarked rows", dict(good["era_disclosure"], unmarked_rows=3))):
                 a2 = planted(kind, seal(dict(good, era_disclosure=bad))); self.assertEqual(code_of(a2.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "DURABLE_ISSUE_RECORD_CORRUPT", (kind, label))
             r = dict(good); r.pop("era_disclosure"); a3 = planted(kind, seal(r))
-            self.assertEqual(code_of(a3.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", kind)      # BACKFILL row, MATERIAL policy, no recorded disclosure: HELD, never silently 'no duty'
+            self.assertEqual(code_of(a3.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD", kind)      # the record states an affirmative contemporaneous duty and its evidence is missing: HELD
+            r = dict(good); r.pop("era_duty"); a4 = planted(kind, seal(r)); self.assertEqual(code_of(a4.issuer(era_policy=MAT, era_due_of=due).recover, "rqM"), "DURABLE_ISSUE_RECORD_CORRUPT", kind)      # evidence without the duty marker is inconsistent
+    def test_the_cohort_is_the_exact_delivered_scope_a_second_version_instrument_or_window_cannot_change_it(self):
+        from . import test_boundaries as TB
+        due = lambda r: 6; lin = ((KI[0], 1, ORIG, None, "LIVE"), (KJ[0], 1, ORIG, None, "BACKFILL"))
+        for kind in KINDS:
+            base = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); biss = base.issuer(era_policy=MAT, era_due_of=due); base.issue(biss, base.decl(lineage=lin)); want = biss.era_disclosure("rqM")
+            rows = [r for v in base.g.rows.values() for r in v]; live = [r for r in rows if r.era == "LIVE"][0]
+            for label, mut in (("version", dict(feature_version="OTHER-VERSION")), ("instrument", dict(instrument_id=bytes(range(200, 216)))), ("timeframe", dict(timeframe_id=bytes(range(200, 216)))), ("step", dict(step_index=live.step_index + 1)), ("projection", dict(published_projection_name="other-projection"))):
+                a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); a.g.publish(dataclasses.replace(live, visible_at=900, **mut)); a.g.publish(dataclasses.replace(live, visible_at=901, era=None, **mut))      # a late LIVE and an unmarked row of ANOTHER scope, BEFORE issue
+                i2 = a.issuer(era_policy=MAT, era_due_of=due); a.issue(i2, a.decl(lineage=lin)); self.assertEqual(i2.era_disclosure("rqM"), want, (kind, label))
+    def test_the_returned_disclosure_is_detached_including_the_nested_rate(self):
+        due = lambda r: 6; lin = ((KI[0], 1, ORIG, None, "LIVE"), (KJ[0], 1, ORIG, None, "BACKFILL"))
+        for kind in KINDS:
+            a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); iss = a.issuer(era_policy=MAT, era_due_of=due); p = a.issue(iss, a.decl(lineage=lin)); want = __import__("copy").deepcopy(iss.era_disclosure("rqM"))
+            got = iss.era_disclosure("rqM"); got["live_miss_rate"][0] = 99; got["live_rows"] = 99; got.clear()      # a caller mutates the returned evidence, nested list included
+            self.assertEqual(iss.era_disclosure("rqM"), want, kind); self.assertIs(iss.readback("rqM", kind, p, CTX), p, kind); self.assertEqual(iss.era_disclosure("rqM"), want, kind)
+    def test_replay_uses_the_issuance_time_evidence_and_a_later_material_policy_is_a_separate_fresh_qualification(self):
+        from stage_a.storage.object_store import InMemoryObjectStore
+        due = lambda r: 6; lin = ((KI[0], 1, ORIG, None, "LIVE"), (KJ[0], 1, ORIG, None, "BACKFILL"))
+        for kind in KINDS:
+            st = InMemoryObjectStore(); a = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL"), durable=st); orig = a.issuer(); p = a.issue(orig, a.decl(lineage=lin))      # a genuine mixed package issued with NO material disclosure duty
+            self.assertNotIn("era_duty", json.loads(st.get("issue/package/rqM")[0]), kind)
+            later = a.issuer(era_policy=MAT, era_due_of=due); self.assertEqual(later.recover("rqM").package_hash, p.package_hash, kind); self.assertIsNone(later.era_disclosure("rqM"), kind); self.assertEqual(later.readback("rqM", kind, later._issued["rqM"][0], CTX), later._issued["rqM"][0], kind)      # ORIGINAL replay is unchanged by a policy configured since
+            fresh = Agg(kind, i_mode=ORIG, j_mode=ORIG, eras=("LIVE", "BACKFILL")); fi = fresh.issuer(era_policy=MAT, era_due_of=due); fresh.issue(fi, fresh.decl(lineage=lin)); self.assertIsNotNone(fi.era_disclosure("rqM"), kind)      # a FRESH governed evaluation under the material policy carries the duty
     def test_the_counting_at_the_row_store_excludes_backfill_and_lists_backfilled_eventual_as_not_evidence(self):
         _a = Agg("FW"); g = G.SimulatedGateway(_a.g.t, _a.g.status)
         from . import test_boundaries as TB
         mk = lambda era, vis, mode="ORIGINAL_AS_OBSERVED", fid=TB.I: dataclasses.replace(TB._row(fid=fid, vint=mode), era=era, visible_at=vis)
         for r in (mk("LIVE", 4), mk("LIVE", 9), mk("BACKFILL", 99), mk("BACKFILL", 1, "EVENTUAL"), mk(None, 3)): g.publish(dataclasses.replace(r, step_index=r.step_index + len(g.rows.get((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id), []))))
-        rep = g.live_era_report(lambda k: True, lambda r: 6)
+        rep = g.live_era_report(lambda r: True, lambda r: 6)
         self.assertEqual(rep, dict(live_rows=2, live_missed=1, backfill_rows=2, backfill_eventual_not_evidence=1, unmarked_rows=1))      # BACKFILL (late or early, EVENTUAL or not) never counts toward punctual availability
-        with self.assertRaises(Refusal): g.live_era_report(lambda k: True, lambda r: "soon")
+        with self.assertRaises(Refusal): g.live_era_report(lambda r: True, lambda r: "soon")
 def code_of(f, *a, **k):
     try: f(*a, **k)
     except Refusal as e: return e.code

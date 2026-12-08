@@ -98,10 +98,10 @@ class SimulationPublicationPath:
         return out
     def status_projection(self):
         p = StatusProjection(self._sj, self._decode, simulation=True, source_guard=self.source_current); p.refresh(); return p
-    def feed(self, gateway, covered=()):
-        """Load the committed rows into the Gateway and, for each SUPPLIED covered dependency key, state the OWNING read's coverage (Manager 10 Dec, finding 1): `covered` = iterable of (dependency_key, through_fence); the cursor is the side-journal head read BEFORE the rows (a later append makes the statement stale, so it can only hold). Nothing is covered unless the caller supplies it: an unsupplied key can never be proven empty."""
+    def feed(self, gateway):
+        """Load the committed rows into the Gateway and state the OWNING read's coverage, DERIVED here and never caller-attested (Manager 10 Dec): the side-journal head is read BEFORE the rows (a later append can only make the statement stale), the whole committed journal is read through it, and coverage is stated ONLY for the dependency keys (feature id, version, instrument, timeframe) this source has itself published rows under, i.e. keys whose identity the source can establish. For such a key the eligible population of ANY request step/projection/fence is exactly what that complete read returned, so an empty answer is a proven empty one. A key the source has published nothing under is NOT covered (no governed identity binding from a dependency to an empty owning namespace exists in this component): its absence stays a hold."""
         head = self._sj.head(); rs = self.rows()
         for r in rs: gateway.publish(r)
         from ..gateway.contracts import RowReadCoverage
-        for key, through in covered: gateway.record_row_coverage(RowReadCoverage(tuple(key), through, head.seq, head.hash))
+        for key in dict.fromkeys((r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id) for r in rs): gateway.record_row_coverage(RowReadCoverage(key, head.seq, head.hash))
         return len(rs)

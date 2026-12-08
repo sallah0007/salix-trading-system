@@ -6,6 +6,7 @@ Restart level: in-memory in one process. A fresh issuer holds NOTHING (it never 
 from ..errors import Refusal
 from . import consumer_request as CR
 from . import contracts as G
+import copy as _copy
 import dataclasses, json
 from . import request_basis as RBM
 GOVERNED_EXACT, REPLAY_ONLY, LEGACY = "GOVERNED_EXACT_REF", "GOVERNED_REPLAY_ONLY_ID_KEYED", "LEGACY_UNGOVERNED"      # package policy status (see `ResponseIssuer.policy_status`)
@@ -220,26 +221,27 @@ class ResponseIssuer:
         era = self._era_class(pins)
         if era is None or "BACKFILL" not in era.values(): return None
         if not callable(self._era_due_of) or not callable(getattr(self._g, "live_era_report", None)): raise Refusal("terms", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
-        keys = {a for a, _b in pins}      # the manifest's own feature ids (hex); versions are matched at the row store by id only: a known over-inclusion across versions of one feature, stated in O-26
-        try: rep = self._g.live_era_report(lambda k: (k[0].hex() if isinstance(k[0], bytes) else k[0]) in keys, self._era_due_of)
+        scopes = {(o.entry.feature_id, o.entry.feature_version, o.entry.instrument_id, o.entry.timeframe_id, o.entry.step_index, o.entry.published_projection_name) for o in pins.values() if isinstance(o, G.Binding)}      # the EXACT delivered scope of each pinned row: feature id, version, instrument, timeframe, step and projection (review/Manager 10 Dec): a second version, instrument or window cannot enter the cohort
+        if not scopes: return None
+        try: rep = self._g.live_era_report(lambda r: (r.feature_id, r.feature_version, r.instrument_id, r.timeframe_id, r.step_index, r.published_projection_name) in scopes, self._era_due_of)
         except Refusal: raise
         except Exception as e: raise Refusal(type(e).__name__, code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD") from e
         if rep["live_rows"] < 1 or rep["unmarked_rows"]: raise Refusal("live era", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")      # a rate over zero live rows, or over a population with unmarked rows, is not a disclosure
         return dict(rep, live_miss_rate=[rep["live_missed"], rep["live_rows"]])
     def _recovered_disclosure(self, rec, pins):
         """Recovery restores the FROZEN disclosure of the record and shape-checks it (independent review 10 Dec F1): a present value must be a dict whose counts are ints with live_rows >= 1, no unmarked rows and live_miss_rate == [live_missed, live_rows]; where THIS issuer's policy is material and a delivered row is BACKFILL, a record with NO disclosure is held, never read as 'no duty'."""
-        d = rec.get("era_disclosure"); pol = self._era_policy
+        d = rec.get("era_disclosure"); duty = rec.get("era_duty")
         if d is None:
-            era = self._era_class(pins)
-            if pol is not None and pol.availability_material and era is not None and "BACKFILL" in era.values(): raise Refusal("disclosure", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")
-            return None
+            if duty is not None: raise Refusal("disclosure", code="ERA_LIVE_MISS_RATE_UNAVAILABLE_HELD")      # the record states an affirmative contemporaneous duty and its evidence is missing: HELD
+            return None      # issued without a duty: the ISSUANCE-TIME evidence governs replay; a policy configured since is a separate, fresh qualification (never read back into history)
+        if duty is not True: raise Refusal("disclosure", code="DURABLE_ISSUE_RECORD_CORRUPT")
         ints = ("live_rows", "live_missed", "backfill_rows", "backfill_eventual_not_evidence", "unmarked_rows")
         ok = isinstance(d, dict) and set(d) == set(ints) | {"live_miss_rate"} and all(type(d[k]) is int and not isinstance(d[k], bool) and d[k] >= 0 for k in ints) and d["live_rows"] >= 1 and d["unmarked_rows"] == 0 and d["live_missed"] <= d["live_rows"] and d["live_miss_rate"] == [d["live_missed"], d["live_rows"]]
         if not ok: raise Refusal("disclosure", code="DURABLE_ISSUE_RECORD_CORRUPT")
         return d
     def era_disclosure(self, request_id):
         """The live-era miss-rate disclosure produced for an issued/recovered package (None when the contract condition does not apply)."""
-        return self._era_disc.get(request_id)
+        return _copy.deepcopy(self._era_disc.get(request_id))      # DETACHED evidence: a caller's mutation (nested rate list included) can never reach the stored disclosure
     def _view(self, pins):
         return {k: v for k, o in pins.items() for v in [_vintage_of(o)] if v is not None}
     def _check_view(self, m, pins, decl, fresh):
@@ -304,13 +306,13 @@ class ResponseIssuer:
         import dataclasses; pkg = dataclasses.replace(pkg, package_hash=self._h(self._c(pkg)))
         CR.check_response(m, pkg, **self._kw(m, sel))                 # required unavailable / silent omission / successor reference refuse BEFORE storing
         if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs, sel, mv, disc)
-        if disc is not None: self._era_disc[request_id] = disc
+        if disc is not None: self._era_disc[request_id] = _copy.deepcopy(disc)
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); self._pstat[request_id] = GOVERNED_EXACT if sel is not None else LEGACY; return pkg
     def _persist(self, request_id, m, pkg, sub_ids, dhs, sel=None, mv=None, disc=None):
         rec = {"request_id": request_id, "manifest": _manifest_enc(m), "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
         if sel is not None: rec["governed_resolver_policy"] = dict(_ref_enc(sel), format=2)      # only a GOVERNED package carries it: a legacy package is written exactly as before
         if mv is not None: rec["mixed_view"] = mv      # only a MIXED package carries its declaration: a homogeneous package is written exactly as before
-        if disc is not None: rec["era_disclosure"] = disc      # only a package issued under a material era disclosure carries it: FROZEN at issue, so a later row-store change can neither alter nor un-read an issued package; every other record is written exactly as before
+        if disc is not None: rec["era_duty"] = True; rec["era_disclosure"] = disc      # only a package issued under a material era disclosure carries it: FROZEN at issue, so a later row-store change can neither alter nor un-read an issued package; every other record is written exactly as before
         rec["check"] = self._h(rec)                                                                  # SUPPLIED hasher over the record body (self-check only; no layout claim)
         data = _enc(rec); key = "issue/package/" + request_id
         self._dur.put_if_absent(key, data); got = self._dur.get(key)
@@ -345,7 +347,7 @@ class ResponseIssuer:
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
         _ed = self._recovered_disclosure(rec, pins)
-        if _ed is not None: self._era_disc[request_id] = _ed
+        if _ed is not None: self._era_disc[request_id] = _copy.deepcopy(_ed)
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
     def retrieve_committed(self, request_id):
         """TECHNICAL cold retrieval of the ORIGINAL committed package from the durable record, with ZERO re-evaluations: no full-source port, no watermark/currentness lookup, no Gateway outcome read, no registry write and no store write (the bytes are untouched). Kept checks: the record's own self-check (supplied hasher), request id == key, the record decodes to this issuer's manifest/package types, the package's own hash, package<->manifest identity (policy, instrument, timeframes, feature population) and sub-request population, an already-registered manifest for this id equals the record's, and a current-format marker names the policy the package names. The result is a `CommittedRetrieval` (verified=False), never a package a consumer will accept: FW/ML use and historical checks still go through `recover`/`readback` and stay HELD while their evidence is missing or changed."""

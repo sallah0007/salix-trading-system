@@ -47,7 +47,9 @@ class SepRows(unittest.TestCase):
             self.assertEqual(rec["verification_evidence_ref"][3], rh); self.assertEqual(self.base.rig.store.get("sep/row-ver-by-row/" + self.out[i][1].row_hash)[0].decode(), rh)
         b = self.base; self.co._gf = lambda proj, c=b.c: _gw(proj, c, __import__("stage_a.storage.object_store", fromlist=["x"]).InMemoryObjectStore())
         rp = RP.RowPublication(self.co._path, b.rig.journals, self.rows, T, b.rig.store); res = self.co.recover_publication(self.fk)
+        _k = (RC.supplied().feature_id, self.fk.feature_version, I, I); self.assertEqual(set(self.co.gateway.row_coverage), {_k})      # RECOVERY derives coverage from the committed journal for the identity it published under, and for no other
         for i in (0, 1): self.co.publish_accepted_row(res, rp, self.out[i][1].row_hash, "SIM_CUR", sequence=i + 1, visible_at=50, published_projection_hash=RH, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=R("pol"))
+        self.assertTrue(self.co.gateway._row_coverage_proves(_k, 60)); self.assertFalse(self.co.gateway._row_coverage_proves((bytes(16),) + _k[1:], 60))      # ACCEPTED-ROW publication derives coverage for the identity it published under, never for another
         fid = RC.supplied().feature_id; b.c.declare_ancestry_complete(self.fk.key(), "src"); bind = G.HealthBinding(fid, self.fk.feature_version, I, I); b.c.associate_subject(self.fk.key(), bind, "assoc")
         e = dataclasses.replace(RC._entry(fid=fid, ver=self.fk.feature_version), expected_projection=self.out[0][0].published_projection_name); k = dict(binding=bind, now=12, ref=R("hl"), resolved_at=11, tables=GTAB)
         fw = self.co.deliver("fw-s", FI("FW", "M-s", "XAUUSD", "Ws"), e, I, I, 0, 60, res, **k); self.assertIsInstance(fw, G.Binding)
