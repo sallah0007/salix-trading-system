@@ -206,36 +206,38 @@ class Composition:
             from ..fw.association import FwAssociation
             a = self._fwa = FwAssociation(self.gateway.final_store)
         return a
-    def deliver(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, health=None, consumer_manifest_id=None, snapshot=None, carried_evidence_sink=None):
+    def deliver(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, health=None, consumer_manifest_id=None, snapshot=None, carried_evidence_sink=None, request_basis=None, data_vintage_mode=None):
         """Gateway resolution for ONE FW window under the composed Core Health. Returns the Binding after the FW verified receive; a non-delivery raises `NON_DELIVERY`. Optional `health` (health.impact_supplier) adds the consumer-closure carried-upstream check BEFORE resolution; omitted => only the Core ancestry check applies (named in closeout 27)."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")
         fk = self._owning_subject(result, entry, binding)                   # R56: the EXISTING exact-publication/subject guard runs BEFORE the supplier and any evidence sink (a refused request emits no carried-evidence record)
         if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
-        if health is not None:                                               # R49: the SAME supplier/relations as the ML path; requiredness derives from `entry`; the FW consumer manifest id is caller-named but must exist in the supplier's governed registry with kind FW
-            use, _imp = health.decide(consumer_manifest_id, "FW", entry)
-            if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
-                from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "FW", consumer_manifest_id, entry, use, _imp)
-            if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
-        health = self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
-        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, health)
+        def _dependency_work():                                              # BATCH 103 item 3: the impact decision, the carried-evidence record and Core `gateway_health` are DEPENDENCY/Health work: the Gateway runs this ONLY for a timely window it is about to evaluate (at/after T). A stored final decision (retry), a pending window before T and a late identity never reach it. The subject guard and the opted-in association check above stay BEFORE any of it.
+            if health is not None:                                               # R49: the SAME supplier/relations as the ML path; requiredness derives from `entry`; the FW consumer manifest id is caller-named but must exist in the supplier's governed registry with kind FW
+                use, _imp = health.decide(consumer_manifest_id, "FW", entry)
+                if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
+                    from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "FW", consumer_manifest_id, entry, use, _imp)
+                if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise G.HealthImpactBlocked(use, _imp)      # O-9: a Refusal with the same code; the Gateway judges it at T on the settlement route
+            return self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
+        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work), request_basis=request_basis, data_vintage_mode=data_vintage_mode)      # STEP 1 G4: the exact request basis (mode, source/vintage basis, causal policy) and any second mode representation travel to the Gateway decision; the admitted manifest's own requirement is read there
         got = FWR.receive_verified(d, entry, instrument_id, timeframe_id, tables, self.gateway)
         if snapshot is not None:                                             # R53: the FW receiver refuses a delivered ROW the Core's resolved per-timeframe composition contradicts (the Gateway's final outcome stays immutable)
             from .row_snapshot import row_snapshot_blockers
             bl = row_snapshot_blockers(snapshot, d.entry) if hasattr(d, "entry") else ("ROW_SNAPSHOT_NO_DELIVERED_ENTRY",)
             if bl: raise Refusal(",".join(bl), code="NON_DELIVERY")
         return got
-    def deliver_ml(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, row_id, generation_ref, vintage_mode, omissions, exclusion_reason, health=None, consumer_manifest_id=None, carried_evidence_sink=None):
+    def deliver_ml(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, row_id, generation_ref, vintage_mode, omissions, exclusion_reason, health=None, consumer_manifest_id=None, carried_evidence_sink=None, request_basis=None):
         """R53: the ML twin of `deliver`: the SAME composed Core Health (require_ancestry=True), the SAME Gateway window path (ML's OWN consumer-local outcome under the durable final store) and then `ml.receiver.build_row`. A required non-delivery needs the caller's explicit tagged exclusion reason (build_row refuses without); the returned row is `included` only for a delivered Binding. The ML closure check (optional `health`) uses the ML consumer kind. Nothing here fabricates a generation, dataset or manifest: `generation_ref`/`vintage_mode`/`omissions` are supplied."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")
         fk = self._owning_subject(result, entry, binding)                   # R56: same ordering as `deliver`
         if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
-        if health is not None:
-            use, _imp = health.decide(consumer_manifest_id, "ML", entry)
-            if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
-                from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "ML", consumer_manifest_id, entry, use, _imp)
-            if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise Refusal(use, code="HEALTH_IMPACT_" + use)
-        h = self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
-        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, h)
+        def _dependency_work():                                              # BATCH 103 item 3: same as `deliver`: impact/carried-evidence/Core Health work runs only when the Gateway evaluates a timely window
+            if health is not None:
+                use, _imp = health.decide(consumer_manifest_id, "ML", entry)
+                if carried_evidence_sink is not None:                            # R56 (s14A): OPTIONAL SUPPLIED evidence sink, called once with the computed decision BEFORE any block/Gateway effect; an unusable/raising sink refuses
+                    from ..health.carried_evidence import record_decision; record_decision(carried_evidence_sink, "ML", consumer_manifest_id, entry, use, _imp)
+                if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise G.HealthImpactBlocked(use, _imp)      # O-9: a Refusal with the same code; the Gateway judges it at T on the settlement route
+            return self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
+        d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work), request_basis=request_basis, second_mode=vintage_mode)      # STEP 1 G4 (review MEDIUM-2): the ML view's requested mode is a SECOND representation that must agree with any request basis; with no basis the legacy route (and its pin) is unchanged
         return MLR.build_row(row_id, generation_ref, [entry], [d], self.gateway, vintage_mode, omissions, exclusion_reason, tables=tables)

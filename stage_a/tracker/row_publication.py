@@ -42,7 +42,7 @@ class RowPublication:
         except Exception: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_PORT_RAISED")
         if ok is not True: raise Refusal(row_hash, code="ROW_PUBLICATION_GATE_RELATION_NOT_VERIFIED")
         RA.failed_input_verdict(self._failed, row, row_hash, self._fstat)
-    def _derive(self, feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref):
+    def _derive(self, feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era=None):
         row = self._rows.load(row_hash)                                                       # committed + re-verified row only
         hit = [(r, b) for r, b in _accepted_record(self._js, row) if b["row_content_hash"] == row_hash]
         if not hit: raise Refusal(row_hash, code="ROW_NOT_ACCEPTED")
@@ -60,10 +60,10 @@ class RowPublication:
         if not ok: raise Refusal(row_hash, code="ROW_ACCEPTED_TRANSITION_HASH_MISMATCH")
         tref = Ref("CANONICAL_TRANSITION_REF", bytes.fromhex(rec.record_hash), RA.VERSION_TAG.encode(), th)
         sup = SuppliedRowInputs(row.feature_id, row.instrument_id, row.timeframe_id, row.materialization_version, row.step_index, row.event_time, row.logical_encoding_version, row.published_projection_name, row.published_projection_bits,
-                                published_projection_hash, row.fit_generation_ref, data_vintage_mode, b["available_asof"], visible_at, source_or_causal_policy_ref, tref)
+                                published_projection_hash, row.fit_generation_ref, data_vintage_mode, b["available_asof"], visible_at, source_or_causal_policy_ref, tref, era)
         return sup, {"row_accepted_seq": rec.seq, "row_accepted_hash": rec.record_hash, "row_content_hash": row_hash, "token_basis": b["currentness_state_at_acceptance"]}
 
-    def publish(self, feature_key, row_hash, token, *, sequence, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, attempts=4):
+    def publish(self, feature_key, row_hash, token, *, sequence, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era=None, attempts=4):
         """ONE SIM_STATUS_FACT append derived from the accepted row. The side HEAD is PINNED before the replay lookup and the sequence validation, and the single append is compare-and-append against that SAME basis
         (the StatusEmitter pattern): a concurrent publisher that lands first moves the HEAD, the append fails closed (HeadMismatch), and everything is re-read and re-validated - an exact replay of the same row+token then returns the
         genuine winner and appends nothing; a different row taking the same (feature, version, instrument, timeframe, materialization version) sequence is refused. An UnknownCommit that landed is found by the replay lookup on the next
@@ -71,7 +71,7 @@ class RowPublication:
         sp = self._path; spec = sp._spec
         for _ in range(attempts):
             src = sp.feature_journal.head(); side = sp._sj.head()                                           # both basis heads BEFORE any state is read
-            sup, origin = self._derive(feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref)
+            sup, origin = self._derive(feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era)
             mine = None; seqs = []; asofs = []
             for r in (sp._sj.read_from(1) if side != GENESIS_HEAD else []):
                 if r.seq > side.seq: break
@@ -79,7 +79,7 @@ class RowPublication:
                 if bd.get("origin", {}).get("row_content_hash") == row_hash: mine = (r, bd); break
                 if all(bd.get(n) == v for n, v in zip(spec["mv"], self._mv(sup, feature_key))): seqs.append(bd[spec["sequence_field"]]); asofs.append(bd[spec["available_asof_field"]])
             if mine is not None:
-                if mine[1][spec["status_field"]] != token: raise Refusal(row_hash, code="ROW_PUBLICATION_REPLAY_DIFFERS")
+                if mine[1][spec["status_field"]] != token or mine[1]["row"].get("era") != era: raise Refusal(row_hash, code="ROW_PUBLICATION_REPLAY_DIFFERS")      # replay is the SAME row, token and source-owned era (review 8 Dec F4)
                 return mine[0]
             if seqs and (type(sequence) is not int or sequence <= max(seqs)): raise Refusal(str(sequence), code="ROW_PUBLICATION_SEQUENCE_NOT_INCREASING")
             if asofs and sup.available_asof < max(asofs): raise Refusal(str(sup.available_asof), code="ROW_PUBLICATION_ASOF_DECREASED")        # chain-status rule: AVAILABLE_ASOF is non-decreasing per MV; a cold projection would refuse the whole journal

@@ -26,6 +26,7 @@ class SuppliedRowInputs:
     feature_id: bytes; instrument_id: bytes; timeframe_id: bytes; materialization_version: str; step_index: int; event_time: int; logical_encoding_version: str
     published_projection_name: str; published_projection_bits: bytes; published_projection_hash: bytes; fit_generation_ref: Optional[Ref]; data_vintage_mode: str
     available_asof: int; visible_at: int; source_or_causal_policy_ref: Ref; canonical_transition_ref: Ref
+    era: Optional[str] = None      # Manager 8 Dec (finding 2): SOURCE-OWNED era evidence (Contract V0.38 Backfill / Live Era Disclosure); None = not marked (the earlier rows, whose committed bytes carry no era key)
 def _ref(r): return None if r is None else [r.ref_type, r.target_id.hex(), r.target_version.hex(), None if r.target_hash is None else r.target_hash.hex()]
 def _unref(x): return None if x is None else Ref(x[0], bytes.fromhex(x[1]), bytes.fromhex(x[2]), None if x[3] is None else bytes.fromhex(x[3]))
 class SimulationPublicationPath:
@@ -47,6 +48,10 @@ class SimulationPublicationPath:
         for k in ("feature_id", "instrument_id", "timeframe_id", "published_projection_bits", "published_projection_hash"): row[k] = getattr(supplied, k).hex()
         for k in ("materialization_version", "step_index", "event_time", "logical_encoding_version", "published_projection_name", "data_vintage_mode", "available_asof", "visible_at"): row[k] = getattr(supplied, k)
         for k in ("fit_generation_ref", "source_or_causal_policy_ref", "canonical_transition_ref"): row[k] = _ref(getattr(supplied, k))
+        if supplied.era is not None:
+            from ..gateway.contracts import ERAS
+            if supplied.era not in ERAS: raise Refusal(repr(supplied.era)[:40], code="SIM_PUBLICATION_INPUT_INVALID")      # an unknown era marking is never committed
+            row["era"] = supplied.era      # only a marked row carries the key: an unmarked row's committed bytes are exactly the earlier bytes
         mvn = self._spec["mv"]; bf = self._spec["bytes_fields"]; vals = (supplied.feature_id, feature_key.feature_version, supplied.instrument_id, supplied.timeframe_id, supplied.materialization_version)
         body = {n: (v.hex() if n in bf else v) for n, v in zip(mvn, vals)}
         body.update({self._spec["status_field"]: status_token, self._spec["sequence_field"]: sequence, self._spec["available_asof_field"]: supplied.available_asof, self._spec["correction_field"]: correction,
@@ -89,11 +94,11 @@ class SimulationPublicationPath:
         for b in recs:
             w = b["row"]
             out.append(PublishedRow(bytes.fromhex(w["feature_id"]), w["feature_version"], bytes.fromhex(w["quant_manifest_hash"]), bytes.fromhex(w["instrument_id"]), bytes.fromhex(w["timeframe_id"]), w["materialization_version"], w["step_index"], w["event_time"], w["logical_encoding_version"], w["published_projection_name"],
-                                    bytes.fromhex(w["published_projection_bits"]), bytes.fromhex(w["published_projection_hash"]), _unref(w["fit_generation_ref"]), w["data_vintage_mode"], w["available_asof"], w["visible_at"], _unref(w["source_or_causal_policy_ref"]), _unref(w["canonical_transition_ref"])))
+                                    bytes.fromhex(w["published_projection_bits"]), bytes.fromhex(w["published_projection_hash"]), _unref(w["fit_generation_ref"]), w["data_vintage_mode"], w["available_asof"], w["visible_at"], _unref(w["source_or_causal_policy_ref"]), _unref(w["canonical_transition_ref"]), w.get("era")))
         return out
     def status_projection(self):
         p = StatusProjection(self._sj, self._decode, simulation=True, source_guard=self.source_current); p.refresh(); return p
     def feed(self, gateway):
-        rs = self.rows()
-        for r in rs: gateway.publish(r)
-        return len(rs)
+        """Load the committed rows into the Gateway and state the OWNING read's coverage, DERIVED here and never caller-attested (Manager 8 Dec): the side-journal head is read BEFORE the rows (a later append can only make the statement stale), the whole committed journal is read through it, and coverage is stated ONLY for the dependency keys (feature id, version, instrument, timeframe) this source has itself published rows under, i.e. keys whose identity the source can establish. For such a key the eligible population of ANY request step/projection/fence is exactly what that complete read returned, so an empty answer is a proven empty one. A key the source has published nothing under is NOT covered (no governed identity binding from a dependency to an empty owning namespace exists in this component): its absence stays a hold."""
+        head = self._sj.head(); rs = self.rows()
+        return gateway.load_owned_rows(rs, head.seq, head.hash)

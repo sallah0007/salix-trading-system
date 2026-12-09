@@ -29,6 +29,10 @@ def _freeze(x, _depth=0):
 def _s(x): return type(x) is str and bool(x)
 def _i(x): return type(x) is int and x >= 0
 
+def _ordinary_scope(m, instrument_id) -> bool:
+    """Master p237-241 (ordinary path): FIT_INSTRUMENT_SET must equal the single event instrument exactly. Membership alone is not enough (a pooled manifest also 'contains' the instrument)."""
+    return m.fit_instrument_set == (instrument_id,)
+
 @dataclass(frozen=True)
 class CertifiedGenerationManifest:
     manifest_id: str; manifest_hash: str; components: tuple; generation_id: str; fit_instrument_set: tuple      # components: ((name, hash), ...); generation id / FIT_INSTRUMENT_SET are SUPPLIED labels, not verified here
@@ -109,6 +113,7 @@ class GenerationRegistry:
             if not _i(request_start_ts): raise Refusal("request_start_ts", code="ML_SNAPSHOT_START_TS_MISSING")
             m = self._manifests[manifest_id]; c = dict(m.components)
             if event.instrument_id not in m.fit_instrument_set: raise Refusal(event.instrument_id, code="ML_INSTRUMENT_NOT_IN_MANIFEST_SCOPE")      # instrument isolation
+            if not _ordinary_scope(m, event.instrument_id): raise Refusal(event.instrument_id, code="ML_ORDINARY_PATH_REQUIRES_SINGLETON_FIT_INSTRUMENT_SET")      # Master p237-241: the ordinary path needs FIT_INSTRUMENT_SET == {INSTRUMENT_ID} exactly; a pooled manifest is not served here (no separately governed research route exists in this component)
             snap = SnapshotForRequest(request_id, event, manifest_id, m.manifest_hash, m.generation_id, self.epoch, c["feature_pack"], c["target_pack"], c["calibrator"], c["ood_support_objects"], request_start_ts)
             old = self._issued.get(request_id)
             if old is not None and old != snap: raise Refusal(request_id, code="ML_REQUEST_ID_REUSED_WITH_DIFFERENT_BINDING")
@@ -153,9 +158,18 @@ class GenerationRegistry:
             if not (current_read_freshness == "PASS" and historical_slice_completeness == "PASS"):
                 return Reconstruction(HELD_MISSED_OR_QUARANTINED, None, "CURRENT_READ_FRESHNESS_AND_HISTORICAL_SLICE_COMPLETENESS_NOT_BOTH_PASS")
             t = min(event.forecast_ts, event.knowledge_boundary)
-            ok = sorted(m for m in self._manifests if self.eligible(m, t) and event.instrument_id in self._manifests[m].fit_instrument_set)
+            ok = sorted(m for m in self._manifests if self.eligible(m, t) and _ordinary_scope(self._manifests[m], event.instrument_id))
             if len(ok) == 1: return Reconstruction(RECONSTRUCTED_CANDIDATE, ok[0], "EVIDENCE_TOKENS_SUPPLIED_NOT_VERIFIED")
             return Reconstruction(MISSED if not ok else NOT_PROVABLY_RECONSTRUCTABLE, None, "NO_PROVABLE_ELIGIBLE_GENERATION" if not ok else "AMBIGUOUS_GENERATIONS")
+    def scope_violations(self, event):
+        """Ordinary-path isolation diagnostic (Master p241: fail closed with an isolation violation): ((manifest_id, generation_id), ...) of manifests serving-eligible at the event's derived time whose FIT_INSTRUMENT_SET contains the event instrument but is not exactly that singleton. Read-only; it never makes a candidate and never opens a research route."""
+        with self._lock:
+            if not isinstance(event, EventIdentity) or not (_i(event.forecast_ts) and _i(event.knowledge_boundary) and _s(event.instrument_id)): return ()
+            t = min(event.forecast_ts, event.knowledge_boundary)
+            return tuple((m, self._manifests[m].generation_id) for m in sorted(self._manifests) if self.eligible(m, t) and event.instrument_id in self._manifests[m].fit_instrument_set and not _ordinary_scope(self._manifests[m], event.instrument_id))
+    def reconstruct_with_scope(self, event, current_read_freshness, historical_slice_completeness):
+        """ONE registry observation (single critical section): the ordinary reconstruction AND the pooled-scope diagnostic computed from the same state, so the diagnostic cannot describe a different registry moment than the outcome it explains. Returns (Reconstruction, scope_violations)."""
+        with self._lock: return self.reconstruct_for_event(event, current_read_freshness, historical_slice_completeness), self.scope_violations(event)
     def annotated(self, event):
         """Later-revocation knowledge is read from the append-only ledger at USE; the stored record is never rewritten."""
         with self._lock:
