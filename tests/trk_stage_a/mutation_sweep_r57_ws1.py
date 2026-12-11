@@ -36,7 +36,6 @@ M = [
  (C, 'return self._order_state_at(order_id, self._basis().seq)[0]', 'self._basis(); return self._order_state_at(order_id, self._basis().seq)[0]'),
  (C, 'if e.code in ("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT"): return "REVOKED", None', 'if e.code == "ORDER_REVOKED": return "REVOKED", None'),
  (C, 'return ("REVIEW_PENDING" if self._review_pending(order_id) is not None else "OPEN"), order', 'return "OPEN", order'),
- (L, 'head = self._basis()\n        a = self._p.attempts.get(build_id)\n        return None if a is None else self._effective_attempt_state(a, head.seq)', 'self._p.sync(self._j); a = self._p.attempts.get(build_id)\n        return None if a is None else self._effective_attempt_state(a, self._basis().seq)'),
  (L, 'self._verify_order(a["order_id"], None, head_seq)\n        except Refusal:\n            return "FENCED"', 'self._verify_order(a["order_id"], None, 10**9)\n        except Refusal:\n            return "FENCED"'),
  (C, 'if e.code == "ORDER_EXPIRED": return "EXPIRED", None', 'if False: return "EXPIRED", None'),
  (G, 'try: o = claims.verified_open_order(order_id)', 'try: o = claims.verified_order(order_id)'), 

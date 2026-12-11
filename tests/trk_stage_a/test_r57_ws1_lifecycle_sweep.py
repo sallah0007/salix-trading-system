@@ -228,3 +228,23 @@ def test_binding_readback_holds_an_accepted_or_review_paused_order_and_still_agr
     lc.record_review(prior_report_hash="h1", expected_review_generation=0, decision="D", origin_grant="R", decision_evidence_hash="e", **{k: x for k, x in kw.items() if k != "package_id" or True})
     lc.dispose(report_id="R2", report_hash="h2", verdict="REUSE_EXISTING", origin_grant="I", prior_report_hash="h1", **kw)
     r = b.relation_status(v); assert (r[0], r[1]) == (RELATION_UNKNOWN, "ORDER_NOT_OPEN:ACCEPTED") and b.resolver(v) is False
+
+
+def test_labels_and_attempt_state_see_grant_revocation_before_settle_and_expiry_from_unrelated_appends_at_one_basis():
+    from tests.trk_stage_a.test_r48_replica_lifecycle import Boom, FaultJournal
+    from tracker_component.order import ConstructionOrder
+    j, s = live(FaultJournal()); s2 = ReplicaLifecycle(j, ANCHOR)
+    j.fail_kind = "ORDER_REVOKED"
+    with pytest.raises(Boom): s2.revoke_grant("ISS1", "issuer")
+    j.fail_kind = None; assert "ORDER_REVOKED" not in kinds(j)                        # the grant is revoked, the order row is not yet (no settle)
+    n = count_basis(s); assert s.order_lifecycle_state("O1") == "REVOKED" and len(n) == 1
+    assert s.attempt_effective_state("B1") == "FENCED"
+    j2 = InMemoryJournal(); t = ReplicaLifecycle(j2, ANCHOR); t.issue_order(ConstructionOrder("O1", "S1", "b" * 64, "ISS1", 3))
+    t2 = ReplicaLifecycle(j2, ANCHOR); assert t.order_lifecycle_state("O1") == "OPEN"
+    for i in range(5): order(t2, oid="X%d" % i, subj="Y%d" % i)                        # unrelated appends push seq beyond valid_until_seq
+    n = count_basis(t); assert t.order_lifecycle_state("O1") == "EXPIRED" and len(n) == 1
+    from tests.trk_stage_a.test_r48_replica_lifecycle import BIND
+    j3 = InMemoryJournal(); u = ReplicaLifecycle(j3, ANCHOR); u.issue_order(ConstructionOrder("O1", "S1", BIND, "ISS1", 6)); claim(u); admit(u)
+    u2 = ReplicaLifecycle(j3, ANCHOR); assert u.attempt_effective_state("B1") == "ADMITTED"
+    for i in range(6): order(u2, oid="Z%d" % i, subj="W%d" % i)
+    assert u.attempt_effective_state("B1") == "FENCED"                                  # expiry is evaluated at the pinned head for an attempt too
