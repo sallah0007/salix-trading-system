@@ -153,12 +153,20 @@ class ShadowPublisher:
         except Exception: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
         if owner is None: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_MISSING_HELD")
         if owner != gid: raise Refusal(eid, code="SHADOW_EVENT_ID_CONFLICT")
+        try: n = self._gate.record_namespace(eid); cur = self._gate.namespace_ref()
+        except Exception: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
+        if n is None: raise Refusal(eid, code="SHADOW_EVENT_ID_NAMESPACE_PROVENANCE_UNAVAILABLE_HELD")           # the namespace under which the id was bound is unknown: hold, never guess
+        if cur != n: raise Refusal(eid, code="SHADOW_EVENT_CHANNEL_NAMESPACE_MISMATCH_HELD")
+        self._channels_present(n)                                                                                # RECOVERY: the evidence channels must be the namespace the binding was made under (channel provenance only; today's lifecycle/eligibility is NOT consulted and no outcome is rewritten)
     def _need_namespace(self):
         """An EMPTY readback proves nothing about old, unbound history. A fresh effect path is allowed only when (1) the gate was attested QUALIFIED for an opaque namespace ref and (2) the sink AND the terminal store each PRESENT that same ref (`attested_namespace()`). What code checks: presence and equality of the three opaque refs on every fresh path, before any claim/binding/model/effect. What code cannot check (provider/owner assertions, see `qualify_isolated`): that a store's presented ref is truthful, that the namespace was empty or quiescent, that the listing was complete. A missing accessor or any mismatch (sink-only, terminal-only or pair substitution) is HELD. No migration, freshness proof, adoption of unbound legacy evidence or takeover is invented."""
         try: ref = self._gate.namespace_ref()
         except Exception: raise Refusal("namespace", code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
         if not (isinstance(ref, str) and ref): raise Refusal("namespace", code="SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD")
+        self._channels_present(ref)
+    def _channels_present(self, ref):
         for name, ch in (("sink", self._sink), ("terminal_store", self._term)):
+            if ch is None: continue                                                                              # an absent terminal store is refused by its own hold (SHADOW_TERMINAL_STORE_HELD) before any effect
             fn = getattr(ch, "attested_namespace", None)
             if not callable(fn): raise Refusal(name, code="SHADOW_EVENT_CHANNEL_NAMESPACE_UNATTESTED_HELD")
             try: got = fn()

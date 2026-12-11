@@ -411,7 +411,11 @@ class HookStore(InMemoryObjectStore):
     def put_if_match(self, k, d, e):
         if self.before_match: h, self.before_match = self.before_match, None; h()
         return super().put_if_match(k, d, e)
-    def list_prefix(self, pre): return [] if self.lie else super().list_prefix(pre)
+    def list_prefix(self, pre):
+        self.lists = getattr(self, "lists", 0) + 1
+        if getattr(self, "fail_on_list", None) == self.lists: raise RuntimeError("listing failed")
+        if getattr(self, "on_list", None) and self.on_list[0] == self.lists: h = self.on_list[1]; self.on_list = None; h()
+        return [] if self.lie else super().list_prefix(pre)
 
 class QualificationWindow(unittest.TestCase):
     """qualify_isolated is a marker-first PROTOCOL over the existing CAS port, not an atomic emptiness proof."""
@@ -435,5 +439,72 @@ class QualificationWindow(unittest.TestCase):
         st2 = HookStore(); g2 = ObjectStoreEventGate(st2); g2.qualify_isolated(SYN_NS); g2.claim("e", "L#1", "K"); self.assertEqual(g2.namespace_ref(), SYN_NS)     # a writer violating quiescence AFTER qualification is not detected either
     def test_a_clean_quiescent_qualification_succeeds_and_is_idempotent(self):
         g = ObjectStoreEventGate(HookStore()); self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS); self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS); self.assertEqual(g.namespace_ref(), SYN_NS)
+
+
+class RecoveryChannelScope(unittest.TestCase):
+    """SYNTHETIC. Recovery (evidence found BEFORE the fresh path) must adopt only from the channels of the namespace the id was BOUND under; no outcome is rewritten and today's lifecycle is not consulted."""
+    EV = {"p": "B-unrelated"}
+    def _orig(self, landed=None):
+        A = Rig(); A.p.declare_schedule(); A.gate.claim(G("t1"), "OLD#1", "E-k-t1"); A.gate.bind_record("E-k-t1", G("t1"))                       # the ORIGINAL attempt: ACTIVE claim + reverse binding under namespace A
+        if landed == "sink": A.sink.store["E-k-t1"] = {"p": "t1"}
+        if landed == "term": A.term.store["E-k-t1"] = ("MODEL_ABSTAINED", "orig")
+        return A
+    def _b(self, which):
+        sk, tm = Sink(), TermStore(); sk.ns = tm.ns = "NS-B"
+        if which in ("sink", "pair"): sk.store["E-k-t1"] = dict(self.EV)
+        if which in ("term", "pair"): tm.store["E-k-t1"] = ("MODEL_ABSTAINED", "b")
+        return sk, tm
+    def _restart(self, A, sink, term, provider_down=True):
+        calls = []; l = ShadowLedger()
+        down = lambda k, t: (_ for _ in ()).throw(RuntimeError("id provider down"))
+        p = ShadowPublisher(l, schedule=SCHED, fence=lambda k, t: False, event_id=down if provider_down else (lambda k, t: "E-%s-%s" % (k, t)), model_resolver=BM(GEN, lambda sl: calls.append(sl) or ("PUBLISH", {"p": 9})), sink=sink, historical_eligibility=ELIG_OK, terminal_store=term, event_gate=A.gate, worker_id="W2"); p.declare_schedule()
+        return p, l, calls
+    def _held(self, A, p, l, calls, want):
+        before = (sorted(A.gate._s.list_prefix("shadow_gate/")), A.gate._decision(G("t1")))
+        self.assertEqual(code(p.trigger, "k", "t1"), want); self.assertEqual((l.coverage("k"), l.fenced("k"), calls, A.gate._decision(G("t1")), sorted(A.gate._s.list_prefix("shadow_gate/"))), ((0, 4), [], [], before[1], before[0]))
+    def test_sink_only_terminal_only_and_pair_substitution_on_recovery_are_refused_without_decision_ledger_or_effect(self):
+        for which, (sink_from, term_from) in (("sink", ("B", "A")), ("term", ("A", "B")), ("pair", ("B", "B"))):
+            A = self._orig(); b_sink, b_term = self._b(which)
+            p, l, calls = self._restart(A, b_sink if sink_from == "B" else A.sink, b_term if term_from == "B" else A.term)
+            self._held(A, p, l, calls, "SHADOW_EVENT_CHANNEL_NAMESPACE_MISMATCH_HELD"); self.assertEqual(([c for c in b_sink.commits], [c for c in b_term.commits], A.sink.commits, A.term.commits), ([], [], [], []))
+    def test_absent_or_failing_accessors_on_recovery_are_held(self):
+        class Bare:
+            def __init__(self, i): self._i = i
+            def commit(self, *a): return self._i.commit(*a)
+            def readback(self, *a): return self._i.readback(*a)
+        class Boom(Bare):
+            def attested_namespace(self): raise RuntimeError("down")
+        for wrap, want in ((Bare, "SHADOW_EVENT_CHANNEL_NAMESPACE_UNATTESTED_HELD"), (Boom, "SHADOW_EVENT_ID_BINDING_UNKNOWN")):
+            for which in ("sink", "term"):
+                A = self._orig("sink" if which == "sink" else "term"); p, l, calls = self._restart(A, wrap(A.sink) if which == "sink" else A.sink, wrap(A.term) if which == "term" else A.term); self._held(A, p, l, calls, want)
+    def test_matching_namespace_recovery_adopts_with_the_current_id_provider_down_for_publication_and_abstention(self):
+        A = self._orig("sink"); p, l, calls = self._restart(A, A.sink, A.term); self.assertEqual(p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((calls, A.gate._decision(G("t1")), l.coverage("k")), ([], "PUBLISHED", (1, 4)))
+        A = self._orig("term"); p, l, calls = self._restart(A, A.sink, A.term); self.assertEqual(p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual((calls, A.gate._decision(G("t1")), A.sink.commits, A.term.commits), ([], "MODEL_ABSTAINED", [], []))
+    def test_binding_without_recorded_namespace_or_a_gate_no_longer_qualified_holds_recovery(self):
+        A = Rig(); A.p.declare_schedule(); A.gate.claim(G("t1"), "OLD#1", "E-k-t1"); A.gate._s.put_if_absent("shadow_gate/record/" + json.dumps("E-k-t1"), json.dumps({"s": G("t1")}).encode()); A.sink.store["E-k-t1"] = {"p": "t1"}   # binding with NO namespace provenance
+        p, l, calls = self._restart(A, A.sink, A.term); self._held(A, p, l, calls, "SHADOW_EVENT_ID_NAMESPACE_PROVENANCE_UNAVAILABLE_HELD")
+        B = self._orig("sink"); k = "shadow_gate/namespace"; B.gate._s.put_if_match(k, json.dumps({"ref": SYN_NS, "st": "REVOKED"}).encode(), B.gate._s.get(k)[1])
+        p, l, calls = self._restart(B, B.sink, B.term); self._held(B, p, l, calls, "SHADOW_EVENT_CHANNEL_NAMESPACE_MISMATCH_HELD")                           # the gate is no longer attested for the binding's namespace: held, nothing rewritten
+
+class QualificationInterruption(unittest.TestCase):
+    """The namespace is advertised (QUALIFIED) only AFTER the final listing returned clean; any earlier crash/exception leaves it unusable and a repeat call resumes."""
+    def _state(self, st): return json.loads(st.get("shadow_gate/namespace")[0])["st"]
+    def test_an_exception_in_the_second_listing_leaves_LISTED_unusable_and_a_repeat_call_resumes(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); st.fail_on_list = 2
+        with self.assertRaises(RuntimeError): g.qualify_isolated(SYN_NS)
+        self.assertEqual((self._state(st), g.namespace_ref()), ("LISTED", None))                                                                         # unfinished validation is NOT advertised
+        r = Rig(); r.gate = g; r.p._gate = g; r.p.declare_schedule(); self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD"); self.assertEqual(effects(r), ([], [], []))
+        st.fail_on_list = 3
+        with self.assertRaises(RuntimeError): g.qualify_isolated(SYN_NS)                                                                                   # repeat call: the resumed final listing fails again
+        self.assertEqual((self._state(st), g.namespace_ref()), ("LISTED", None)); st.fail_on_list = None
+        self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS); self.assertEqual((self._state(st), g.namespace_ref()), ("QUALIFIED", SYN_NS))
+    def test_a_record_that_appears_while_LISTED_revokes_on_resume(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); st.fail_on_list = 2
+        with self.assertRaises(RuntimeError): g.qualify_isolated(SYN_NS)
+        g.claim("e", "L#1", "K"); self.assertEqual(code(g.qualify_isolated, SYN_NS), "SHADOW_GATE_NAMESPACE_NOT_EMPTY"); self.assertEqual((self._state(st), g.namespace_ref()), ("REVOKED", None))
+    def test_LISTED_is_never_usable_by_the_gate_binding_authority(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); st.fail_on_list = 2
+        with self.assertRaises(RuntimeError): g.qualify_isolated(SYN_NS)
+        self.assertEqual(code(g.bind_record, "r", "S"), "SHADOW_GATE_NAMESPACE_UNQUALIFIED")
 
 if __name__ == "__main__": unittest.main()
