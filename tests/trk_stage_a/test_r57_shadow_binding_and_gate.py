@@ -3,10 +3,10 @@
 import json, threading, unittest
 from stage_a.errors import Refusal
 from stage_a.ml.shadow_ledger import ShadowLedger
-from stage_a.ml.shadow_publication import ShadowPublisher, BoundModel
+from stage_a.ml.shadow_publication import ShadowPublisher, ResolvedModel
 from stage_a.ml.shadow_event_gate import ObjectStoreEventGate
 from stage_a.storage.object_store import InMemoryObjectStore
-from .test_r50_shadow_publication import Rig, SCHED, GEN, ELIG_OK
+from .test_r50_shadow_publication import BM, Rig, SCHED, GEN, ELIG_OK
 
 G = lambda t: json.dumps(["k", t])           # the gate key = the logical slot
 def code(f, *a, **k):
@@ -15,34 +15,41 @@ def code(f, *a, **k):
 def peer(a, wid, fenced=(), verdicts=None, gen=GEN):
     """Another worker with its OWN fresh ledger over the SAME sink / terminal store / gate."""
     n = Rig(fenced=fenced, verdicts=verdicts); n.sink, n.term, n.gate = a.sink, a.term, a.gate
-    n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=BoundModel(gen, n.model), sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term, event_gate=n.gate, worker_id=wid); n.p.declare_schedule(); return n
+    n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model_resolver=BM(gen, n.model), sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term, event_gate=n.gate, worker_id=wid); n.p.declare_schedule(); return n
 def effects(r): return (r.calls, r.sink.commits, r.term.commits)
 
 class GenerationBinding(unittest.TestCase):
     def test_a_current_but_different_model_never_runs_and_the_bound_model_does(self):
-        r = Rig(); r.p.declare_schedule(); r.p._model = BoundModel("GEN-CURRENT-2", r.model)          # resolver names the EVENT-TIME generation; this model is today's
+        r = Rig(); r.p.declare_schedule(); r.p._mres = BM("GEN-CURRENT-2", r.model)          # resolver names the EVENT-TIME generation; this model is today's
         self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_MODEL_NOT_BOUND_TO_HISTORICAL_GENERATION")
         self.assertEqual((effects(r), r.l.coverage("k"), r.gate._decision(G("t1"))), (([], [], []), (0, 4), None))
-        r.p._model = BoundModel(GEN, r.model); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.calls, ["t1"])        # positive control
-    def test_an_unbound_callable_and_a_resolver_naming_another_generation_refuse_before_the_model(self):
-        r = Rig(); r.p.declare_schedule(); r.p._model = lambda s: r.calls.append(1) or ("PUBLISH", {})
-        self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_MODEL_NOT_BOUND_TO_HISTORICAL_GENERATION"); self.assertEqual(r.calls, [])
-        r = Rig(); r.p.declare_schedule(); r.p._hist = lambda k, t, e: ("PASS", "PASS", "GEN-OTHER")
-        self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_MODEL_NOT_BOUND_TO_HISTORICAL_GENERATION"); self.assertEqual(effects(r), ([], [], []))
-        for bad in (("", ), (7,), (None,)):
-            self.assertEqual(code(BoundModel, bad[0], lambda s: 1), "SHADOW_MODEL_BINDING_INVALID")
-        self.assertEqual(code(BoundModel, GEN, 5), "SHADOW_MODEL_BINDING_INVALID")
+        r.p._mres = BM(GEN, r.model); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.calls, ["t1"])        # positive control
+    def test_the_resolution_boundary_is_asked_for_exactly_the_event_time_reference_and_a_label_alone_is_not_accepted(self):
+        asked = []
+        r = Rig(); r.p.declare_schedule(); r.p._mres = lambda ref: asked.append(ref) or ResolvedModel(ref, r.model)
+        self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(asked, [GEN])                                        # the publisher passes the resolved reference; the model never names itself
+        fn = lambda s: r.calls.append("RAN") or ("PUBLISH", {}); fn.generation_ref = GEN                                              # a bare CURRENT-generation callable with a COPIED historical label
+        for n, res in (("bare callable with copied label", lambda ref: fn), ("other label", lambda ref: ResolvedModel("GEN-CURRENT-2", r.model)), ("none", lambda ref: None), ("tuple", lambda ref: (GEN, r.model))):
+            r = Rig(); r.p.declare_schedule(); r.p._mres = res; self.assertEqual(code(r.p.trigger, "k", "t2"), "SHADOW_MODEL_NOT_BOUND_TO_HISTORICAL_GENERATION", n); self.assertEqual((effects(r), r.l.coverage("k")), (([], [], []), (0, 4)), n)
+        r = Rig(); r.p.declare_schedule(); r.p._mres = lambda ref: (_ for _ in ()).throw(RuntimeError("resolver down")); self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_MODEL_RESOLUTION_FAILED"); self.assertEqual(effects(r), ([], [], []))
+        r = Rig(); r.p.declare_schedule(); r.p._hist = lambda k, t, e: ("PASS", "PASS", "GEN-OTHER"); self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_MODEL_NOT_BOUND_TO_HISTORICAL_GENERATION"); self.assertEqual(effects(r), ([], [], []))   # resolver echoes GEN, event-time is GEN-OTHER
+        rm = ResolvedModel(GEN, lambda s: 1)
+        for attempt in (lambda: setattr(rm, "generation_ref", "X"), lambda: setattr(rm, "run", print), lambda: delattr(rm, "generation_ref")): self.assertEqual(code(attempt), "SHADOW_MODEL_BINDING_IMMUTABLE")
+        for bad in ("", 7, None): self.assertEqual(code(ResolvedModel, bad, lambda s: 1), "SHADOW_MODEL_BINDING_INVALID")
+        self.assertEqual(code(ResolvedModel, GEN, 5), "SHADOW_MODEL_BINDING_INVALID")
+    def test_KNOWN_LIMIT_a_current_model_returned_under_the_historical_label_is_not_detectable_here(self):
+        # PRECISE GUARANTEE: the publisher selects the model ONLY through the supplied resolution boundary and only for the resolved event-time reference. It cannot prove that the callable behind an echoed label is that generation's model: provider provenance is unqualified and stays a source/provider dependency.
+        r = Rig(); r.p.declare_schedule(); current_model = r.model; r.p._mres = lambda ref: ResolvedModel(ref, current_model)
+        self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.calls, ["t1"])
     def test_redelivery_recovers_an_issued_outcome_without_recomputing_even_if_the_current_generation_changed(self):
         a = Rig(verdicts={"t2": ("ABSTAIN", "x")}); a.p.declare_schedule(); self.assertEqual((a.p.trigger("k", "t1"), a.p.trigger("k", "t2")), ("PUBLISHED", "MODEL_ABSTAINED"))
         b = peer(a, "W1", gen="GEN-CURRENT-2"); b.p._hist = lambda k, t, e: ("STALE", "REVOKED", "GEN-CURRENT-2")                 # everything about the present is now wrong or different
         self.assertEqual((b.p.trigger("k", "t1"), b.p.trigger("k", "t2")), ("PUBLISHED", "MODEL_ABSTAINED")); self.assertEqual((b.calls, a.sink.commits, a.term.commits), ([], ["E-k-t1"], ["E-k-t2"]))
-    def test_after_redelivery_of_an_undecided_slot_the_different_current_model_cannot_run_and_the_historical_one_can(self):
-        a = Rig(); a.p.declare_schedule(); a.p._model = BoundModel(GEN, lambda s: (_ for _ in ()).throw(RuntimeError("boom")))
-        with self.assertRaises(RuntimeError): a.p.trigger("k", "t1")                                                                # no terminal
+    def test_after_redelivery_of_a_clean_failure_the_different_current_model_cannot_run_and_the_historical_one_can(self):
+        a = Rig(); a.p.declare_schedule(); a.p._mres = BM(GEN, lambda s: (_ for _ in ()).throw(RuntimeError("boom")))
+        with self.assertRaises(RuntimeError): a.p.trigger("k", "t1")                                                                # model failed: no effect, claim released, no terminal
         b = peer(a, "W1", gen="GEN-CURRENT-2"); self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_MODEL_NOT_BOUND_TO_HISTORICAL_GENERATION"); self.assertEqual((b.calls, a.sink.commits), ([], []))
         c = peer(a, "W1"); self.assertEqual(c.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(c.calls, ["t1"])
-
-class EventGate(unittest.TestCase):
     def test_worker_B_read_absence_then_A_publishes_B_cannot_land_an_opposite_terminal(self):
         a = Rig(); a.p.declare_schedule(); b = peer(a, "W2", fenced={"t1"})                                                         # B would FENCE
         real = b.sink.readback; hit = []
@@ -62,12 +69,19 @@ class EventGate(unittest.TestCase):
         b.term.readback = rb
         self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_NOT_EVIDENCED"); self.assertEqual((b.calls, a.sink.commits, a.sink.store), ([], [], {}))
         b.term.readback = real; self.assertEqual(b.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual((a.sink.commits, b.calls), ([], []))
-    def test_an_undecided_owner_blocks_every_other_worker_fail_closed_and_the_owner_resumes(self):
-        a = Rig(); a.p.declare_schedule(); a.p._model = BoundModel(GEN, lambda s: (_ for _ in ()).throw(RuntimeError("boom")))
+    def test_a_clean_failure_releases_the_claim_but_an_unknown_one_blocks_everyone_fail_closed(self):
+        a = Rig(); a.p.declare_schedule(); a.p._mres = BM(GEN, lambda s: (_ for _ in ()).throw(RuntimeError("boom")))
         with self.assertRaises(RuntimeError): a.p.trigger("k", "t1")
-        b = peer(a, "W2", fenced={"t1"}); self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((effects(b), a.sink.store, a.term.store), (([], [], []), {}, {}))
-        a.p._model = BoundModel(GEN, a.model); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((a.sink.commits, a.term.commits), (["E-k-t1"], []))
-    def test_unknown_publication_outcome_prevents_an_opposite_terminal_and_is_resolved_by_the_owner(self):
+        b = peer(a, "W2", fenced={"t1"}); self.assertEqual(b.p.trigger("k", "t1"), "LIFECYCLE_FENCED")                              # nothing was in flight: released, B legitimately decides
+        a2 = Rig(); a2.p.declare_schedule(); a2.sink.fail_before = {"E-k-t1"}; a2.sink.unreadable = False; orig = a2.sink.readback; n = [0]
+        def rb(eid):
+            n[0] += 1
+            if n[0] >= 2: raise RuntimeError("readback down")
+            return orig(eid)
+        a2.sink.readback = rb; self.assertEqual(code(a2.p.trigger, "k", "t1"), "SHADOW_PUBLICATION_OUTCOME_UNKNOWN")                    # commit failed, readback down: NOT confirmed absent
+        a2.sink.readback = orig; b2 = peer(a2, "W2", fenced={"t1"}); self.assertEqual(code(b2.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((b2.calls, a2.sink.commits, a2.term.commits), ([], ["E-k-t1"], []))
+        a3 = peer(a2, "W1"); self.assertEqual(code(a3.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((a3.calls, a2.sink.commits, a2.term.commits), ([], ["E-k-t1"], []))       # even the SAME worker id on a fresh instance: an unknown/abandoned attempt stays held
+    def test_unknown_publication_outcome_prevents_an_opposite_terminal_and_every_reader_converges_on_the_landed_effect(self):
         a = Rig(); a.sink.fail_after = {"E-k-t1"}; a.p.declare_schedule(); orig = a.sink.readback; n = [0]
         def rb(eid):
             n[0] += 1
@@ -75,18 +89,15 @@ class EventGate(unittest.TestCase):
             return orig(eid)
         a.sink.readback = rb; self.assertEqual(code(a.p.trigger, "k", "t1"), "SHADOW_PUBLICATION_OUTCOME_UNKNOWN")        # landed, outcome unknown, nothing decided
         b = peer(a, "W2", fenced={"t1"}); self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_PUBLICATION_OUTCOME_UNKNOWN")      # sink still unreadable for B too: neither published nor fenced
-        a.sink.readback = orig; self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE")            # B sees the landed payload, never fences
-        self.assertEqual((b.calls, a.term.commits, a.term.store, b.l.fenced("k"), a.sink.commits), ([], [], {}, [], ["E-k-t1"]))
-        self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((a.gate._decision(G("t1")), a.calls, a.sink.commits), ("PUBLISHED", ["t1"], ["E-k-t1"]))
-        self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED")
-    def test_a_decision_write_failure_after_the_effect_keeps_the_evidence_and_the_retry_adopts_it_without_a_second_effect(self):
+        a.sink.readback = orig; self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED")                                              # evidence landed: B adopts the SAME disposition, never fences
+        self.assertEqual((b.calls, a.term.commits, a.term.store, b.l.fenced("k"), a.sink.commits, a.gate._decision(G("t1"))), ([], [], {}, [], ["E-k-t1"], "PUBLISHED")); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((a.calls, a.sink.commits), (["t1"], ["E-k-t1"]))
+    def test_a_decision_write_failure_after_the_effect_keeps_the_evidence_and_any_retry_adopts_it_without_a_second_effect(self):
         r = Rig(); r.p.declare_schedule(); real = r.gate.decide; r.gate.decide = lambda *x: (_ for _ in ()).throw(RuntimeError("gate down"))
         self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_UNKNOWN"); self.assertEqual((r.sink.store, r.l.coverage("k")), ({"E-k-t1": {"p": "t1"}}, (0, 4)))
-        b = peer(r, "W2", fenced={"t1"}); b.gate.decide = r.gate.decide; self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual(b.term.commits, [])
+        b = peer(r, "W2", fenced={"t1"}); self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((b.calls, b.term.commits), ([], []))     # the landed publication wins over B's fence
         r.gate.decide = real; self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((r.calls, r.sink.commits), (["t1"], ["E-k-t1"]))
-        r2 = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r2.p.declare_schedule(); real2 = r2.gate.decide; r2.gate.decide = lambda *x: (_ for _ in ()).throw(RuntimeError("gate down"))
-        self.assertEqual(code(r2.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_UNKNOWN"); b2 = peer(r2, "W2", verdicts={"t1": ("PUBLISH", {"p": 1})}); self.assertEqual(code(b2.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((b2.calls, r2.sink.commits), ([], []))
-        r2.gate.decide = real2; self.assertEqual(r2.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual((r2.calls, r2.term.commits), (["t1"], ["E-k-t1"]))
+        r2 = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r2.p.declare_schedule(); r2.gate.decide = lambda *x: (_ for _ in ()).throw(RuntimeError("gate down"))
+        self.assertEqual(code(r2.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_UNKNOWN"); b2 = peer(r2, "W2", verdicts={"t1": ("PUBLISH", {"p": 1})}); self.assertEqual(b2.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual((b2.calls, r2.sink.commits), ([], []))
     def test_a_down_or_malformed_gate_stops_everything_before_any_effect_and_an_absent_gate_or_worker_is_held(self):
         for bad in (lambda e, o: (_ for _ in ()).throw(RuntimeError("down")), lambda e, o: "W1", lambda e, o: ("W1", "NOT_A_DISPOSITION"), lambda e, o: ("", None)):
             r = Rig(); r.p.declare_schedule(); r.gate.claim = bad; self.assertIn(code(r.p.trigger, "k", "t1"), ("SHADOW_EVENT_CLAIM_UNKNOWN", "SHADOW_EVENT_GATE_MALFORMED")); self.assertEqual((effects(r), r.l.coverage("k")), (([], [], []), (0, 4)))
@@ -103,6 +114,41 @@ class EventGate(unittest.TestCase):
         a = Rig(verdicts={"t1": ("ABSTAIN", "x")}); a.p.declare_schedule(); self.assertEqual(a.p.trigger("k", "t1"), "MODEL_ABSTAINED")      # record id derived under generation 1
         b = peer(a, "W2"); b.p._eid = lambda k, t: "E-GEN2-%s-%s" % (k, t)                                                         # same slot, record id now differs (s28.D carries GENERATION_ID)
         self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_NOT_EVIDENCED"); self.assertEqual((b.calls, a.sink.commits, a.sink.store), ([], [], {}))
+    def test_same_worker_id_overlap_cannot_authorize_an_opposite_effect_manager_recipe(self):
+        a = Rig(); a.p.declare_schedule(); out = {}; b = peer(a, "W1", fenced={"t1"})                                              # B reuses A's worker id
+        def cb(slot):
+            out["b"] = code(b.p.trigger, "k", "t1")                                                                                 # B runs while A is still inside its model callback
+            return ("PUBLISH", {"p": "t1"})
+        a.p._mres = BM(GEN, cb); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED")
+        self.assertEqual(out["b"], "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((a.term.commits, a.term.store, a.sink.commits, b.l.fenced("k"), a.gate._decision(G("t1"))), ([], {}, ["E-k-t1"], [], "PUBLISHED"))
+    def test_two_simultaneous_invocations_of_the_SAME_publisher_object_cannot_both_proceed(self):
+        a = Rig(); a.p.declare_schedule(); out = {}
+        def cb(slot):
+            if "inner" not in out: out["inner"] = code(a.p.trigger, "k", "t1")                                                      # re-entrant call on the same object
+            return ("PUBLISH", {"p": "t1"})
+        a.p._mres = BM(GEN, cb); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(out["inner"], "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual(a.sink.commits, ["E-k-t1"])
+        a = Rig(fenced={"t1"}); a.p.declare_schedule(); out = {}
+        def cb2(slot):
+            a.fenced.discard("t1"); out["inner"] = code(a.p.trigger, "k", "t1"); return ("PUBLISH", {"p": "t1"})
+        a.p._fence = lambda k, t: False; a.p._mres = BM(GEN, cb2); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((out["inner"], a.term.commits), ("SHADOW_EVENT_OWNED_ELSEWHERE", []))
+    def test_a_repeated_owner_across_fresh_instances_recovers_evidence_but_never_resumes_an_unevidenced_attempt(self):
+        a = Rig(); a.p.declare_schedule(); a.sink.fail_before = {"E-k-t1"}; orig = a.sink.readback; n = [0]
+        def rb(eid):
+            n[0] += 1
+            if n[0] >= 2: raise RuntimeError("readback down")
+            return orig(eid)
+        a.sink.readback = rb; self.assertEqual(code(a.p.trigger, "k", "t1"), "SHADOW_PUBLICATION_OUTCOME_UNKNOWN"); a.sink.readback = orig
+        for wid in ("W1", "W1", "W2"):                                                                                              # restarts under the same id and a different id: held, no effect
+            f = peer(a, wid, fenced={"t1"}); self.assertEqual(code(f.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((f.calls, a.sink.commits, a.term.commits, a.term.store), ([], ["E-k-t1"], [], {}))
+        a.sink.store["E-k-t1"] = {"p": "t1"}; g = peer(a, "W1"); self.assertEqual(g.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((g.calls, a.gate._decision(G("t1"))), ([], "PUBLISHED"))   # evidence appears: legitimate readback recovery
+    def test_an_interrupt_after_an_attempted_effect_never_releases_the_claim(self):
+        r = Rig(); r.p.declare_schedule(); r.gate.decide = lambda *x: (_ for _ in ()).throw(KeyboardInterrupt())                   # effect landed, then the process is interrupted before the decision
+        with self.assertRaises(KeyboardInterrupt): r.p.trigger("k", "t1")
+        owner, dec = r.gate.claim(G("t1"), "X#1"); self.assertNotEqual(owner, "X#1"); self.assertIsNone(dec); self.assertEqual(r.sink.commits, ["E-k-t1"])
+    def test_a_release_is_owner_only_undecided_only_and_a_released_claim_has_one_cas_winner(self):
+        g = ObjectStoreEventGate(InMemoryObjectStore()); self.assertEqual(g.claim("e", "A#1"), ("A#1", None)); self.assertEqual(code(g.release, "e", "A#2"), "SHADOW_GATE_NOT_OWNER"); g.release("e", "A#1")
+        self.assertEqual(code(g.decide, "e", "A#1", "PUBLISHED"), "SHADOW_GATE_NOT_OWNER"); self.assertEqual(g.claim("e", "B#1"), ("B#1", None)); self.assertEqual(g.claim("e", "C#1"), ("B#1", None))
+        g.decide("e", "B#1", "PUBLISHED"); self.assertEqual(code(g.release, "e", "B#1"), "SHADOW_GATE_ALREADY_DECIDED"); self.assertEqual(g.adopt("e", "LIFECYCLE_FENCED"), "PUBLISHED")
     def test_the_real_gate_is_create_if_absent_owner_only_and_never_replaces_a_decision(self):
         g = ObjectStoreEventGate(InMemoryObjectStore()); self.assertEqual(g.claim("e", "A"), ("A", None)); self.assertEqual(g.claim("e", "B"), ("A", None)); self.assertEqual(g.claim("e", "A"), ("A", None))
         self.assertEqual(code(g.decide, "e", "B", "LIFECYCLE_FENCED"), "SHADOW_GATE_NOT_OWNER"); self.assertEqual(code(g.decide, "nope", "A", "PUBLISHED"), "SHADOW_GATE_NOT_OWNER"); self.assertEqual(code(g.decide, "e", "A", "BOGUS"), "SHADOW_GATE_DISPOSITION_INVALID")

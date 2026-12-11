@@ -4,13 +4,13 @@ import unittest
 from stage_a.ml.shadow_ledger import ShadowLedger
 from stage_a.ml.shadow_publication import ShadowPublisher
 from stage_a.errors import Refusal
-from stage_a.ml.shadow_publication import BoundModel
-from .test_r50_shadow_publication import Rig, Sink, SCHED, ELIG_OK, TermStore, GEN
+from stage_a.ml.shadow_publication import ResolvedModel
+from .test_r50_shadow_publication import BM, Rig, Sink, SCHED, ELIG_OK, TermStore, GEN
 
 def cold(old, fenced=(), verdicts=None):
     """FRESH ledger + publisher OBJECTS over the SAME in-memory test sink/terminal store (retained test state). NOT a process restart and not durable-provider evidence."""
     n = Rig(fenced=fenced, verdicts=verdicts); n.sink = old.sink; n.term = old.term; n.gate = old.gate
-    n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=BoundModel(GEN, n.model), sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term, event_gate=n.gate, worker_id="W1"); n.p.declare_schedule(); return n
+    n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model_resolver=BM(GEN, n.model), sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term, event_gate=n.gate, worker_id="W1"); n.p.declare_schedule(); return n
 
 class ColdRestart(unittest.TestCase):
     def test_published_events_are_recovered_from_the_sink_with_no_model_or_second_commit(self):
@@ -100,7 +100,7 @@ class PortWitnesses(unittest.TestCase):
         # sealed key, abstain branch and fence-after-compute branch
         for kw, fence_late in (({"verdicts": {"t1": ("ABSTAIN", "x")}}, False), ({}, True)):
             r = Rig(**kw); r.p.declare_schedule(); r.l.seal("k"); before = snap(r)
-            if fence_late: r.p._model = BoundModel(GEN, lambda slot, r=r: (r.fenced.add("t1"), ("PUBLISH", {"p": 1}))[1])
+            if fence_late: r.p._mres = BM(GEN, lambda slot, r=r: (r.fenced.add("t1"), ("PUBLISH", {"p": 1}))[1])
             with self.assertRaises(Refusal): r.p.trigger("k", "t1")
             self.assertEqual(snap(r), before); self.assertEqual(r.sink.commits, [])
         # event-id conflict: id already bound to another slot
@@ -137,14 +137,15 @@ class PortWitnesses(unittest.TestCase):
         self.assertEqual((attempts, len(reads), r.l.coverage("k"), r.sink.commits, r.sink.store, r.term.store), ([("E-k-t1", "MODEL_ABSTAINED", "x")], 2, (0, 4), [], {}, {}))   # commit reached, no terminal recorded, no publication
         # restored visibility: the commit had in fact landed -> recovery adopts it, no second model-driven decision
         r.term.store["E-k-t1"] = ("MODEL_ABSTAINED", "x"); r.term.commit = lambda e, o, d: None; r.term.readback = lambda e: r.term.store.get(e); r.calls.clear()
-        r.p._model = BoundModel(GEN, lambda slot: r.calls.append(slot[1]) or ("PUBLISH", {"p": 1}))
+        r.p._mres = BM(GEN, lambda slot: r.calls.append(slot[1]) or ("PUBLISH", {"p": 1}))
         self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual((r.calls, r.sink.commits), ([], []))
         # restored visibility, commit had NOT landed: retry decides normally and commits once
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); reads = []; attempts = []
         r.term.commit, r.term.readback = commit, readback
         with self.assertRaises(Refusal): r.p.trigger("k", "t1")
         r.term.commit = TermStore.commit.__get__(r.term); r.term.readback = TermStore.readback.__get__(r.term)
-        self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual(list(r.term.store), ["E-k-t1"])
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")                                                               # unknown attempt stays HELD: absence of evidence is not abandonment, and no takeover rule exists
+        self.assertEqual(c.exception.code, "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual((r.term.store, r.term.commits, r.sink.commits), ({}, [], []))
     def test_W3b_a_different_stored_terminal_after_a_failed_commit_is_a_conflict_not_a_proceed(self):
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); reads = []
         def commit(eid, out, d): raise RuntimeError("commit failed")
