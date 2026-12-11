@@ -3,7 +3,7 @@ Usage: python tests/trk_stage_a/mutation_sweep_r45_shadow.py"""
 import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from mutation_sweep_common import sweep
-T = ["tests/trk_stage_a/test_r45_shadow_ledger.py", "tests/trk_stage_a/test_r57_shadow_stale_provisional_recovery.py", "tests/trk_stage_a/test_r56_shadow_ledger_exact_types.py"]
+T = ['tests/trk_stage_a/test_r57_shadow_concurrent_boundary.py', "tests/trk_stage_a/test_r45_shadow_ledger.py", "tests/trk_stage_a/test_r57_shadow_stale_provisional_recovery.py", "tests/trk_stage_a/test_r56_shadow_ledger_exact_types.py"]
 M = [
  ('stage_a/ml/shadow_ledger.py', 'raise Refusal(trigger_id, code="SHADOW_EVENT_ID_CONFLICT" if cur[0] != prediction_event_id else "SHADOW_TERMINAL_IMMUTABLE")', 'return "RECORDED"', 'terminal reopened'),
  ('stage_a/ml/shadow_ledger.py', 'if logical_key in self._sealed: raise Refusal(logical_key, code="SHADOW_RETROACTIVE_BACKFILL_PROHIBITED")\n        prov =', 'prov =', 'seal ignored on record'),
@@ -23,6 +23,10 @@ M = [
  ('stage_a/ml/shadow_ledger.py', 'return slot in self._provisional and mark is not None and attempt is not None and (attempt is ADOPT or attempt != mark)', 'return False', 'R57 marker never stale'),
  ('stage_a/ml/shadow_ledger.py', 'return slot in self._provisional and mark is not None and attempt is not None and (attempt is ADOPT or attempt != mark)', 'return slot in self._provisional', 'R57 marker always stale'),
  ('stage_a/ml/shadow_ledger.py', 'if stale: self._drop_provisional(slot)\n', 'pass\n', 'R57 stale marker not replaced'),
- ('stage_a/ml/shadow_ledger.py', 'self._expected[slot] = row; self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None)', 'self._expected[slot] = row; self._provisional.pop(slot, None)', 'R57 terminal leaves attempt residue')
+ ('stage_a/ml/shadow_ledger.py', 'self._expected[slot] = row; self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None)', 'self._expected[slot] = row; self._provisional.pop(slot, None)', 'R57 terminal leaves attempt residue'),
+ ('stage_a/ml/shadow_ledger.py', '        with self._lk: return fn(self, *a, **k)', '        return fn(self, *a, **k)', 'R57 ledger lock removed (all operations)'),
+ ('stage_a/ml/shadow_ledger.py', '    @_locked\n    def discard_provisional', '    def discard_provisional', 'R57 discard_provisional not in the critical section'),
+ ('stage_a/ml/shadow_ledger.py', '    @_locked\n    def provisional_abstain', '    def provisional_abstain', 'R57 provisional_abstain not in the critical section'),
+ ('stage_a/ml/shadow_ledger.py', '    @_locked\n    def record(', '    def record(', 'R57 record not in the critical section')
 ]
 sys.exit(sweep(M, T))

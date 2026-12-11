@@ -206,11 +206,11 @@ class ShadowPublisher:
             self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._pending.pop(slot, None); return "PUBLISHED"
         prior = self._recover_terminal(logical_key, trigger_id, eid)
         if prior is not None:
-            self._l.check_record(logical_key, trigger_id, eid, prior[0], "", ADOPT)
+            self._l.check_record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT)
             if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")
             self._check_bound(_gid(logical_key, trigger_id), eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
-            self._l.check_record(logical_key, trigger_id, eid, prior[0], "", ADOPT); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); return prior[0]
+            self._l.check_record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); return prior[0]
         self._need_namespace()
         gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
         self._own_fresh(gid, tok, eid); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser

@@ -3,7 +3,7 @@ Usage: python tests/trk_stage_a/mutation_sweep_r50_shadow.py"""
 import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from mutation_sweep_common import sweep
-T = ["tests/trk_stage_a/test_r50_shadow_publication.py", "tests/trk_stage_a/test_r57_shadow_stale_provisional_recovery.py", "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py"]
+T = ['tests/trk_stage_a/test_r57_shadow_concurrent_boundary.py', "tests/trk_stage_a/test_r50_shadow_publication.py", "tests/trk_stage_a/test_r57_shadow_stale_provisional_recovery.py", "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py"]
 M = [
  ('stage_a/ml/shadow_publication.py', 'if cur is not None: return cur[1]', 'if False: return cur[1]', 'r50-0'),
  ('stage_a/ml/shadow_publication.py', 'if type(v) is not bool: raise', 'if False: raise', 'r50-1'),
@@ -29,6 +29,9 @@ M = [
  ('stage_a/ml/shadow_publication.py', 'self._l.discard_provisional(slot[0], slot[1], ctx["prov"], tok)', 'self._l.discard_provisional(slot[0], slot[1], ctx["prov"], None)', 'R57 cleanup not attempt-scoped'),
  ('stage_a/ml/shadow_publication.py', 'self._l.provisional_abstain(logical_key, trigger_id, eid, tok)', 'self._l.provisional_abstain(logical_key, trigger_id, eid)', 'R57 marker written without attempt'),
  ('stage_a/ml/shadow_publication.py', 'self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", tok)                           # R51', 'self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED")                           # R51', 'R57 publish pre-check without attempt'),
- ('stage_a/ml/shadow_publication.py', 'self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._pending.pop', 'self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop', 'R57 adoption record without ADOPT')
+ ('stage_a/ml/shadow_publication.py', 'self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._pending.pop', 'self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop', 'R57 adoption record without ADOPT'),
+ ('stage_a/ml/shadow_publication.py', 'prior[0], prior[1], ADOPT)\n            if not bound', 'prior[0], "", ADOPT)\n            if not bound', 'R57 recovery pre-check (1st) uses empty detail'),
+ ('stage_a/ml/shadow_publication.py', 'prior[0], prior[1], ADOPT); self._adopt', 'prior[0], "", ADOPT); self._adopt', 'R57 recovery pre-check (2nd) uses empty detail'),
+ ('stage_a/ml/shadow_publication.py', 'self._l.record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); return prior[0]', 'self._l.record(logical_key, trigger_id, eid, prior[0], "", ADOPT); return prior[0]', 'R57 recovery record uses empty detail')
 ]
 sys.exit(sweep(M, T))

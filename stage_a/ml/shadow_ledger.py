@@ -5,13 +5,23 @@ SOURCE-OWNED, UNBOUND here (held, not invented): the schedule/calendar and its c
 sufficiency verdict, window cadence. The expected triggers are SUPPLIED by the caller (`expect`); with none supplied coverage is HELD (None).
 Coverage is an exact (published, expected) pair. An expected trigger with no disposition (missing / in progress) stays in the denominator. Nothing here advances any gate.
 NO CALLER integrates this yet: the model-publication path that would call it does not exist in this repository (named residual)."""
+import functools, threading
 from ..errors import Refusal
 
 OUTCOMES = ("PUBLISHED", "MODEL_ABSTAINED", "LIFECYCLE_FENCED")
 ADOPT = object()      # R57: `attempt` value for ADOPTING already-landed durable evidence: any provisional marker written by a NAMED attempt is stale against durable evidence
 
+def _locked(fn):
+    """R57: every ledger operation is ONE critical section over the local maps (expected / provisional / attempt / id index / sealed). The lock is re-entrant, guards LOCAL state only and is never held across a model, store, sink or gate call (the ledger makes none), so the
+    compare-and-removal in `discard_provisional`, marker replacement, finalisation and the readbacks are indivisible with respect to each other."""
+    @functools.wraps(fn)
+    def w(self, *a, **k):
+        with self._lk: return fn(self, *a, **k)
+    return w
+
 class ShadowLedger:
     def __init__(self):
+        self._lk = threading.RLock()
         self._expected = {}      # (logical_key, trigger_id) -> None until a terminal exists, else (prediction_event_id, outcome, detail)
         self._provisional = {}   # (logical_key, trigger_id) -> prediction_event_id of a PROVISIONAL abstention (not terminal)
         self._prov_attempt = {}  # (logical_key, trigger_id) -> the ATTEMPT token that wrote the provisional marker (None = written without one: treated conservatively, never stale)
@@ -23,6 +33,7 @@ class ShadowLedger:
         for k, v in kw.items():
             if type(v) is not str or not v: raise Refusal(k, code="SHADOW_FIELD_INVALID")      # R56 BATCH 53: EXACT str (a subclass with a forged __eq__ was admitted as an outcome and then broke `counters` with KeyError)
 
+    @_locked
     def expect(self, logical_key, trigger_id):
         """Register one governed logical trigger BEFORE any disposition (idempotent; never counted twice). Refused after the key is sealed (no retroactive denominators)."""
         self._str(logical_key=logical_key, trigger_id=trigger_id)
@@ -43,6 +54,7 @@ class ShadowLedger:
         eid = self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None)
         if eid is not None and self._ids.get(eid) == (slot[0], slot[1], "PROVISIONAL"): del self._ids[eid]
 
+    @_locked
     def provisional_abstain(self, logical_key, trigger_id, prediction_event_id, attempt=None):
         """A PROVISIONAL abstention is not a terminal disposition; it is replaced by a lifecycle fence or confirmed as MODEL_ABSTAINED (p327). With `attempt`, a marker left by a DIFFERENT attempt is stale and is replaced (R57)."""
         self._slot(logical_key, trigger_id, prediction_event_id)
@@ -57,6 +69,7 @@ class ShadowLedger:
         self._provisional[slot] = prediction_event_id; self._prov_attempt[slot] = attempt; self._ids[prediction_event_id] = (logical_key, trigger_id, "PROVISIONAL")
         return "PROVISIONAL"
 
+    @_locked
     def discard_provisional(self, logical_key, trigger_id, prediction_event_id, attempt):
         """R57: drop the PROVISIONAL abstention that THIS attempt wrote and that never became terminal (its attempt exited cleanly before any terminal/sink effect and released its claim). Matches the event id AND the attempt: a late cleanup by an
         old attempt never removes a marker a newer attempt wrote (even for the same event id). Returns True when something was dropped; never touches a terminal."""
@@ -83,10 +96,12 @@ class ShadowLedger:
         if prov is not None and outcome == "PUBLISHED": raise Refusal(trigger_id, code="SHADOW_PUBLISHED_AFTER_PROVISIONAL_ABSTENTION_NOT_DEFINED")
         return "WRITE", slot, row
 
+    @_locked
     def check_record(self, logical_key, trigger_id, prediction_event_id, outcome, detail="", attempt=None):
         """R51: read-only pre-validation (a caller with a publication side effect must know the record will be accepted BEFORE the effect). Returns "WRITE" or "DUPLICATE_NOOP"."""
         return self._check_record(logical_key, trigger_id, prediction_event_id, outcome, detail, attempt)[0]
 
+    @_locked
     def record(self, logical_key, trigger_id, prediction_event_id, outcome, detail="", attempt=None):
         """The ONE terminal disposition of an expected trigger. Exact repeat (a retry) = no-op, never a second count; a different outcome/id for a finalized trigger is refused (immutable)."""
         what, slot, row = self._check_record(logical_key, trigger_id, prediction_event_id, outcome, detail, attempt)
@@ -94,8 +109,10 @@ class ShadowLedger:
         self._expected[slot] = row; self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None); self._ids[prediction_event_id] = (logical_key, trigger_id, outcome)
         return "RECORDED"
 
+    @_locked
     def seal(self, logical_key): self._sealed.add(logical_key)
 
+    @_locked
     def counters(self, logical_key):
         c = {o: 0 for o in OUTCOMES}; c["EXPECTED"] = 0; c["MISSING_OR_IN_PROGRESS"] = 0
         for (k, _), v in self._expected.items():
@@ -105,9 +122,12 @@ class ShadowLedger:
             else: c[v[1]] += 1
         return c
 
+    @_locked
     def coverage(self, logical_key):
         """(published, EXPECTED) or None when no trigger was supplied (HELD: the schedule is source-owned and unbound). Missing and fenced opportunities stay in the denominator."""
         c = self.counters(logical_key); return None if c["EXPECTED"] == 0 else (c["PUBLISHED"], c["EXPECTED"])
 
+    @_locked
     def missing(self, logical_key): return sorted(t for (k, t), v in self._expected.items() if k == logical_key and v is None)
+    @_locked
     def fenced(self, logical_key): return sorted(t for (k, t), v in self._expected.items() if k == logical_key and v is not None and v[1] == "LIFECYCLE_FENCED")
