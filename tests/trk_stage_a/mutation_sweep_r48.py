@@ -28,7 +28,7 @@ M = [
      ('raise Refusal("ATTEMPT_ALREADY_HAS_FINAL_EFFECT", build_id)', "pass"),
      ("if oid in self._p.revoked or self._order_audit_only(oid) or not self._order_grant_revoked", "if True or not self._order_grant_revoked"),
      ("if c[\"state\"] != \"BOUND\" or self._order_audit_only(oid) or not", "if self._order_terminal(oid) or not"),
-     ('self._need_grant(origin_grant)\n            a = self._p.attempts.get(build_id)\n            if a is None or a["state"] != "ADMITTED":\n                raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)\n            self._verify_order(a["order_id"], None, head.seq)\n            if self._final', 'a = self._p.attempts.get(build_id)\n            if a is None or a["state"] != "ADMITTED":\n                raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)\n            self._verify_order(a["order_id"], None, head.seq)\n            if self._final')]
+     ('self._need_grant(origin_grant)\n            a = self._p.attempts.get(build_id)\n            if a is None or a["state"] != "ADMITTED":\n                raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)\n            self._check_package_relation(a, order_id, claim_id, creation_request_id)\n            self._verify_order(a["order_id"], None, head.seq)\n            if self._final', 'a = self._p.attempts.get(build_id)\n            if a is None or a["state"] != "ADMITTED":\n                raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)\n            self._verify_order(a["order_id"], None, head.seq)\n            if self._final')]
 for i, (a, b) in enumerate(CM):
     co = C.read_text()
     if co.count(a) < 1: print("CLAIMS MUTANT %d PATTERN NOT FOUND" % i); sys.exit(1)

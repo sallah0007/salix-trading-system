@@ -56,7 +56,7 @@ class ReplicaLifecycle(ClaimService):
             acted = []
             def revoke(head, oid=oid):
                 raw = self._p.orders[oid]
-                if oid in self._p.revoked or self._order_audit_only(oid) or not self._order_grant_revoked(oid, raw["issued_by"]):
+                if oid in self._p.revoked or self._order_audit_only(oid) or self._order_closed(oid) or not self._order_grant_revoked(oid, raw["issued_by"]):
                     return None, None
                 acted.append(1); return ORDER_REVOKED, {"order_id": oid, "reason": "GRANT_REVOCATION"}
             self._commit(revoke)
@@ -156,6 +156,10 @@ class ReplicaLifecycle(ClaimService):
                 raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)
             if self._order_final(a["order_id"]):
                 raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # a final effect cannot be turned into a rejected attempt
+            c = self._p.claims.get(a["claim_id"])
+            if c is None or c["state"] != "BOUND":
+                raise Refusal("CLAIM_NOT_BOUND", None if c is None else c["state"])      # R7 s3/s5: a fenced reservation on a terminal order is audit-only, not rewritable
+            self._verify_order(a["order_id"], None, head.seq)
             return ATTEMPT_REJECTED, {"build_id": build_id, "reason": reason}
         self._commit(build)
         return copy.deepcopy(self._p.attempts[build_id])
@@ -163,22 +167,53 @@ class ReplicaLifecycle(ClaimService):
     def attempt(self, build_id):
         self._p.sync(self._j)
         a = self._p.attempts.get(build_id)
-        return None if a is None else copy.deepcopy(a)
+        if a is None:
+            return None
+        return copy.deepcopy(a)
+
+    def attempt_effective_state(self, build_id):
+        """Fail-closed readback of an attempt: ADMITTED only while the reservation is live; FENCED once its order/claim is terminal, revoked or ineligible; REJECTED as journaled; None if unknown. `attempt()` keeps the journaled history row unchanged."""
+        self._p.sync(self._j)
+        a = self._p.attempts.get(build_id)
+        return None if a is None else self._effective_attempt_state(a)
+
+    def _effective_attempt_state(self, a):
+        """R7 s3: reservations of a revoked/closed/terminal order are FENCED. The journaled `state` is history; a consumer must read `effective_state`, which fails closed (anything but a live ADMITTED reads FENCED or REJECTED)."""
+        if a["state"] != "ADMITTED":
+            return a["state"]
+        c = self._p.claims.get(a["claim_id"])
+        if c is None or c["state"] != "BOUND" or self._order_final(a["order_id"]):
+            return "FENCED"
+        try:
+            self._verify_order(a["order_id"], None, self._basis().seq)
+        except Refusal:
+            return "FENCED"
+        return "ADMITTED"
 
     # -- s5 RD4b -----------------------------------------------------------------------------------------------------
     def _final(self, package_id):
         return next((d for d in self._p.dispositions.get(package_id, []) if d["verdict"] in FINAL), None)
 
+    @staticmethod
+    def _check_package_relation(a, order_id, claim_id, creation_request_id):
+        """R7 s4: the package carries its own order/claim/creation references; Tracker verifies every relation against the admitted attempt. Mismatch cannot yield an effect."""
+        if (order_id, claim_id, creation_request_id) != (a["order_id"], a["claim_id"], a["creation_request_id"]):
+            raise Refusal("ATTEMPT_BINDING_MISMATCH", a["build_id"])
+
     @_recorded("RECORD_REVIEW")
-    def record_review(self, *, package_id, package_hash, prior_report_hash, build_id, expected_review_generation, decision, origin_grant, decision_evidence_hash):
+    def record_review(self, *, package_id, package_hash, prior_report_hash, build_id, order_id, claim_id, creation_request_id, expected_review_generation, decision, origin_grant, decision_evidence_hash):
         def build(head):
             self._need_grant(origin_grant)
             a = self._p.attempts.get(build_id)
             if a is None or a["state"] != "ADMITTED":
                 raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)
+            self._check_package_relation(a, order_id, claim_id, creation_request_id)
             self._verify_order(a["order_id"], None, head.seq)
             if self._final(package_id):
                 raise Refusal("FINAL_DISPOSITION_EXISTS")
+            c = self._p.claims.get(a["claim_id"])
+            if c is None or c["state"] != "BOUND":
+                raise Refusal("CLAIM_NOT_BOUND", None if c is None else c["state"])      # R7 s5: review resolution cannot revive an ineligible (released/abandoned/consumed) state
             if self._order_final(a["order_id"]):
                 raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # a review of any package of an audit-only order writes nothing
             ds = self._p.dispositions.get(package_id, [])
@@ -198,7 +233,7 @@ class ReplicaLifecycle(ClaimService):
         return copy.deepcopy(self._p.reviews[(package_id, prior_report_hash)])
 
     @_recorded("DISPOSE")
-    def dispose(self, *, package_id, package_hash, report_id, report_hash, verdict, build_id, origin_grant, prior_report_hash=None):
+    def dispose(self, *, package_id, package_hash, report_id, report_hash, verdict, build_id, order_id, claim_id, creation_request_id, origin_grant, prior_report_hash=None):
         if verdict not in VERDICTS:
             raise Refusal("VERDICT_NOT_ADMITTED_HERE", str(verdict))     # REJECT is an attempt rejection (reject_attempt), not a package disposition
         def build(head):
@@ -206,10 +241,16 @@ class ReplicaLifecycle(ClaimService):
             a = self._p.attempts.get(build_id)
             if a is None or a["state"] != "ADMITTED":
                 raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)
+            self._check_package_relation(a, order_id, claim_id, creation_request_id)
             self._verify_order(a["order_id"], None, head.seq)
             c = self._p.claims.get(a["claim_id"])
             if c is None or c["state"] != "BOUND":
                 raise Refusal("CLAIM_NOT_BOUND")
+            for pid, dd in self._p.dispositions.items():
+                if pid != package_id and any(d["report_id"] == report_id for d in dd):
+                    raise Refusal("REPORT_ID_REBOUND_TO_DIFFERENT_BYTES", report_id)      # R7 s2/s5: a report identity is bound once, across packages too
+                if pid != package_id and any(d["report_hash"] == report_hash for d in dd):
+                    raise Refusal("REPORT_HASH_REUSED", report_hash)
             ds = self._p.dispositions.get(package_id, [])
             if ds and ds[0]["build_id"] != build_id:
                 raise Refusal("PACKAGE_OWNED_BY_ANOTHER_ATTEMPT", package_id)
@@ -226,6 +267,10 @@ class ReplicaLifecycle(ClaimService):
                 raise Refusal("ATTEMPT_ALREADY_HAS_FINAL_EFFECT", build_id)      # one final effect per admitted attempt, not merely per package string
             if self._order_final(a["order_id"]):
                 raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # no new report (not even REVIEW_REQUIRED, and no successor of another package) once the order is audit-only
+            if verdict in FINAL:
+                pending = self._review_pending(a["order_id"], exclude_package=package_id)
+                if pending is not None:
+                    raise Refusal("ORDER_REVIEW_PENDING", pending)      # R7 s3: review pauses new acceptance while the other package's review is undecided
             if ds:
                 if ds[0]["package_hash"] != package_hash:
                     raise Refusal("PACKAGE_HASH_CHANGED")

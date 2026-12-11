@@ -19,6 +19,11 @@ def accept_build_start(claims, order_id, build_request: dict) -> dict:
     if not hasattr(claims, "verified_order"): raise Refusal(type(claims).__name__, code="COMPOSER_BUILD_NEEDS_CLAIM_AUTHORITY")
     try: o = claims.verified_order(order_id)
     except ClaimRefusal as e: raise Refusal(order_id, code="COMPOSER_BUILD_WITHOUT_TRACKER_ORDER" if e.code == "NO_ORDER" else "COMPOSER_BUILD_ORDER_NOT_VERIFIED:" + e.code)
+    state = getattr(claims, "order_lifecycle_state", None)
+    if state is None: raise Refusal(type(claims).__name__, code="COMPOSER_BUILD_NEEDS_CLAIM_AUTHORITY")      # fail closed: an authority that cannot say whether the order is terminal cannot start a build
+    try: st = state(order_id)
+    except ClaimRefusal as e: raise Refusal(order_id, code="COMPOSER_BUILD_ORDER_NOT_VERIFIED:" + e.code)
+    if st != "OPEN": raise Refusal(order_id, code="COMPOSER_BUILD_ORDER_TERMINAL:" + str(st))      # R7 s5: an accepted/closed/revoked order is audit-only; new construction starts only on a live order
     cons = o.constraints
     if cons is None: raise Refusal(order_id, code="COMPOSER_BUILD_ORDER_CARRIES_NO_CONSTRAINTS")
     if not isinstance(build_request, dict): raise Refusal("build request", code="COMPOSER_BUILD_REQUEST_MALFORMED")

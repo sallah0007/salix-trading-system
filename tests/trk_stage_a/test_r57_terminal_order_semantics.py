@@ -21,8 +21,8 @@ def claim(s, oid="O1", subj="S1", rid="C1"): return s.reserve(subject_key=subj, 
 def admit(s, bid="B1", oid="O1", cid="CLAIM:C1", rid="C1", g="BG1", parent=None):
     return s.admit_attempt(build_id=bid, order_id=oid, claim_id=cid, creation_request_id=rid, builder_grant=g, correction_parent=parent)
 def disp(s, rid="R1", rh="h1", verdict="REVIEW_REQUIRED", prior=None, pkg="P1", ph="ph", origin="INTAKE1", bid="B1"):
-    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, origin_grant=origin, prior_report_hash=prior)
-def review(s, pkg="P1", ph="ph", prior="h1", gen=0): return s.record_review(package_id=pkg, package_hash=ph, prior_report_hash=prior, build_id="B1", expected_review_generation=gen, decision="APPROVE_REVERIFY", origin_grant="REV1", decision_evidence_hash="e1")
+    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", origin_grant=origin, prior_report_hash=prior)
+def review(s, pkg="P1", ph="ph", prior="h1", gen=0): return s.record_review(package_id=pkg, package_hash=ph, prior_report_hash=prior, build_id="B1", order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", expected_review_generation=gen, decision="APPROVE_REVERIFY", origin_grant="REV1", decision_evidence_hash="e1")
 
 
 def final(verdict="ACCEPT_FOR_REGISTRY", journal=None):
@@ -79,6 +79,7 @@ def test_replace_creation_cannot_recreate_a_final_lineage_even_with_a_non_bound_
 def test_no_new_report_or_review_for_any_package_once_the_order_is_audit_only():
     j = InMemoryJournal(); s = ReplicaLifecycle(j, ANCHOR); order(s); claim(s); admit(s)
     disp(s); disp(s, pkg="P2", rid="R2", rh="h2", ph="p2")                    # control: two pending packages are fine BEFORE any final
+    review(s); review(s, pkg="P2", ph="p2", prior="h2")                       # R57 WS1: undecided reviews would pause the final (R7 s3), so both are resolved first
     disp(s, pkg="P3", rid="R3", rh="h3", ph="p3", verdict="ACCEPT_FOR_REGISTRY")
     no_write(j, lambda: disp(s, pkg="P4", rid="R4", rh="h4", ph="p4"), "ORDER_TERMINAL_FINAL_DISPOSITION")                              # new REVIEW_REQUIRED package
     no_write(j, lambda: review(s), "ORDER_TERMINAL_FINAL_DISPOSITION")                                                                  # review of pending P1

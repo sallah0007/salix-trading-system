@@ -19,7 +19,7 @@ def claim(s, oid="O1", subj="S1", rid="C1"): return s.reserve(subject_key=subj, 
 def admit(s, bid="B1", oid="O1", cid="CLAIM:C1", rid="C1", g="BG1", parent=None):
     return s.admit_attempt(build_id=bid, order_id=oid, claim_id=cid, creation_request_id=rid, builder_grant=g, correction_parent=parent)
 def disp(s, rid="R1", rh="h1", verdict="REVIEW_REQUIRED", prior=None, pkg="P1", ph="ph", origin="INTAKE1", bid="B1"):
-    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, origin_grant=origin, prior_report_hash=prior)
+    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", origin_grant=origin, prior_report_hash=prior)
 
 
 def rig(journal=None, final=False, sink=True):
@@ -51,7 +51,7 @@ def test_late_output_after_final_is_recorded_per_operation_with_distinguishing_r
     r = one(got, "DISPOSE", "ORDER_TERMINAL_FINAL_DISPOSITION", "AT_HEAD"); got.clear()
     assert (r["package_id"], r["report_id"], r["report_hash"], r["verdict"], r["build_id"], r["origin_grant"], r["journal_writes"]) == ("P2", "R2", "h2", "REVIEW_REQUIRED", "B1", "INTAKE1", 0)
     assert isinstance(r["head_seq"], int)
-    with pytest.raises(Refusal): s.record_review(package_id="P1", package_hash="ph", prior_report_hash="h1", build_id="B1", expected_review_generation=0, decision="D", origin_grant="REV1", decision_evidence_hash="e")
+    with pytest.raises(Refusal): s.record_review(package_id="P1", package_hash="ph", prior_report_hash="h1", build_id="B1", order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", expected_review_generation=0, decision="D", origin_grant="REV1", decision_evidence_hash="e")
     r = one(got, "RECORD_REVIEW", "FINAL_DISPOSITION_EXISTS", "AT_HEAD"); got.clear(); assert (r["package_id"], r["build_id"], r["origin_grant"], r["prior_report_hash"]) == ("P1", "B1", "REV1", "h1")
     with pytest.raises(Refusal): admit(s, bid="B2", parent="B1")
     r = one(got, "ADMIT_ATTEMPT", "ORDER_TERMINAL_FINAL_DISPOSITION", "AT_HEAD"); got.clear()

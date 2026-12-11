@@ -120,6 +120,34 @@ class ClaimService:
         return any(d["verdict"] in FINAL and (self._p.attempts.get(d["build_id"]) or {}).get("order_id") == order_id
                    for dd in self._p.dispositions.values() for d in dd)
 
+    def _review_pending(self, order_id, exclude_package=None):
+        """R7 s3 / R4 G3 REVIEW_PENDING: an ADMITTED attempt of this order holds a package whose CURRENT report is REVIEW_REQUIRED and whose review is not yet decided.
+        A rejected (or otherwise fenced) attempt no longer pends: its review is moot, and a corrective linked attempt (s29) must not be deadlocked."""
+        live = {a["build_id"] for a in self._p.attempts.values() if a["order_id"] == order_id and a["state"] == "ADMITTED"}
+        for pid, ds in self._p.dispositions.items():
+            if pid == exclude_package or not ds or ds[0]["build_id"] not in live:
+                continue
+            if ds[-1]["verdict"] == "REVIEW_REQUIRED" and (pid, ds[-1]["report_hash"]) not in self._p.reviews:
+                return pid
+        return None
+
+    def _order_closed(self, order_id):
+        """R7 s5: a CLOSED order (clean close = its claim RELEASED, none still BOUND) is audit-only; revocation applies to NONTERMINAL orders only (s3), so it must not be relabelled REVOKED."""
+        cs = [c for c in self._p.claims.values() if c["order_id"] == order_id]
+        return any(c["state"] == "RELEASED" for c in cs) and not any(c["state"] == "BOUND" for c in cs)
+
+    def order_lifecycle_state(self, order_id: str) -> str:
+        """Read-only derived order state on the freshly synced journal: ACCEPTED (consumed or final disposition), REVOKED, CLOSED (clean close), else OPEN. Confers no authority; `verified_order` is unchanged
+        (accepted history stays readable). A consumer that STARTS new work (the build gate) must require OPEN."""
+        self._basis()
+        if order_id not in self._p.orders:
+            raise Refusal("NO_ORDER", order_id)
+        if self._order_audit_only(order_id):
+            return "ACCEPTED"
+        if order_id in self._p.revoked:
+            return "REVOKED"
+        return "CLOSED" if self._order_closed(order_id) else "OPEN"
+
     def _order_audit_only(self, order_id):
         return self._order_terminal(order_id) or self._order_final(order_id)
 
@@ -210,6 +238,8 @@ class ClaimService:
                 raise Refusal("NO_ORDER", order_id)
             if self._order_audit_only(order_id):
                 raise Refusal("ORDER_TERMINAL_AUDIT_ONLY", order_id)      # accepted/reused/consumed history is immutable; one terminal disposition per order
+            if self._order_closed(order_id):
+                raise Refusal("ORDER_TERMINAL_CLOSED", order_id)      # R7 s3/s5: a cleanly closed order is audit-only and is not relabelled REVOKED
             return ORDER_REVOKED, {"order_id": order_id, "reason": reason}
         return self._commit(build)
 
@@ -257,6 +287,8 @@ class ClaimService:
             if c["state"] != "BOUND":
                 raise Refusal("CLAIM_NOT_BOUND", c["state"])
             self._verify_order(c["order_id"], c["subject_key"], head.seq)
+            if self._review_pending(c["order_id"]) is not None:
+                raise Refusal("ORDER_REVIEW_PENDING", c["order_id"])      # R7 s3: review pauses new admission/acceptance (a consume is the acceptance witness)
             return CLAIM_CONSUMED, {"claim_id": claim_id, "identity_ref": identity_ref,
                                     "verified_at_head_seq": head.seq}
         self._commit(build)

@@ -125,11 +125,11 @@ def test_abandoned_by_grant_lineage_may_be_replaced():
 
 # ---- RD4b -----------------------------------------------------------------------------------------------------------
 def disp(s, rid="R1", rh="h1", verdict="REVIEW_REQUIRED", prior=None, pkg="P1", ph="ph", origin="INTAKE1", bid="B1"):
-    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, origin_grant=origin, prior_report_hash=prior)
+    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, order_id="O2" if bid == "B2" else "O1", claim_id="CLAIM:C2" if bid == "B2" else "CLAIM:C1", creation_request_id="C2" if bid == "B2" else "C1", origin_grant=origin, prior_report_hash=prior)
 
 
 def review(s, prior="h1", gen=0, origin="REV1"):
-    return s.record_review(package_id="P1", package_hash="ph", prior_report_hash=prior, build_id="B1", expected_review_generation=gen, decision="APPROVE_REVERIFY", origin_grant=origin, decision_evidence_hash="e1")
+    return s.record_review(package_id="P1", package_hash="ph", prior_report_hash=prior, build_id="B1", order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", expected_review_generation=gen, decision="APPROVE_REVERIFY", origin_grant=origin, decision_evidence_hash="e1")
 
 
 def test_review_then_successor_final_unique_and_immutable_history():
@@ -203,7 +203,7 @@ def test_r49_1_one_attempt_cannot_make_two_finals():
 def test_r49_2_foreign_attempt_cannot_take_over_review_or_successor():
     j, s = two_orders(); disp(s)
     with pytest.raises(Refusal, match="PACKAGE_OWNED_BY_ANOTHER_ATTEMPT"):
-        s.record_review(package_id="P1", package_hash="ph", prior_report_hash="h1", build_id="B2", expected_review_generation=0, decision="X", origin_grant="REV1", decision_evidence_hash="e")
+        s.record_review(package_id="P1", package_hash="ph", prior_report_hash="h1", build_id="B2", order_id="O2", claim_id="CLAIM:C2", creation_request_id="C2", expected_review_generation=0, decision="X", origin_grant="REV1", decision_evidence_hash="e")
     review(s)                                                                          # own attempt: positive
     with pytest.raises(Refusal, match="PACKAGE_OWNED_BY_ANOTHER_ATTEMPT"): disp(s, rid="R2", rh="h2", verdict="ACCEPT_FOR_REGISTRY", prior="h1", bid="B2")
     with pytest.raises(Refusal, match="PACKAGE_OWNED_BY_ANOTHER_ATTEMPT"): disp(s, rid="R1", rh="h1", verdict="REVIEW_REQUIRED", bid="B2")   # foreign exact replay
