@@ -34,7 +34,7 @@ GEN = "GEN-EVENT-TIME-1"      # OPAQUE synthetic generation reference; no bytes/
 def seed(r, tid, disposition=None, eid=None, k="k"):
     """SYNTHETIC: what a prior (possibly crashed) attempt left at the protected boundary BEFORE its effect: an ACTIVE claim carrying the original key (and, if given, its decision)."""
     import json as _j
-    gid = _j.dumps([k, tid]); eid = eid or "E-%s-%s" % (k, tid); r.gate.claim(gid, "OLD#1", eid)
+    gid = _j.dumps([k, tid]); eid = eid or "E-%s-%s" % (k, tid); r.gate.claim(gid, "OLD#1", eid); r.gate.bind_record(eid, gid)
     if disposition: r.gate.decide(gid, "OLD#1", disposition)
 def BM(ref, fn):
     """SYNTHETIC model-resolution boundary: returns a ResolvedModel LABELLED `ref` regardless of the reference requested (the publisher must check the echo)."""

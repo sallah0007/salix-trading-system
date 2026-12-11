@@ -104,11 +104,11 @@ class GenerationBinding(unittest.TestCase):
         r = Rig(); r.p.declare_schedule(); r.p._gate = None; self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_EVENT_GATE_HELD"); r.p._gate = r.gate; r.p._wid = None; self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_WORKER_ID_HELD"); self.assertEqual(effects(r), ([], [], []))
         self.assertEqual(code(ShadowPublisher, ShadowLedger(), event_gate=object()), "SHADOW_EVENT_GATE_INTERFACE_INVALID"); self.assertEqual(code(ShadowPublisher, ShadowLedger(), worker_id=""), "SHADOW_WORKER_ID_INVALID")
     def test_a_decision_without_readable_evidence_or_against_the_evidence_is_refused_and_never_recomputed(self):
-        a = Rig(); a.p.declare_schedule(); a.gate.claim(G("t1"), "W1", "E-k-t1"); a.gate.decide(G("t1"), "W1", "PUBLISHED")              # decided PUBLISHED but the sink holds nothing
+        a = Rig(); a.p.declare_schedule(); a.gate.claim(G("t1"), "W1", "E-k-t1"); a.gate.bind_record("E-k-t1", G("t1")); a.gate.decide(G("t1"), "W1", "PUBLISHED")              # decided PUBLISHED but the sink holds nothing
         self.assertEqual(code(a.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_NOT_EVIDENCED"); self.assertEqual((effects(a), a.l.coverage("k")), (([], [], []), (0, 4)))
-        b = Rig(); b.p.declare_schedule(); b.gate.claim(G("t1"), "W1", "E-k-t1"); b.gate.decide(G("t1"), "W1", "LIFECYCLE_FENCED"); b.sink.store["E-k-t1"] = {"p": 1}
+        b = Rig(); b.p.declare_schedule(); b.gate.claim(G("t1"), "W1", "E-k-t1"); b.gate.bind_record("E-k-t1", G("t1")); b.gate.decide(G("t1"), "W1", "LIFECYCLE_FENCED"); b.sink.store["E-k-t1"] = {"p": 1}
         self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_TERMINAL_CONFLICT"); self.assertEqual((b.calls, b.sink.commits, b.l.coverage("k")), ([], [], (0, 4)))
-        c = Rig(); c.p.declare_schedule(); c.gate.claim(G("t1"), "W1", "E-k-t1"); c.gate.decide(G("t1"), "W1", "MODEL_ABSTAINED"); c.term.store["E-k-t1"] = ("LIFECYCLE_FENCED", "")
+        c = Rig(); c.p.declare_schedule(); c.gate.claim(G("t1"), "W1", "E-k-t1"); c.gate.bind_record("E-k-t1", G("t1")); c.gate.decide(G("t1"), "W1", "MODEL_ABSTAINED"); c.term.store["E-k-t1"] = ("LIFECYCLE_FENCED", "")
         self.assertEqual(code(c.p.trigger, "k", "t1"), "SHADOW_TERMINAL_CONFLICT"); self.assertEqual((c.calls, c.sink.commits), ([], []))
     def test_same_worker_id_overlap_cannot_authorize_an_opposite_effect_manager_recipe(self):
         a = Rig(); a.p.declare_schedule(); out = {}; b = peer(a, "W1", fenced={"t1"})                                              # B reuses A's worker id
@@ -278,4 +278,65 @@ class GenerationBinding(unittest.TestCase):
             self.assertTrue(all(o == decided for o in won), (outs, decided)); self.assertLessEqual(len(a.sink.commits) + len(a.term.commits), 1)
             self.assertEqual(len(a.sink.store) + len(a.term.store), 1 if decided else len(a.sink.store) + len(a.term.store)); self.assertFalse(a.sink.store and a.term.store)
             self.assertTrue(set(o for o in outs if o not in won) <= {"SHADOW_EVENT_OWNED_ELSEWHERE", "SHADOW_EVENT_DECISION_NOT_EVIDENCED"}, outs)
+
+SHARED = lambda k, t: "E-SHARED"                                           # a SUPPLIED id provider that (wrongly) returns ONE opaque record id for DIFFERENT slots: a code-path witness, not a claim about any real provider
+def overlap(a, b, a_slot, b_slot):
+    """Deterministic overlap: B completes its sink readback EMPTY, then A runs to completion, then B resumes with a STALE (empty) view of BOTH stores: no evidence is visible to B, only the shared conditional authority can stop it."""
+    orig_s, orig_t = a.sink.readback, a.term.readback; st = {"armed": True, "stale": False}
+    def sink_rb(eid):
+        r = orig_s(eid)
+        if st["armed"] and r is None: st["armed"] = False; a.p.trigger("k", a_slot); st["stale"] = True
+        return None if st["stale"] else r
+    a.sink.readback = sink_rb; a.term.readback = lambda eid: None if st["stale"] else orig_t(eid)
+    try: return code(b.p.trigger, "k", b_slot)
+    finally: a.sink.readback, a.term.readback = orig_s, orig_t
+
+class CrossSlotRecordId(unittest.TestCase):
+    def _two(self, a_v=None, b_v=None):
+        a = Rig(verdicts=a_v); a.p.declare_schedule(); a.p._eid = SHARED
+        b = peer(a, "W2", verdicts=b_v); b.p._eid = SHARED; return a, b
+    def test_same_id_for_two_slots_publish_vs_abstain_second_worker_has_no_model_sink_or_terminal_effect(self):
+        for first_pub in (True, False):
+            va = {"t1": ("PUBLISH", {"p": 1})} if first_pub else {"t1": ("ABSTAIN", "x")}; vb = {"t2": ("ABSTAIN", "y")} if first_pub else {"t2": ("PUBLISH", {"p": 2})}
+            a, b = self._two(va, vb)
+            self.assertEqual(overlap(a, b, "t1", "t2"), "SHADOW_EVENT_ID_CONFLICT")
+            self.assertEqual((b.calls, b.l.coverage("k"), b.l.fenced("k")), ([], (0, 4), []))                                        # the loser: no model call, nothing recorded in its ledger
+            self.assertEqual((a.calls, a.gate._decision(G("t1")), a.gate._decision(G("t2"))), (["t1"], "PUBLISHED" if first_pub else "MODEL_ABSTAINED", None))
+            self.assertEqual((a.sink.commits, list(a.sink.store)) if first_pub else (a.term.commits, list(a.term.store)), (["E-SHARED"], ["E-SHARED"]))   # exactly ONE effect for the id, the winner's
+            self.assertEqual((a.term.commits, list(a.term.store)) if first_pub else (a.sink.commits, list(a.sink.store)), ([], []))   # no opposite effect under the same record id
+            self.assertEqual(a.gate.read(G("t2"))["state"], "RELEASED")                                                              # clean pre-effect refusal
+    def test_same_id_same_payload_is_not_counted_as_two_slots(self):
+        a, b = self._two({"t1": ("PUBLISH", {"p": "same"})}, {"t2": ("PUBLISH", {"p": "same"})})
+        self.assertEqual(overlap(a, b, "t1", "t2"), "SHADOW_EVENT_ID_CONFLICT"); self.assertEqual((a.sink.commits, b.l.coverage("k"), a.l.coverage("k")), (["E-SHARED"], (0, 4), (1, 4)))
+        for w in (b, peer(a, "W3")):                                                                                                  # retries, including a third fresh-ledger worker: still refused, evidence never adopted by the wrong slot
+            w.p._eid = SHARED; self.assertEqual(code(w.p.trigger, "k", "t2"), "SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD"); self.assertEqual((w.l.coverage("k"), a.gate._decision(G("t2"))), ((0, 4), None))
+        self.assertEqual(a.sink.commits, ["E-SHARED"])
+    def test_restart_and_readback_adopt_only_for_the_bound_slot(self):
+        a, b = self._two(); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED")
+        self.assertEqual(code(b.p.trigger, "k", "t2"), "SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD"); self.assertEqual((b.calls, a.gate._decision(G("t2"))), ([], None))
+        c = peer(a, "W3"); c.p._eid = SHARED; self.assertEqual(c.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((c.calls, a.sink.commits), ([], ["E-SHARED"]))   # same-slot restart still recovers with no model/sink effect
+        d = peer(a, "W4"); d.p._eid = lambda k, t: (_ for _ in ()).throw(RuntimeError("id provider down")); self.assertEqual(d.p.trigger("k", "t1"), "PUBLISHED")           # same-slot persisted-key recovery without the provider
+    def test_a_stale_claim_of_another_slot_cannot_adopt_the_evidence(self):
+        a, b = self._two(); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED")                                                   # t1 bound E-SHARED and published
+        b.gate.claim(G("t2"), "OLD#1", "E-SHARED")                                                                                  # t2 holds a crashed ACTIVE claim carrying the SAME key (claimed before binding existed / provider bug)
+        self.assertEqual(code(b.p.trigger, "k", "t2"), "SHADOW_EVENT_ID_CONFLICT"); self.assertEqual((b.calls, b.l.coverage("k"), a.gate._decision(G("t2"))), ([], (0, 4), None))
+    def test_missing_or_inconsistent_binding_holds_and_creates_nothing(self):
+        for dispo, place in (("PUBLISHED", "sink"), ("MODEL_ABSTAINED", "term")):
+            a = Rig(); a.p.declare_schedule()
+            a.gate.claim(G("t1"), "OLD#1", "E-k-t1"); a.gate.decide(G("t1"), "OLD#1", dispo)                                          # legacy: claim+decision, NO record binding
+            (a.sink.store if place == "sink" else a.term.store)["E-k-t1"] = {"p": 1} if place == "sink" else ("MODEL_ABSTAINED", "x")
+            b = peer(a, "W2"); self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_BINDING_MISSING_HELD"); self.assertEqual((b.calls, b.l.coverage("k"), a.gate.record_slot("E-k-t1")), ([], (0, 4), None))   # held; the publisher never creates the binding on recovery
+        a = Rig(); a.p.declare_schedule(); a.gate.claim(G("t1"), "OLD#1", "E-k-t1"); a.gate.decide(G("t1"), "OLD#1", "PUBLISHED"); a.gate._s.put_if_absent("shadow_gate/record/" + json.dumps("E-k-t1"), b"not json")
+        a.sink.store["E-k-t1"] = {"p": 1}; self.assertRaises(Exception, peer(a, "W2").p.trigger, "k", "t1")                      # a malformed binding never adopts
+        a = Rig(); a.p.declare_schedule(); a.gate.claim(G("t1"), "OLD#1", "E-k-t1"); a.gate.decide(G("t1"), "OLD#1", "PUBLISHED"); a.gate.bind_record("E-k-t1", G("t3")); a.sink.store["E-k-t1"] = {"p": 1}
+        self.assertEqual(code(peer(a, "W2").p.trigger, "k", "t1"), "SHADOW_EVENT_ID_CONFLICT")                                       # inconsistent binding: another slot owns the id
+    def test_an_unreadable_binding_authority_is_a_clean_pre_effect_refusal(self):
+        a = Rig(); a.p.declare_schedule(); a.gate.bind_record = lambda rid, slot: (_ for _ in ()).throw(RuntimeError("down"))
+        self.assertEqual(code(a.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_BINDING_UNKNOWN"); self.assertEqual((effects(a), a.gate.read(G("t1"))["state"]), (([], [], []), "RELEASED"))
+    def test_distinct_ids_control_both_slots_proceed(self):
+        a = Rig(); a.p.declare_schedule(); b = peer(a, "W2"); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(b.p.trigger("k", "t2"), "PUBLISHED")
+        self.assertEqual((a.sink.commits, a.gate.record_slot("E-k-t1"), a.gate.record_slot("E-k-t2")), (["E-k-t1", "E-k-t2"], G("t1"), G("t2")))
+    def test_the_binding_is_create_only_and_never_replaced(self):
+        g = ObjectStoreEventGate(InMemoryObjectStore()); self.assertEqual(g.bind_record("r", "S1"), "S1"); self.assertEqual(g.bind_record("r", "S2"), "S1"); self.assertEqual(g.record_slot("r"), "S1"); self.assertIsNone(g.record_slot("other"))
+
 if __name__ == "__main__": unittest.main()

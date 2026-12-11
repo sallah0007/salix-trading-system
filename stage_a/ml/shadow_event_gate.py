@@ -35,6 +35,17 @@ class ObjectStoreEventGate:
         g = self._s.get(k)
         if g is None: raise Refusal(eid, code="SHADOW_GATE_CLAIM_NOT_READABLE")
         return json.loads(g[0])["o"], self._decision(eid), acquired
+    def bind_record(self, rid, slot):
+        """-> the logical slot the opaque prediction-record id `rid` is bound to. Create-if-absent (existing CAS); an existing binding is returned unchanged and NEVER replaced or released (no takeover exists). This is the shared authority for the one-record-id-to-one-slot duty (ML V1.16 s28.D / s18): it spans workers and fresh ledgers, unlike a process-local dictionary."""
+        if not (isinstance(slot, str) and slot): raise Refusal("slot", code="SHADOW_GATE_KEY_INVALID")
+        k = self._k("record", rid); self._s.put_if_absent(k, json.dumps({"s": slot}).encode()); return self.record_slot(rid)
+    def record_slot(self, rid):
+        """-> the bound logical slot, or None when no binding exists (a legacy or never-bound id: the caller holds, it never guesses)."""
+        g = self._s.get(self._k("record", rid))
+        if g is None: return None
+        v = json.loads(g[0]).get("s")
+        if not (isinstance(v, str) and v): raise Refusal(rid, code="SHADOW_GATE_RECORD_BINDING_MALFORMED")
+        return v
     def read(self, eid):
         """-> None | {"owner","state","claim_key","decision_key","key","gen","decision"}. A missing/legacy key is reported as None, NEVER filled in; `key` is the decision key if decided else the claim key (convenience only)."""
         g = self._s.get(self._k("claim", eid)); d = self._decision_rec(eid)

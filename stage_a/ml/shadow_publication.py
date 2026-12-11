@@ -139,6 +139,17 @@ class ShadowPublisher:
     def _bind(self, gid, tok, gen):
         try: self._gate.bind_generation(gid, tok, gen)
         except Exception: raise Refusal(gid, code="SHADOW_EVENT_BIND_UNKNOWN")                             # no effect yet: a clean refusal (release attempted)
+    def _bind_record(self, gid, eid):
+        """ONE prediction-record id -> ONE logical slot across workers AND fresh ledgers, through the shared conditional authority, BEFORE any model/sink/terminal effect. A different slot already holding the id is a clean refusal (no effect attempted); an unreadable result is unknown (also pre-effect). The binding is never released."""
+        try: owner = self._gate.bind_record(eid, gid)
+        except Exception: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
+        if owner != gid: raise Refusal(eid, code="SHADOW_EVENT_ID_CONFLICT")
+    def _check_bound(self, gid, eid):
+        """Landed evidence for `eid` may be adopted by slot `gid` only if the shared authority says `eid` belongs to `gid`. Missing binding (legacy / never bound) or another slot's binding: HELD, nothing adopted, nothing guessed, nothing created."""
+        try: owner = self._gate.record_slot(eid)
+        except Exception: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
+        if owner is None: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_MISSING_HELD")
+        if owner != gid: raise Refusal(eid, code="SHADOW_EVENT_ID_CONFLICT")
     def _release(self, gid, tok):
         try: self._gate.release(gid, tok)
         except Exception: pass                                                                             # a release that fails leaves the claim HELD (fail-closed)
@@ -165,6 +176,7 @@ class ShadowPublisher:
         if got is not None:
             self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED")                                # read-only ledger constraints first (e.g. a shared global event id is a conflict, not an adoption)
             if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")                 # landed evidence with NO original-key binding (no record, or a released claim) is foreign/ambiguous: held, never adopted
+            self._check_bound(_gid(logical_key, trigger_id), eid)
             if self._recover_terminal(logical_key, trigger_id, eid) is not None: raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")          # s32.C: two different terminals for one logical event
             pend = self._pending.get(slot)
             if pend is not None and pend[1] != _h(got): raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
@@ -173,11 +185,14 @@ class ShadowPublisher:
         if prior is not None:
             self._l.check_record(logical_key, trigger_id, eid, prior[0])
             if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")
+            self._check_bound(_gid(logical_key, trigger_id), eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
             self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
         gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
         self._own_fresh(gid, tok, eid); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
-        try: return self._owned(logical_key, trigger_id, eid, slot, gid, tok, ctx)
+        try:
+            self._bind_record(gid, eid)                                                                     # still pre-effect: a loser of the id arbitration is released clean and runs no model/sink/terminal
+            return self._owned(logical_key, trigger_id, eid, slot, gid, tok, ctx)
         except BaseException as e:
             if not ctx["eff"] and not (isinstance(e, Refusal) and e.code in _KEEP_HELD): self._release(gid, tok)
             raise
