@@ -119,6 +119,37 @@ class PortWitnesses(unittest.TestCase):
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "no")
         with self.assertRaises(RuntimeError): r.p.trigger("k", "t1")                                                                               # confirmed absent: original failure; slot not terminal
         self.assertEqual(r.l.coverage("k"), (0, 4)); r.term.commit = TermStore.commit.__get__(r.term); self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED")   # retry succeeds
+        # (initial-unreadable, retained) the FIRST recovery read fails: the refusal happens before commit is ever reached
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "no"); r.term.readback = lambda e: (_ for _ in ()).throw(RuntimeError("down"))
         with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
+        self.assertEqual(c.exception.code, "SHADOW_TERMINAL_OUTCOME_UNKNOWN"); self.assertEqual(r.term.commits, [])
+        # (post-commit branch) first read = None (no terminal), commit IS reached and raises, the next readback fails
+        r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); reads = []; attempts = []
+        def commit(eid, out, d): attempts.append((eid, out, d)); raise RuntimeError("commit failed")
+        def readback(eid):
+            reads.append(eid)
+            if len(reads) == 1: return None
+            raise RuntimeError("store unreadable")
+        r.term.commit, r.term.readback = commit, readback
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
         self.assertEqual(c.exception.code, "SHADOW_TERMINAL_OUTCOME_UNKNOWN")
+        self.assertEqual((attempts, len(reads), r.l.coverage("k"), r.sink.commits, r.sink.store, r.term.store), ([("E-k-t1", "MODEL_ABSTAINED", "x")], 2, (0, 4), [], {}, {}))   # commit reached, no terminal recorded, no publication
+        # restored visibility: the commit had in fact landed -> recovery adopts it, no second model-driven decision
+        r.term.store["E-k-t1"] = ("MODEL_ABSTAINED", "x"); r.term.commit = lambda e, o, d: None; r.term.readback = lambda e: r.term.store.get(e); r.calls.clear()
+        r.p._model = lambda slot: r.calls.append(slot[1]) or ("PUBLISH", {"p": 1})
+        self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual((r.calls, r.sink.commits), ([], []))
+        # restored visibility, commit had NOT landed: retry decides normally and commits once
+        r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); reads = []; attempts = []
+        r.term.commit, r.term.readback = commit, readback
+        with self.assertRaises(Refusal): r.p.trigger("k", "t1")
+        r.term.commit = TermStore.commit.__get__(r.term); r.term.readback = TermStore.readback.__get__(r.term)
+        self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual(list(r.term.store), ["E-k-t1"])
+    def test_W3b_a_different_stored_terminal_after_a_failed_commit_is_a_conflict_not_a_proceed(self):
+        r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); reads = []
+        def commit(eid, out, d): raise RuntimeError("commit failed")
+        def readback(eid):
+            reads.append(eid)
+            return None if len(reads) == 1 else ("LIFECYCLE_FENCED", "")      # a DIFFERENT terminal became visible after the failed commit
+        r.term.commit, r.term.readback = commit, readback
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
+        self.assertEqual(c.exception.code, "SHADOW_TERMINAL_CONFLICT"); self.assertEqual((len(reads), r.l.coverage("k"), r.sink.commits), (2, (0, 4), []))
