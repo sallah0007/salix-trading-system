@@ -11,7 +11,7 @@ class VerifiedRequestClassification:
     classification: str
     source_ref: str
 
-def _exact_str(x): return type(x) is str and bool(x)
+def _exact_str(x): return type(x) is str and bool(x.strip())      # exact str, never blank/whitespace-only (a blank source_ref is not a source reference)
 
 def verify_supplied_classification(source, pkg, expected):
     """-> (ok, source_ref, reason). Never raises; every failure is a stable reason string."""

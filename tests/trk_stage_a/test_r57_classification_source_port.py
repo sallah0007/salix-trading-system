@@ -38,6 +38,8 @@ class ClassificationSourcePort(unittest.TestCase):
             "other request": (lambda p: V(p.order_id, "REQ-OTHER", "NO_QUANT_FEATURE", "r"), "CLASSIFICATION_SOURCE_BOUND_TO_OTHER_REQUEST"),
             "says quant": (lambda p: V(p.order_id, p.request_id, "QUANT_FEATURE", "r"), "CLASSIFICATION_SOURCE_CONTRADICTS_ADAPTER:QUANT_FEATURE"),
             "empty ref": (lambda p: V(p.order_id, p.request_id, "NO_QUANT_FEATURE", ""), "CLASSIFICATION_SOURCE_FIELD_TYPE"),
+            "blank ref": (lambda p: V(p.order_id, p.request_id, "NO_QUANT_FEATURE", "   \t\n"), "CLASSIFICATION_SOURCE_FIELD_TYPE"),
+            "blank order": (lambda p: V(" ", p.request_id, "NO_QUANT_FEATURE", "r"), "CLASSIFICATION_SOURCE_FIELD_TYPE"),
             "str subclass": (lambda p: V(S(p.order_id), p.request_id, "NO_QUANT_FEATURE", "r"), "CLASSIFICATION_SOURCE_FIELD_TYPE"),
         }
         for name, (src, why) in cases.items():
@@ -57,4 +59,31 @@ class ClassificationSourcePort(unittest.TestCase):
         from .fixtures import Rig
         o = Rig(simulation=True).pipe.run(package(None, quant=False, request_record=None))
         self.assertEqual(o.classification, "NO_QUANT_FEATURE"); self.assertIsNone(o.classification_source_ref); self.assertIn("CALLER_FLAG_NOT_SOURCE_VERIFIED", dict(o.limits)["NO_QUANT_CLASSIFICATION"])
+
+class _Trip:
+    def __getattr__(self, n): raise AssertionError("NO_QUANT route touched " + n)
+class OwningEntryPointAndIssuedIds(unittest.TestCase):
+    """The consumer of a Tracker outcome is Composition.accept_and_publish: a NO_QUANT outcome is NOT an acceptance there (kind != CANONICAL_ACCEPTED), so even a supplied-source NO_QUANT_FEATURE cannot publish, materialize or change status. Synthetic fixtures only."""
+    def _comp(self, pl):
+        from stage_a.tracker.composition import Composition
+        return Composition(pipeline=pl, journals=pl._journals, store=pl._store, core=_Trip(), path=_Trip(), gateway_factory=lambda proj: (_ for _ in ()).throw(AssertionError("gateway built")))
+    def test_a_supplied_no_quant_never_becomes_an_acceptance_or_publication_at_the_composition_entry_point(self):
+        pl = qualified(GOOD); co = self._comp(pl); before = sorted(pl._store.list_prefix(""))
+        r = co.accept_and_publish(pk(), None, None, sequence=1, now=1, max_age=1)
+        self.assertEqual(r.status, "NOT_ACCEPTED"); self.assertEqual(r.outcome.classification, "NO_QUANT_FEATURE"); self.assertFalse(r.outcome.accepted_ok); self.assertIsNone(getattr(r, "feature_key", None))
+        self.assertEqual(sorted(pl._store.list_prefix("")), before)      # nothing written by the NO_QUANT route; core/path are tripwires that fail on ANY use
+    def test_a_governed_issued_or_revoked_order_cannot_be_declared_no_quant_by_a_supplied_source(self):
+        from tracker_component.claims import ConstructionOrder
+        for revoke in (False, True):
+            pl = qualified(GOOD); pl._claims.issue_order(ConstructionOrder("ORD-X", "XAUUSD/H4/mom3", "SRC-BINDING-1", "MANAGER"))      # SYNTHETIC issued order for exactly the package's order id
+            if revoke: pl._claims.revoke_order("ORD-X", "synthetic")
+            o = pl.run(pk()); self.assertEqual(o.classification, "FAILED_REQUESTED_BUILD", revoke); self.assertIn("NO_QUANT_FLAG_CONTRADICTS_GOVERNED_LINEAGE:ORDER_" + ("REVOKED" if revoke else "ISSUED"), o.failures[0][1]); self.assertIsNone(o.classification_source_ref)
+    def test_a_stale_source_answer_for_another_request_after_a_new_request_is_not_reused(self):
+        seen = {}
+        def src(p):
+            seen.setdefault("first", V(p.order_id, p.request_id, "NO_QUANT_FEATURE", "SRC-1")); return seen["first"]      # a cached answer replayed for every later package
+        pl = qualified(src); self.assertEqual(pl.run(pk()).classification, "NO_QUANT_FEATURE")
+        other = replace(pk(), request_id="REQ-Y"); o = pl.run(other); self.assertEqual(o.classification, "CLASSIFICATION_UNRESOLVED_HELD"); self.assertEqual(o.failures[0][1], "CLASSIFICATION_SOURCE_BOUND_TO_OTHER_REQUEST")
+    def test_unbound_source_with_no_source_keeps_the_real_route_held_and_the_label_unqualified(self):
+        o = qualified().run(pk()); self.assertEqual(o.classification, "CLASSIFICATION_UNRESOLVED_HELD"); self.assertIn("NO_QUANT_NOT_VERIFIED_NO_SOURCE_OWNED_REQUEST_CLASSIFICATION_MAPPING", o.failures[0][1])
 if __name__ == "__main__": unittest.main()

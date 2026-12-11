@@ -11,6 +11,9 @@ class S(str): pass
 def adm(p): return admit(p, accepted_fit_generations={}, conformance=SIM_CONF)
 CORRUPT = {"None": None, "int": 7, "object": Foreign(), "empty": "", "blank": "   ", "list": ["x"], "bool": True}
 
+def _state(rig):
+    st = rig.raw_store; keys = sorted(st.list_prefix(""))
+    return (tuple((k, st.get(k)) for k in keys), rig.claims_journal.head())
 class B04Battery(unittest.TestCase):
     def test_control_unmodified_package_is_admissible(self):
         a = adm(package()); self.assertTrue(a.admissible, a.failed)
@@ -30,10 +33,18 @@ class B04Battery(unittest.TestCase):
     def test_failure_names_the_field_only_never_the_value(self):
         a = adm(replace(package(), created_by=Foreign())); self.assertNotIn("looks-like-a-name", repr(a.failed))
     def test_corrupted_pipeline_input_is_refused_not_crashed_and_writes_nothing(self):
-        for n in ("era_id", "semantic_definition"):
+        # NO governed write (claim, feature journal, object-store key, publication state) may result from a refused build; EventSink observability events ARE allowed and are checked separately.
+        for n in ("era_id", "semantic_definition", "created_by", "authority_ref"):
             rig = Rig(simulation=True); p = replace(package(), **{n: Foreign()})
             rig.issue(replace(package()))        # a valid order for the SAME subject so only the corrupted field differs
+            before = _state(rig); ev0 = len(rig.events.events) if hasattr(rig.events, "events") else None
             o = rig.pipe.run(p); self.assertFalse(o.accepted_ok, n); self.assertEqual(o.classification, FAILED_REQUESTED_BUILD, n)
+            self.assertEqual(_state(rig), before, "governed write after a refused build: " + n)
+            self.assertIsNone(o.accepted, n)
+            if ev0 is not None: self.assertGreaterEqual(len(rig.events.events), ev0)      # observability may grow; it is not a governed record
+    def test_the_no_write_check_can_fail_a_valid_build_does_write(self):
+        rig = Rig(simulation=True); rig.issue(package()); before = _state(rig); o = rig.pipe.run(package())
+        self.assertTrue(o.accepted_ok); self.assertNotEqual(_state(rig), before)      # control: the same snapshot detects a real write, so the equality above is not vacuous
     def test_duplicate_and_extra_manifest_declarations_are_refused_not_coerced(self):
         base = momentum_manifest()
         dup = copy.deepcopy(base); dup["inputs"] = ["close", "close"]; a = adm(package(dup)); self.assertFalse(a.admissible); self.assertTrue(any(c == "DUPLICATE_INPUT" for _d, c in a.failed), a.failed)
