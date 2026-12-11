@@ -110,6 +110,15 @@ class ShadowLedger:
         return "RECORDED"
 
     @_locked
+    def slot_state(self, logical_key, trigger_id):
+        """R57: a detached, immutable snapshot of one slot, taken in ONE critical section (callers never touch the mutable maps): ("ABSENT", None) = never expected; ("PENDING", None) = expected, no terminal; ("TERMINAL", (prediction_event_id, outcome, detail)).
+        The row is an immutable tuple of exact str; the snapshot is a point-in-time observation, not a reservation (a later decision must still be made through `check_record`/`record`)."""
+        slot = (logical_key, trigger_id)
+        if slot not in self._expected: return ("ABSENT", None)
+        row = self._expected[slot]
+        return ("PENDING", None) if row is None else ("TERMINAL", tuple(row))
+
+    @_locked
     def seal(self, logical_key): self._sealed.add(logical_key)
 
     @_locked

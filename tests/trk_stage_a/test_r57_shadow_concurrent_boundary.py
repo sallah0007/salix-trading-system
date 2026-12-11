@@ -71,6 +71,14 @@ class MarkerRemovalIsIndivisible(unittest.TestCase):
         self.assertEqual((fresh._provisional.get(("k", "t4")), fresh._ids.get("E-k-t4")), ("E-k-t4", ("k", "t4", "PROVISIONAL")))
         self.assertNotIn(("k", "t4"), a.l._provisional); go.set(); new.join(T)
 
+    def test_a_marker_write_waits_for_a_parked_old_removal_and_is_not_then_deleted_by_it(self):
+        l = PausingLedger(); l.expect("k", "t"); l.provisional_abstain("k", "t", "E", "A1"); box = {}
+        old = threading.Thread(target=lambda: box.__setitem__("old", self.try_(l.discard_provisional, "k", "t", "E", "A1")), name="old", daemon=True); old.start(); self.assertTrue(l.reached.wait(T))   # old: guard passed, parked before removal
+        new = threading.Thread(target=lambda: box.__setitem__("new", self.try_(l.provisional_abstain, "k", "t", "E", "A2"))); new.start(); new.join(0.3)
+        l.resume.set(); old.join(T); new.join(T)
+        self.assertEqual((box["old"], box["new"]), (True, "PROVISIONAL"))
+        self.assertEqual((l._provisional.get(("k", "t")), l._prov_attempt.get(("k", "t")), l._ids.get("E")), ("E", "A2", ("k", "t", "PROVISIONAL")))      # unlocked: the old removal deleted A2's marker, token and index entry
+
     def test_ledger_level_compare_and_removal_is_atomic_under_many_threads(self):
         l = ShadowLedger(); l.expect("k", "t"); bad = []; errs = []
         def churn(i):

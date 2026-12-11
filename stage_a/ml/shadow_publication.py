@@ -189,9 +189,9 @@ class ShadowPublisher:
         return got
     def trigger(self, logical_key, trigger_id):
         self._need(); slot = (logical_key, trigger_id)
-        cur = self._l._expected.get(slot, "ABSENT")
-        if cur == "ABSENT": raise Refusal("%s/%s" % slot, code="SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
-        if cur is not None: return cur[1]                                                                 # terminal exists: a retry calls neither model nor sink
+        kind, cur = self._l.slot_state(logical_key, trigger_id)                                           # ledger-owned, locked, detached snapshot (no access to the mutable maps)
+        if kind == "ABSENT": raise Refusal("%s/%s" % slot, code="SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
+        if kind == "TERMINAL": return cur[1]                                                                 # terminal exists: a retry calls neither model nor sink
         rk = self._recorded_key(_gid(logical_key, trigger_id))                                             # the logical slot (s18/s32.C) is read FIRST; the current id derivation is NOT consulted when an original key is recorded
         bound = rk is not None; eid = rk if bound else self._eid(logical_key, trigger_id)               # s28.D record key may differ with the generation; a new key is derived only on the fresh / released-clean path
         st, got = self._readback(eid)                                                                      # R52: HISTORICAL publication is resolved BEFORE the current fence is consulted: a committed event (earlier unknown outcome, restart, fresh ledger) is recorded PUBLISHED and never re-decided from today's fence (the fence is current lifecycle state, annotated separately, not a rewrite of what was durably published, p323/324/327)
