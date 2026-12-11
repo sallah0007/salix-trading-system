@@ -8,10 +8,12 @@ from stage_a.tracker.atomic_publication import AtomicRecordStore
 def code(f, *a, **k):
     try: f(*a, **k)
     except Refusal as e: return e.code
+SYN_NS = "SYNTHETIC-ISOLATED-NAMESPACE-TEST-ONLY"      # synthetic attestation; no real provider or store is qualified by it
 SCHED = [("k", "t1"), ("k", "t2"), ("k", "t3"), ("k", "t4")]       # TEST schedule only; no source defines one
 class Sink:
     """TEST idempotent sink (in-memory): commit lands the record; `fail_before` raises BEFORE landing, `fail_after` raises AFTER landing (unknown outcome); `unreadable` makes readback raise."""
-    def __init__(self): self.store = {}; self.commits = []; self.fail_before = set(); self.fail_typed = set(); self.fail_after = set(); self.unreadable = False
+    def __init__(self): self.store = {}; self.commits = []; self.fail_before = set(); self.fail_typed = set(); self.fail_after = set(); self.unreadable = False; self.ns = SYN_NS
+    def attested_namespace(self): return self.ns                                   # SYNTHETIC owner/provider assertion; code only compares it
     def commit(self, eid, payload):
         self.commits.append(eid)
         if eid in self.fail_typed: raise Refusal(eid, code="SINK_TYPED_PRE_WRITE_DENIAL")
@@ -24,7 +26,8 @@ class Sink:
         return self.store.get(eid)
 class TermStore:
     """TEST idempotent terminal store (in-memory dict) for MODEL_ABSTAINED / LIFECYCLE_FENCED: commit(eid, disposition, detail) / readback(eid) -> (disposition, detail)|None. Synthetic; not a provider."""
-    def __init__(self): self.store = {}; self.commits = []
+    def __init__(self): self.store = {}; self.commits = []; self.ns = SYN_NS
+    def attested_namespace(self): return self.ns                                   # SYNTHETIC owner/provider assertion; code only compares it
     def commit(self, eid, out, detail):
         self.commits.append(eid)
         if eid in self.store and self.store[eid] != (out, detail): raise RuntimeError("different terminal")
@@ -40,7 +43,6 @@ def BM(ref, fn):
     """SYNTHETIC model-resolution boundary: returns a ResolvedModel LABELLED `ref` regardless of the reference requested (the publisher must check the echo)."""
     return lambda req: ResolvedModel(ref, fn)
 ELIG_OK = lambda k, t, e: ("PASS", "PASS", GEN)      # SYNTHETIC resolver: a test double, not a lifecycle-ledger reconstruction
-SYN_NS = "SYNTHETIC-ISOLATED-NAMESPACE-TEST-ONLY"      # synthetic attestation; no real provider or store is qualified by it
 class Rig:
     def __init__(self, fenced=(), verdicts=None, sched=SCHED, eid=None):
         self.l = ShadowLedger(); self.sink = Sink(); self.term = TermStore(); self.gate = ObjectStoreEventGate(InMemoryObjectStore()); self.gate.qualify_isolated(SYN_NS); self.calls = []; self.fenced = set(fenced); self.v = verdicts or {}
@@ -121,9 +123,9 @@ class Caller(unittest.TestCase):
             n[0] += 1; return {"p": "DIFFERENT"} if n[0] == 2 else orig(eid)
         r3.sink.readback = rb; self.assertEqual(code(r3.p.trigger, "k", "t1"), "SHADOW_SINK_DIFFERENT_PAYLOAD"); self.assertEqual(r3.l.coverage("k"), (0, 4))
     def test_the_real_atomic_record_store_is_an_idempotent_sink(self):
-        a = AtomicRecordStore(InMemoryObjectStore(), required_fields=frozenset({"event_id", "payload"})); s = AtomicRecordSink(a); self.assertIsNone(s.readback("e1")); s.commit("e1", {"x": 1}); s.commit("e1", {"x": 1}); self.assertEqual(s.readback("e1"), {"x": 1})
+        a = AtomicRecordStore(InMemoryObjectStore(), required_fields=frozenset({"event_id", "payload"})); s = AtomicRecordSink(a, SYN_NS); self.assertIsNone(s.readback("e1")); s.commit("e1", {"x": 1}); s.commit("e1", {"x": 1}); self.assertEqual(s.readback("e1"), {"x": 1})
         with self.assertRaises(Exception): s.commit("e1", {"x": 2})                                                                                                                           # different payload under one idempotency key is an integrity failure
-        r = Rig(); r.p._sink = AtomicRecordSink(a); r.p.declare_schedule(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.p._sink.readback("E-k-t1"), {"p": "t1"})
+        r = Rig(); r.p._sink = AtomicRecordSink(a, SYN_NS); r.p.declare_schedule(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.p._sink.readback("E-k-t1"), {"p": "t1"})
     # ---- R52: historical publication is resolved BEFORE the current fence ----------------------------------------------------------------------------------------------------------------
     def _fresh(self, r):
         """FRESH ledger + publisher OBJECTS (not a process restart): SAME deterministic event id, SAME in-memory sink, terminal store and fence state."""
@@ -141,7 +143,7 @@ class Caller(unittest.TestCase):
     def test_fresh_restart_with_an_unreadable_sink_and_a_fence_stays_unknown_and_with_the_real_atomic_store_the_fact_survives(self):
         r = Rig(); r.p.declare_schedule(); r.p.trigger("k", "t1"); r.fenced.add("t1"); r.sink.unreadable = True; l, p, calls = self._fresh(r)
         self.assertEqual(code(p.trigger, "k", "t1"), "SHADOW_PUBLICATION_OUTCOME_UNKNOWN"); self.assertEqual((l.fenced("k"), calls), ([], []))
-        a = AtomicRecordStore(InMemoryObjectStore(), required_fields=frozenset({"event_id", "payload"})); s = AtomicRecordSink(a); r2 = Rig(); r2.p._sink = s; r2.p.declare_schedule(); self.assertEqual(r2.p.trigger("k", "t1"), "PUBLISHED"); r2.fenced.add("t1")
+        a = AtomicRecordStore(InMemoryObjectStore(), required_fields=frozenset({"event_id", "payload"})); s = AtomicRecordSink(a, SYN_NS); r2 = Rig(); r2.p._sink = s; r2.p.declare_schedule(); self.assertEqual(r2.p.trigger("k", "t1"), "PUBLISHED"); r2.fenced.add("t1")
         r2.sink = s; l2, p2, c2 = self._fresh(r2); self.assertEqual(p2.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((l2.coverage("k"), c2, s.readback("E-k-t1")), ((1, 4), [], {"p": "t1"}))
     def test_a_genuine_fence_before_any_commit_still_fences_with_no_model_and_no_sink_effect_and_unrelated_slots_publish(self):
         r = Rig(fenced={"t1"}); r.p.declare_schedule(); self.assertEqual(r.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual((r.calls, r.sink.commits, r.l.fenced("k")), ([], [], ["t1"])); self.assertEqual(r.p.trigger("k", "t2"), "PUBLISHED")

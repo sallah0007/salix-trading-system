@@ -36,22 +36,30 @@ class ObjectStoreEventGate:
         if g is None: raise Refusal(eid, code="SHADOW_GATE_CLAIM_NOT_READABLE")
         return json.loads(g[0])["o"], self._decision(eid), acquired
     def qualify_isolated(self, namespace_ref):
-        """The BINDING OWNER's explicit, create-only attestation that this gate's record-id binding space is the ONLY authority for a write namespace (sink + terminal store) provisioned for it, so an empty read there is meaningful. Refused (fail closed) if ANY gate record already exists under this prefix: pre-existing, unbound history cannot be proven migrated, and no migration is invented here. The ref is OPAQUE and supplied; this method cannot verify the physical isolation of the stores (that is the owner's attestation). A second call returns the first ref; a different ref is refused."""
+        """The BINDING OWNER's explicit, opaque attestation that this gate's record-id binding space is the only authority for the write namespace (sink + terminal store) provisioned for it. It is a MARKER-FIRST protocol over the existing CAS port, NOT an atomic emptiness proof: (1) create-only marker in state PENDING (a PENDING/REJECTED/REVOKED namespace is never qualified, so this publisher family refuses every fresh path); (2) list the prefix; any other record -> marker REJECTED, refused; (3) CAS PENDING -> QUALIFIED; (4) list again; a record that appeared in the window -> marker REVOKED, refused. REQUIRED, NOT CHECKED BY CODE (an explicit held prerequisite): exclusive/quiescent ownership of the gate prefix and of BOTH effect channels while qualifying (no writer outside this publisher family, no legacy writer), an AUTHORITATIVE complete `list_prefix` (a stale/partial listing cannot be detected), and that the channels really are the namespace the ref names. A foreign writer that violates quiescence after step 4 is not detectable here. No migration protocol exists or is implied. Re-running with the same ref resumes a PENDING marker."""
         if not (isinstance(namespace_ref, str) and namespace_ref): raise Refusal("namespace", code="SHADOW_GATE_KEY_INVALID")
-        k = "%s/namespace" % self._p; g = self._s.get(k)
-        if g is None:
-            if [x for x in self._s.list_prefix(self._p + "/") if x != k]: raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_NOT_EMPTY")
-            self._s.put_if_absent(k, json.dumps({"ref": namespace_ref}).encode()); g = self._s.get(k)
-        got = None if g is None else json.loads(g[0]).get("ref")
-        if got != namespace_ref: raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_MISMATCH")
-        return got
+        k = "%s/namespace" % self._p
+        if self._s.get(k) is None: self._s.put_if_absent(k, json.dumps({"ref": namespace_ref, "st": "PENDING"}).encode())
+        g = self._s.get(k)
+        if g is None: raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_NOT_READABLE")
+        rec = json.loads(g[0])
+        if rec.get("ref") != namespace_ref: raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_MISMATCH")
+        st = rec.get("st"); others = lambda: [x for x in self._s.list_prefix(self._p + "/") if x != k]
+        if st == "QUALIFIED": return namespace_ref
+        if st != "PENDING": raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_NOT_EMPTY")                  # REJECTED / REVOKED / unknown legacy marker: never qualified, never repaired here
+        def set_state(state, etag):
+            if not self._s.put_if_match(k, json.dumps({"ref": namespace_ref, "st": state}).encode(), etag): raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_QUALIFY_LOST")
+        if others(): set_state("REJECTED", g[1]); raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_NOT_EMPTY")
+        set_state("QUALIFIED", g[1]); g2 = self._s.get(k)
+        if others(): set_state("REVOKED", g2[1]); raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_NOT_EMPTY")
+        return namespace_ref
     def namespace_ref(self):
-        """-> the attested namespace ref, or None when the gate was never qualified (legacy/unqualified: the publisher holds every fresh effect path)."""
+        """-> the attested namespace ref ONLY when the marker is QUALIFIED; None for never-attested, PENDING, REJECTED, REVOKED or legacy-format markers (the publisher holds every fresh effect path)."""
         g = self._s.get("%s/namespace" % self._p)
         if g is None: return None
-        v = json.loads(g[0]).get("ref")
+        rec = json.loads(g[0]); v = rec.get("ref")
         if not (isinstance(v, str) and v): raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_MALFORMED")
-        return v
+        return v if rec.get("st") == "QUALIFIED" else None
     def bind_record(self, rid, slot):
         """-> the logical slot the opaque prediction-record id `rid` is bound to. Create-if-absent (existing CAS); an existing binding is returned unchanged and NEVER replaced or released (no takeover exists). This is the shared authority for the one-record-id-to-one-slot duty (ML V1.16 s28.D / s18): it spans workers and fresh ledgers, unlike a process-local dictionary."""
         if not (isinstance(slot, str) and slot): raise Refusal("slot", code="SHADOW_GATE_KEY_INVALID")

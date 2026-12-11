@@ -29,7 +29,10 @@ def _h(payload):
 
 class AtomicRecordSink:
     """Adapter from the existing owning atomic publication store (`tracker.atomic_publication.AtomicRecordStore`: body at a content address, visible only through ONE put_if_absent pointer under the idempotency key = the event id)."""
-    def __init__(self, atomic_store): self._a = atomic_store
+    def __init__(self, atomic_store, namespace_ref=None): self._a = atomic_store; self._ns = namespace_ref
+    def attested_namespace(self):
+        """The OPAQUE namespace ref the binding owner attests for this store (supplied; code only compares it with the gate's). None = unattested: the publisher holds every fresh path."""
+        return self._ns
     def commit(self, event_id, payload): return self._a.publish(event_id, {"event_id": event_id, "payload": payload})
     def readback(self, event_id):
         r = self._a.read(event_id); return None if r is None else r["payload"]
@@ -151,10 +154,16 @@ class ShadowPublisher:
         if owner is None: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_MISSING_HELD")
         if owner != gid: raise Refusal(eid, code="SHADOW_EVENT_ID_CONFLICT")
     def _need_namespace(self):
-        """An EMPTY readback proves nothing about old, unbound history. A fresh effect path is allowed only under a gate whose binding owner attested an isolated namespace (`qualify_isolated`); otherwise HELD before any claim, binding, model or effect. No migration, freshness proof or adoption of unbound legacy evidence is invented."""
+        """An EMPTY readback proves nothing about old, unbound history. A fresh effect path is allowed only when (1) the gate was attested QUALIFIED for an opaque namespace ref and (2) the sink AND the terminal store each PRESENT that same ref (`attested_namespace()`). What code checks: presence and equality of the three opaque refs on every fresh path, before any claim/binding/model/effect. What code cannot check (provider/owner assertions, see `qualify_isolated`): that a store's presented ref is truthful, that the namespace was empty or quiescent, that the listing was complete. A missing accessor or any mismatch (sink-only, terminal-only or pair substitution) is HELD. No migration, freshness proof, adoption of unbound legacy evidence or takeover is invented."""
         try: ref = self._gate.namespace_ref()
         except Exception: raise Refusal("namespace", code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
         if not (isinstance(ref, str) and ref): raise Refusal("namespace", code="SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD")
+        for name, ch in (("sink", self._sink), ("terminal_store", self._term)):
+            fn = getattr(ch, "attested_namespace", None)
+            if not callable(fn): raise Refusal(name, code="SHADOW_EVENT_CHANNEL_NAMESPACE_UNATTESTED_HELD")
+            try: got = fn()
+            except Exception: raise Refusal(name, code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
+            if got != ref: raise Refusal(name, code="SHADOW_EVENT_CHANNEL_NAMESPACE_MISMATCH_HELD")
     def _release(self, gid, tok):
         try: self._gate.release(gid, tok)
         except Exception: pass                                                                             # a release that fails leaves the claim HELD (fail-closed)

@@ -6,7 +6,7 @@ from stage_a.ml.shadow_ledger import ShadowLedger
 from stage_a.ml.shadow_publication import ShadowPublisher, ResolvedModel
 from stage_a.ml.shadow_event_gate import ObjectStoreEventGate
 from stage_a.storage.object_store import InMemoryObjectStore
-from .test_r50_shadow_publication import BM, Rig, SCHED, GEN, ELIG_OK
+from .test_r50_shadow_publication import BM, Rig, SCHED, GEN, ELIG_OK, SYN_NS, Sink, TermStore
 
 G = lambda t: json.dumps(["k", t])           # the gate key = the logical slot
 def code(f, *a, **k):
@@ -367,5 +367,73 @@ class LegacyMixedHistory(unittest.TestCase):
     def test_unreadable_namespace_authority_is_held_and_a_properly_qualified_synthetic_control_proceeds(self):
         a = Rig(); a.p.declare_schedule(); a.gate.namespace_ref = lambda: (_ for _ in ()).throw(RuntimeError("down")); self.assertEqual(code(a.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_BINDING_UNKNOWN"); self.assertEqual((effects(a), a.gate.read(G("t1"))), (([], [], []), None))
         c = Rig(); c.p.declare_schedule(); self.assertEqual(c.gate.namespace_ref(), "SYNTHETIC-ISOLATED-NAMESPACE-TEST-ONLY"); self.assertEqual(c.p.trigger("k", "t1"), "PUBLISHED")     # SYNTHETIC attested control: the fresh path works
+
+
+class ChannelScope(unittest.TestCase):
+    """SYNTHETIC. What CODE checks: the gate is attested QUALIFIED for an opaque ref and BOTH effect channels present that same ref (presence + equality, before any claim/binding/model/effect). What code CANNOT check: that a channel's presented ref is truthful. A copied label is not physical provenance."""
+    def _mixed(self, sink=None, term=None, gate_from=None):
+        A = Rig(); B = Rig(); B.sink.store["E-SHARED"] = {"p": "old"}; B.sink.commits.append("E-SHARED"); B.sink.ns = "NS-B"; B.term.ns = "NS-B"                    # stores B carry an OLDER unbound effect X and their own namespace
+        sink = {"A": A.sink, "B": B.sink}[sink or "B"]; term = {"A": A.term, "B": B.term}[term or "B"]
+        p = ShadowPublisher(A.l, schedule=SCHED, fence=lambda k, t: False, event_id=SHARED, model_resolver=BM(GEN, A.model), sink=sink, historical_eligibility=ELIG_OK, terminal_store=term, event_gate=A.gate, worker_id="W9"); p.declare_schedule()
+        B.sink.readback = lambda e: None; B.term.readback = lambda e: None                                                                                   # stale-empty reads of the old effect
+        return A, B, p
+    def _snap(self, A, B): return (sorted(A.gate._s.list_prefix("shadow_gate/")), dict(A.sink.store), dict(B.sink.store), dict(A.term.store), dict(B.term.store), list(A.sink.commits), list(B.sink.commits), list(A.term.commits), list(B.term.commits))
+    def test_sink_only_terminal_only_and_pair_substitution_are_held_before_any_claim_binding_or_effect(self):
+        for sink, term in (("B", "A"), ("A", "B"), ("B", "B")):
+            A, B, p = self._mixed(sink, term); before = self._snap(A, B)
+            self.assertEqual(code(p.trigger, "k", "t2"), "SHADOW_EVENT_CHANNEL_NAMESPACE_MISMATCH_HELD", (sink, term)); self.assertEqual((self._snap(A, B), A.calls, B.calls, A.gate.record_slot("E-SHARED")), (before, [], [], None))
+    def test_an_absent_or_failing_attestation_accessor_is_held(self):
+        for which in ("sink", "term"):
+            A = Rig(); A.p.declare_schedule(); before = sorted(A.gate._s.list_prefix("shadow_gate/"))
+            class Bare:
+                def __init__(self, inner): self._i = inner
+                def commit(self, *a): return self._i.commit(*a)
+                def readback(self, *a): return self._i.readback(*a)
+            class Boom(Bare):
+                def attested_namespace(self): raise RuntimeError("down")
+            for wrap, want in ((Bare, "SHADOW_EVENT_CHANNEL_NAMESPACE_UNATTESTED_HELD"), (Boom, "SHADOW_EVENT_ID_BINDING_UNKNOWN")):
+                if which == "sink": A.p._sink = wrap(A.sink)
+                else: A.p._term = wrap(A.term)
+                self.assertEqual(code(A.p.trigger, "k", "t1"), want); self.assertEqual((sorted(A.gate._s.list_prefix("shadow_gate/")), effects(A)), (before, ([], [], [])))
+                A.p._sink, A.p._term = A.sink, A.term
+    def test_matching_synthetic_control_publishes_and_restarts_with_the_persisted_key(self):
+        A = Rig(); A.p.declare_schedule(); self.assertEqual(A.p.trigger("k", "t1"), "PUBLISHED"); b = peer(A, "W2"); b.p._eid = lambda k, t: (_ for _ in ()).throw(RuntimeError("id provider down")); self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((b.calls, A.sink.commits), ([], ["E-k-t1"]))
+    def test_LIMIT_a_copied_label_is_a_provider_assertion_not_provenance(self):
+        A, B, p = self._mixed("B", "B"); B.sink.ns = B.term.ns = SYN_NS                                                                                       # stores B simply REPEAT the attested label
+        with self.assertRaises(RuntimeError): p.trigger("k", "t2")                                                                                       # it passes every label check and REACHES the commit on the older store (the double then refuses the different payload): code compares labels only; truthfulness is the binding owner's attestation (see qualify_isolated)
+
+class HookStore(InMemoryObjectStore):
+    def __init__(self): super().__init__(); self.after_marker = None; self.before_match = None; self.lie = False
+    def put_if_absent(self, k, d):
+        r = super().put_if_absent(k, d)
+        if r and k.endswith("/namespace") and self.after_marker: h, self.after_marker = self.after_marker, None; h()
+        return r
+    def put_if_match(self, k, d, e):
+        if self.before_match: h, self.before_match = self.before_match, None; h()
+        return super().put_if_match(k, d, e)
+    def list_prefix(self, pre): return [] if self.lie else super().list_prefix(pre)
+
+class QualificationWindow(unittest.TestCase):
+    """qualify_isolated is a marker-first PROTOCOL over the existing CAS port, not an atomic emptiness proof."""
+    def _pub(self, g):
+        r = Rig(); r.gate = g; r.p._gate = g; r.p.declare_schedule(); return r
+    def test_a_claim_inserted_after_the_marker_and_before_the_listing_is_seen_and_the_namespace_is_never_qualified(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); st.after_marker = lambda: g.claim("e", "L#1", "K")
+        self.assertEqual(code(g.qualify_isolated, SYN_NS), "SHADOW_GATE_NAMESPACE_NOT_EMPTY"); self.assertIsNone(g.namespace_ref()); self.assertEqual(json.loads(st.get("shadow_gate/namespace")[0])["st"], "REJECTED"); self.assertEqual(code(g.qualify_isolated, SYN_NS), "SHADOW_GATE_NAMESPACE_NOT_EMPTY")   # REJECTED (never transiently QUALIFIED) by the FIRST listing
+        r = self._pub(g); self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD"); self.assertEqual(effects(r), ([], [], []))
+    def test_a_claim_inserted_between_the_first_listing_and_the_qualifying_write_is_caught_by_the_second_listing_and_revoked(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); st.before_match = lambda: g.claim("e", "L#1", "K")
+        self.assertEqual(code(g.qualify_isolated, SYN_NS), "SHADOW_GATE_NAMESPACE_NOT_EMPTY"); self.assertIsNone(g.namespace_ref()); self.assertEqual(json.loads(st.get("shadow_gate/namespace")[0])["st"], "REVOKED")
+        r = self._pub(g); self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD"); self.assertEqual(effects(r), ([], [], []))
+    def test_a_crashed_PENDING_marker_is_unqualified_and_resumes_only_with_the_same_ref(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); st.put_if_absent("shadow_gate/namespace", json.dumps({"ref": SYN_NS, "st": "PENDING"}).encode())
+        self.assertIsNone(g.namespace_ref()); self.assertEqual(code(g.qualify_isolated, "OTHER"), "SHADOW_GATE_NAMESPACE_MISMATCH"); self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS); self.assertEqual(g.namespace_ref(), SYN_NS)
+        st2 = HookStore(); st2.put_if_absent("shadow_gate/namespace", json.dumps({"ref": SYN_NS}).encode()); g2 = ObjectStoreEventGate(st2); self.assertIsNone(g2.namespace_ref()); self.assertEqual(code(g2.qualify_isolated, SYN_NS), "SHADOW_GATE_NAMESPACE_NOT_EMPTY")   # a legacy-format marker is never promoted
+    def test_LIMIT_a_stale_or_partial_listing_and_a_post_qualification_foreign_writer_are_not_detectable_prerequisites(self):
+        st = HookStore(); g = ObjectStoreEventGate(st); g.claim("e", "L#1", "K"); st.lie = True                                                              # the port LIES (empty listing over real history)
+        self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS)                                                                                                  # code cannot tell: an authoritative complete listing is an explicit prerequisite, not a runtime proof
+        st2 = HookStore(); g2 = ObjectStoreEventGate(st2); g2.qualify_isolated(SYN_NS); g2.claim("e", "L#1", "K"); self.assertEqual(g2.namespace_ref(), SYN_NS)     # a writer violating quiescence AFTER qualification is not detected either
+    def test_a_clean_quiescent_qualification_succeeds_and_is_idempotent(self):
+        g = ObjectStoreEventGate(HookStore()); self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS); self.assertEqual(g.qualify_isolated(SYN_NS), SYN_NS); self.assertEqual(g.namespace_ref(), SYN_NS)
 
 if __name__ == "__main__": unittest.main()
