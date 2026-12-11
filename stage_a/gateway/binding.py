@@ -34,10 +34,13 @@ def independent_view(tables, entry) -> dict:
     d = {f: getattr(entry, f) for f in ANNEX_XII_FIELDS}
     for f in ("fit_generation_ref", "source_or_causal_policy_ref", "bound_health_resolution_ref", "canonical_transition_ref"): d[f] = _xref(tables, d[f])
     d["data_vintage_mode"] = _enum(tables, "DATA_VINTAGE_MODE", d["data_vintage_mode"]); d["chain_status_at_bind"] = _enum(tables, "CHAIN_STATUS", d["chain_status_at_bind"])
+    if type(d["omissions_exclusions_reason_codes"]) is not tuple: raise Refusal("omissions container", code="OMISSION_MALFORMED")      # exact tuple: a subclass/list whose iteration differs between reads cannot show the verifier other items than the consumer later reads
     om = []
     for v in d["omissions_exclusions_reason_codes"]:
-        if not (isinstance(v, tuple) and v): raise Refusal("omission tag", code="OMISSION_MALFORMED")
-        om.append(("ENUM", v[1], _enum(tables, v[1], v[2])) if v[0] == "ENUM" and len(v) == 3 else ("REF", _xref(tables, v[1])) if v[0] == "REF" and len(v) == 2 else (_ for _ in ()).throw(Refusal("omission tag", code="OMISSION_MALFORMED")))
+        if type(v) is not tuple or not v or type(v[0]) is not str: raise Refusal("omission tag", code="OMISSION_MALFORMED")      # exact tuple + exact-str tag BEFORE branch selection / normalization (the producer's own contract)
+        tag = v[0]
+        if tag == "ENUM" and len(v) == 3 and (type(v[1]) is not str or type(v[2]) is not str): raise Refusal("omission enum payload", code="OMISSION_MALFORMED")
+        om.append(("ENUM", v[1], _enum(tables, v[1], v[2])) if tag == "ENUM" and len(v) == 3 else ("REF", _xref(tables, v[1])) if tag == "REF" and len(v) == 2 else (_ for _ in ()).throw(Refusal("omission tag", code="OMISSION_MALFORMED")))
     d["omissions_exclusions_reason_codes"] = om
     return d
 

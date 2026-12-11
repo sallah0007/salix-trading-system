@@ -42,10 +42,12 @@ def _sym(enums, name, symbol):
     if t is None or symbol not in t: raise ValueError("symbol not in table: %s.%s" % (name, symbol))
     return t[symbol]
 def _tagged(enums, v):
-    """('ENUM', set_name, code) | ('REF', ref). Any other tag is refused (the producer refuses it too)."""
-    if type(v) is not tuple or not v: raise ValueError("tag")
-    if v[0] == "ENUM" and len(v) == 3: return b"\x01" + _code(enums, v[1], v[2])
-    if v[0] == "REF" and len(v) == 2: return b"\x02" + _ref(v[1])
+    """('ENUM', set_name, code) | ('REF', ref). The REPRESENTATION is validated before any branch is selected: an exact tuple whose tag is an exact `str` (no tuple subclass, no str subclass or other object whose
+    equality could impersonate a tag); then the exact branch arity. Any other tag or shape is refused (the producer refuses it too)."""
+    if type(v) is not tuple or not v or type(v[0]) is not str: raise ValueError("tag")
+    tag = v[0]
+    if tag == "ENUM" and len(v) == 3 and type(v[1]) is str: return b"\x01" + _code(enums, v[1], v[2])
+    if tag == "REF" and len(v) == 2: return b"\x02" + _ref(v[1])
     raise ValueError("unknown tag")
 def _h(b): return hashlib.sha256(b).digest()
 
@@ -72,7 +74,7 @@ def transition_hash(c, enums):
 
 def status_event_hash(s, enums):
     e = s["effective_from"]
-    if type(e) is not tuple or not e: raise ValueError("effective")                                    # discriminator: ONE step OR two endpoints; the exact arity is checked before any field is read
+    if type(e) is not tuple or not e or type(e[0]) is not str: raise ValueError("effective")           # exact tuple + exact-str discriminator BEFORE branch selection (no equality impostor); then the exact arity
     if e[0] == "STEP" and len(e) == 2: eff = b"\x01" + _u64(e[1])
     elif e[0] == "INTERVAL" and len(e) == 3 and e[2] > e[1]: eff = b"\x02" + _u64(e[1]) + _u64(e[2])
     else: raise ValueError("effective")

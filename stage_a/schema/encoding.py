@@ -107,6 +107,7 @@ def tagged_enum_or_ref(tables, v):
     if type(v) is not tuple or not v: raise Refusal("tagged union must be a non-empty tuple", code="BAD_TAGGED_UNION")
     tag = v[0]
     if type(tag) is str and tag == "ENUM" and len(v) == 3:
+        if type(v[1]) is not str or type(v[2]) is not str: raise Refusal("ENUM set/symbol must be exact str", code="BAD_TAGGED_UNION")      # no equality/hash impostor selects a table entry
         return b"\x01" + enum(tables, v[1], v[2])
     if type(tag) is str and tag == "REF" and len(v) == 2:
         return b"\x02" + ref(tables, v[1])
