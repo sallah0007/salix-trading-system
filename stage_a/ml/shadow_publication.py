@@ -10,7 +10,7 @@ Counts come only from the ledger (coverage = published / EXPECTED, missing and f
 import json, uuid
 from ..errors import Refusal
 from tracker_component.canonical import canonical_json, sha256_hex
-from .shadow_ledger import ShadowLedger
+from .shadow_ledger import ShadowLedger, ADOPT
 from .shadow_event_gate import DISPOSITIONS
 
 
@@ -178,7 +178,7 @@ class ShadowPublisher:
         return True
     def _finalize(self, k, t, eid, out, detail, tok, ctx):
         """Non-PUBLISHED terminal: EVERY ledger constraint is validated (read-only) BEFORE the terminal-store effect (R51 duty extended to the store), then store, then ledger."""
-        self._l.check_record(k, t, eid, out, detail); self._terminal_commit(k, t, eid, out, detail, ctx); self._decide(_gid(k, t), tok, out); self._l.record(k, t, eid, out, detail); return out
+        self._l.check_record(k, t, eid, out, detail, tok); self._terminal_commit(k, t, eid, out, detail, ctx); self._decide(_gid(k, t), tok, out); self._l.record(k, t, eid, out, detail, tok); return out
     def _recover_terminal(self, k, t, eid):
         """A non-PUBLISHED terminal already in the supplied store is recorded and returned with NO model/sink effect; an unreadable store is UNKNOWN (never 'no terminal')."""
         if self._term is None: raise Refusal("terminal_store", code="SHADOW_TERMINAL_STORE_HELD")          # no store = an earlier non-PUBLISHED terminal is UNKNOWABLE, never proof that none exists: held before any model/publication effect
@@ -197,20 +197,20 @@ class ShadowPublisher:
         st, got = self._readback(eid)                                                                      # R52: HISTORICAL publication is resolved BEFORE the current fence is consulted: a committed event (earlier unknown outcome, restart, fresh ledger) is recorded PUBLISHED and never re-decided from today's fence (the fence is current lifecycle state, annotated separately, not a rewrite of what was durably published, p323/324/327)
         if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved receipt is neither "published" nor "never published": it cannot be FENCED either
         if got is not None:
-            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED")                                # read-only ledger constraints first (e.g. a shared global event id is a conflict, not an adoption)
+            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT)                                # read-only ledger constraints first (e.g. a shared global event id is a conflict, not an adoption)
             if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")                 # landed evidence with NO original-key binding (no record, or a released claim) is foreign/ambiguous: held, never adopted
             self._check_bound(_gid(logical_key, trigger_id), eid)
             if self._recover_terminal(logical_key, trigger_id, eid) is not None: raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")          # s32.C: two different terminals for one logical event
             pend = self._pending.get(slot)
             if pend is not None and pend[1] != _h(got): raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
-            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED"); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop(slot, None); return "PUBLISHED"
+            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._pending.pop(slot, None); return "PUBLISHED"
         prior = self._recover_terminal(logical_key, trigger_id, eid)
         if prior is not None:
-            self._l.check_record(logical_key, trigger_id, eid, prior[0])
+            self._l.check_record(logical_key, trigger_id, eid, prior[0], "", ADOPT)
             if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")
             self._check_bound(_gid(logical_key, trigger_id), eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
-            self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
+            self._l.check_record(logical_key, trigger_id, eid, prior[0], "", ADOPT); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); return prior[0]
         self._need_namespace()
         gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
         self._own_fresh(gid, tok, eid); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
@@ -219,7 +219,7 @@ class ShadowPublisher:
             return self._owned(logical_key, trigger_id, eid, slot, gid, tok, ctx)
         except BaseException as e:
             if not ctx["eff"] and not (isinstance(e, Refusal) and e.code in _KEEP_HELD):
-                if self._release(gid, tok) and ctx.get("prov"): self._l.discard_provisional(slot[0], slot[1], ctx["prov"])      # R57: a CLEAN pre-effect exit leaves no durable trace, so the same-process view must not keep a marker a fresh ledger would not have
+                if self._release(gid, tok) and ctx.get("prov"): self._l.discard_provisional(slot[0], slot[1], ctx["prov"], tok)      # R57: a CLEAN pre-effect exit leaves no durable trace, so the same-process view must not keep a marker a fresh ledger would not have
             raise
     def _owned(self, logical_key, trigger_id, eid, slot, gid, tok, ctx):
         if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "", tok, ctx)          # genuine fence BEFORE any first commit: no model, no sink write
@@ -227,11 +227,11 @@ class ShadowPublisher:
         verdict = model.run(slot)
         if not (isinstance(verdict, tuple) and len(verdict) == 2 and verdict[0] in ("PUBLISH", "ABSTAIN")): raise Refusal("model", code="SHADOW_MODEL_VERDICT_MALFORMED")
         if verdict[0] == "ABSTAIN":
-            self._l.provisional_abstain(logical_key, trigger_id, eid); ctx["prov"] = eid
+            self._l.provisional_abstain(logical_key, trigger_id, eid, tok); ctx["prov"] = eid
             out = "LIFECYCLE_FENCED" if self._fenced(logical_key, trigger_id) else "MODEL_ABSTAINED"
             return self._finalize(logical_key, trigger_id, eid, out, str(verdict[1]), tok, ctx)
         if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "", tok, ctx)          # fence after compute, before the commit
-        self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED")                                    # R51: every ledger constraint is known BEFORE the side effect (sealed key, global event id, provisional, terminal)
+        self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", tok)                           # R51: every ledger constraint is known BEFORE the side effect (sealed key, global event id, provisional, terminal)
         h = _h(verdict[1]); self._pending[slot] = (eid, h)
         ctx["eff"] = True
         try: self._sink.commit(eid, verdict[1])                                                            # commit FIRST; PUBLISHED is recorded only after it is known to have landed
@@ -240,4 +240,4 @@ class ShadowPublisher:
             if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # slot stays UNKNOWN (pending kept)
             if got is None: raise                                                                              # absent NOW is not final non-commit: a pending write may still land; the claim stays HELD
             if _h(got) != h: raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
-        self._decide(gid, tok, "PUBLISHED"); self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop(slot, None); return "PUBLISHED"
+        self._decide(gid, tok, "PUBLISHED"); self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", tok); self._pending.pop(slot, None); return "PUBLISHED"
