@@ -337,6 +337,35 @@ class CrossSlotRecordId(unittest.TestCase):
         a = Rig(); a.p.declare_schedule(); b = peer(a, "W2"); self.assertEqual(a.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(b.p.trigger("k", "t2"), "PUBLISHED")
         self.assertEqual((a.sink.commits, a.gate.record_slot("E-k-t1"), a.gate.record_slot("E-k-t2")), (["E-k-t1", "E-k-t2"], G("t1"), G("t2")))
     def test_the_binding_is_create_only_and_never_replaced(self):
-        g = ObjectStoreEventGate(InMemoryObjectStore()); self.assertEqual(g.bind_record("r", "S1"), "S1"); self.assertEqual(g.bind_record("r", "S2"), "S1"); self.assertEqual(g.record_slot("r"), "S1"); self.assertIsNone(g.record_slot("other"))
+        g = ObjectStoreEventGate(InMemoryObjectStore()); g.qualify_isolated("SYN-NS"); self.assertEqual(g.bind_record("r", "S1"), "S1"); self.assertEqual(g.bind_record("r", "S2"), "S1"); self.assertEqual(g.record_slot("r"), "S1"); self.assertIsNone(g.record_slot("other"))
+
+
+class LegacyMixedHistory(unittest.TestCase):
+    """SYNTHETIC. Pre-existing (legacy) history has NO record-to-slot binding; an EMPTY read cannot prove an id is fresh across old effects. Without an attested isolated binding namespace every fresh effect path is HELD before any claim/binding/model/effect. No migration, freshness proof, adoption of unbound legacy evidence or takeover is invented; the binding owner is the function that provisions the sink/terminal namespace with the gate (Platform/ML), and it must attest isolation or reconcile a complete prior binding set."""
+    def _legacy(self):
+        a = Rig(); a.gate = ObjectStoreEventGate(InMemoryObjectStore()); a.p._gate = a.gate                                          # NO qualification marker: the gate was never attested isolated
+        a.gate.claim(G("t1"), "OLD#1", "E-SHARED"); a.gate.decide(G("t1"), "OLD#1", "PUBLISHED"); a.sink.store["E-SHARED"] = {"p": "legacy"}; a.sink.commits.append("E-SHARED")   # slot A: legitimate older claim/decision/effect, unbound
+        return a
+    def _snap(self, a): return (sorted(a.gate._s.list_prefix("shadow_gate/")), dict(a.sink.store), dict(a.term.store), list(a.sink.commits), list(a.term.commits))
+    def test_mixed_history_with_stale_empty_reads_is_refused_before_any_claim_binding_or_effect(self):
+        a = self._legacy(); b = peer(a, "W2", verdicts={"t2": ("ABSTAIN", "y")}); b.p._eid = SHARED; before = self._snap(a)
+        sink_rb, term_rb = a.sink.readback, a.term.readback; a.sink.readback = lambda eid: None; a.term.readback = lambda eid: None                    # stale-empty views of the old effect
+        self.assertEqual(code(b.p.trigger, "k", "t2"), "SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD")
+        self.assertEqual((self._snap(a), b.calls, b.l.coverage("k"), a.gate.record_slot("E-SHARED")), (before, [], (0, 4), None))   # no new gate record (no claim, no reverse entry), no model call, no losing effect, the original decision and publication intact
+        self.assertEqual((a.gate._decision(G("t1")), a.sink.store["E-SHARED"]), ("PUBLISHED", {"p": "legacy"}))
+        c = peer(a, "W3", verdicts={"t2": ("PUBLISH", {"p": 2})}); c.p._eid = SHARED                                                         # opposite effect, same id
+        self.assertEqual(code(c.p.trigger, "k", "t2"), "SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD"); self.assertEqual(self._snap(a), before)
+        a.sink.readback, a.term.readback = sink_rb, term_rb; self.assertEqual(code(c.p.trigger, "k", "t2"), "SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD"); self.assertEqual(self._snap(a), before)        # once the old effect is VISIBLE it is held as unbound evidence, never adopted
+    def test_the_attestation_itself_is_refused_over_existing_unbound_history_and_is_create_only(self):
+        a = self._legacy(); self.assertEqual(code(a.gate.qualify_isolated, "SYN-NS"), "SHADOW_GATE_NAMESPACE_NOT_EMPTY"); self.assertIsNone(a.gate.namespace_ref())
+        g = ObjectStoreEventGate(InMemoryObjectStore()); self.assertEqual(g.qualify_isolated("SYN-NS"), "SYN-NS"); self.assertEqual(g.qualify_isolated("SYN-NS"), "SYN-NS"); self.assertEqual(code(g.qualify_isolated, "OTHER"), "SHADOW_GATE_NAMESPACE_MISMATCH")
+        self.assertEqual(code(ObjectStoreEventGate(InMemoryObjectStore()).bind_record, "r", "S"), "SHADOW_GATE_NAMESPACE_UNQUALIFIED")                  # the binding authority itself fails closed
+        g.claim("e", "A#1", "K"); h = ObjectStoreEventGate(InMemoryObjectStore()); h.claim("e", "A#1", "K"); self.assertEqual(code(h.qualify_isolated, "SYN-NS"), "SHADOW_GATE_NAMESPACE_NOT_EMPTY")
+    def test_visible_legacy_effects_stay_held_never_adopted_and_never_bound_on_recovery(self):
+        a = self._legacy(); b = peer(a, "W2"); self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_BINDING_MISSING_HELD")   # visible, unbound legacy evidence is held, never adopted
+        self.assertEqual((b.calls, b.l.coverage("k")), ([], (0, 4)))
+    def test_unreadable_namespace_authority_is_held_and_a_properly_qualified_synthetic_control_proceeds(self):
+        a = Rig(); a.p.declare_schedule(); a.gate.namespace_ref = lambda: (_ for _ in ()).throw(RuntimeError("down")); self.assertEqual(code(a.p.trigger, "k", "t1"), "SHADOW_EVENT_ID_BINDING_UNKNOWN"); self.assertEqual((effects(a), a.gate.read(G("t1"))), (([], [], []), None))
+        c = Rig(); c.p.declare_schedule(); self.assertEqual(c.gate.namespace_ref(), "SYNTHETIC-ISOLATED-NAMESPACE-TEST-ONLY"); self.assertEqual(c.p.trigger("k", "t1"), "PUBLISHED")     # SYNTHETIC attested control: the fresh path works
 
 if __name__ == "__main__": unittest.main()

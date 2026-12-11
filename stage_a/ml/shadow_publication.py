@@ -150,6 +150,11 @@ class ShadowPublisher:
         except Exception: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
         if owner is None: raise Refusal(eid, code="SHADOW_EVENT_ID_BINDING_MISSING_HELD")
         if owner != gid: raise Refusal(eid, code="SHADOW_EVENT_ID_CONFLICT")
+    def _need_namespace(self):
+        """An EMPTY readback proves nothing about old, unbound history. A fresh effect path is allowed only under a gate whose binding owner attested an isolated namespace (`qualify_isolated`); otherwise HELD before any claim, binding, model or effect. No migration, freshness proof or adoption of unbound legacy evidence is invented."""
+        try: ref = self._gate.namespace_ref()
+        except Exception: raise Refusal("namespace", code="SHADOW_EVENT_ID_BINDING_UNKNOWN")
+        if not (isinstance(ref, str) and ref): raise Refusal("namespace", code="SHADOW_EVENT_ID_NAMESPACE_UNQUALIFIED_HELD")
     def _release(self, gid, tok):
         try: self._gate.release(gid, tok)
         except Exception: pass                                                                             # a release that fails leaves the claim HELD (fail-closed)
@@ -188,6 +193,7 @@ class ShadowPublisher:
             self._check_bound(_gid(logical_key, trigger_id), eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
             self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
+        self._need_namespace()
         gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
         self._own_fresh(gid, tok, eid); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
         try:

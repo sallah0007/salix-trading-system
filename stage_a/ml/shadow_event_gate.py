@@ -35,9 +35,27 @@ class ObjectStoreEventGate:
         g = self._s.get(k)
         if g is None: raise Refusal(eid, code="SHADOW_GATE_CLAIM_NOT_READABLE")
         return json.loads(g[0])["o"], self._decision(eid), acquired
+    def qualify_isolated(self, namespace_ref):
+        """The BINDING OWNER's explicit, create-only attestation that this gate's record-id binding space is the ONLY authority for a write namespace (sink + terminal store) provisioned for it, so an empty read there is meaningful. Refused (fail closed) if ANY gate record already exists under this prefix: pre-existing, unbound history cannot be proven migrated, and no migration is invented here. The ref is OPAQUE and supplied; this method cannot verify the physical isolation of the stores (that is the owner's attestation). A second call returns the first ref; a different ref is refused."""
+        if not (isinstance(namespace_ref, str) and namespace_ref): raise Refusal("namespace", code="SHADOW_GATE_KEY_INVALID")
+        k = "%s/namespace" % self._p; g = self._s.get(k)
+        if g is None:
+            if [x for x in self._s.list_prefix(self._p + "/") if x != k]: raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_NOT_EMPTY")
+            self._s.put_if_absent(k, json.dumps({"ref": namespace_ref}).encode()); g = self._s.get(k)
+        got = None if g is None else json.loads(g[0]).get("ref")
+        if got != namespace_ref: raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_MISMATCH")
+        return got
+    def namespace_ref(self):
+        """-> the attested namespace ref, or None when the gate was never qualified (legacy/unqualified: the publisher holds every fresh effect path)."""
+        g = self._s.get("%s/namespace" % self._p)
+        if g is None: return None
+        v = json.loads(g[0]).get("ref")
+        if not (isinstance(v, str) and v): raise Refusal(self._p, code="SHADOW_GATE_NAMESPACE_MALFORMED")
+        return v
     def bind_record(self, rid, slot):
         """-> the logical slot the opaque prediction-record id `rid` is bound to. Create-if-absent (existing CAS); an existing binding is returned unchanged and NEVER replaced or released (no takeover exists). This is the shared authority for the one-record-id-to-one-slot duty (ML V1.16 s28.D / s18): it spans workers and fresh ledgers, unlike a process-local dictionary."""
         if not (isinstance(slot, str) and slot): raise Refusal("slot", code="SHADOW_GATE_KEY_INVALID")
+        if self.namespace_ref() is None: raise Refusal(rid, code="SHADOW_GATE_NAMESPACE_UNQUALIFIED")
         k = self._k("record", rid); self._s.put_if_absent(k, json.dumps({"s": slot}).encode()); return self.record_slot(rid)
     def record_slot(self, rid):
         """-> the bound logical slot, or None when no binding exists (a legacy or never-bound id: the caller holds, it never guesses)."""

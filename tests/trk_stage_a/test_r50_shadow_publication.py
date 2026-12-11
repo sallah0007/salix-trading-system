@@ -40,9 +40,10 @@ def BM(ref, fn):
     """SYNTHETIC model-resolution boundary: returns a ResolvedModel LABELLED `ref` regardless of the reference requested (the publisher must check the echo)."""
     return lambda req: ResolvedModel(ref, fn)
 ELIG_OK = lambda k, t, e: ("PASS", "PASS", GEN)      # SYNTHETIC resolver: a test double, not a lifecycle-ledger reconstruction
+SYN_NS = "SYNTHETIC-ISOLATED-NAMESPACE-TEST-ONLY"      # synthetic attestation; no real provider or store is qualified by it
 class Rig:
     def __init__(self, fenced=(), verdicts=None, sched=SCHED, eid=None):
-        self.l = ShadowLedger(); self.sink = Sink(); self.term = TermStore(); self.gate = ObjectStoreEventGate(InMemoryObjectStore()); self.calls = []; self.fenced = set(fenced); self.v = verdicts or {}
+        self.l = ShadowLedger(); self.sink = Sink(); self.term = TermStore(); self.gate = ObjectStoreEventGate(InMemoryObjectStore()); self.gate.qualify_isolated(SYN_NS); self.calls = []; self.fenced = set(fenced); self.v = verdicts or {}
         self.p = ShadowPublisher(self.l, schedule=sched, fence=lambda k, t: t in self.fenced, event_id=eid or (lambda k, t: "E-%s-%s" % (k, t)), model_resolver=BM(GEN, self.model), sink=self.sink, historical_eligibility=ELIG_OK, terminal_store=self.term, event_gate=self.gate, worker_id="W1")
     def model(self, slot):
         self.calls.append(slot[1]); v = self.v.get(slot[1], ("PUBLISH", {"p": slot[1]}))
