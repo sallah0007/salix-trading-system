@@ -32,6 +32,8 @@ Tests added in `test_r48_replica_lifecycle.py`: final makes the order audit-only
 
 **3c. Neighbouring lifecycle/commit assumptions.** Checked against the selected clauses with no change needed: single-owner HEAD and RESET_PER_EPOCH reuse (s2); the grant-revocation settle path is crash-reconciled (R49 tests); build ids replay exactly and conflicts refuse (s4); the lease path is the only deadline path and fails closed (s6). Not reassessed (out of scope for this segment, no new source): E-06 production principals, the operation-id/digest conflict table beyond report/build ids (named NOT BUILT in R48), and every item whose dependency is a real provider, principal, clock or trust anchor.
 
+**3d. Follow-up (Segment D).** The Manager showed the final-order rule was still split (settle, direct revoke, release/replace_creation, further reports). All were reproduced and fixed together; see `TRK-STAGE-A-R57-TERMINAL-ORDER-TRACE.md`, which supersedes the 3b scope statement "Not closed by this fix" for those routes.
+
 ## 4. Evidence limits
 Local tests are Coder-derived. The selection text was read as visible text, not as native-pin or raw-file equality. Nothing here certifies R7 effectiveness; the Manager's change-set receipt, the actual principals/grants/trust anchor and the time-aware primitive proof remain the actual dependencies.
 

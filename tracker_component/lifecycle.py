@@ -13,14 +13,13 @@ s6 strict A: only the GENERIC fail-closed lease interface exists here (`lease_ad
 This module changes no governance state; a merge or test pass clears no gate."""
 import copy
 from .journal_port import HeadMismatch
-from .claims import ClaimService, Refusal
+from .claims import ClaimService, Refusal, FINAL
 from .order import (CLAIM_ABANDONED, GRANT_REVOKED, ATTEMPT_ADMITTED, ATTEMPT_REJECTED, LINEAGE_REPLACED, REVIEW_DECIDED, REPORT_DISPOSITION, ORDER_REVOKED)
 from .lookup_adapter import construction_gate, INCOMPLETE_LOOKUP, DUPLICATE_OR_NEAR
 
 ISSUER, BUILDER = "issuer", "builder"
 NO_ORDER_CONSEQUENCE = frozenset({"verifier", "intake", "acceptance-origin"})
 GRANT_ROLES = frozenset({ISSUER, BUILDER}) | NO_ORDER_CONSEQUENCE
-FINAL = frozenset({"ACCEPT_FOR_REGISTRY", "REUSE_EXISTING"})
 VERDICTS = FINAL | {"REVIEW_REQUIRED"}
 
 
@@ -55,14 +54,14 @@ class ReplicaLifecycle(ClaimService):
             acted = []
             def revoke(head, oid=oid):
                 raw = self._p.orders[oid]
-                if oid in self._p.revoked or self._order_terminal(oid) or not self._order_grant_revoked(oid, raw["issued_by"]):
+                if oid in self._p.revoked or self._order_audit_only(oid) or not self._order_grant_revoked(oid, raw["issued_by"]):
                     return None, None
                 acted.append(1); return ORDER_REVOKED, {"order_id": oid, "reason": "GRANT_REVOCATION"}
             self._commit(revoke)
             for cid in [c["claim_id"] for c in self._p.claims.values() if c["order_id"] == oid]:
                 def abandon(head, cid=cid, oid=oid):
                     c = self._p.claims[cid]
-                    if c["state"] != "BOUND" or self._order_terminal(oid) or not self._order_grant_revoked(oid, self._p.orders[oid]["issued_by"]):
+                    if c["state"] != "BOUND" or self._order_audit_only(oid) or not self._order_grant_revoked(oid, self._p.orders[oid]["issued_by"]):
                         return None, None
                     acted.append(1); return CLAIM_ABANDONED, {"claim_id": cid, "reason": "GRANT_REVOCATION"}
                 self._commit(abandon)
@@ -81,8 +80,8 @@ class ReplicaLifecycle(ClaimService):
                 raise Refusal("OLD_CREATION_UNKNOWN", old_creation_id)
             st = self._p.claims[old]["state"]
             old_order = self._p.claims[old]["order_id"]
-            if st == "CONSUMED":
-                raise Refusal("OLD_LINEAGE_SUCCEEDED_REUSE_NOT_RECREATE", old_creation_id)
+            if st == "CONSUMED" or self._order_final(old_order):
+                raise Refusal("OLD_LINEAGE_SUCCEEDED_REUSE_NOT_RECREATE", old_creation_id)      # an accepted/reused order is a successful lineage whatever the claim row says (R7 s3: reuse, never recreate)
             if st == "BOUND" and old_order not in self._p.revoked and not self._order_grant_revoked(old_order, self._p.orders[old_order]["issued_by"]):
                 raise Refusal("OLD_LINEAGE_NOT_TERMINAL", old_creation_id)
             if self._p.lineage_parent.get(new_creation_id) == old_creation_id:
@@ -112,8 +111,6 @@ class ReplicaLifecycle(ClaimService):
         creation_request_id, builder_grant, correction_parent = binding["creation_request_id"], binding["builder_grant"], binding["correction_parent"]
         self._need_grant(builder_grant)
         self._verify_order(order_id, None, head.seq)
-        if self._order_final(order_id):
-            raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", order_id)      # R7 s5: audit-only once ACCEPTED/REUSED
         c = self._p.claims.get(claim_id)
         if c is None or c["order_id"] != order_id or c["request_id"] != creation_request_id:
             raise Refusal("ATTEMPT_BINDING_MISMATCH")      # CREATION_REQUEST_ID == claim request id is a CANDIDATE reading
@@ -126,6 +123,8 @@ class ReplicaLifecycle(ClaimService):
             if prev.get("deadline_ref") != deadline_ref:
                 raise Refusal("BUILD_ID_CONFLICT", build_id)       # a leased attempt replays only through the lease path with the SAME deadline_ref, and vice versa
             return None, None                               # exact replay returns existing
+        if self._order_final(order_id):
+            raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", order_id)      # R7 s5: audit-only once ACCEPTED/REUSED (a NEW attempt only; exact replay above stays idempotent)
         mine = sorted((a for a in self._p.attempts.values() if a["order_id"] == order_id), key=lambda a: a["seq"])
         if any(a["state"] == "ADMITTED" for a in mine):
             raise Refusal("ATTEMPT_ALREADY_LIVE")
@@ -162,11 +161,6 @@ class ReplicaLifecycle(ClaimService):
         return None if a is None else copy.deepcopy(a)
 
     # -- s5 RD4b -----------------------------------------------------------------------------------------------------
-    def _order_final(self, order_id):
-        """R7 s5: an order whose any attempt holds a FINAL (accept/reuse) disposition is terminal (audit-only); a report-only reject cannot revive it."""
-        return any(d["verdict"] in FINAL and (self._p.attempts.get(d["build_id"]) or {}).get("order_id") == order_id
-                   for dd in self._p.dispositions.values() for d in dd)
-
     def _final(self, package_id):
         return next((d for d in self._p.dispositions.get(package_id, []) if d["verdict"] in FINAL), None)
 
@@ -179,6 +173,8 @@ class ReplicaLifecycle(ClaimService):
             self._verify_order(a["order_id"], None, head.seq)
             if self._final(package_id):
                 raise Refusal("FINAL_DISPOSITION_EXISTS")
+            if self._order_final(a["order_id"]):
+                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # a review of any package of an audit-only order writes nothing
             ds = self._p.dispositions.get(package_id, [])
             if ds and ds[0]["build_id"] != build_id:
                 raise Refusal("PACKAGE_OWNED_BY_ANOTHER_ATTEMPT", package_id)      # the review must come from the SAME owning order/claim/creation/attempt/reservation generation
@@ -221,6 +217,8 @@ class ReplicaLifecycle(ClaimService):
                 raise Refusal("REPORT_HASH_REUSED")
             if verdict in FINAL and any(d["build_id"] == build_id and d["verdict"] in FINAL for dd in self._p.dispositions.values() for d in dd):
                 raise Refusal("ATTEMPT_ALREADY_HAS_FINAL_EFFECT", build_id)      # one final effect per admitted attempt, not merely per package string
+            if self._order_final(a["order_id"]):
+                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # no new report (not even REVIEW_REQUIRED, and no successor of another package) once the order is audit-only
             if ds:
                 if ds[0]["package_hash"] != package_hash:
                     raise Refusal("PACKAGE_HASH_CHANGED")

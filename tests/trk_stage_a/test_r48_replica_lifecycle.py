@@ -194,7 +194,9 @@ def test_r49_1_one_attempt_cannot_make_two_finals():
     disp(s, verdict="ACCEPT_FOR_REGISTRY")                                             # positive
     with pytest.raises(Refusal, match="ATTEMPT_ALREADY_HAS_FINAL_EFFECT"): disp(s, pkg="P2", rid="R2", rh="h2", verdict="ACCEPT_FOR_REGISTRY")
     with pytest.raises(Refusal, match="ATTEMPT_ALREADY_HAS_FINAL_EFFECT"): disp(s, pkg="P3", rid="R3", rh="h3", verdict="REUSE_EXISTING")
-    assert disp(s, pkg="P2", rid="R2", rh="h2", verdict="REVIEW_REQUIRED")["verdict"] == "REVIEW_REQUIRED"      # a nonterminal report is not a second effect
+    # R57 Segment D: a NEW package's REVIEW_REQUIRED on an order that already holds a final is refused (R7 s5 audit-only order: no pending review may be advertised on an accepted order). The R49 expectation
+    # that it stays allowed is superseded by that reading; the replica has no audit-record kind, so the late report is returned to the caller unrecorded (source-undefined seam, see the Segment D trace).
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION"): disp(s, pkg="P2", rid="R2", rh="h2", verdict="REVIEW_REQUIRED")
     assert disp(s, pkg="P9", rid="R9", rh="h9", verdict="ACCEPT_FOR_REGISTRY", bid="B2")["build_id"] == "B2"    # another attempt's own final stays allowed
 
 

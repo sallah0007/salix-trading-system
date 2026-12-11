@@ -7,6 +7,8 @@ from .order import (ConstructionOrder, TrustAnchor, CLAIM_BOUND, CLAIM_CONSUMED,
 from .projection import Projection
 from .lookup_adapter import construction_gate, PROCEED, INCOMPLETE_LOOKUP, DUPLICATE_OR_NEAR
 
+FINAL = frozenset({"ACCEPT_FOR_REGISTRY", "REUSE_EXISTING"})      # final report verdicts: the order's accepted/reused effect (R7 s5)
+
 class Refusal(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__("%s %s" % (code, detail))
@@ -79,6 +81,16 @@ class ClaimService:
 
     def _order_terminal(self, order_id):
         return any(c["order_id"] == order_id and c["state"] == "CONSUMED" for c in self._p.claims.values())
+
+    def _order_final(self, order_id):
+        """R7 s5 (selected, replica scope): an order any of whose attempts holds a FINAL (accept/reuse) report disposition is ACCEPTED/REUSED, i.e. audit-only: no new effect, no revocation or release that
+        would relabel accepted history. Read from the same journal projection by every entry point (ClaimService and ReplicaLifecycle). Deliberately SEPARATE from `_order_terminal` (consumed claim): that one
+        also relaxes the grant-revocation check in `_verify_order`, and a final order must never become freshly authorizing through it. The consume path stays separately governed."""
+        return any(d["verdict"] in FINAL and (self._p.attempts.get(d["build_id"]) or {}).get("order_id") == order_id
+                   for dd in self._p.dispositions.values() for d in dd)
+
+    def _order_audit_only(self, order_id):
+        return self._order_terminal(order_id) or self._order_final(order_id)
 
     # -- verification, always against the synced journal view ---------------
     def _verify_order(self, order_id: str, subject_key, head_seq: int) -> ConstructionOrder:
@@ -165,6 +177,8 @@ class ClaimService:
         def build(head):
             if order_id not in self._p.orders:
                 raise Refusal("NO_ORDER", order_id)
+            if self._order_audit_only(order_id):
+                raise Refusal("ORDER_TERMINAL_AUDIT_ONLY", order_id)      # accepted/reused/consumed history is immutable; one terminal disposition per order
             return ORDER_REVOKED, {"order_id": order_id, "reason": reason}
         return self._commit(build)
 
@@ -225,6 +239,8 @@ class ClaimService:
                 raise Refusal("CLAIM_NOT_FOUND", claim_id)
             if c["state"] != "BOUND":
                 raise Refusal("CLAIM_NOT_BOUND", c["state"])
+            if self._order_final(c["order_id"]):
+                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", c["order_id"])      # a released claim reads as an unsuccessful lineage: it must not relabel an accepted order (consume is the separate path)
             return CLAIM_RELEASED, {"claim_id": claim_id, "reason": reason}
         self._commit(build)
         return copy.deepcopy(self._p.claims[claim_id])

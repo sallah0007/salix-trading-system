@@ -19,15 +19,15 @@ M = [
      ('raise Refusal("SUCCESSOR_NEEDS_REVIEW_DECISION")', "pass"),
      ('raise Refusal("OLD_LINEAGE_NOT_TERMINAL", old_creation_id)', "pass"),
      ('raise Refusal("REPLACEMENT_NEEDS_NEW_ORDER", order_id)', "pass"),
-     ('if st == "CONSUMED":', 'if False:'),
+     ('if st == "CONSUMED" or self._order_final(old_order):', 'if False:'),
      ('if new_creation_id in self._p.request_claim or', 'if'),
      ('raise Refusal("GRANT_ROLE_CONFLICT", grant_id)', "pass"),
      ("if gate == DUPLICATE_OR_NEAR:\n            raise Refusal(\"DUPLICATE_OR_NEAR_REUSE_CANONICAL_IDENTITY\")", "if False:\n            pass"),
      ('raise Refusal("REVIEW_GENERATION_MISMATCH")', "pass"),
      ('raise Refusal("PACKAGE_OWNED_BY_ANOTHER_ATTEMPT", package_id)      #', 'pass      #'),
      ('raise Refusal("ATTEMPT_ALREADY_HAS_FINAL_EFFECT", build_id)', "pass"),
-     ("if oid in self._p.revoked or self._order_terminal(oid) or not self._order_grant_revoked", "if True or not self._order_grant_revoked"),
-     ("if c[\"state\"] != \"BOUND\" or self._order_terminal(oid) or not", "if self._order_terminal(oid) or not"),
+     ("if oid in self._p.revoked or self._order_audit_only(oid) or not self._order_grant_revoked", "if True or not self._order_grant_revoked"),
+     ("if c[\"state\"] != \"BOUND\" or self._order_audit_only(oid) or not", "if self._order_terminal(oid) or not"),
      ('self._need_grant(origin_grant)\n            a = self._p.attempts.get(build_id)\n            if a is None or a["state"] != "ADMITTED":\n                raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)\n            self._verify_order(a["order_id"], None, head.seq)\n            if self._final', 'a = self._p.attempts.get(build_id)\n            if a is None or a["state"] != "ADMITTED":\n                raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)\n            self._verify_order(a["order_id"], None, head.seq)\n            if self._final')]
 for i, (a, b) in enumerate(CM):
     co = C.read_text()
