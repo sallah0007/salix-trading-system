@@ -173,3 +173,40 @@ def test_omissions_container_must_be_exact_tuple_at_the_consumer_view(cont):
     e = dataclasses.replace(entry(()), omissions_exclusions_reason_codes=cont)
     with pytest.raises(Refusal) as x: B.verify_delivered(T, e, h)
     assert x.value.code == "OMISSION_MALFORMED"
+
+# ---- producer/consumer parity on the omissions CONTAINER of the typed DeliveredFeatureEntry --------------------------------
+VALID_OMS = {"empty": (), "ENUM": (("ENUM", "REASON", "NONE"),), "REF": (("REF", R("o")),), "mixed": (("ENUM", "REASON", "NONE"), ("REF", R("o")))}
+@pytest.mark.parametrize("name", list(VALID_OMS))
+def test_container_valid_tuple_controls_hash_and_verify(name):
+    e = entry(VALID_OMS[name]); h = O.delivered_hash(T, e)
+    B.verify_delivered(T, e, h)
+    assert h == O.delivered_hash(T, entry(VALID_OMS[name]))
+    ref = X.delivered_hash(B.independent_view(T, e), T.enums); assert ref == h                      # independent plain-data list inside the view is NOT rejected
+
+class _Gen:
+    def __init__(self, items): self.items = items
+    def __iter__(self): return iter(self.items)
+@pytest.mark.parametrize("name", list(VALID_OMS))
+@pytest.mark.parametrize("mk", [list, TupPlain, IterAlter, _Gen, iter], ids=lambda m: getattr(m, "__name__", str(m)))
+def test_container_non_tuple_forms_refused_by_producer_and_consumer(name, mk):
+    items = VALID_OMS[name]
+    cont = mk(items) if mk is not iter else iter(items)
+    e = dataclasses.replace(entry(()), omissions_exclusions_reason_codes=cont)
+    with pytest.raises(Refusal) as p: O.delivered_hash(T, e)
+    assert p.value.code == "OMISSION_MALFORMED"
+    with pytest.raises(Refusal) as p: O.delivered_bytes(T, e)
+    assert p.value.code == "OMISSION_MALFORMED"
+    with pytest.raises(Refusal) as c: B.verify_delivered(T, e, O.delivered_hash(T, entry(items)))
+    assert c.value.code == "OMISSION_MALFORMED"
+
+def test_container_iteration_altering_subclass_refused_before_iteration():
+    class Boom(tuple):
+        def __iter__(self): raise AssertionError("iterated")
+    with pytest.raises(Refusal) as p: O.delivered_hash(T, dataclasses.replace(entry(()), omissions_exclusions_reason_codes=Boom()))
+    assert p.value.code == "OMISSION_MALFORMED"
+
+def test_gateway_normalization_unchanged():
+    from stage_a.gateway.binding import build_delivered_entry
+    gw, b = _bound()
+    for om in ([], [("ENUM", "REASON", "NONE")], iter(())):
+        assert type(build_delivered_entry(b.entry, "CURRENT", b.entry.bound_health_resolution_ref, 1, om).omissions_exclusions_reason_codes) is tuple

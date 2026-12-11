@@ -177,6 +177,8 @@ class DeliveredFeatureEntry:
     canonical_transition_ref: Ref; omissions_exclusions_reason_codes: Tuple[tuple, ...]
 
 def delivered_bytes(t: CodeTables, d: DeliveredFeatureEntry) -> bytes:
+    if type(d.omissions_exclusions_reason_codes) is not tuple:          # exact immutable container BEFORE any iteration/hashing: the consumer (`binding.independent_view`) refuses the same object with OMISSION_MALFORMED
+        raise Refusal("omissions container must be an exact tuple", code="OMISSION_MALFORMED")
     return b"".join([E.id128(d.feature_id), E.version_id(d.feature_version), E.hash256(d.quant_manifest_hash),
                      E.id128(d.instrument_id), E.id128(d.timeframe_id), E.version_id(d.materialization_version),
                      E.u64(d.step_index), E.timestamp_utc(d.event_time), E.version_id(d.logical_encoding_version),
