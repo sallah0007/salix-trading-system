@@ -43,6 +43,17 @@ class ShadowLedger:
         self._provisional[(logical_key, trigger_id)] = prediction_event_id; self._ids[prediction_event_id] = (logical_key, trigger_id, "PROVISIONAL")
         return "PROVISIONAL"
 
+    def discard_provisional(self, logical_key, trigger_id, prediction_event_id):
+        """R57: drop ONE PROVISIONAL abstention that this caller wrote and that never became terminal (its attempt exited cleanly before any terminal/sink effect and released its claim). A provisional abstention is NOT a terminal
+        disposition and retries do not count (p326/p328), so keeping it would make this ledger refuse a later PUBLISHED that a fresh ledger over the same durable stores accepts. Returns True when something was dropped; never touches a terminal,
+        another event id, or an id bound to a terminal outcome."""
+        self._str(prediction_event_id=prediction_event_id, logical_key=logical_key, trigger_id=trigger_id)
+        slot = (logical_key, trigger_id)
+        if self._expected.get(slot) is not None or self._provisional.get(slot) != prediction_event_id: return False
+        del self._provisional[slot]
+        if self._ids.get(prediction_event_id) == (logical_key, trigger_id, "PROVISIONAL"): del self._ids[prediction_event_id]
+        return True
+
     def _check_record(self, logical_key, trigger_id, prediction_event_id, outcome, detail=""):
         """Every constraint of `record`, with NO write: returns ("DUPLICATE_NOOP"|"WRITE", slot, row) or raises the same refusals `record` raises."""
         self._slot(logical_key, trigger_id, prediction_event_id)

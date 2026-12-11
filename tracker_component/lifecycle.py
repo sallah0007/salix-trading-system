@@ -13,7 +13,7 @@ s6 strict A: only the GENERIC fail-closed lease interface exists here (`lease_ad
 This module changes no governance state; a merge or test pass clears no gate."""
 import copy
 from .journal_port import HeadMismatch
-from .claims import ClaimService, Refusal, FINAL, _recorded
+from .claims import ClaimService, Refusal, FINAL, _recorded, _serial
 from .order import (CLAIM_ABANDONED, GRANT_REVOKED, ATTEMPT_ADMITTED, ATTEMPT_REJECTED, LINEAGE_REPLACED, REVIEW_DECIDED, REPORT_DISPOSITION, ORDER_REVOKED)
 from .lookup_adapter import construction_gate, INCOMPLETE_LOOKUP, DUPLICATE_OR_NEAR
 
@@ -101,6 +101,7 @@ class ReplicaLifecycle(ClaimService):
     def _verify_order_now(self, order_id, subject_key):
         return self._verify_order(order_id, subject_key, self._basis().seq)
 
+    @_serial
     def parent_of(self, creation_id):
         self._p.sync(self._j)
         return self._p.lineage_parent.get(creation_id)
@@ -164,6 +165,7 @@ class ReplicaLifecycle(ClaimService):
         self._commit(build)
         return copy.deepcopy(self._p.attempts[build_id])
 
+    @_serial
     def attempt(self, build_id):
         self._p.sync(self._j)
         a = self._p.attempts.get(build_id)
@@ -171,6 +173,7 @@ class ReplicaLifecycle(ClaimService):
             return None
         return copy.deepcopy(a)
 
+    @_serial
     def attempt_effective_state(self, build_id):
         """Fail-closed readback of an attempt at ONE pinned basis: ADMITTED only while the reservation is live; FENCED once its claim is no longer BOUND or its order is accepted, revoked (explicit or grant-derived) or expired;
         REJECTED as journaled; None if unknown. `attempt()` keeps the journaled history row unchanged."""
@@ -284,11 +287,13 @@ class ReplicaLifecycle(ClaimService):
         self._commit(build)
         return self.current_disposition(package_id)
 
+    @_serial
     def current_disposition(self, package_id):
         self._p.sync(self._j)
         ds = self._p.dispositions.get(package_id, [])
         return copy.deepcopy(ds[-1]) if ds else None
 
+    @_serial
     def report_readback(self, package_id, report_hash):
         """Exact old-report readback returns the OLD record; the current disposition resolves through the chain (current_disposition)."""
         self._p.sync(self._j)

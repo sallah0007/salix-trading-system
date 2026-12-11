@@ -1,6 +1,7 @@
 import copy
 import functools
 import inspect
+import threading
 from .journal_port import HeadMismatch, JournalWriteRejected
 from .order import (ConstructionOrder, TrustAnchor, CLAIM_BOUND, CLAIM_CONSUMED,
                     CLAIM_RELEASED, ORDER_ISSUED, ORDER_REVOKED, ORDER_PROVENANCE)
@@ -41,45 +42,61 @@ def _recorded(op):
         sig = inspect.signature(fn)
         @functools.wraps(fn)
         def wrapper(self, *a, **k):
-            if self._rej is None:
-                return fn(self, *a, **k)
-            outer = self._rdepth == 0
-            if outer:
-                self._pinned = None; self._writes = 0
-            self._rdepth += 1
-            try:
-                return fn(self, *a, **k)
-            except Exception as e:
-                if not isinstance(e, (Refusal, JournalWriteRejected)):
-                    raise
-                if not outer:
-                    if getattr(e, "_rej_via", None) is None:
-                        try: e._rej_via = op
-                        except Exception: pass
-                    raise
-                err = e
-            finally:
-                self._rdepth -= 1
-            try:
-                bound = sig.bind(self, *a, **k).arguments
-            except TypeError:
-                bound = {}
-            rec = {"transition": op, "result": "REJECTED", "code": getattr(err, "code", type(err).__name__),
-                   "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
-                   "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "journal_writes": self._writes, "AUTHORITATIVE": False}
-            if getattr(err, "_rej_via", None) is not None:
-                rec["via"] = err._rej_via
-            for n in _IDENT_ARGS:
-                if n in bound and _ref(bound[n]) is not None: rec[n] = _ref(bound[n])
-            if "order" in bound and hasattr(bound["order"], "order_id") and _ref(bound["order"].order_id) is not None: rec["order_id"] = bound["order"].order_id
-            try:
-                self._rej(rec)
-            except Exception as sink_err:
-                r = Refusal("REJECTION_SINK_RAISED", repr(err)); r.original_code = rec["code"]      # the original failure stays named; no registry effect is implied
-                raise r from sink_err
-            raise err
+            with self._lock:      # R57: one instance = one serialised caller at a time (re-entrant): receipt depth/pinned/writes and the projection are per-instance mutable state
+                return _recorded_body(self, op, sig, fn, a, k)
+        wrapper.__serialized__ = True
         return wrapper
     return deco
+
+
+def _serial(fn):
+    """R57: serialise one PUBLIC operation or read of a service instance (re-entrant). Separate instances over one journal stay independent and race only through the journal's CAS."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        with self._lock:
+            return fn(self, *a, **k)
+    wrapper.__serialized__ = True
+    return wrapper
+
+
+def _recorded_body(self, op, sig, fn, a, k):
+    if self._rej is None:
+        return fn(self, *a, **k)
+    outer = self._rdepth == 0
+    if outer:
+        self._pinned = None; self._writes = 0
+    self._rdepth += 1
+    try:
+        return fn(self, *a, **k)
+    except Exception as e:
+        if not isinstance(e, (Refusal, JournalWriteRejected)):
+            raise
+        if not outer:
+            if getattr(e, "_rej_via", None) is None:
+                try: e._rej_via = op
+                except Exception: pass
+            raise
+        err = e
+    finally:
+        self._rdepth -= 1
+    try:
+        bound = sig.bind(self, *a, **k).arguments
+    except TypeError:
+        bound = {}
+    rec = {"transition": op, "result": "REJECTED", "code": getattr(err, "code", type(err).__name__),
+           "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
+           "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "journal_writes": self._writes, "AUTHORITATIVE": False}
+    if getattr(err, "_rej_via", None) is not None:
+        rec["via"] = err._rej_via
+    for n in _IDENT_ARGS:
+        if n in bound and _ref(bound[n]) is not None: rec[n] = _ref(bound[n])
+    if "order" in bound and hasattr(bound["order"], "order_id") and _ref(bound["order"].order_id) is not None: rec["order_id"] = bound["order"].order_id
+    try:
+        self._rej(rec)
+    except Exception as sink_err:
+        r = Refusal("REJECTION_SINK_RAISED", repr(err)); r.original_code = rec["code"]      # the original failure stays named; no registry effect is implied
+        raise r from sink_err
+    raise err
 
 
 def _epoch_of(journal):
@@ -97,6 +114,7 @@ class ClaimService:
         self._j = journal
         self._rej = rejected_transition_sink
         self._pinned = None
+        self._lock = threading.RLock()                     # R57: per-instance re-entrant serialisation of every public operation/read
         self._rdepth = 0                                   # R57 Segment E: nesting depth of wrapped public operations (receipts only at depth 0)
         self._writes = 0                                   # appends made by the current outermost operation
         self._anchor = anchor
@@ -153,10 +171,12 @@ class ClaimService:
             raise
         return ("REVIEW_PENDING" if self._review_pending(order_id) is not None else "OPEN"), order
 
+    @_serial
     def order_lifecycle_state(self, order_id: str) -> str:
         """Read-only derived label at ONE pinned basis. Confers no authority; `verified_order` is unchanged (accepted history stays readable)."""
         return self._order_state_at(order_id, self._basis().seq)[0]
 
+    @_serial
     def verified_open_order(self, order_id: str):
         """The order only if, at ONE pinned basis, it verifies (anchored, unrevoked incl. grant-derived, unexpired) AND is OPEN (not accepted, not review-pending). Read-time validation for a candidate gate that starts nothing:
         it is NOT an atomic work-admission proof (a later append can still change the state; admission re-verifies at its own CAS). Raises Refusal like `verified_order`; ORDER_NOT_OPEN carries the state."""
@@ -236,16 +256,19 @@ class ClaimService:
             return ORDER_PROVENANCE, dict(entry, order_id=order_id)
         return self._commit(build)
 
+    @_serial
     def order(self, order_id: str):
         """Fresh-synced copy of the journaled order row, or None. Reading is not verification."""
         self._p.sync(self._j)
         o = self._p.orders.get(order_id)
         return None if o is None else copy.deepcopy(o)       # detached: a caller mutating nested constraints never changes the cached projection
 
+    @_serial
     def order_provenance(self, order_id: str):
         self._p.sync(self._j)
         return [copy.deepcopy(x) for x in self._p.order_prov.get(order_id, [])]
 
+    @_serial
     def verified_order(self, order_id: str):
         """The order if it verifies NOW on the synced journal (anchored issuer, anchored source binding, not revoked, not expired); raises Refusal otherwise. Subject is not checked: the content subject is not yet known at build start."""
         return self._verify_order(order_id, None, self._basis().seq)
@@ -325,15 +348,18 @@ class ClaimService:
         self._commit(build)
         return copy.deepcopy(self._p.claims[claim_id])
 
+    @_serial
     def verify_projection(self):
         self._p.verify_against(self._j)
 
+    @_serial
     def claim(self, claim_id: str):
         """Fresh-synced copy of a claim row, or None."""
         self._p.sync(self._j)
         c = self._p.claims.get(claim_id)
         return None if c is None else copy.deepcopy(c)
 
+    @_serial
     def lineage(self, order_id: str, request_id: str = ""):
         """Read-only governed lineage for an order id / request id on the freshly synced journal: [] if none, else reasons (ORDER_ISSUED, ORDER_REVOKED, REQUEST_CLAIM_EXISTS).
         Used to refuse a caller-supplied 'no quant requested' flag that contradicts failed/revoked requested-build lineage (TR-06 / D8). Never authority."""
@@ -345,6 +371,7 @@ class ClaimService:
             out.append("REQUEST_CLAIM_EXISTS")
         return out
 
+    @_serial
     def consumed_record(self, claim_id: str):
         """The journal record that consumed this claim (the exercised-authority witness), or None."""
         self._p.sync(self._j)
@@ -353,10 +380,12 @@ class ClaimService:
                 return rec
         return None
 
+    @_serial
     def claim_order_snapshot(self, subject_key: str, request_id: str):
         """R56 D1 shape, UNCHANGED (exact key set pinned by tests): see `claim_order_snapshot_state` for the same-head order state a consumer needs before treating a BOUND claim as eligibility."""
         snap = self.claim_order_snapshot_state(subject_key, request_id); snap.pop("order_state"); return snap
 
+    @_serial
     def claim_order_snapshot_state(self, subject_key: str, request_id: str):
         """R57 WS1: `claim_order_snapshot` PLUS `order_state` (ACCEPTED/REVIEW_PENDING/OPEN) derived at the SAME head. R56 D1 text: the claim AND its verified order read from ONE pinned HEAD basis (never two separate syncs composed). Raises Refusal when no claim exists for exactly this subject/request or the order does not verify at that HEAD (revoked/expired/unanchored/subject mismatch).
         Returns detached copies: {head_seq, head_hash, claim, order}. Read-only; confers no authority (`authorizes` remains the only yes/no)."""
@@ -367,6 +396,7 @@ class ClaimService:
         return {"head_seq": head.seq, "head_hash": head.hash, "claim": copy.deepcopy(c), "order": copy.deepcopy(order.to_body()),
                 "order_state": self._order_state_at(c["order_id"], head.seq)[0]}      # same head: ACCEPTED/REVIEW_PENDING/OPEN; a consumer must not read a BOUND claim row as live eligibility
 
+    @_serial
     def authorizes(self, subject_key: str, request_id: str) -> bool:
         """True only if, on the freshly synced journal, a BOUND claim for exactly this subject and request
         exists under an order that still verifies. Never raises: any doubt is False (fail-closed)."""

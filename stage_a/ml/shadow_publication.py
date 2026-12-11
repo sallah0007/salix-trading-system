@@ -174,7 +174,8 @@ class ShadowPublisher:
             if got != ref: raise Refusal(name, code="SHADOW_EVENT_CHANNEL_NAMESPACE_MISMATCH_HELD")
     def _release(self, gid, tok):
         try: self._gate.release(gid, tok)
-        except Exception: pass                                                                             # a release that fails leaves the claim HELD (fail-closed)
+        except Exception: return False                                                                     # a release that fails leaves the claim HELD (fail-closed)
+        return True
     def _finalize(self, k, t, eid, out, detail, tok, ctx):
         """Non-PUBLISHED terminal: EVERY ledger constraint is validated (read-only) BEFORE the terminal-store effect (R51 duty extended to the store), then store, then ledger."""
         self._l.check_record(k, t, eid, out, detail); self._terminal_commit(k, t, eid, out, detail, ctx); self._decide(_gid(k, t), tok, out); self._l.record(k, t, eid, out, detail); return out
@@ -217,7 +218,8 @@ class ShadowPublisher:
             self._bind_record(gid, eid)                                                                     # still pre-effect: a loser of the id arbitration is released clean and runs no model/sink/terminal
             return self._owned(logical_key, trigger_id, eid, slot, gid, tok, ctx)
         except BaseException as e:
-            if not ctx["eff"] and not (isinstance(e, Refusal) and e.code in _KEEP_HELD): self._release(gid, tok)
+            if not ctx["eff"] and not (isinstance(e, Refusal) and e.code in _KEEP_HELD):
+                if self._release(gid, tok) and ctx.get("prov"): self._l.discard_provisional(slot[0], slot[1], ctx["prov"])      # R57: a CLEAN pre-effect exit leaves no durable trace, so the same-process view must not keep a marker a fresh ledger would not have
             raise
     def _owned(self, logical_key, trigger_id, eid, slot, gid, tok, ctx):
         if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "", tok, ctx)          # genuine fence BEFORE any first commit: no model, no sink write
@@ -225,7 +227,7 @@ class ShadowPublisher:
         verdict = model.run(slot)
         if not (isinstance(verdict, tuple) and len(verdict) == 2 and verdict[0] in ("PUBLISH", "ABSTAIN")): raise Refusal("model", code="SHADOW_MODEL_VERDICT_MALFORMED")
         if verdict[0] == "ABSTAIN":
-            self._l.provisional_abstain(logical_key, trigger_id, eid)
+            self._l.provisional_abstain(logical_key, trigger_id, eid); ctx["prov"] = eid
             out = "LIFECYCLE_FENCED" if self._fenced(logical_key, trigger_id) else "MODEL_ABSTAINED"
             return self._finalize(logical_key, trigger_id, eid, out, str(verdict[1]), tok, ctx)
         if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "", tok, ctx)          # fence after compute, before the commit
