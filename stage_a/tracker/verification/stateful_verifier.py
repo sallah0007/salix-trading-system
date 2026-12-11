@@ -81,10 +81,11 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
     for name in ("probe_batch", "probe_incremental"):
         got = record[name]
         wf = chk("probe_result_wellformed_" + name, _probe_result_wellformed(got), "" if _probe_result_wellformed(got) else "not an admissible producer receipt")
+        comparable = wf and ref_ok          # an outcome is compared ONLY when the producer's receipt is admissible AND the reference outcome is a comparable category: otherwise no admissible comparison occurred, so the numeric check (the L2 recomputation) can never be True
         if isinstance(ref, dict):
-            chk("equivalence_" + name, got == ref, "reference refused; materializer=%r" % (got,))
+            chk("equivalence_" + name, comparable and got == ref, "reference refused; materializer=%r" % (got,))
         else:
-            chk("equivalence_" + name, wf and isinstance(got, list) and got == ref)
+            chk("equivalence_" + name, comparable and isinstance(got, list) and got == ref)
     status = PASS if all(ok for _, ok in checks) else FAIL
     subject["graph_hash"] = record["graph_hash"]
     subject["program_hash"] = record["program_hash"]

@@ -10,7 +10,7 @@ from stage_a.tracker.materialization.stateful_materializer import StatefulMateri
 from stage_a.tracker.verification import stateful_verifier as V, independent_traversal as it
 from stage_a.tracker.verification.independent_encoding import enc_bytes
 from stage_a.tracker.verification.independent_hashing import materialization_digest
-from stage_a.tracker.verification.verification_result import PASS, FAIL
+from stage_a.tracker.verification.verification_result import PASS, FAIL, split_levels
 from stage_a.tracker import reverification as RV
 from .test_verifier_independence import good_world, run, real, failing_checks
 from .test_r57_evaluator_window_failure_parity import program, mk, A
@@ -18,7 +18,8 @@ from .test_r24_composed import core, SIMS, declared
 
 MIXED = lambda: program("rolling_sum", hot=(1, 2), bad=(10,), demand="all")        # NON_FINITE rows AND DOMAIN_FAILURE rows both selected: the reference raises MIXED_FAILURE_CLASSES
 NONFIN = lambda: program("rolling_sum", hot=(5, 6), demand=6)                       # producer and reference agree on NON_FINITE
-NEW = {"probe_result_wellformed_probe_batch", "probe_result_wellformed_probe_incremental", "reference_outcome_admissible"}      # the text-equal equivalence checks pass on purpose: ONLY the new receipt checks carry the refusal
+NEW = {"probe_result_wellformed_probe_batch", "probe_result_wellformed_probe_incremental", "reference_outcome_admissible"}
+EQ = {"equivalence_probe_batch", "equivalence_probe_incremental"}      # an outcome with no admissible comparison can never award the numeric (L2) check, whatever the text equality says
 
 
 def consistent(rec, **over):
@@ -33,7 +34,7 @@ class UnsupportedCategoryIsNeverPass(unittest.TestCase):
 
     def test_the_reported_false_pass_both_sides_labelled_mixed_is_refused_by_the_receipt_checks(self):
         res = self.verdict(MIXED, probe_batch={"error": "MIXED_FAILURE_CLASSES"}, probe_incremental={"error": "MIXED_FAILURE_CLASSES"})
-        self.assertEqual(res.status, FAIL); self.assertEqual(failing_checks(res), NEW)                                       # before: PASS with zero reasons
+        self.assertEqual(res.status, FAIL); self.assertEqual(failing_checks(res), NEW | EQ); self.assertEqual(split_levels(res), ("FAIL", "FAIL"))      # before: PASS with zero reasons; after: no positive L2 either
         self.assertTrue(any(x.startswith("reference_outcome_admissible") for x in res.reasons))
 
     def test_a_normal_mixed_program_still_fails_with_the_producers_admissible_receipt(self):
@@ -70,16 +71,52 @@ class UnsupportedCategoryIsNeverPass(unittest.TestCase):
 
 
 class TheNewChecksCarryTheRefusal(unittest.TestCase):
-    """Neuter each new check in a loaded copy of the verifier: the false PASS must come back, proving the refusal comes from THESE checks and the test can fail."""
-    def test_neutering_the_receipt_checks_restores_the_false_pass(self):
+    """Loaded copies of the verifier with a guard neutered: the refusal must come from THESE checks and the tests must be able to fail."""
+    def setUp(self):
         from .test_verifier_independence import load_mutant
-        store, M, rec, d = good_world(MIXED()); r = consistent(rec, probe_batch={"error": "MIXED_FAILURE_CLASSES"}, probe_incremental={"error": "MIXED_FAILURE_CLASSES"})
+        self.load_mutant = load_mutant
+        self.store, M, rec, self.d = good_world(MIXED()); self.r = consistent(rec, probe_batch={"error": "MIXED_FAILURE_CLASSES"}, probe_incremental={"error": "MIXED_FAILURE_CLASSES"})
+
+    def test_each_guard_alone_still_refuses_and_widening_the_taxonomy_restores_the_original_false_pass(self):
         old_wf = 'wf = chk("probe_result_wellformed_" + name, _probe_result_wellformed(got), "" if _probe_result_wellformed(got) else "not an admissible producer receipt")'
         old_ref = 'chk("reference_outcome_admissible", ref_ok, "" if ref_ok else "reference diagnostic %r is not an admissible probe category" % (ref["error"],))'
-        m1 = load_mutant(old_wf, 'wf = chk("probe_result_wellformed_" + name, True)')
-        self.assertEqual(run(m1, store, r, d).status, FAIL)                                                                   # the reference check alone still refuses
-        m2 = load_mutant(old_ref, 'chk("reference_outcome_admissible", True)')
-        self.assertEqual(run(m2, store, r, d).status, FAIL)                                                                   # the shape check alone still refuses (two independent guards)
-        src = V.__file__; text = open(src).read(); both = text.replace(old_wf, 'wf = chk("probe_result_wellformed_" + name, True)').replace(old_ref, 'chk("reference_outcome_admissible", True)')
-        import types; mod = types.ModuleType("stage_a.tracker.verification._m3"); mod.__package__ = "stage_a.tracker.verification"; mod.__file__ = src; exec(compile(both, src, "exec"), mod.__dict__)
-        self.assertEqual(run(mod, store, r, d).status, PASS)                                                                  # both guards neutered: the original false PASS returns
+        self.assertEqual(run(self.load_mutant(old_wf, 'wf = chk("probe_result_wellformed_" + name, True)'), self.store, self.r, self.d).status, FAIL)
+        self.assertEqual(run(self.load_mutant(old_ref, 'chk("reference_outcome_admissible", True)'), self.store, self.r, self.d).status, FAIL)
+        wide = self.load_mutant('_ADMISSIBLE_PROBE_ERRORS = ("NON_FINITE", "DOMAIN_FAILURE")', '_ADMISSIBLE_PROBE_ERRORS = ("NON_FINITE", "DOMAIN_FAILURE", "MIXED_FAILURE_CLASSES")')
+        res = run(wide, self.store, self.r, self.d); self.assertEqual((res.status, split_levels(res)), (PASS, ("PASS", "PASS")))     # the false PASS (and a positive L2) returns only if the internal diagnostic is admitted as a category
+
+    def test_equivalence_is_gated_on_comparability_so_text_equality_alone_awards_no_l2(self):
+        res = run(self.load_mutant('chk("equivalence_" + name, comparable and got == ref, "reference refused; materializer=%r" % (got,))', 'chk("equivalence_" + name, got == ref, "reference refused; materializer=%r" % (got,))'), self.store, self.r, self.d)
+        self.assertEqual(split_levels(res), ("FAIL", "PASS"))                                                                  # the pre-correction behaviour: aggregate FAIL but a positive independent numeric level
+
+
+class LevelsAndRetainedHealth(unittest.TestCase):
+    def levels(self, mkr, **over):
+        store, M, rec, d = good_world(mkr()); res = run(real, store, consistent(rec, **over) if over else rec, d); return res, split_levels(res)
+
+    def test_levels_for_invalid_comparisons_on_both_sides_and_one_side_never_publish_l2_pass(self):
+        mixed = {"error": "MIXED_FAILURE_CLASSES"}; good = {"error": "NON_FINITE"}
+        res, lv = self.levels(MIXED, probe_batch=mixed, probe_incremental=mixed); self.assertEqual(lv, ("FAIL", "FAIL"))
+        res, lv = self.levels(NONFIN, probe_batch=good, probe_incremental=mixed); self.assertEqual(lv, ("FAIL", "FAIL")); self.assertEqual({n for n, ok in res.checks if n in EQ and ok}, {"equivalence_probe_batch"})    # the VALID side still compares True; the invalid side cannot
+        res, lv = self.levels(NONFIN, probe_batch=mixed, probe_incremental=good); self.assertEqual(lv, ("FAIL", "FAIL"))
+        with mock.patch.object(V, "reference_evaluate", side_effect=it.RefEvalError("UNKNOWN_OPCODE")):
+            res, lv = self.levels(NONFIN, probe_batch={"error": "UNKNOWN_OPCODE"}, probe_incremental={"error": "UNKNOWN_OPCODE"})
+        self.assertEqual(lv, ("FAIL", "FAIL"))                                                                                # matching internal text: no comparison, no L2
+
+    def test_genuine_l2_stays_separate_from_unrelated_structural_failure_and_admissible_receipts_keep_pass_pass(self):
+        store, M, rec, d = good_world(NONFIN()); res = run(real, store, consistent(rec, byte_length=rec["byte_length"] + 1), d)
+        self.assertEqual((res.status, split_levels(res)), (FAIL, ("FAIL", "PASS")))                                           # a real admissible comparison happened: L2 PASS survives an unrelated L1 failure (existing vocabulary, split_levels untouched)
+        for mkr in (NONFIN, lambda: program("rolling_sum", hot=(), bad=(6,), demand=6), lambda: mk([A, {"id": "r", "op": "rolling_mean", "args": ["a"], "n": 3}])):
+            res, lv = self.levels(mkr); self.assertEqual((res.status, lv), (PASS, ("PASS", "PASS")))                           # admissible NON_FINITE / DOMAIN_FAILURE / exact finite vector
+
+    def test_the_retained_core_health_record_carries_the_levels_for_a_rejected_and_an_admissible_receipt(self):
+        def pinned(mkr, **over):
+            m = Manifest.from_dict(mkr()); store = SIMS(); fk = FeatureKey(Scope(m.instrument, m.timeframe), m.feature_id, m.feature_version)
+            raw = __import__("stage_a.composer.expression.artifacts", fromlist=["x"]).build_artifact(m).manifest_bytes
+            rec = StatefulMaterializer(store).materialize(m, V.probe_for(raw)); rec = consistent(rec, **over) if over else rec
+            self.assertTrue(store.put_if_absent(RV.pinned_key(fk), canonical_bytes(rec))); c = core()
+            res, state = RV.reverify_pinned(c, manifest=m, declared=declared(m), store=store, now=10, max_age=5)
+            h = c._replay()["health"][fk.key()]; return res, (h["l1"], h["l2"]), c.recording_health(fk.key(), m.feature_version, 11).state
+        mixed = {"error": "MIXED_FAILURE_CLASSES"}
+        res, lv, st = pinned(MIXED, probe_batch=mixed, probe_incremental=mixed); self.assertEqual((res.status, lv, st), (FAIL, ("FAIL", "FAIL"), "NOT_HEALTHY"))      # before: L1=FAIL, L2=PASS
+        res, lv, st = pinned(NONFIN); self.assertEqual((res.status, lv, st), (PASS, ("PASS", "PASS"), "HEALTHY"))                  # positive control: the producer's own admissible NON_FINITE receipt
