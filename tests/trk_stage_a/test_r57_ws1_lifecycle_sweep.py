@@ -99,53 +99,132 @@ def test_package_references_must_match_the_admitted_attempt_for_report_and_revie
     assert s.record_review(**rv)["review_generation"] == 1
 
 
-# -- a CLOSED order is audit-only and is not relabelled REVOKED (R7 s3/s5); the build gate starts work only on a live order -------------
-def closed():
-    j = InMemoryJournal(); s = ReplicaLifecycle(j, ANCHOR); order(s); claim(s); s.release("CLAIM:C1", "clean close"); return j, s
+# -- ONE-basis views, authorizes, retry path (Manager review findings 1 and 2; D-E) -------------------------------------------------------------
+def count_basis(svc):
+    n = []; orig = svc._basis
+    def b(): n.append(1); return orig()
+    svc._basis = b; return n
 
 
-def test_clean_close_is_not_relabelled_revoked_by_direct_revoke_or_grant_revocation():
-    j, s = closed()
-    assert s.order_lifecycle_state("O1") == "CLOSED"
-    no_write(j, lambda: s.revoke_order("O1", "late"), "ORDER_TERMINAL_CLOSED")
-    n = len(kinds(j)); s.revoke_grant("ISS1", "issuer")
-    assert kinds(j)[n:] == ["GRANT_REVOKED"], kinds(j)[n:]                              # the grant fact is recorded; the closed order is NOT relabelled
-    assert s.order_lifecycle_state("O1") == "CLOSED" and ClaimService(j, ANCHOR).order_lifecycle_state("O1") == "CLOSED"
+def fire_on_first_basis(svc, fn):
+    orig = svc._basis; done = []
+    def b():
+        if not done: done.append(1); fn()
+        return orig()
+    svc._basis = b
 
 
-def test_revocation_still_applies_to_nonterminal_orders_controls():
-    j = InMemoryJournal(); s = ReplicaLifecycle(j, ANCHOR); order(s); order(s, oid="O2", subj="S2")
-    assert s.order_lifecycle_state("O1") == "OPEN"                                      # no claim yet: still nonterminal
-    s.revoke_order("O1", "x"); assert s.order_lifecycle_state("O1") == "REVOKED"
-    claim(s, oid="O2", subj="S2", rid="C2"); s.revoke_grant("ISS1", "issuer"); assert s.claim("CLAIM:C2")["state"] == "ABANDONED" and s.order_lifecycle_state("O2") == "REVOKED"
+def final_args(): return dict(package_id="P1", package_hash="ph", report_id="R1", report_hash="h1", verdict="ACCEPT_FOR_REGISTRY", build_id="B1", order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", origin_grant="I")
 
 
-def test_order_lifecycle_state_accepted_for_consumed_and_final_and_unknown_order_refuses():
-    j = InMemoryJournal(); s = ReplicaLifecycle(j, ANCHOR); order(s); claim(s); s.consume("CLAIM:C1", "ID"); assert s.order_lifecycle_state("O1") == "ACCEPTED"
-    j2, s2 = live(); disp(s2, verdict="REUSE_EXISTING"); assert s2.order_lifecycle_state("O1") == "ACCEPTED"
-    with pytest.raises(Refusal, match="NO_ORDER"): s.order_lifecycle_state("NOPE")
+@pytest.mark.parametrize("act,expect", [("release", "FENCED"), ("final", "FENCED"), ("reject", "REJECTED"), ("none", "ADMITTED")])
+def test_attempt_effective_state_is_read_from_one_basis_under_a_second_service_interleaving(act, expect):
+    j, s = live(); s2 = ReplicaLifecycle(j, ANCHOR)
+    acts = {"release": lambda: s2.release("CLAIM:C1", "x"), "final": lambda: s2.dispose(**final_args()), "reject": lambda: s2.reject_attempt("B1", "x"), "none": lambda: None}
+    fire_on_first_basis(s, acts[act]); n = count_basis(s)
+    assert s.attempt_effective_state("B1") == expect and len(n) == 1                  # a landing that the pinned basis includes is never missed; ONE basis only
+    assert ReplicaLifecycle(j, ANCHOR).attempt_effective_state("B1") == expect      # cold-service control
 
 
-@pytest.mark.parametrize("how,expect", [("open", "COMPOSER_BUILD_ORDER_CARRIES_NO_CONSTRAINTS"), ("bound", "COMPOSER_BUILD_ORDER_CARRIES_NO_CONSTRAINTS"), ("closed", "ORDER_TERMINAL:CLOSED"),
-                                         ("consumed", "ORDER_TERMINAL:ACCEPTED"), ("final", "ORDER_TERMINAL:ACCEPTED"), ("revoked", "ORDER_NOT_VERIFIED:ORDER_REVOKED|ORDER_TERMINAL:REVOKED")])
+def test_gate_reads_verification_and_lifecycle_from_one_basis():
+    from stage_a.composer.build_gate import accept_build_start
+    from stage_a.errors import Refusal as GateRefusal
+    j, s = live(); n = count_basis(s)
+    with pytest.raises(GateRefusal, match="CARRIES_NO_CONSTRAINTS"): accept_build_start(s, "O1", {})      # healthy control reaches the constraint checks
+    assert len(n) == 1, "verification and lifecycle state must share ONE basis"
+
+
+def test_gate_sees_a_grant_revocation_that_lands_before_settle_and_an_expiry_that_lands_with_an_unrelated_append():
+    from stage_a.composer.build_gate import accept_build_start
+    from stage_a.errors import Refusal as GateRefusal
+    from tests.trk_stage_a.test_r48_replica_lifecycle import Boom, FaultJournal
+    j, s = live(FaultJournal()); s2 = ReplicaLifecycle(j, ANCHOR)
+    def revoke_without_settle():
+        j.fail_kind = "ORDER_REVOKED"
+        with pytest.raises(Boom): s2.revoke_grant("ISS1", "issuer")
+        j.fail_kind = None
+    fire_on_first_basis(s, revoke_without_settle)
+    assert "ORDER_REVOKED" not in kinds(j)
+    with pytest.raises(GateRefusal, match="ORDER_NOT_VERIFIED:ORDER_REVOKED_BY_GRANT"): accept_build_start(s, "O1", {})
+    j2 = InMemoryJournal(); t = ReplicaLifecycle(j2, ANCHOR); from tracker_component.order import ConstructionOrder
+    t.issue_order(ConstructionOrder("O1", "S1", "b" * 64, "ISS1", 3)); t2 = ReplicaLifecycle(j2, ANCHOR)
+    fire_on_first_basis(t, lambda: [order(t2, oid="X%d" % i, subj="Y%d" % i) for i in range(5)])      # unrelated appends advance seq beyond valid_until_seq
+    with pytest.raises(GateRefusal, match="ORDER_NOT_VERIFIED:ORDER_EXPIRED"): accept_build_start(t, "O1", {})
+
+
+@pytest.mark.parametrize("how,expect", [("open", "CARRIES_NO_CONSTRAINTS"), ("bound", "CARRIES_NO_CONSTRAINTS"), ("released", "CARRIES_NO_CONSTRAINTS"), ("consumed", "ORDER_NOT_OPEN|ORDER_NOT_VERIFIED"),
+                                         ("final", "ORDER_NOT_VERIFIED:ORDER_NOT_OPEN"), ("review", "ORDER_NOT_VERIFIED:ORDER_NOT_OPEN"), ("revoked", "ORDER_NOT_VERIFIED:ORDER_REVOKED")])
 def test_build_gate_starts_only_on_a_live_order(how, expect):
     from stage_a.composer.build_gate import accept_build_start
     from stage_a.errors import Refusal as GateRefusal
     j = InMemoryJournal(); s = ReplicaLifecycle(j, ANCHOR); order(s)
-    if how in ("bound", "consumed", "closed", "final"): claim(s)
-    if how == "closed": s.release("CLAIM:C1", "x")
+    if how != "open": claim(s)
+    if how == "released": s.release("CLAIM:C1", "INTAKE_FAILED")                    # a standalone release is a retry, NOT a closed order (the pipeline releases on every failed intake)
     if how == "consumed": s.consume("CLAIM:C1", "ID")
-    if how == "final": admit(s); disp(s, verdict="ACCEPT_FOR_REGISTRY")
+    if how in ("final", "review"): admit(s); disp(s, verdict="ACCEPT_FOR_REGISTRY" if how == "final" else "REVIEW_REQUIRED")
     if how == "revoked": s.revoke_order("O1", "x")
-    with pytest.raises(GateRefusal, match=expect): accept_build_start(s, "O1", {})
-    class NoState:                                                                       # an authority that cannot say whether the order is terminal cannot start a build
-        verified_order = staticmethod(s.verified_order) if how in ("open", "bound") else staticmethod(lambda o: s._verify_order(o, None, 0))
-    if how in ("open", "bound"):
-        with pytest.raises(GateRefusal, match="NEEDS_CLAIM_AUTHORITY"): accept_build_start(NoState(), "O1", {})
+    with pytest.raises(GateRefusal, match=expect) as ei: accept_build_start(s, "O1", {})
+    assert not ((how in ("open", "bound", "released")) ^ ("CARRIES_NO_CONSTRAINTS" in ei.value.code))
+    class NoView:
+        verified_order = staticmethod(s.verified_order)
+    with pytest.raises(GateRefusal, match="NEEDS_CLAIM_AUTHORITY"): accept_build_start(NoView(), "O1", {})
 
 
-def test_a_fresh_claim_after_clean_close_makes_the_order_nonterminal_again_so_revocation_still_applies():
-    j, s = closed()
-    claim(s, rid="C2")                                                                   # R4 G3: a fresh claim after release is allowed on a new complete lookup (source scope as candidate)
-    assert s.claim("CLAIM:C2")["state"] == "BOUND" and s.order_lifecycle_state("O1") == "OPEN"
-    s.revoke_order("O1", "x"); assert s.order_lifecycle_state("O1") == "REVOKED"
+def test_order_lifecycle_state_labels_at_one_basis():
+    j, s = live(); assert s.order_lifecycle_state("O1") == "OPEN"
+    disp(s); assert s.order_lifecycle_state("O1") == "REVIEW_PENDING"
+    review(s); assert s.order_lifecycle_state("O1") == "OPEN"
+    j2 = InMemoryJournal(); t = ReplicaLifecycle(j2, ANCHOR); order(t); claim(t); t.consume("CLAIM:C1", "ID"); assert t.order_lifecycle_state("O1") == "ACCEPTED"
+    j3, u = live(); disp(u, verdict="REUSE_EXISTING"); assert u.order_lifecycle_state("O1") == "ACCEPTED"
+    j4, v = live(); v.revoke_grant("BG1", "builder"); assert v.order_lifecycle_state("O1") == "REVOKED"
+    with pytest.raises(Refusal, match="NO_ORDER"): v.order_lifecycle_state("NOPE")
+
+
+# -- D-E: an audit-only (or review-paused) order supplies no fresh authorisation although its claim row is BOUND ------------------------------
+def test_authorizes_is_false_for_a_final_or_review_paused_order_and_keeps_its_controls():
+    j, s = live(); plain = ClaimService(j, ANCHOR)
+    assert s.authorizes("S1", "C1") is True and plain.authorizes("S1", "C1") is True      # control: healthy non-final order
+    disp(s); assert s.authorizes("S1", "C1") is False                                       # review pause (R7 s3), same refusal logic as consume
+    review(s); assert s.authorizes("S1", "C1") is True
+    disp(s, rid="R9", rh="h9", verdict="ACCEPT_FOR_REGISTRY", prior="h1")
+    assert s.claim("CLAIM:C1")["state"] == "BOUND" and s.authorizes("S1", "C1") is False and plain.authorizes("S1", "C1") is False and ReplicaLifecycle(j, ANCHOR).authorizes("S1", "C1") is False
+    assert s.current_disposition("P1")["verdict"] == "ACCEPT_FOR_REGISTRY" and s.claim_order_snapshot("S1", "C1")["claim"]["state"] == "BOUND"      # history and readback preserved
+    j2 = InMemoryJournal(); t = ClaimService(j2, ANCHOR); order(t); claim(t); assert t.authorizes("S1", "C1") is True      # pipeline-style order with no attempts: unchanged
+    t.consume("CLAIM:C1", "ID"); assert t.authorizes("S1", "C1") is False
+
+
+# -- the pipeline retry path: a standalone release is NOT an order close; a fenced reservation neither blocks nor pends -------------------------------
+def test_retry_after_standalone_release_admits_a_corrective_attempt_and_a_fenced_review_does_not_pend():
+    j, s = live(); disp(s)                                                                   # B1 REVIEW_REQUIRED, undecided
+    s.release("CLAIM:C1", "INTAKE_FAILED:review")
+    assert s.attempt_effective_state("B1") == "FENCED" and s.order_lifecycle_state("O1") == "OPEN"
+    claim(s, rid="C2")
+    assert admit(s, bid="B2", cid="CLAIM:C2", rid="C2", parent="B1")["reservation_generation"] == 2        # the fenced B1 does not block the fresh claim
+    no_write(j, lambda: s.reject_attempt("B1", "late"), "CLAIM_NOT_BOUND")
+    assert s.revoke_order("O1", "x") is not None                                            # a standalone release is not terminal: revocation still applies (W6 withdrawn)
+
+
+def test_state_snapshot_carries_the_order_state_from_the_same_head_and_the_plain_snapshot_shape_is_unchanged():
+    j, s = live(); snap = s.claim_order_snapshot_state("S1", "C1"); plain = s.claim_order_snapshot("S1", "C1")
+    assert snap["order_state"] == "OPEN" and set(plain) == {"head_seq", "head_hash", "claim", "order"} and plain["head_seq"] == snap["head_seq"]
+    disp(s); assert s.claim_order_snapshot_state("S1", "C1")["order_state"] == "REVIEW_PENDING"
+    review(s); disp(s, rid="R9", rh="h9", verdict="ACCEPT_FOR_REGISTRY", prior="h1")
+    assert s.claim_order_snapshot_state("S1", "C1")["order_state"] == "ACCEPTED" and s.claim("CLAIM:C1")["state"] == "BOUND"
+
+
+def test_binding_readback_holds_an_accepted_or_review_paused_order_and_still_agrees_for_a_healthy_one():
+    from tracker_identity.models import LookupOutcome
+    from stage_a.tracker.construction_binding import ConstructionAuthorityBinding as B, PrincipalSourceAdmission as PA, RELATION_AGREES, RELATION_UNKNOWN
+    from tests.trk_stage_a.fixtures import Rig, package
+    rig = Rig(simulation=False); p = package(); a = rig.issue(p)
+    rig.claims.reserve(subject_key=a.subject_key, request_id="REQ-1", order_id="ORD-1", lookup_outcome=LookupOutcome.ABSENT)
+    lc = ReplicaLifecycle(rig.claims._j, rig.claims._anchor)                          # the lifecycle ledger over the SAME journal as the pipeline's claim authority
+    lc.admit_attempt(build_id="B1", order_id="ORD-1", claim_id="CLAIM:REQ-1", creation_request_id="REQ-1", builder_grant="BG1")
+    kw = dict(package_id="P1", package_hash="ph", build_id="B1", order_id="ORD-1", claim_id="CLAIM:REQ-1", creation_request_id="REQ-1")
+    b = B(rig.claims, PA("REC-1", "principal-1"), lambda snap, adm: set(snap) == {"head_seq", "head_hash", "claim", "order"}); v = {"content_key_composite": a.subject_key, "request_id": "REQ-1"}
+    assert b.relation_status(v)[0] == RELATION_AGREES                                 # healthy control; the supplied relation still sees the unchanged shape
+    lc.dispose(report_id="R1", report_hash="h1", verdict="REVIEW_REQUIRED", origin_grant="I", **kw)
+    r = b.relation_status(v); assert (r[0], r[1]) == (RELATION_UNKNOWN, "ORDER_NOT_OPEN:REVIEW_PENDING")
+    lc.record_review(prior_report_hash="h1", expected_review_generation=0, decision="D", origin_grant="R", decision_evidence_hash="e", **{k: x for k, x in kw.items() if k != "package_id" or True})
+    lc.dispose(report_id="R2", report_hash="h2", verdict="REUSE_EXISTING", origin_grant="I", prior_report_hash="h1", **kw)
+    r = b.relation_status(v); assert (r[0], r[1]) == (RELATION_UNKNOWN, "ORDER_NOT_OPEN:ACCEPTED") and b.resolver(v) is False

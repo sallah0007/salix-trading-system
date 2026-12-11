@@ -122,8 +122,8 @@ class ClaimService:
 
     def _review_pending(self, order_id, exclude_package=None):
         """R7 s3 / R4 G3 REVIEW_PENDING: an ADMITTED attempt of this order holds a package whose CURRENT report is REVIEW_REQUIRED and whose review is not yet decided.
-        A rejected (or otherwise fenced) attempt no longer pends: its review is moot, and a corrective linked attempt (s29) must not be deadlocked."""
-        live = {a["build_id"] for a in self._p.attempts.values() if a["order_id"] == order_id and a["state"] == "ADMITTED"}
+        A rejected or FENCED (claim no longer BOUND) attempt no longer pends: its review is moot, and a corrective linked attempt (s29) must not be deadlocked."""
+        live = {a["build_id"] for a in self._p.attempts.values() if a["order_id"] == order_id and self._attempt_live(a)}
         for pid, ds in self._p.dispositions.items():
             if pid == exclude_package or not ds or ds[0]["build_id"] not in live:
                 continue
@@ -131,22 +131,41 @@ class ClaimService:
                 return pid
         return None
 
-    def _order_closed(self, order_id):
-        """R7 s5: a CLOSED order (clean close = its claim RELEASED, none still BOUND) is audit-only; revocation applies to NONTERMINAL orders only (s3), so it must not be relabelled REVOKED."""
-        cs = [c for c in self._p.claims.values() if c["order_id"] == order_id]
-        return any(c["state"] == "RELEASED" for c in cs) and not any(c["state"] == "BOUND" for c in cs)
+    def _attempt_live(self, a):
+        """A reservation is LIVE only while its attempt is ADMITTED and its own claim is still BOUND. A released/abandoned/consumed claim fences it (R7 s3); it then neither pends a review nor blocks a fresh claim's admission.
+        Pure read of the CURRENT projection: callers pin one basis first."""
+        c = self._p.claims.get(a["claim_id"])
+        return a["state"] == "ADMITTED" and c is not None and c["state"] == "BOUND"
 
-    def order_lifecycle_state(self, order_id: str) -> str:
-        """Read-only derived order state on the freshly synced journal: ACCEPTED (consumed or final disposition), REVOKED, CLOSED (clean close), else OPEN. Confers no authority; `verified_order` is unchanged
-        (accepted history stays readable). A consumer that STARTS new work (the build gate) must require OPEN."""
-        self._basis()
+    def _order_state_at(self, order_id, head_seq):
+        """ONE-basis derived order label (R7 s3/s5). ACCEPTED (consumed or final disposition) wins: accepted history is immutable. Then REVOKED (explicit or grant-derived), EXPIRED, REVIEW_PENDING, else OPEN.
+        A released claim does NOT make an order terminal: the pipeline releases a claim on every failed intake and retries the same order (G1 permits a standalone release); no source operation here records an order CLOSED.
+        Returns (state, order_or_None); an unanchored/mismatched order raises like `_verify_order`."""
         if order_id not in self._p.orders:
             raise Refusal("NO_ORDER", order_id)
         if self._order_audit_only(order_id):
-            return "ACCEPTED"
-        if order_id in self._p.revoked:
-            return "REVOKED"
-        return "CLOSED" if self._order_closed(order_id) else "OPEN"
+            return "ACCEPTED", None
+        try:
+            order = self._verify_order(order_id, None, head_seq)
+        except Refusal as e:
+            if e.code in ("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT"): return "REVOKED", None
+            if e.code == "ORDER_EXPIRED": return "EXPIRED", None
+            raise
+        return ("REVIEW_PENDING" if self._review_pending(order_id) is not None else "OPEN"), order
+
+    def order_lifecycle_state(self, order_id: str) -> str:
+        """Read-only derived label at ONE pinned basis. Confers no authority; `verified_order` is unchanged (accepted history stays readable)."""
+        return self._order_state_at(order_id, self._basis().seq)[0]
+
+    def verified_open_order(self, order_id: str):
+        """The order only if, at ONE pinned basis, it verifies (anchored, unrevoked incl. grant-derived, unexpired) AND is OPEN (not accepted, not review-pending). Read-time validation for a candidate gate that starts nothing:
+        it is NOT an atomic work-admission proof (a later append can still change the state; admission re-verifies at its own CAS). Raises Refusal like `verified_order`; ORDER_NOT_OPEN carries the state."""
+        head = self._basis()
+        order = self._verify_order(order_id, None, head.seq)
+        st, _ = self._order_state_at(order_id, head.seq)
+        if st != "OPEN":
+            raise Refusal("ORDER_NOT_OPEN", st)
+        return order
 
     def _order_audit_only(self, order_id):
         return self._order_terminal(order_id) or self._order_final(order_id)
@@ -238,8 +257,6 @@ class ClaimService:
                 raise Refusal("NO_ORDER", order_id)
             if self._order_audit_only(order_id):
                 raise Refusal("ORDER_TERMINAL_AUDIT_ONLY", order_id)      # accepted/reused/consumed history is immutable; one terminal disposition per order
-            if self._order_closed(order_id):
-                raise Refusal("ORDER_TERMINAL_CLOSED", order_id)      # R7 s3/s5: a cleanly closed order is audit-only and is not relabelled REVOKED
             return ORDER_REVOKED, {"order_id": order_id, "reason": reason}
         return self._commit(build)
 
@@ -337,13 +354,18 @@ class ClaimService:
         return None
 
     def claim_order_snapshot(self, subject_key: str, request_id: str):
-        """R56 D1: the claim AND its verified order read from ONE pinned HEAD basis (never two separate syncs composed). Raises Refusal when no claim exists for exactly this subject/request or the order does not verify at that HEAD (revoked/expired/unanchored/subject mismatch).
+        """R56 D1 shape, UNCHANGED (exact key set pinned by tests): see `claim_order_snapshot_state` for the same-head order state a consumer needs before treating a BOUND claim as eligibility."""
+        snap = self.claim_order_snapshot_state(subject_key, request_id); snap.pop("order_state"); return snap
+
+    def claim_order_snapshot_state(self, subject_key: str, request_id: str):
+        """R57 WS1: `claim_order_snapshot` PLUS `order_state` (ACCEPTED/REVIEW_PENDING/OPEN) derived at the SAME head. R56 D1 text: the claim AND its verified order read from ONE pinned HEAD basis (never two separate syncs composed). Raises Refusal when no claim exists for exactly this subject/request or the order does not verify at that HEAD (revoked/expired/unanchored/subject mismatch).
         Returns detached copies: {head_seq, head_hash, claim, order}. Read-only; confers no authority (`authorizes` remains the only yes/no)."""
         head = self._basis()
         cid = self._p.subject_claim.get(subject_key); c = None if cid is None else self._p.claims.get(cid)
         if c is None or c["request_id"] != request_id: raise Refusal("NO_CLAIM_FOR_SUBJECT_REQUEST", subject_key)
         order = self._verify_order(c["order_id"], subject_key, head.seq)
-        return {"head_seq": head.seq, "head_hash": head.hash, "claim": copy.deepcopy(c), "order": copy.deepcopy(order.to_body())}
+        return {"head_seq": head.seq, "head_hash": head.hash, "claim": copy.deepcopy(c), "order": copy.deepcopy(order.to_body()),
+                "order_state": self._order_state_at(c["order_id"], head.seq)[0]}      # same head: ACCEPTED/REVIEW_PENDING/OPEN; a consumer must not read a BOUND claim row as live eligibility
 
     def authorizes(self, subject_key: str, request_id: str) -> bool:
         """True only if, on the freshly synced journal, a BOUND claim for exactly this subject and request
@@ -357,6 +379,8 @@ class ClaimService:
             if c["state"] != "BOUND" or c["request_id"] != request_id:
                 return False
             self._verify_order(c["order_id"], subject_key, head.seq)
+            if self._order_state_at(c["order_id"], head.seq)[0] != "OPEN":
+                return False      # D-E: an audit-only (final/consumed) or review-paused order supplies no fresh authorisation merely because its claim row is still BOUND
             return True
         except Exception:
             return False

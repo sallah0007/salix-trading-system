@@ -56,7 +56,7 @@ class ReplicaLifecycle(ClaimService):
             acted = []
             def revoke(head, oid=oid):
                 raw = self._p.orders[oid]
-                if oid in self._p.revoked or self._order_audit_only(oid) or self._order_closed(oid) or not self._order_grant_revoked(oid, raw["issued_by"]):
+                if oid in self._p.revoked or self._order_audit_only(oid) or not self._order_grant_revoked(oid, raw["issued_by"]):
                     return None, None
                 acted.append(1); return ORDER_REVOKED, {"order_id": oid, "reason": "GRANT_REVOCATION"}
             self._commit(revoke)
@@ -129,7 +129,7 @@ class ReplicaLifecycle(ClaimService):
         if self._order_final(order_id):
             raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", order_id)      # R7 s5: audit-only once ACCEPTED/REUSED (a NEW attempt only; exact replay above stays idempotent)
         mine = sorted((a for a in self._p.attempts.values() if a["order_id"] == order_id), key=lambda a: a["seq"])
-        if any(a["state"] == "ADMITTED" for a in mine):
+        if any(self._attempt_live(a) for a in mine):      # a FENCED reservation (its claim released/abandoned) does not block a fresh claim's admission
             raise Refusal("ATTEMPT_ALREADY_LIVE")
         if mine and correction_parent != mine[-1]["build_id"]:
             raise Refusal("CORRECTION_PARENT_REQUIRED")
@@ -172,20 +172,19 @@ class ReplicaLifecycle(ClaimService):
         return copy.deepcopy(a)
 
     def attempt_effective_state(self, build_id):
-        """Fail-closed readback of an attempt: ADMITTED only while the reservation is live; FENCED once its order/claim is terminal, revoked or ineligible; REJECTED as journaled; None if unknown. `attempt()` keeps the journaled history row unchanged."""
-        self._p.sync(self._j)
+        """Fail-closed readback of an attempt at ONE pinned basis: ADMITTED only while the reservation is live; FENCED once its claim is no longer BOUND or its order is accepted, revoked (explicit or grant-derived) or expired;
+        REJECTED as journaled; None if unknown. `attempt()` keeps the journaled history row unchanged."""
+        head = self._basis()
         a = self._p.attempts.get(build_id)
-        return None if a is None else self._effective_attempt_state(a)
+        return None if a is None else self._effective_attempt_state(a, head.seq)
 
-    def _effective_attempt_state(self, a):
-        """R7 s3: reservations of a revoked/closed/terminal order are FENCED. The journaled `state` is history; a consumer must read `effective_state`, which fails closed (anything but a live ADMITTED reads FENCED or REJECTED)."""
+    def _effective_attempt_state(self, a, head_seq):
         if a["state"] != "ADMITTED":
             return a["state"]
-        c = self._p.claims.get(a["claim_id"])
-        if c is None or c["state"] != "BOUND" or self._order_final(a["order_id"]):
+        if not self._attempt_live(a) or self._order_final(a["order_id"]):
             return "FENCED"
         try:
-            self._verify_order(a["order_id"], None, self._basis().seq)
+            self._verify_order(a["order_id"], None, head_seq)
         except Refusal:
             return "FENCED"
         return "ADMITTED"

@@ -109,8 +109,9 @@ def test_cold_restart_and_second_service_object_see_the_same_terminal_state(verd
     assert True and r.current_disposition("P1")["verdict"] == verdict and len(kinds(j)) == n
 
 
-def test_consume_path_stays_separately_governed_and_authorizes_is_not_widened():
-    j, s = final(); assert s.authorizes("S1", "C1") is True               # unchanged: a BOUND claim of a non-revoked final order, so the separate consume path stays reachable
+def test_consume_path_stays_separately_governed_and_authorizes_fails_closed_for_a_final_order():
+    j, s = final(); assert s.authorizes("S1", "C1") is False              # D-E (Manager decision): an audit-only final order supplies no fresh authorisation although its claim is still BOUND
+    assert s.claim("CLAIM:C1")["state"] == "BOUND"                        # history/readback preserved; the separately governed consume path stays reachable
     assert s.consume("CLAIM:C1", "ID1")["state"] == "CONSUMED"
     j2, s2 = final(); s2.revoke_grant("ISS1", "issuer")
     no_write(j2, lambda: s2.consume("CLAIM:C1", "ID1"), "ORDER_REVOKED_BY_GRANT")      # SOURCE-UNDEFINED SEAM (see trace): not guessed open
