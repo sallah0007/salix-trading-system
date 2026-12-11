@@ -1,5 +1,5 @@
-"""R57 D10/B23/TR-14: COLD RESTART of the generic ShadowPublisher over the supplied slots. The ledger is in-memory by design (no source defines a durable ledger layout); the sink is the durable witness. SYNTHETIC schedule/event-id/fence/model/sink: no governed scheduler, event identity, fence source or provider is defined or implied.
-Pins what a restart can and cannot recover so a reader never treats an absent terminal as 'never decided'."""
+"""R57 D10/B23/TR-14 CHARACTERIZATION: FRESH `ShadowLedger`/`ShadowPublisher` OBJECTS over RETAINED TEST STATE. This is NOT a process cold restart and NOT durable-provider or recovery qualification: `cold()` assigns `n.sink = old.sink`, and the imported `Sink` (test_r50_shadow_publication) is an in-memory dict. The ledger is in-memory by design; no reviewed source defines a durable ledger layout, scheduler, PREDICTION_EVENT_ID derivation or fence source, so every slot here is a SYNTHETIC supplied fixture.
+A passing characterization test is NOT acceptance of the behaviour. See docs/closeout/TRK-STAGE-A-R57-SOURCE-VERIFICATION.md: the abstention-then-publication result below conflicts with the one-immutable-terminal-per-logical-event duty (ML V1.16 s18 and s32.C) and is recorded as a counterexample, not a requirement."""
 import unittest
 from stage_a.ml.shadow_ledger import ShadowLedger
 from stage_a.ml.shadow_publication import ShadowPublisher
@@ -32,9 +32,9 @@ class ColdRestart(unittest.TestCase):
         with self.assertRaises(Refusal) as c: a.p.trigger("k", "t3")
         self.assertEqual(c.exception.code, "SHADOW_PUBLICATION_OUTCOME_UNKNOWN"); self.assertEqual(a.l.coverage("k"), (0, 4))      # neither published nor never-published
         a.sink.unreadable = False; b = cold(a); self.assertEqual(b.p.trigger("k", "t3"), "PUBLISHED"); self.assertEqual((b.calls, a.sink.commits), ([], ["E-k-t3"]))
-    def test_KNOWN_BOUNDARY_a_model_abstention_is_ledger_only_so_a_restart_re_asks_the_supplied_model(self):
-        # The abstention terminal lives only in the in-memory ledger. A durable ledger layout is NOT defined by any reviewed source, so the restart re-consults the supplied model. This test records the boundary
-        # (it is NOT a requirement): an ML-function-owned durable ledger or a deterministic model contract is needed before an abstention can be called restart-stable.
+    def test_COUNTEREXAMPLE_a_model_abstention_is_ledger_only_so_fresh_objects_re_ask_the_supplied_model_and_may_publish(self):
+        # COUNTEREXAMPLE, NOT A REQUIREMENT: the abstention terminal lives only in the in-memory ledger, so fresh objects re-consult the supplied model and a changed verdict publishes. ML V1.16 s32.C requires every attempt to reconcile to ONE final terminal disposition and s18 makes shadow records immutable;
+        # restart-stability therefore needs an ML-function-owned durable ledger (layout undefined in the reviewed sources) and s31.B historical-generation resolution. Nothing here implements or accepts that.
         a = Rig(verdicts={"t4": ("ABSTAIN", "low confidence")}); a.p.declare_schedule(); self.assertEqual(a.p.trigger("k", "t4"), "MODEL_ABSTAINED")
         b = cold(a, verdicts={"t4": ("PUBLISH", {"p": "t4"})}); self.assertEqual(b.p.trigger("k", "t4"), "PUBLISHED"); self.assertEqual(b.calls, ["t4"])
     def test_a_slot_not_in_the_supplied_schedule_stays_held_after_restart(self):
