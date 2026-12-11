@@ -31,6 +31,11 @@ class TermStore:
         self.store[eid] = (out, detail)
     def readback(self, eid): return self.store.get(eid)
 GEN = "GEN-EVENT-TIME-1"      # OPAQUE synthetic generation reference; no bytes/provider implied
+def seed(r, tid, disposition=None, eid=None, k="k"):
+    """SYNTHETIC: what a prior (possibly crashed) attempt left at the protected boundary BEFORE its effect: an ACTIVE claim carrying the original key (and, if given, its decision)."""
+    import json as _j
+    gid = _j.dumps([k, tid]); eid = eid or "E-%s-%s" % (k, tid); r.gate.claim(gid, "OLD#1", eid)
+    if disposition: r.gate.decide(gid, "OLD#1", disposition)
 def BM(ref, fn):
     """SYNTHETIC model-resolution boundary: returns a ResolvedModel LABELLED `ref` regardless of the reference requested (the publisher must check the echo)."""
     return lambda req: ResolvedModel(ref, fn)
@@ -58,7 +63,7 @@ class Caller(unittest.TestCase):
         r.v.pop("t1"); r.sink.fail_before = set(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED")                                       # the MODEL failure had no effect: clean release, retry succeeds
         self.assertEqual(code(r.p.trigger, "k", "t2"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual(r.l.coverage("k"), (2, 4))           # a sink EXCEPTION with an absent readback is only an observation: the slot stays HELD (no takeover invented)
         r2 = Rig(); r2.sink.fail_typed = {"E-k-t1"}; r2.p.declare_schedule()
-        self.assertEqual(code(r2.p.trigger, "k", "t1"), "SINK_TYPED_PRE_WRITE_DENIAL"); r2.sink.fail_typed = set(); self.assertEqual(r2.p.trigger("k", "t1"), "PUBLISHED")           # a typed Refusal is a pre-effect denial by the port contract: released, retried
+        self.assertEqual(code(r2.p.trigger, "k", "t1"), "SINK_TYPED_PRE_WRITE_DENIAL"); r2.sink.fail_typed = set(); self.assertEqual(code(r2.p.trigger, "k", "t1"), "SHADOW_EVENT_OWNED_ELSEWHERE")          # even a typed Refusal from the port is NOT proof that nothing was written: HELD
     def test_fence_beats_a_provisional_abstention_and_a_fence_arriving_after_compute_prevents_the_commit(self):
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); seq = iter([False, True]); r.p._fence = lambda k, t: next(seq) if t == "t1" else False
         self.assertEqual(r.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual(r.l.fenced("k"), ["t1"])
@@ -105,7 +110,7 @@ class Caller(unittest.TestCase):
         self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((r.calls, r.sink.commits, r.l.coverage("k")), (["t1"], ["E-k-t1"], (1, 4)))
         self.assertEqual(r.p.trigger("k", "t2"), "PUBLISHED"); self.assertEqual((r.calls, r.sink.commits), (["t1", "t2"], ["E-k-t1", "E-k-t2"]))   # unrelated baseline: model + sink once
     def test_a_restart_with_a_committed_event_records_it_without_calling_model_or_sink(self):
-        r = Rig(); r.p.declare_schedule(); r.sink.store["E-k-t1"] = {"p": "t1"}; self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((r.calls, r.sink.commits), ([], []))
+        r = Rig(); r.p.declare_schedule(); seed(r, "t1"); r.sink.store["E-k-t1"] = {"p": "t1"}; self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((r.calls, r.sink.commits), ([], []))
     def test_a_different_payload_found_after_an_unknown_commit_is_refused_and_not_recorded(self):
         r = Rig(); r.sink.fail_after = {"E-k-t1"}; r.p.declare_schedule(); self._flaky(r, {2})
         self.assertEqual(code(r.p.trigger, "k", "t1"), "SHADOW_PUBLICATION_OUTCOME_UNKNOWN"); r.sink.store["E-k-t1"] = {"p": "DIFFERENT"}

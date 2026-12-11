@@ -4,7 +4,7 @@ What this owns: the ORDER of effects for one expected logical trigger, over four
   fence      (callable (logical_key, trigger_id) -> bool)  the lifecycle-fence probe; with no probe a trigger can never be PUBLISHED or ABSTAINED (we cannot claim "not fenced")
   event_id   (callable (logical_key, trigger_id) -> str)   the prediction-event-id derivation - source-owned, not invented
   model (callable) model(trigger) -> ("PUBLISH", payload) | ("ABSTAIN", reason); sink: an IDEMPOTENT publication interface `commit(event_id, payload)` + `readback(event_id) -> payload|None` (R51: a bare callable is refused; `AtomicRecordSink` adapts the existing owning `tracker.atomic_publication.AtomicRecordStore`, MLCore p323/p324 immutable prospective record + idempotent single record + different-payload integrity)
-Sequence per trigger: terminal already recorded => return it, call NOTHING (retries never count, never re-publish); fence probed BEFORE the model, a fence => LIFECYCLE_FENCED; model raises => no terminal (the trigger stays in the denominator as missing/in-progress, a retry may succeed);
+Sequence per trigger: terminal already recorded => return it, call NOTHING (retries never count, never re-publish); fence probed BEFORE the model, a fence => LIFECYCLE_FENCED; model raises => no terminal (the trigger stays in the denominator as missing/in-progress; a PUBLISHER-CONTROLLED pre-effect failure releases the claim, an exception from an effect port never does);
 ABSTAIN => provisional abstention, fence re-probed, then MODEL_ABSTAINED or (fence beats provisional, p327) LIFECYCLE_FENCED; PUBLISH => fence probed AGAIN after compute and before the sink, sink commits, THEN PUBLISHED is recorded; sink raises => no PUBLISHED.
 Counts come only from the ledger (coverage = published / EXPECTED, missing and fenced stay in the denominator). No coverage threshold, sufficiency verdict or gate is defined or advanced here."""
 import json, uuid
@@ -15,7 +15,7 @@ from .shadow_event_gate import DISPOSITIONS
 
 
 # R51 ordering: EVERY load-bearing ledger constraint (expected slot, sealed key, global event id, provisional) is pre-validated with the ledger's own read-only `check_record` BEFORE any side effect; the sink is read back BEFORE a (re)publication (an already-committed event is RECORDED, never re-committed) and AFTER an exception from `commit`:
-# absent => the exception stands (retry allowed); present with the same payload => recovered and recorded; present with a different payload => refuse SHADOW_SINK_DIFFERENT_PAYLOAD; readback itself failing => the slot stays UNKNOWN (SHADOW_PUBLICATION_OUTCOME_UNKNOWN) and neither model nor sink is called again until it resolves.
+# absent => the exception stands and the claim stays HELD (an absent readback is an OBSERVATION, not proof of final non-commit: a pending write may still land); present with the same payload => recovered and recorded; present with a different payload => refuse SHADOW_SINK_DIFFERENT_PAYLOAD; readback itself failing => the slot stays UNKNOWN (SHADOW_PUBLICATION_OUTCOME_UNKNOWN) and neither model nor sink is called again until it resolves.
 
 def _gid(k, t):
     """The gate key is the LOGICAL EVENT SLOT (schedule logical key + trigger id), NOT the prediction-record id: a derivation that changes with the generation (ML V1.16 s28.D) must never open a second decision for the same logical event (s18/s32.C). Opaque composite; no encoding is claimed."""
@@ -45,7 +45,7 @@ class ResolvedModel:
     def __delattr__(self, n): raise Refusal(n, code="SHADOW_MODEL_BINDING_IMMUTABLE")
 
 
-# Release of a claim is allowed ONLY after a confirmed-clean exit (no effect attempted, or an attempted effect confirmed absent). These outcomes mean an effect may exist or the state is unknown: the claim stays HELD (no lease/takeover is defined here).
+# Release of a claim is allowed ONLY when the publisher itself knows no effect was attempted (pre-effect refusals); NEVER because a port raised, even a typed Refusal (the common Refusal class means only 'typed negative outcome', not 'nothing was written'), and never because a readback was absent. These outcomes mean an effect may exist or the state is unknown: the claim stays HELD (no lease/takeover is defined here).
 _KEEP_HELD = frozenset({"SHADOW_PUBLICATION_OUTCOME_UNKNOWN", "SHADOW_TERMINAL_OUTCOME_UNKNOWN", "SHADOW_EVENT_DECISION_UNKNOWN", "SHADOW_TERMINAL_CONFLICT", "SHADOW_SINK_DIFFERENT_PAYLOAD", "SHADOW_EVENT_CLAIM_UNKNOWN"})
 
 
@@ -93,9 +93,8 @@ class ShadowPublisher:
     def _terminal_commit(self, k, t, eid, out, detail, ctx):
         """ML V1.16 s18/s32.C: a non-PUBLISHED terminal is committed to the SUPPLIED idempotent terminal store BEFORE the in-memory ledger records it, so a fresh ledger cannot re-decide it. Held without a store (never recorded in memory only)."""
         if self._term is None: raise Refusal("terminal_store", code="SHADOW_TERMINAL_STORE_HELD")
-        ctx["eff"] = True                                                                                  # an attempted effect: the claim may be released only if the effect is confirmed ABSENT
+        ctx["eff"] = True                                                                                  # an attempted effect: from here the claim is never released by this publisher (absence is not finality)
         try: self._term.commit(eid, out, detail)
-        except Refusal: ctx["eff"] = False; raise                                                          # typed pre-effect denial by the port contract (Refusal = nothing was written)
         except Exception:
             try: got = self._term.readback(eid)
             except Exception: raise Refusal(eid, code="SHADOW_TERMINAL_OUTCOME_UNKNOWN")
@@ -110,14 +109,23 @@ class ShadowPublisher:
         try: rec = self._gate.decide(gid, tok, out)
         except Exception: raise Refusal(gid, code="SHADOW_EVENT_DECISION_UNKNOWN")                         # the effect may have landed: evidence is kept, a later delivery adopts it from the store
         if rec != out: raise Refusal(gid, code="SHADOW_TERMINAL_CONFLICT")
-    def _recorded_key(self, gid, eid):
-        """The ORIGINAL opaque effect key persisted at the protected boundary BEFORE any effect. If a decision exists, or an ACTIVE (unreleased) claim exists, recovery reads stores under that recorded key even if a later supplied id differs; a legacy/unknown record without a key leaves the supplied id (never overwritten, never recomputed). A RELEASED claim had no effect, so the supplied id stands."""
+    def _recorded_key(self, gid):
+        """The ORIGINAL opaque effect key persisted at the protected boundary BEFORE any effect, read from the logical-slot record WITHOUT asking the current id derivation. -> None when there is no record or the claim was RELEASED (a clean pre-effect exit: the caller derives a fresh key). A decided or ACTIVE record MUST carry an unambiguous original key: a missing key, a claim/decision key disagreement or a malformed record is HELD (never guessed from a newly supplied id, never inferred from a matching outcome, never rewritten). No governed legacy-recovery path exists, so none is used."""
         try: rec = self._gate.read(gid)
         except Exception: raise Refusal(gid, code="SHADOW_EVENT_CLAIM_UNKNOWN")
-        if rec is None: return eid
-        if not (isinstance(rec, dict) and rec.get("state") in ("ACTIVE", "RELEASED") and (rec.get("key") is None or (type(rec["key"]) is str and rec["key"]))): raise Refusal(gid, code="SHADOW_EVENT_GATE_MALFORMED")
-        if rec["key"] is not None and (rec.get("decision") is not None or rec["state"] == "ACTIVE"): return rec["key"]
-        return eid
+        if rec is None: return None
+        ok = lambda v: v is None or (type(v) is str and v)
+        if not (isinstance(rec, dict) and rec.get("state") in ("ACTIVE", "RELEASED", None) and ok(rec.get("claim_key")) and ok(rec.get("decision_key")) and (rec.get("decision") is None or rec["decision"] in DISPOSITIONS)): raise Refusal(gid, code="SHADOW_EVENT_GATE_MALFORMED")
+        ck, dk = rec["claim_key"], rec["decision_key"]
+        if ck is not None and dk is not None and ck != dk: raise Refusal(gid, code="SHADOW_EVENT_KEY_DISAGREEMENT_HELD")
+        if rec["decision"] is not None:
+            if dk is None: raise Refusal(gid, code="SHADOW_EVENT_ORIGINAL_KEY_MISSING_HELD")
+            return dk
+        if dk is not None: raise Refusal(gid, code="SHADOW_EVENT_GATE_MALFORMED")                          # a key-bearing decision field without a decision
+        if rec["state"] == "ACTIVE":
+            if ck is None: raise Refusal(gid, code="SHADOW_EVENT_ORIGINAL_KEY_MISSING_HELD")
+            return ck
+        return None
     def _adopt(self, gid, out, key):
         """Evidence of `out` ALREADY EXISTS in a store (landed effect, any attempt): bind the SAME disposition to the shared decision. It never authorizes a NEW effect, so it needs no ownership; a different decision is a conflict."""
         try: rec = self._gate.adopt(gid, out, key)
@@ -150,15 +158,21 @@ class ShadowPublisher:
         cur = self._l._expected.get(slot, "ABSENT")
         if cur == "ABSENT": raise Refusal("%s/%s" % slot, code="SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
         if cur is not None: return cur[1]                                                                 # terminal exists: a retry calls neither model nor sink
-        eid = self._recorded_key(_gid(logical_key, trigger_id), self._eid(logical_key, trigger_id))   # s28.D record key may differ with the generation; the s18/s32.C logical slot does not
+        rk = self._recorded_key(_gid(logical_key, trigger_id))                                             # the logical slot (s18/s32.C) is read FIRST; the current id derivation is NOT consulted when an original key is recorded
+        bound = rk is not None; eid = rk if bound else self._eid(logical_key, trigger_id)               # s28.D record key may differ with the generation; a new key is derived only on the fresh / released-clean path
         st, got = self._readback(eid)                                                                      # R52: HISTORICAL publication is resolved BEFORE the current fence is consulted: a committed event (earlier unknown outcome, restart, fresh ledger) is recorded PUBLISHED and never re-decided from today's fence (the fence is current lifecycle state, annotated separately, not a rewrite of what was durably published, p323/324/327)
         if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved receipt is neither "published" nor "never published": it cannot be FENCED either
         if got is not None:
+            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED")                                # read-only ledger constraints first (e.g. a shared global event id is a conflict, not an adoption)
+            if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")                 # landed evidence with NO original-key binding (no record, or a released claim) is foreign/ambiguous: held, never adopted
             if self._recover_terminal(logical_key, trigger_id, eid) is not None: raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")          # s32.C: two different terminals for one logical event
             pend = self._pending.get(slot)
             if pend is not None and pend[1] != _h(got): raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
             self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED"); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop(slot, None); return "PUBLISHED"
         prior = self._recover_terminal(logical_key, trigger_id, eid)
+        if prior is not None:
+            self._l.check_record(logical_key, trigger_id, eid, prior[0])
+            if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
             self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
         gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
@@ -181,7 +195,6 @@ class ShadowPublisher:
         h = _h(verdict[1]); self._pending[slot] = (eid, h)
         ctx["eff"] = True
         try: self._sink.commit(eid, verdict[1])                                                            # commit FIRST; PUBLISHED is recorded only after it is known to have landed
-        except Refusal: self._pending.pop(slot, None); ctx["eff"] = False; raise                          # typed pre-effect denial by the port contract
         except Exception:
             st, got = self._readback(eid)
             if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # slot stays UNKNOWN (pending kept)

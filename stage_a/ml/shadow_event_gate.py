@@ -36,11 +36,12 @@ class ObjectStoreEventGate:
         if g is None: raise Refusal(eid, code="SHADOW_GATE_CLAIM_NOT_READABLE")
         return json.loads(g[0])["o"], self._decision(eid), acquired
     def read(self, eid):
-        """-> None | {"owner","state","key","gen","decision","decision_key"}; `key`/`gen` are None for legacy records that carry none."""
+        """-> None | {"owner","state","claim_key","decision_key","key","gen","decision"}. A missing/legacy key is reported as None, NEVER filled in; `key` is the decision key if decided else the claim key (convenience only)."""
         g = self._s.get(self._k("claim", eid)); d = self._decision_rec(eid)
         if g is None and d is None: return None
-        c = json.loads(g[0]) if g is not None else {"o": None, "s": "ACTIVE", "k": None, "g": None}
-        return {"owner": c.get("o"), "state": c.get("s"), "key": (d.get("k") if d is not None and d.get("k") else c.get("k")), "gen": c.get("g"), "decision": None if d is None else d["d"]}
+        c = json.loads(g[0]) if g is not None else None
+        ck = None if c is None else c.get("k"); dk = None if d is None else d.get("k")
+        return {"owner": None if c is None else c.get("o"), "state": None if c is None else c.get("s"), "claim_key": ck, "decision_key": dk, "key": dk if dk else ck, "gen": None if c is None else c.get("g"), "decision": None if d is None else d["d"]}
     def _own(self, eid, owner):
         g = self._s.get(self._k("claim", eid))
         if g is None: raise Refusal(eid, code="SHADOW_GATE_NOT_OWNER")
