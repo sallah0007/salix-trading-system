@@ -72,8 +72,9 @@ def transition_hash(c, enums):
 
 def status_event_hash(s, enums):
     e = s["effective_from"]
-    if e[0] == "STEP": eff = b"\x01" + _u64(e[1])
-    elif e[0] == "INTERVAL" and e[2] > e[1]: eff = b"\x02" + _u64(e[1]) + _u64(e[2])
+    if type(e) is not tuple or not e: raise ValueError("effective")                                    # discriminator: ONE step OR two endpoints; the exact arity is checked before any field is read
+    if e[0] == "STEP" and len(e) == 2: eff = b"\x01" + _u64(e[1])
+    elif e[0] == "INTERVAL" and len(e) == 3 and e[2] > e[1]: eff = b"\x02" + _u64(e[1]) + _u64(e[2])
     else: raise ValueError("effective")
     return _h(_fix(s["status_event_id"], 16) + _vid(s["feature_version"]) + _fix(s["instrument_id"], 16) + _fix(s["timeframe_id"], 16)
               + _vid(s["materialization_version"]) + _u64(s["mv_status_sequence"]) + _code(enums, "CHAIN_STATUS", s["status_event_type"]) + eff

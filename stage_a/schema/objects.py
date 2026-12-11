@@ -145,13 +145,17 @@ class StatusEvent:
     sifp_fencing_epoch: int; correction_marked: bool
 
 def _effective(e):
-    if e[0] == "STEP":
+    """EFFECTIVE_FROM_STEP_OR_INTERVAL: a discriminator selecting EITHER one STEP ('STEP', step) OR two interval endpoints ('INTERVAL', start, end). The exact branch shape is checked BEFORE any field is indexed: missing or extra fields are refused
+    (an extra tail field is never silently dropped from the hash); the interval range rule is unchanged."""
+    if type(e) is not tuple or not e: raise Refusal("effective_from must be a non-empty tuple", code="BAD_TAGGED_UNION")
+    tag = e[0]
+    if type(tag) is str and tag == "STEP" and len(e) == 2:
         return E.u8(1) + E.u64(e[1])
-    if e[0] == "INTERVAL":
+    if type(tag) is str and tag == "INTERVAL" and len(e) == 3:
         if e[2] <= e[1]:
             raise Refusal("interval end must exceed start", code="BAD_INTERVAL")
         return E.u8(2) + E.u64(e[1]) + E.u64(e[2])
-    raise Refusal(repr(e[0]), code="BAD_TAGGED_UNION")
+    raise Refusal("%r/%d" % (tag, len(e)), code="BAD_TAGGED_UNION")
 
 def status_event_bytes(t: CodeTables, s: StatusEvent) -> bytes:
     return b"".join([E.id128(s.status_event_id), E.version_id(s.feature_version), E.id128(s.instrument_id),

@@ -102,9 +102,12 @@ def lst(encs):
     return u32(len(encs)) + b"".join(encs)
 
 def tagged_enum_or_ref(tables, v):
-    """v = ('ENUM', enum_name, symbol) | ('REF', Ref)"""
-    if v[0] == "ENUM":
+    """v = ('ENUM', enum_name, symbol) | ('REF', Ref): exactly ONE selected payload per item (Annex I TAGGED_ENUM_OR_REF). The branch SHAPE is checked before any field is read or hashed: a non-tuple, an empty tuple, an unknown tag, a missing payload or an EXTRA
+    tail field is refused BAD_TAGGED_UNION (an extra field is never silently dropped from the bytes)."""
+    if type(v) is not tuple or not v: raise Refusal("tagged union must be a non-empty tuple", code="BAD_TAGGED_UNION")
+    tag = v[0]
+    if type(tag) is str and tag == "ENUM" and len(v) == 3:
         return b"\x01" + enum(tables, v[1], v[2])
-    if v[0] == "REF":
+    if type(tag) is str and tag == "REF" and len(v) == 2:
         return b"\x02" + ref(tables, v[1])
-    raise Refusal(repr(v[0]), code="BAD_TAGGED_UNION")
+    raise Refusal("%r/%d" % (tag, len(v)), code="BAD_TAGGED_UNION")
