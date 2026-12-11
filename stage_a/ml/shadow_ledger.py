@@ -25,7 +25,7 @@ class ShadowLedger:
         self._expected = {}      # (logical_key, trigger_id) -> None until a terminal exists, else (prediction_event_id, outcome, detail)
         self._provisional = {}   # (logical_key, trigger_id) -> prediction_event_id of a PROVISIONAL abstention (not terminal)
         self._prov_attempt = {}  # (logical_key, trigger_id) -> the ATTEMPT token that wrote the provisional marker (None = written without one: treated conservatively, never stale)
-        self._ids = {}           # prediction_event_id -> (logical_key, trigger_id, kind)  kind in OUTCOMES|"PROVISIONAL"
+        self._ids = {}           # prediction_event_id -> (logical_key, trigger_id, kind)  kind in OUTCOMES|"PROVISIONAL"|"SUPERSEDED" (SUPERSEDED = an abstention id replaced by a final row with another id: still bound to its slot, no marker)
         self._sealed = set()
 
     @staticmethod
@@ -53,6 +53,12 @@ class ShadowLedger:
     def _drop_provisional(self, slot):
         eid = self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None)
         if eid is not None and self._ids.get(eid) == (slot[0], slot[1], "PROVISIONAL"): del self._ids[eid]
+
+    def _supersede_provisional(self, slot, final_eid):
+        """Finalisation: drop the marker and its attempt token. A marker whose event id DIFFERS from the final one (a fence may carry another id) stays BOUND to its slot (R47: an id once offered for a slot is never reusable elsewhere) but is relabelled SUPERSEDED, so a PROVISIONAL index entry exists
+        if and only if a marker exists."""
+        eid = self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None)
+        if eid is not None and eid != final_eid and self._ids.get(eid) == (slot[0], slot[1], "PROVISIONAL"): self._ids[eid] = (slot[0], slot[1], "SUPERSEDED")
 
     @_locked
     def provisional_abstain(self, logical_key, trigger_id, prediction_event_id, attempt=None):
@@ -106,7 +112,7 @@ class ShadowLedger:
         """The ONE terminal disposition of an expected trigger. Exact repeat (a retry) = no-op, never a second count; a different outcome/id for a finalized trigger is refused (immutable)."""
         what, slot, row = self._check_record(logical_key, trigger_id, prediction_event_id, outcome, detail, attempt)
         if what == "DUPLICATE_NOOP": return what
-        self._expected[slot] = row; self._provisional.pop(slot, None); self._prov_attempt.pop(slot, None); self._ids[prediction_event_id] = (logical_key, trigger_id, outcome)
+        self._expected[slot] = row; self._supersede_provisional(slot, prediction_event_id); self._ids[prediction_event_id] = (logical_key, trigger_id, outcome)      # R57: finalising removes the marker and keeps the local id index coherent; durable reverse bindings live in the shared gate and are not touched here
         return "RECORDED"
 
     @_locked

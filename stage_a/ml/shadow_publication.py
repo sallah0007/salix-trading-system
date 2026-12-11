@@ -187,11 +187,10 @@ class ShadowPublisher:
         if got is None: return None
         if not (type(got) is tuple and len(got) == 2 and got[0] in ("MODEL_ABSTAINED", "LIFECYCLE_FENCED") and type(got[1]) is str): raise Refusal(eid, code="SHADOW_TERMINAL_STORE_MALFORMED")
         return got
-    def trigger(self, logical_key, trigger_id):
-        self._need(); slot = (logical_key, trigger_id)
-        kind, cur = self._l.slot_state(logical_key, trigger_id)                                           # ledger-owned, locked, detached snapshot (no access to the mutable maps)
-        if kind == "ABSENT": raise Refusal("%s/%s" % slot, code="SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
-        if kind == "TERMINAL": return cur[1]                                                                 # terminal exists: a retry calls neither model nor sink
+    def _recover(self, logical_key, trigger_id):
+        """READ-ONLY re-evidence of one slot against the CURRENT authoritative original key: landed PUBLISHED evidence or a durable non-publication terminal is adopted through the strict checks (original-key binding, shared id binding, namespace, payload hash, two-terminal conflict, complete-row
+        ledger record). Never calls the model, never writes the sink/terminal store, never claims, never retries. -> (adopted outcome | None when NOTHING is evidenced (absent evidence is not a decision), the original key read NOW (or the derived key on a fresh slot), whether it was bound). Raises Refusal on unreadable/malformed/conflicting evidence (fail-closed)."""
+        slot = (logical_key, trigger_id)
         rk = self._recorded_key(_gid(logical_key, trigger_id))                                             # the logical slot (s18/s32.C) is read FIRST; the current id derivation is NOT consulted when an original key is recorded
         bound = rk is not None; eid = rk if bound else self._eid(logical_key, trigger_id)               # s28.D record key may differ with the generation; a new key is derived only on the fresh / released-clean path
         st, got = self._readback(eid)                                                                      # R52: HISTORICAL publication is resolved BEFORE the current fence is consulted: a committed event (earlier unknown outcome, restart, fresh ledger) is recorded PUBLISHED and never re-decided from today's fence (the fence is current lifecycle state, annotated separately, not a rewrite of what was durably published, p323/324/327)
@@ -203,17 +202,31 @@ class ShadowPublisher:
             if self._recover_terminal(logical_key, trigger_id, eid) is not None: raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")          # s32.C: two different terminals for one logical event
             pend = self._pending.get(slot)
             if pend is not None and pend[1] != _h(got): raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
-            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._pending.pop(slot, None); return "PUBLISHED"
+            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT); self._pending.pop(slot, None); return "PUBLISHED", eid, bound
         prior = self._recover_terminal(logical_key, trigger_id, eid)
         if prior is not None:
             self._l.check_record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT)
             if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")
             self._check_bound(_gid(logical_key, trigger_id), eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
-            self._l.check_record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); return prior[0]
+            self._l.check_record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1], ADOPT); return prior[0], eid, bound
+        return None, eid, bound
+    def trigger(self, logical_key, trigger_id):
+        self._need(); slot = (logical_key, trigger_id)
+        kind, cur = self._l.slot_state(logical_key, trigger_id)                                           # ledger-owned, locked, detached snapshot (no access to the mutable maps)
+        if kind == "ABSENT": raise Refusal("%s/%s" % slot, code="SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
+        if kind == "TERMINAL": return cur[1]                                                                 # terminal exists: a retry calls neither model nor sink
+        out, eid, bound = self._recover(logical_key, trigger_id)
+        if out is not None: return out
         self._need_namespace()
         gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
-        self._own_fresh(gid, tok, eid); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
+        try: self._own_fresh(gid, tok, eid)
+        except Refusal as e:
+            if e.code != "SHADOW_EVENT_DECISION_NOT_EVIDENCED": raise
+            out, _, _ = self._recover(logical_key, trigger_id)                                                  # R57: the shared decision became visible AFTER our earlier empty observation (a writer committed, decided and recorded in between): ONE bounded read-only re-evidence against the CURRENT original key through the same strict checks; no model, no write, no takeover, no loop
+            if out is None: raise                                                                               # decided but the evidence is still absent: never recomputed, never trusted on the decision string alone
+            return out
+        ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
         try:
             self._bind_record(gid, eid)                                                                     # still pre-effect: a loser of the id arbitration is released clean and runs no model/sink/terminal
             return self._owned(logical_key, trigger_id, eid, slot, gid, tok, ctx)

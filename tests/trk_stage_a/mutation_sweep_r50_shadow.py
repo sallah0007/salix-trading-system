@@ -3,7 +3,7 @@ Usage: python tests/trk_stage_a/mutation_sweep_r50_shadow.py"""
 import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from mutation_sweep_common import sweep
-T = ['tests/trk_stage_a/test_r57_shadow_published_recovery_concurrency.py', 'tests/trk_stage_a/test_r57_shadow_concurrent_boundary.py', "tests/trk_stage_a/test_r50_shadow_publication.py", "tests/trk_stage_a/test_r57_shadow_stale_provisional_recovery.py", "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py"]
+T = ['tests/trk_stage_a/test_r57_shadow_read_before_effect_handoff.py', 'tests/trk_stage_a/test_r57_shadow_published_recovery_concurrency.py', 'tests/trk_stage_a/test_r57_shadow_concurrent_boundary.py', "tests/trk_stage_a/test_r50_shadow_publication.py", "tests/trk_stage_a/test_r57_shadow_stale_provisional_recovery.py", "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py"]
 M = [
  ('stage_a/ml/shadow_publication.py', 'if kind == "TERMINAL": return cur[1]', 'if False: return cur[1]', 'r50-0'),
  ('stage_a/ml/shadow_publication.py', 'if type(v) is not bool: raise', 'if False: raise', 'r50-1'),
@@ -38,6 +38,9 @@ M = [
  ('stage_a/ml/shadow_publication.py', '            self._check_bound(_gid(logical_key, trigger_id), eid)\n            if self._recover_terminal(logical_key, trigger_id, eid) is not None', '            if self._recover_terminal(logical_key, trigger_id, eid) is not None', 'R57 published adoption skips the shared id binding check'),
  ('stage_a/ml/shadow_publication.py', 'if not bound: raise Refusal(eid, code="SHADOW_EVENT_EVIDENCE_NOT_BOUND_HELD")                 # landed', 'pass                 # landed', 'R57 published adoption adopts unbound evidence'),
  ('stage_a/ml/shadow_publication.py', 'self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED", "", ADOPT)                                # read-only', 'pass                                # read-only', 'R57 published adoption skips the early ledger pre-check'),
- ('stage_a/ml/shadow_publication.py', 'if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved', 'if False: raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved', 'R57 unreadable evidence treated as absent')
+ ('stage_a/ml/shadow_publication.py', 'if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved', 'if False: raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved', 'R57 unreadable evidence treated as absent'),
+ ('stage_a/ml/shadow_publication.py', 'if e.code != "SHADOW_EVENT_DECISION_NOT_EVIDENCED": raise', 'if True: raise', 'R57 no re-evidence after a late-visible decision'),
+ ('stage_a/ml/shadow_publication.py', '            if out is None: raise                                                                               # decided but', '            pass                                                                               # decided but', 'R57 re-evidence trusts the decision string when evidence is absent'),
+ ('stage_a/ml/shadow_publication.py', '            out, _, _ = self._recover(logical_key, trigger_id)', '            out, _, _ = ("PUBLISHED", None, None)', 'R57 re-evidence skipped and a decision assumed')
 ]
 sys.exit(sweep(M, T))

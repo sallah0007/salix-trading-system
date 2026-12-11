@@ -58,7 +58,7 @@ class GenerationBinding(unittest.TestCase):
             if not hit: hit.append(1); a.p.trigger("k", "t1")                                                                     # A completes between B's absence read and B's claim
             return v
         b.sink.readback = rb
-        self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_NOT_EVIDENCED"); self.assertEqual((b.calls, a.term.commits, a.term.store, b.l.fenced("k")), ([], [], {}, []))
+        self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((b.calls, a.term.commits, a.term.store, b.l.fenced("k")), ([], [], {}, []))          # R57: the decision became visible after B's empty read: B re-evidences read-only and AGREES (it used to refuse SHADOW_EVENT_DECISION_NOT_EVIDENCED and agree only on a later retry); no model, no opposite terminal
         b.sink.readback = real; self.assertEqual(b.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((a.sink.commits, a.term.commits, b.calls), (["E-k-t1"], [], []))
     def test_worker_B_read_absence_then_A_fences_B_cannot_publish(self):
         a = Rig(fenced={"t1"}); a.p.declare_schedule(); b = peer(a, "W2"); real = b.term.readback; hit = []
@@ -67,7 +67,7 @@ class GenerationBinding(unittest.TestCase):
             if not hit: hit.append(1); a.p.trigger("k", "t1")
             return v
         b.term.readback = rb
-        self.assertEqual(code(b.p.trigger, "k", "t1"), "SHADOW_EVENT_DECISION_NOT_EVIDENCED"); self.assertEqual((b.calls, a.sink.commits, a.sink.store), ([], [], {}))
+        self.assertEqual(b.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual((b.calls, a.sink.commits, a.sink.store), ([], [], {}))          # R57: re-evidence of the durable fence; no publication, no model
         b.term.readback = real; self.assertEqual(b.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual((a.sink.commits, b.calls), ([], []))
     def test_a_clean_failure_releases_the_claim_but_an_unknown_one_blocks_everyone_fail_closed(self):
         a = Rig(); a.p.declare_schedule(); a.p._mres = BM(GEN, lambda s: (_ for _ in ()).throw(RuntimeError("boom")))
