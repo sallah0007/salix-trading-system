@@ -14,41 +14,70 @@ class Refusal(Exception):
         super().__init__("%s %s" % (code, detail))
         self.code = code
 
-_IDENT_ARGS = ("subject_key", "request_id", "order_id", "claim_id")
+# Operation/subject/build/package/report references a candidate rejection receipt may carry. Scalars only, bounded: no artifact, payload, free text, deadline or port object is ever copied.
+_IDENT_ARGS = ("subject_key", "request_id", "order_id", "claim_id", "build_id", "package_id", "package_hash", "report_id", "report_hash", "prior_report_hash", "creation_request_id",
+               "old_creation_id", "new_creation_id", "builder_grant", "origin_grant", "grant_id", "role", "correction_parent", "verdict")
+_MAX_REF = 256
+
+
+def _ref(v):
+    """A detached, bounded copy of one scalar reference, or None when the value is not a plain bounded scalar (then it is simply omitted: a receipt never aliases or copies a caller object)."""
+    if isinstance(v, bool) or v is None or not isinstance(v, (str, int)):
+        return None
+    if isinstance(v, str) and len(v) > _MAX_REF:
+        return None
+    return v
 
 
 def _recorded(op):
     """R56 (SIFP Durable Coordination Addendum s3: accepted AND rejected transitions are preserved): OPT-IN, SUPPLIED-SINK plumbing. When `rejected_transition_sink` was supplied, an ATTEMPTED transition that is
-    refused (a ClaimService Refusal or a journal exception typed `JournalWriteRejected`, e.g. the real StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonical field names, retention/PII policy
-    or custody: the record is INTERNAL (AUTHORITATIVE=False), the carrier/readback/authority are SUPPLIED by the caller, and with no sink nothing changes. `stage` = AT_HEAD when the refusal arose after a HEAD
-    basis was pinned (state-verified attempt), PRE_VALIDATION otherwise (input/lookup gates before any basis)."""
+    refused (a Refusal or a journal exception typed `JournalWriteRejected`, e.g. the real StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonic
+    or custody: the record is INTERNAL (AUTHORITATIVE=False), the carrier/readback/retention/authority are SUPPLIED by the caller, nothing is appended to the journal, and with no sink nothing changes. `stage` = AT_HEAD when
+    the refusal arose after a HEAD basis was pinned (state-verified attempt), PRE_VALIDATION otherwise. R57 Segment E: ONE receipt per OUTERMOST public operation (a nested wrapped call, e.g. replace_creation -> reserve or
+    revoke_grant -> settle, adds none and is named in `via`); CAS retries inside one operation yield ONE receipt for the FINAL refusal, with the last pinned basis; `journal_writes` counts the appends this operation had already
+    made when it was refused (a partial effect is visible, a success is never reported); exact replay and reads raise nothing and record nothing. A synthetic receipt is not proven durable retention and is not the R7
+    authenticated authoritative-audit operation."""
     def deco(fn):
         sig = inspect.signature(fn)
         @functools.wraps(fn)
         def wrapper(self, *a, **k):
             if self._rej is None:
                 return fn(self, *a, **k)
-            self._pinned = None
+            outer = self._rdepth == 0
+            if outer:
+                self._pinned = None; self._writes = 0
+            self._rdepth += 1
             try:
                 return fn(self, *a, **k)
             except Exception as e:
                 if not isinstance(e, (Refusal, JournalWriteRejected)):
                     raise
-                try:
-                    bound = sig.bind(self, *a, **k).arguments
-                except TypeError:
-                    bound = {}
-                rec = {"transition": op, "result": "REJECTED", "code": getattr(e, "code", type(e).__name__),
-                       "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
-                       "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "AUTHORITATIVE": False}
-                for n in _IDENT_ARGS:
-                    if n in bound: rec[n] = bound[n]
-                if "order" in bound and hasattr(bound["order"], "order_id"): rec["order_id"] = bound["order"].order_id
-                try:
-                    self._rej(rec)
-                except Exception as sink_err:
-                    raise Refusal("REJECTION_SINK_RAISED", repr(e)) from sink_err
-                raise
+                if not outer:
+                    if getattr(e, "_rej_via", None) is None:
+                        try: e._rej_via = op
+                        except Exception: pass
+                    raise
+                err = e
+            finally:
+                self._rdepth -= 1
+            try:
+                bound = sig.bind(self, *a, **k).arguments
+            except TypeError:
+                bound = {}
+            rec = {"transition": op, "result": "REJECTED", "code": getattr(err, "code", type(err).__name__),
+                   "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
+                   "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "journal_writes": self._writes, "AUTHORITATIVE": False}
+            if getattr(err, "_rej_via", None) is not None:
+                rec["via"] = err._rej_via
+            for n in _IDENT_ARGS:
+                if n in bound and _ref(bound[n]) is not None: rec[n] = _ref(bound[n])
+            if "order" in bound and hasattr(bound["order"], "order_id") and _ref(bound["order"].order_id) is not None: rec["order_id"] = bound["order"].order_id
+            try:
+                self._rej(rec)
+            except Exception as sink_err:
+                r = Refusal("REJECTION_SINK_RAISED", repr(err)); r.original_code = rec["code"]      # the original failure stays named; no registry effect is implied
+                raise r from sink_err
+            raise err
         return wrapper
     return deco
 
@@ -68,6 +97,8 @@ class ClaimService:
         self._j = journal
         self._rej = rejected_transition_sink
         self._pinned = None
+        self._rdepth = 0                                   # R57 Segment E: nesting depth of wrapped public operations (receipts only at depth 0)
+        self._writes = 0                                   # appends made by the current outermost operation
         self._anchor = anchor
         self._p = Projection()
         self._max = max_fence_retries
@@ -134,7 +165,7 @@ class ClaimService:
                 rec = self._j.append(head, kind, body)
             except HeadMismatch:
                 continue
-            self._p.apply(rec)
+            self._p.apply(rec); self._writes += 1
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")
 

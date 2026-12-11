@@ -13,7 +13,7 @@ s6 strict A: only the GENERIC fail-closed lease interface exists here (`lease_ad
 This module changes no governance state; a merge or test pass clears no gate."""
 import copy
 from .journal_port import HeadMismatch
-from .claims import ClaimService, Refusal, FINAL
+from .claims import ClaimService, Refusal, FINAL, _recorded
 from .order import (CLAIM_ABANDONED, GRANT_REVOKED, ATTEMPT_ADMITTED, ATTEMPT_REJECTED, LINEAGE_REPLACED, REVIEW_DECIDED, REPORT_DISPOSITION, ORDER_REVOKED)
 from .lookup_adapter import construction_gate, INCOMPLETE_LOOKUP, DUPLICATE_OR_NEAR
 
@@ -31,6 +31,7 @@ class ReplicaLifecycle(ClaimService):
             raise Refusal("GRANT_REVOKED", gid)
 
     # -- s3 R5 -------------------------------------------------------------------------------------------------------
+    @_recorded("REVOKE_GRANT")
     def revoke_grant(self, grant_id: str, role: str):
         if role not in GRANT_ROLES:
             raise Refusal("GRANT_ROLE_UNKNOWN", role)
@@ -44,6 +45,7 @@ class ReplicaLifecycle(ClaimService):
         self._commit(build)
         return self.settle()
 
+    @_recorded("SETTLE")
     def settle(self):
         """Reconcile OUTSTANDING consequences of issuer/builder grant revocation after any partial phase (idempotent, restart-safe, race-safe): revoke a still-live affected order AND abandon every
         still-BOUND claim of every grant-affected order, including orders already revoked by an earlier partial run. Consumed (accepted) history is never touched. EVERY append is decided by a builder
@@ -68,6 +70,7 @@ class ReplicaLifecycle(ClaimService):
             if acted: done.append(oid)
         return done
 
+    @_recorded("REPLACE_CREATION")
     def replace_creation(self, *, old_creation_id: str, new_creation_id: str, subject_key: str, order_id: str, lookup_outcome):
         gate = construction_gate(lookup_outcome)
         if gate == INCOMPLETE_LOOKUP:
@@ -137,6 +140,7 @@ class ReplicaLifecycle(ClaimService):
             body["deadline_ref"] = copy.deepcopy(deadline_ref)
         return ATTEMPT_ADMITTED, body
 
+    @_recorded("ADMIT_ATTEMPT")
     def admit_attempt(self, *, build_id, order_id, claim_id, creation_request_id, builder_grant, correction_parent=None):
         """NOT a lease effect: it carries no deadline. Lease-dependent admission is `lease_admit_attempt` (fail-closed without a qualified time-aware port)."""
         binding = {"build_id": build_id, "order_id": order_id, "claim_id": claim_id, "creation_request_id": creation_request_id,
@@ -144,6 +148,7 @@ class ReplicaLifecycle(ClaimService):
         self._commit(lambda head: self._admit_build(binding, head))
         return copy.deepcopy(self._p.attempts[build_id])
 
+    @_recorded("REJECT_ATTEMPT")
     def reject_attempt(self, build_id, reason):
         def build(head):
             a = self._p.attempts.get(build_id)
@@ -164,6 +169,7 @@ class ReplicaLifecycle(ClaimService):
     def _final(self, package_id):
         return next((d for d in self._p.dispositions.get(package_id, []) if d["verdict"] in FINAL), None)
 
+    @_recorded("RECORD_REVIEW")
     def record_review(self, *, package_id, package_hash, prior_report_hash, build_id, expected_review_generation, decision, origin_grant, decision_evidence_hash):
         def build(head):
             self._need_grant(origin_grant)
@@ -191,6 +197,7 @@ class ReplicaLifecycle(ClaimService):
         self._commit(build)
         return copy.deepcopy(self._p.reviews[(package_id, prior_report_hash)])
 
+    @_recorded("DISPOSE")
     def dispose(self, *, package_id, package_hash, report_id, report_hash, verdict, build_id, origin_grant, prior_report_hash=None):
         if verdict not in VERDICTS:
             raise Refusal("VERDICT_NOT_ADMITTED_HERE", str(verdict))     # REJECT is an attempt rejection (reject_attempt), not a package disposition
@@ -246,6 +253,7 @@ class ReplicaLifecycle(ClaimService):
 
 
     # -- s6 strict Branch A: GENERIC fail-closed lease interface (R49). The real time-aware primitive and the clock qualification are HELD ----------------------
+    @_recorded("LEASE_ADMIT_ATTEMPT")
     def lease_admit_attempt(self, *, port, deadline_ref, build_id, order_id, claim_id, creation_request_id, builder_grant, correction_parent=None):
         """Lease-dependent effect. `port` must provide `clock_domain_ref`, `config_generation` and `append_if_head_and_before(expected_head, kind, body, deadline_ref)`: ONE atomic conditional
         append that rejects at/after the deadline even when HEAD is unchanged (the primitive itself, not this module, owns that proof). Without a port the effect REFUSES; the plain journal
@@ -271,5 +279,5 @@ class ReplicaLifecycle(ClaimService):
                 rec = port.append_if_head_and_before(head, kind, copy.deepcopy(body), copy.deepcopy(deadline_ref))
             except HeadMismatch:
                 continue
-            self._p.apply(rec); return copy.deepcopy(self._p.attempts[build_id])
+            self._p.apply(rec); self._writes += 1; return copy.deepcopy(self._p.attempts[build_id])
         raise Refusal("FENCE_RACE_EXHAUSTED")
