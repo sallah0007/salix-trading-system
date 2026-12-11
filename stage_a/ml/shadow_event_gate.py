@@ -5,7 +5,7 @@ import json
 from ..errors import Refusal
 DISPOSITIONS = ("PUBLISHED", "MODEL_ABSTAINED", "LIFECYCLE_FENCED")
 class ObjectStoreEventGate:
-    """claim/decide/release are OWNER-ONLY and owners are unique ATTEMPT tokens (supplied by the publisher per invocation). `adopt` records the disposition of an effect that ALREADY landed (evidence), never authorizes a new one. A released, undecided claim can be re-claimed by one CAS winner (put_if_match); an ACTIVE claim of any other token, or an unknown/abandoned one, stays HELD - no lease/takeover is defined here."""
+    """claim/decide/release/bind_generation are OWNER-ONLY; owners are unique capabilities minted by the publisher per invocation. `claim` returns an ACQUISITION RECEIPT (owner_of_record, decision, acquired): `acquired` is True only for the call that itself created the claim or won the CAS takeover of a RELEASED claim - replaying an ACTIVE owner token is NOT an acquisition. `adopt` records the disposition of an effect that ALREADY landed (evidence) and never authorizes a new one. The claim persists the ORIGINAL opaque effect key (and, once eligibility is known, the opaque event-time generation reference) BEFORE any effect, so recovery can read the original evidence even when a later supplied record id differs. Existing decisions are never overwritten. A released, undecided claim can be re-claimed by one CAS winner; an ACTIVE claim of any other token, or an unknown/abandoned one, stays HELD - no lease/takeover is defined here. Opaque test fields only: no production layout is claimed."""
     def __init__(self, store, prefix="shadow_gate"):
         if not (isinstance(prefix, str) and prefix): raise Refusal("prefix", code="SHADOW_GATE_CONFIG_INVALID")
         self._s, self._p = store, prefix
@@ -13,43 +13,60 @@ class ObjectStoreEventGate:
         if not (isinstance(eid, str) and eid): raise Refusal("event id", code="SHADOW_GATE_KEY_INVALID")
         return "%s/%s/%s" % (self._p, kind, json.dumps(eid))
     @staticmethod
-    def _enc(owner, state): return json.dumps({"o": owner, "s": state}).encode()
+    def _enc(owner, state, key, gen=None): return json.dumps({"o": owner, "s": state, "k": key, "g": gen}).encode()
+    def _decision_rec(self, eid):
+        g = self._s.get(self._k("decision", eid)); return None if g is None else json.loads(g[0])
     def _decision(self, eid):
-        g = self._s.get(self._k("decision", eid)); return None if g is None else json.loads(g[0])["d"]
-    def claim(self, eid, owner):
-        """-> (owner_of_record, decision|None). Create-if-absent; a RELEASED undecided claim is taken over by exactly one CAS winner; otherwise the existing claim is returned unchanged."""
-        if not (isinstance(owner, str) and owner): raise Refusal("owner", code="SHADOW_GATE_KEY_INVALID")
-        k = self._k("claim", eid)
+        r = self._decision_rec(eid); return None if r is None else r["d"]
+    def claim(self, eid, owner, effect_key):
+        """-> (owner_of_record, decision|None, acquired). Create-if-absent; a RELEASED undecided claim is taken over by exactly one CAS winner; otherwise the existing claim is returned unchanged with acquired False."""
+        if not (isinstance(owner, str) and owner and isinstance(effect_key, str) and effect_key): raise Refusal("owner", code="SHADOW_GATE_KEY_INVALID")
+        k = self._k("claim", eid); acquired = False
         for _ in range(4):
             g = self._s.get(k)
             if g is None:
-                if self._s.put_if_absent(k, self._enc(owner, "ACTIVE")): break
+                if self._s.put_if_absent(k, self._enc(owner, "ACTIVE", effect_key)): acquired = True; break
                 continue
             rec = json.loads(g[0])
-            if rec["s"] == "RELEASED" and self._decision(eid) is None and self._s.put_if_match(k, self._enc(owner, "ACTIVE"), g[1]): break
-            if rec["s"] != "RELEASED" or self._decision(eid) is not None: break
+            if rec["s"] == "RELEASED" and self._decision(eid) is None:
+                if self._s.put_if_match(k, self._enc(owner, "ACTIVE", effect_key), g[1]): acquired = True; break
+                continue
+            break
         g = self._s.get(k)
         if g is None: raise Refusal(eid, code="SHADOW_GATE_CLAIM_NOT_READABLE")
-        return json.loads(g[0])["o"], self._decision(eid)
+        return json.loads(g[0])["o"], self._decision(eid), acquired
+    def read(self, eid):
+        """-> None | {"owner","state","key","gen","decision","decision_key"}; `key`/`gen` are None for legacy records that carry none."""
+        g = self._s.get(self._k("claim", eid)); d = self._decision_rec(eid)
+        if g is None and d is None: return None
+        c = json.loads(g[0]) if g is not None else {"o": None, "s": "ACTIVE", "k": None, "g": None}
+        return {"owner": c.get("o"), "state": c.get("s"), "key": (d.get("k") if d is not None and d.get("k") else c.get("k")), "gen": c.get("g"), "decision": None if d is None else d["d"]}
     def _own(self, eid, owner):
         g = self._s.get(self._k("claim", eid))
         if g is None: raise Refusal(eid, code="SHADOW_GATE_NOT_OWNER")
         rec = json.loads(g[0])
         if rec["o"] != owner or rec["s"] != "ACTIVE": raise Refusal(eid, code="SHADOW_GATE_NOT_OWNER")
-        return g
+        return g, rec
+    def bind_generation(self, eid, owner, gen):
+        """Owner-only: persist the opaque event-time generation reference ONCE (CAS replace of the owner's own ACTIVE claim); a different value is refused."""
+        if not (isinstance(gen, str) and gen): raise Refusal("generation", code="SHADOW_GATE_KEY_INVALID")
+        g, rec = self._own(eid, owner)
+        if rec.get("g") == gen: return
+        if rec.get("g") is not None: raise Refusal(eid, code="SHADOW_GATE_GENERATION_MISMATCH")
+        if not self._s.put_if_match(self._k("claim", eid), self._enc(owner, "ACTIVE", rec.get("k"), gen), g[1]): raise Refusal(eid, code="SHADOW_GATE_BIND_LOST")
     def decide(self, eid, owner, disposition):
-        """-> the decision of record. Only the ACTIVE claim owner may decide; an existing decision is returned unchanged (never replaced)."""
+        """-> the decision of record. Only the ACTIVE claim owner may decide; an existing decision is returned unchanged (never replaced); the decision carries the claim's original effect key."""
         if disposition not in DISPOSITIONS: raise Refusal(disposition, code="SHADOW_GATE_DISPOSITION_INVALID")
-        self._own(eid, owner)
-        self._s.put_if_absent(self._k("decision", eid), json.dumps({"o": owner, "d": disposition}).encode())
+        _, rec = self._own(eid, owner)
+        self._s.put_if_absent(self._k("decision", eid), json.dumps({"o": owner, "d": disposition, "k": rec.get("k"), "g": rec.get("g")}).encode())
         return self._decision(eid)
     def release(self, eid, owner):
-        """Owner-only, undecided-only CAS release after a confirmed-clean exit."""
-        g = self._own(eid, owner)
+        """Owner-only, undecided-only CAS release after a confirmed-clean PRE-EFFECT exit."""
+        g, rec = self._own(eid, owner)
         if self._decision(eid) is not None: raise Refusal(eid, code="SHADOW_GATE_ALREADY_DECIDED")
-        if not self._s.put_if_match(self._k("claim", eid), self._enc(owner, "RELEASED"), g[1]): raise Refusal(eid, code="SHADOW_GATE_RELEASE_LOST")
-    def adopt(self, eid, disposition):
-        """Record the disposition of an effect that already exists. Create-if-absent; an existing decision is returned unchanged (a different one is the caller's conflict)."""
-        if disposition not in DISPOSITIONS: raise Refusal(disposition, code="SHADOW_GATE_DISPOSITION_INVALID")
-        self._s.put_if_absent(self._k("decision", eid), json.dumps({"o": "ADOPTED", "d": disposition}).encode())
+        if not self._s.put_if_match(self._k("claim", eid), self._enc(owner, "RELEASED", rec.get("k"), rec.get("g")), g[1]): raise Refusal(eid, code="SHADOW_GATE_RELEASE_LOST")
+    def adopt(self, eid, disposition, effect_key):
+        """Record the disposition of an effect that already exists. Create-if-absent; an existing decision (legacy or otherwise) is returned unchanged and never rewritten."""
+        if disposition not in DISPOSITIONS or not (isinstance(effect_key, str) and effect_key): raise Refusal(disposition, code="SHADOW_GATE_DISPOSITION_INVALID")
+        self._s.put_if_absent(self._k("decision", eid), json.dumps({"o": "ADOPTED", "d": disposition, "k": effect_key, "g": None}).encode())
         return self._decision(eid)

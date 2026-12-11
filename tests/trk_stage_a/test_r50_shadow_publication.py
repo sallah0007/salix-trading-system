@@ -11,9 +11,10 @@ def code(f, *a, **k):
 SCHED = [("k", "t1"), ("k", "t2"), ("k", "t3"), ("k", "t4")]       # TEST schedule only; no source defines one
 class Sink:
     """TEST idempotent sink (in-memory): commit lands the record; `fail_before` raises BEFORE landing, `fail_after` raises AFTER landing (unknown outcome); `unreadable` makes readback raise."""
-    def __init__(self): self.store = {}; self.commits = []; self.fail_before = set(); self.fail_after = set(); self.unreadable = False
+    def __init__(self): self.store = {}; self.commits = []; self.fail_before = set(); self.fail_typed = set(); self.fail_after = set(); self.unreadable = False
     def commit(self, eid, payload):
         self.commits.append(eid)
+        if eid in self.fail_typed: raise Refusal(eid, code="SINK_TYPED_PRE_WRITE_DENIAL")
         if eid in self.fail_before: raise RuntimeError("sink down")
         if eid in self.store and self.store[eid] != payload: raise RuntimeError("different payload")
         self.store[eid] = payload
@@ -49,12 +50,15 @@ class Caller(unittest.TestCase):
     def test_retry_of_a_terminal_calls_neither_model_nor_sink_and_never_double_counts(self):
         r = Rig(); r.p.declare_schedule(); r.p.trigger("k", "t1"); n = (len(r.calls), len(r.sink.commits)); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual((len(r.calls), len(r.sink.commits)), n); self.assertEqual(r.l.coverage("k"), (1, 4))
         r2 = Rig(verdicts={"t2": ("ABSTAIN", "x")}); r2.p.declare_schedule(); r2.p.trigger("k", "t2"); r2.p.trigger("k", "t2"); self.assertEqual(r2.calls, ["t2"])        # a terminal abstention is never re-modelled
-    def test_failure_before_landing_records_nothing_stays_in_the_denominator_and_a_retry_succeeds_and_others_are_unaffected(self):
+    def test_failure_before_landing_records_nothing_stays_in_the_denominator_a_model_failure_retries_and_a_sink_exception_is_held_not_assumed_absent(self):
         r = Rig(verdicts={"t1": RuntimeError("boom")}); r.sink.fail_before = {"E-k-t2"}; r.p.declare_schedule()
         with self.assertRaises(RuntimeError): r.p.trigger("k", "t1")
         with self.assertRaises(RuntimeError): r.p.trigger("k", "t2")
         self.assertEqual(r.l.coverage("k"), (0, 4)); self.assertEqual(r.p.trigger("k", "t3"), "PUBLISHED")                                   # unrelated baseline still publishes
-        r.v.pop("t1"); r.sink.fail_before = set(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.p.trigger("k", "t2"), "PUBLISHED"); self.assertEqual(r.l.coverage("k"), (3, 4))
+        r.v.pop("t1"); r.sink.fail_before = set(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED")                                       # the MODEL failure had no effect: clean release, retry succeeds
+        self.assertEqual(code(r.p.trigger, "k", "t2"), "SHADOW_EVENT_OWNED_ELSEWHERE"); self.assertEqual(r.l.coverage("k"), (2, 4))           # a sink EXCEPTION with an absent readback is only an observation: the slot stays HELD (no takeover invented)
+        r2 = Rig(); r2.sink.fail_typed = {"E-k-t1"}; r2.p.declare_schedule()
+        self.assertEqual(code(r2.p.trigger, "k", "t1"), "SINK_TYPED_PRE_WRITE_DENIAL"); r2.sink.fail_typed = set(); self.assertEqual(r2.p.trigger("k", "t1"), "PUBLISHED")           # a typed Refusal is a pre-effect denial by the port contract: released, retried
     def test_fence_beats_a_provisional_abstention_and_a_fence_arriving_after_compute_prevents_the_commit(self):
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); seq = iter([False, True]); r.p._fence = lambda k, t: next(seq) if t == "t1" else False
         self.assertEqual(r.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual(r.l.fenced("k"), ["t1"])

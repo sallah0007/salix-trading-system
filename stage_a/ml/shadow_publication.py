@@ -57,9 +57,9 @@ class ShadowPublisher:
         if sink is not None and not (callable(getattr(sink, "commit", None)) and callable(getattr(sink, "readback", None))): raise Refusal("sink", code="SHADOW_SINK_NOT_IDEMPOTENT_INTERFACE")
         if historical_eligibility is not None and not callable(historical_eligibility): raise Refusal("historical_eligibility", code="SHADOW_PUBLISHER_SLOT_INVALID")
         if terminal_store is not None and not (callable(getattr(terminal_store, "commit", None)) and callable(getattr(terminal_store, "readback", None))): raise Refusal("terminal_store", code="SHADOW_TERMINAL_STORE_NOT_IDEMPOTENT_INTERFACE")
-        if event_gate is not None and not all(callable(getattr(event_gate, m, None)) for m in ("claim", "decide", "release", "adopt")): raise Refusal("event_gate", code="SHADOW_EVENT_GATE_INTERFACE_INVALID")
+        if event_gate is not None and not all(callable(getattr(event_gate, m, None)) for m in ("claim", "decide", "release", "adopt", "bind_generation", "read")): raise Refusal("event_gate", code="SHADOW_EVENT_GATE_INTERFACE_INVALID")
         if worker_id is not None and not (type(worker_id) is str and worker_id): raise Refusal("worker_id", code="SHADOW_WORKER_ID_INVALID")
-        self._gate, self._wid, self._aid = event_gate, worker_id, attempt_id or (lambda: uuid.uuid4().hex)
+        self._gate, self._wid, self._aid = event_gate, worker_id, attempt_id or (lambda: "")      # `attempt_id` is only an AUDIT LABEL; uniqueness never depends on it
         self._l, self._sched, self._fence, self._eid, self._mres, self._sink = ledger, schedule, fence, event_id, model_resolver, sink; self._pending = {}; self._hist, self._term = historical_eligibility, terminal_store
     def declare_schedule(self):
         if self._sched is None: raise Refusal("schedule", code="SHADOW_SCHEDULE_HELD")
@@ -95,30 +95,42 @@ class ShadowPublisher:
         if self._term is None: raise Refusal("terminal_store", code="SHADOW_TERMINAL_STORE_HELD")
         ctx["eff"] = True                                                                                  # an attempted effect: the claim may be released only if the effect is confirmed ABSENT
         try: self._term.commit(eid, out, detail)
+        except Refusal: ctx["eff"] = False; raise                                                          # typed pre-effect denial by the port contract (Refusal = nothing was written)
         except Exception:
             try: got = self._term.readback(eid)
             except Exception: raise Refusal(eid, code="SHADOW_TERMINAL_OUTCOME_UNKNOWN")
-            if got is None: ctx["eff"] = False; raise
+            if got is None: raise                                                                          # an absent readback is only an OBSERVATION, not proof of final non-commit: the claim stays HELD
             if got != (out, detail): raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")
-    def _claim(self, gid, tok):
-        try: rec = self._gate.claim(gid, tok)
+    def _claim(self, gid, tok, key):
+        try: rec = self._gate.claim(gid, tok, key)
         except Exception: raise Refusal(gid, code="SHADOW_EVENT_CLAIM_UNKNOWN")                            # a claim that may or may not have landed: no effect follows
-        if not (type(rec) is tuple and len(rec) == 2 and type(rec[0]) is str and rec[0] and (rec[1] is None or rec[1] in DISPOSITIONS)): raise Refusal(gid, code="SHADOW_EVENT_GATE_MALFORMED")
+        if not (type(rec) is tuple and len(rec) == 3 and type(rec[0]) is str and rec[0] and (rec[1] is None or rec[1] in DISPOSITIONS) and type(rec[2]) is bool): raise Refusal(gid, code="SHADOW_EVENT_GATE_MALFORMED")
         return rec
     def _decide(self, gid, tok, out):
         try: rec = self._gate.decide(gid, tok, out)
         except Exception: raise Refusal(gid, code="SHADOW_EVENT_DECISION_UNKNOWN")                         # the effect may have landed: evidence is kept, a later delivery adopts it from the store
         if rec != out: raise Refusal(gid, code="SHADOW_TERMINAL_CONFLICT")
-    def _adopt(self, gid, out):
+    def _recorded_key(self, gid, eid):
+        """The ORIGINAL opaque effect key persisted at the protected boundary BEFORE any effect. If a decision exists, or an ACTIVE (unreleased) claim exists, recovery reads stores under that recorded key even if a later supplied id differs; a legacy/unknown record without a key leaves the supplied id (never overwritten, never recomputed). A RELEASED claim had no effect, so the supplied id stands."""
+        try: rec = self._gate.read(gid)
+        except Exception: raise Refusal(gid, code="SHADOW_EVENT_CLAIM_UNKNOWN")
+        if rec is None: return eid
+        if not (isinstance(rec, dict) and rec.get("state") in ("ACTIVE", "RELEASED") and (rec.get("key") is None or (type(rec["key"]) is str and rec["key"]))): raise Refusal(gid, code="SHADOW_EVENT_GATE_MALFORMED")
+        if rec["key"] is not None and (rec.get("decision") is not None or rec["state"] == "ACTIVE"): return rec["key"]
+        return eid
+    def _adopt(self, gid, out, key):
         """Evidence of `out` ALREADY EXISTS in a store (landed effect, any attempt): bind the SAME disposition to the shared decision. It never authorizes a NEW effect, so it needs no ownership; a different decision is a conflict."""
-        try: rec = self._gate.adopt(gid, out)
+        try: rec = self._gate.adopt(gid, out, key)
         except Exception: raise Refusal(gid, code="SHADOW_EVENT_DECISION_UNKNOWN")
         if rec != out: raise Refusal(gid, code="SHADOW_TERMINAL_CONFLICT")
-    def _own_fresh(self, gid, tok):
+    def _own_fresh(self, gid, tok, key):
         """No evidence of any effect exists: take exclusive ownership for THIS ATTEMPT (unique token per invocation, not the worker id) BEFORE any model/sink/terminal effect. Same worker id, another attempt, or an unknown/abandoned prior attempt = HELD."""
-        owner, dec = self._claim(gid, tok)
+        owner, dec, acquired = self._claim(gid, tok, key)
         if dec is not None: raise Refusal(gid, code="SHADOW_EVENT_DECISION_NOT_EVIDENCED")                 # decided but the evidence is unreadable/absent: never recomputed
-        if owner != tok: raise Refusal(gid, code="SHADOW_EVENT_OWNED_ELSEWHERE")
+        if not (acquired and owner == tok): raise Refusal(gid, code="SHADOW_EVENT_OWNED_ELSEWHERE")        # only an ACQUISITION receipt owns; an echoed (replayed) owner token is not one
+    def _bind(self, gid, tok, gen):
+        try: self._gate.bind_generation(gid, tok, gen)
+        except Exception: raise Refusal(gid, code="SHADOW_EVENT_BIND_UNKNOWN")                             # no effect yet: a clean refusal (release attempted)
     def _release(self, gid, tok):
         try: self._gate.release(gid, tok)
         except Exception: pass                                                                             # a release that fails leaves the claim HELD (fail-closed)
@@ -138,26 +150,26 @@ class ShadowPublisher:
         cur = self._l._expected.get(slot, "ABSENT")
         if cur == "ABSENT": raise Refusal("%s/%s" % slot, code="SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
         if cur is not None: return cur[1]                                                                 # terminal exists: a retry calls neither model nor sink
-        eid = self._eid(logical_key, trigger_id)
+        eid = self._recorded_key(_gid(logical_key, trigger_id), self._eid(logical_key, trigger_id))   # s28.D record key may differ with the generation; the s18/s32.C logical slot does not
         st, got = self._readback(eid)                                                                      # R52: HISTORICAL publication is resolved BEFORE the current fence is consulted: a committed event (earlier unknown outcome, restart, fresh ledger) is recorded PUBLISHED and never re-decided from today's fence (the fence is current lifecycle state, annotated separately, not a rewrite of what was durably published, p323/324/327)
         if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # an unresolved receipt is neither "published" nor "never published": it cannot be FENCED either
         if got is not None:
             if self._recover_terminal(logical_key, trigger_id, eid) is not None: raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")          # s32.C: two different terminals for one logical event
             pend = self._pending.get(slot)
             if pend is not None and pend[1] != _h(got): raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
-            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED"); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED"); self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop(slot, None); return "PUBLISHED"
+            self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED"); self._adopt(_gid(logical_key, trigger_id), "PUBLISHED", eid); self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop(slot, None); return "PUBLISHED"
         prior = self._recover_terminal(logical_key, trigger_id, eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
-            self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._adopt(_gid(logical_key, trigger_id), prior[0]); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
-        gid = _gid(logical_key, trigger_id); tok = "%s#%s" % (self._wid, self._aid())                      # unique PER INVOCATION: a worker id alone is never an exclusive attempt
-        self._own_fresh(gid, tok); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
+            self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._adopt(_gid(logical_key, trigger_id), prior[0], eid); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
+        gid = _gid(logical_key, trigger_id); tok = "%s#%s#%s" % (self._wid, self._aid(), uuid.uuid4().hex)   # capability MINTED INTERNALLY per invocation: neither the worker id nor a caller label is ever an acquisition
+        self._own_fresh(gid, tok, eid); ctx = {"eff": False}                                                    # cross-disposition AND cross-attempt exclusivity: first CAS claim wins; nothing below runs for a loser
         try: return self._owned(logical_key, trigger_id, eid, slot, gid, tok, ctx)
         except BaseException as e:
             if not ctx["eff"] and not (isinstance(e, Refusal) and e.code in _KEEP_HELD): self._release(gid, tok)
             raise
     def _owned(self, logical_key, trigger_id, eid, slot, gid, tok, ctx):
         if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "", tok, ctx)          # genuine fence BEFORE any first commit: no model, no sink write
-        gen = self._eligible(logical_key, trigger_id, eid); model = self._model_for(eid, gen)                                                       # s31.B/s32.A: no model call unless historical eligibility is proven
+        gen = self._eligible(logical_key, trigger_id, eid); self._bind(gid, tok, gen); model = self._model_for(eid, gen)                                                       # s31.B/s32.A: no model call unless historical eligibility is proven
         verdict = model.run(slot)
         if not (isinstance(verdict, tuple) and len(verdict) == 2 and verdict[0] in ("PUBLISH", "ABSTAIN")): raise Refusal("model", code="SHADOW_MODEL_VERDICT_MALFORMED")
         if verdict[0] == "ABSTAIN":
@@ -169,9 +181,10 @@ class ShadowPublisher:
         h = _h(verdict[1]); self._pending[slot] = (eid, h)
         ctx["eff"] = True
         try: self._sink.commit(eid, verdict[1])                                                            # commit FIRST; PUBLISHED is recorded only after it is known to have landed
+        except Refusal: self._pending.pop(slot, None); ctx["eff"] = False; raise                          # typed pre-effect denial by the port contract
         except Exception:
             st, got = self._readback(eid)
             if st == "UNREADABLE": raise Refusal(eid, code="SHADOW_PUBLICATION_OUTCOME_UNKNOWN")           # slot stays UNKNOWN (pending kept)
-            if got is None: self._pending.pop(slot, None); ctx["eff"] = False; raise                                          # confirmed absent: the original failure stands, a retry may succeed
+            if got is None: raise                                                                              # absent NOW is not final non-commit: a pending write may still land; the claim stays HELD
             if _h(got) != h: raise Refusal(eid, code="SHADOW_SINK_DIFFERENT_PAYLOAD")
         self._decide(gid, tok, "PUBLISHED"); self._l.record(logical_key, trigger_id, eid, "PUBLISHED"); self._pending.pop(slot, None); return "PUBLISHED"

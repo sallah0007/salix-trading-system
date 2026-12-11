@@ -119,7 +119,9 @@ class PortWitnesses(unittest.TestCase):
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "land"); self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED")      # landed: readback equal proceeds
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "no")
         with self.assertRaises(RuntimeError): r.p.trigger("k", "t1")                                                                               # confirmed absent: original failure; slot not terminal
-        self.assertEqual(r.l.coverage("k"), (0, 4)); r.term.commit = TermStore.commit.__get__(r.term); self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED")   # retry succeeds
+        self.assertEqual(r.l.coverage("k"), (0, 4)); r.term.commit = TermStore.commit.__get__(r.term)
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")                                                                           # absent readback after a commit exception is NOT final non-commit: HELD
+        self.assertEqual((c.exception.code, r.term.store), ("SHADOW_EVENT_OWNED_ELSEWHERE", {}))
         # (initial-unreadable, retained) the FIRST recovery read fails: the refusal happens before commit is ever reached
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "no"); r.term.readback = lambda e: (_ for _ in ()).throw(RuntimeError("down"))
         with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
