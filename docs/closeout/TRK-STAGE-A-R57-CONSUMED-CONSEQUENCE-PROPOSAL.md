@@ -1,4 +1,4 @@
-# R57 D-B/D-C: ONE implementation-ready proposal - canonical result reference and the same-generation consumed consequence (PROPOSAL ONLY, NOT IMPLEMENTED)
+# R57 D-B/D-C: ONE implementation-ready proposal - canonical result reference and the same-generation consumed consequence (PROPOSAL ONLY, NOT IMPLEMENTED; SHAPE SUPERSEDED by TRK-STAGE-A-R57-D-B-C-SOURCE-TO-DESIGN-PACKAGE.md)
 
 Manager decision recorded 2026-12-11 23:05+ (review of 7945c02c): D-A interpretation (i) for the candidate design (acceptance/reuse carries the consumed-claim consequence with the exact canonical result reference); D-E implemented; D-B/D-C = this proposal; D-G/D-F held. This is scoped design adjudication, not adoption of R4/R5, not source promotion, not a grant. NOTHING below is coded: no new journal kind, no invented reference grammar, no hidden second authority, no dispose/consume coupling.
 
