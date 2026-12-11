@@ -4,12 +4,13 @@ import unittest
 from stage_a.ml.shadow_ledger import ShadowLedger
 from stage_a.ml.shadow_publication import ShadowPublisher
 from stage_a.errors import Refusal
-from .test_r50_shadow_publication import Rig, Sink, SCHED, ELIG_OK, TermStore
+from stage_a.ml.shadow_publication import BoundModel
+from .test_r50_shadow_publication import Rig, Sink, SCHED, ELIG_OK, TermStore, GEN
 
 def cold(old, fenced=(), verdicts=None):
     """FRESH ledger + publisher OBJECTS over the SAME in-memory test sink/terminal store (retained test state). NOT a process restart and not durable-provider evidence."""
-    n = Rig(fenced=fenced, verdicts=verdicts); n.sink = old.sink; n.term = old.term
-    n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=n.model, sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term); n.p.declare_schedule(); return n
+    n = Rig(fenced=fenced, verdicts=verdicts); n.sink = old.sink; n.term = old.term; n.gate = old.gate
+    n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=BoundModel(GEN, n.model), sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term, event_gate=n.gate, worker_id="W1"); n.p.declare_schedule(); return n
 
 class ColdRestart(unittest.TestCase):
     def test_published_events_are_recovered_from_the_sink_with_no_model_or_second_commit(self):
@@ -46,7 +47,7 @@ class ColdRestart(unittest.TestCase):
             self.assertEqual(c.exception.code, "SHADOW_TERMINAL_STORE_HELD"); self.assertEqual((r.l.coverage("k"), r.l.fenced("k")), ((0, 4), []))
     def test_historical_eligibility_must_be_proven_before_the_model_is_called_and_a_miss_records_no_terminal(self):
         class S(str): pass
-        bad = {"absent": None, "fresh only": ("PASS", "FAIL"), "slice only": ("FAIL", "PASS"), "short": ("PASS",), "bare str": "PASS", "list": ["PASS", "PASS"], "subclass": (S("PASS"), "PASS"), "unknown": ("PASS", "UNKNOWN")}
+        bad = {"absent": None, "fresh only": ("PASS", "FAIL", GEN), "slice only": ("FAIL", "PASS", GEN), "short": ("PASS",), "two-tuple (no generation)": ("PASS", "PASS"), "bare str": "PASS", "list": ["PASS", "PASS", GEN], "subclass": (S("PASS"), "PASS", GEN), "unknown": ("PASS", "UNKNOWN", GEN), "stale": ("STALE", "PASS", GEN), "incomplete": ("PASS", "INCOMPLETE", GEN), "revoked": ("REVOKED", "REVOKED", GEN), "empty generation": ("PASS", "PASS", ""), "non-str generation": ("PASS", "PASS", 7), "subclass generation": ("PASS", "PASS", S(GEN))}
         for n, v in bad.items():
             r = Rig(); r.p.declare_schedule(); r.p._hist = (lambda k, t, e, v=v: v)
             with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
@@ -99,7 +100,7 @@ class PortWitnesses(unittest.TestCase):
         # sealed key, abstain branch and fence-after-compute branch
         for kw, fence_late in (({"verdicts": {"t1": ("ABSTAIN", "x")}}, False), ({}, True)):
             r = Rig(**kw); r.p.declare_schedule(); r.l.seal("k"); before = snap(r)
-            if fence_late: r.p._model = lambda slot, r=r: (r.fenced.add("t1"), ("PUBLISH", {"p": 1}))[1]
+            if fence_late: r.p._model = BoundModel(GEN, lambda slot, r=r: (r.fenced.add("t1"), ("PUBLISH", {"p": 1}))[1])
             with self.assertRaises(Refusal): r.p.trigger("k", "t1")
             self.assertEqual(snap(r), before); self.assertEqual(r.sink.commits, [])
         # event-id conflict: id already bound to another slot
@@ -136,7 +137,7 @@ class PortWitnesses(unittest.TestCase):
         self.assertEqual((attempts, len(reads), r.l.coverage("k"), r.sink.commits, r.sink.store, r.term.store), ([("E-k-t1", "MODEL_ABSTAINED", "x")], 2, (0, 4), [], {}, {}))   # commit reached, no terminal recorded, no publication
         # restored visibility: the commit had in fact landed -> recovery adopts it, no second model-driven decision
         r.term.store["E-k-t1"] = ("MODEL_ABSTAINED", "x"); r.term.commit = lambda e, o, d: None; r.term.readback = lambda e: r.term.store.get(e); r.calls.clear()
-        r.p._model = lambda slot: r.calls.append(slot[1]) or ("PUBLISH", {"p": 1})
+        r.p._model = BoundModel(GEN, lambda slot: r.calls.append(slot[1]) or ("PUBLISH", {"p": 1}))
         self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED"); self.assertEqual((r.calls, r.sink.commits), ([], []))
         # restored visibility, commit had NOT landed: retry decides normally and commits once
         r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); reads = []; attempts = []
