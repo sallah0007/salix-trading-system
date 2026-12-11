@@ -56,6 +56,7 @@ class Outcome:
     typed_certification: Any = None       # R56 optional supplied typed certification result (None = legacy route: NOT typed-certified)
     provenance_evidence_digest: Optional[str] = None      # R56 B17: digest of the ORIGINAL stored run-provenance evidence (None = legacy/not opted in); an anchor outside the evidence store may hold it
     upstream_basis_digest: Optional[str] = None      # R56 BATCH 46: digest of the ORIGINAL stored checked upstream basis record (None = legacy/not opted in); an ANCHOR OUTSIDE the store may hold it (B17 convention): the stored record's own check is self-consistency only
+    classification_source_ref: Optional[str] = None      # TR-06/D8: set only when a SUPPLIED verified request-classification source confirmed NO_QUANT_FEATURE for exactly this order/request (never set on the caller-flag route)
     terminal_identities: tuple = ()      # typed, subject-bound TerminalIdentity results (report-only); NOT in the intake report: CANONICAL_SURVIVOR stays None
 
     @property
@@ -65,7 +66,9 @@ class Outcome:
         extra = (("SIMULATION_NOT_QUALIFIED", "DUTY_EVIDENCE_IS_SIMULATED:" + self.duty_evidence.evidence_ref),) if (self.simulation and self.accepted is not None) else ()
         if self.terminal_identities:
             extra += (("CANONICAL_SURVIVOR_REPORT_SLOT", "UNBOUND_NO_ACCEPTED_REPORT_ENCODING_FOR_TERMINAL_IDENTITY_NOT_CONNECTED_TO_REPORT"),)
-        if self.classification == NO_QUANT_FEATURE:
+        if self.classification == NO_QUANT_FEATURE and self.classification_source_ref is not None:
+            extra += (("NO_QUANT_CLASSIFICATION", "SUPPLIED_CLASSIFICATION_SOURCE_NOT_QUALIFIED:" + self.classification_source_ref),)
+        elif self.classification == NO_QUANT_FEATURE:
             extra += (("NO_QUANT_CLASSIFICATION", "CALLER_FLAG_NOT_SOURCE_VERIFIED_NO_SOURCE_OWNED_MAPPING"),)
         return tuple(u for u in getattr(self.admission, "unverified", ()) if u[0] not in done) + extra
 
@@ -81,7 +84,7 @@ class Outcome:
 
 PERMANENT_ORDER_REFUSALS = frozenset(("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT", "ORDER_EXPIRED", "ISSUER_NOT_ANCHORED", "SOURCE_BINDING_MISMATCH"))          # Root255: outcomes of ClaimService._verify_order that no later read of the same order can undo
 class TrackerPipeline:
-    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None, upstream_metadata_source=None):
+    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None, upstream_metadata_source=None, classification_source=None):
         self._store, self._claims, self._journals = store, claims, journals
         self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
@@ -95,6 +98,8 @@ class TrackerPipeline:
         if independence_source is not None and (not callable(independence_source) or provenance_source is None): raise Refusal("independence_source", code="PIPELINE_INDEPENDENCE_PORT_INVALID")
         self._independence_source = independence_source        # R56 B17 OPTIONAL SUPPLIED source-defined independence relation readback (UFV4 p70/p71); requires provenance_source
         self._provenance_source = provenance_source           # R56 B17 OPTIONAL SUPPLIED actual-run composer/evaluator provenance readback; None => legacy, unchanged
+        if classification_source is not None and not callable(classification_source): raise Refusal("classification_source", code="PIPELINE_CLASSIFICATION_SOURCE_PORT_INVALID")
+        self._classification_source = classification_source   # OPTIONAL SUPPLIED verified request-classification readback (TR-06/D8): returns a VerifiedRequestClassification bound to exactly this order/request, or None. Absent => the qualified NO_QUANT route stays HELD (unchanged). A supplied source is NOT a qualified provider: the outcome says so in `limits`.
         self._permitted_source = permitted_contract_source   # R56 B07 OPTIONAL SUPPLIED ordered-contract readback (None => PERMITTED stays HELD)
         self._upstream_metadata_source = upstream_metadata_source      # R56 BATCH 41 OPTIONAL SUPPLIED upstream-metadata readback (MLCore p998), forwarded to the SAME admit; None => legacy unchanged
         self._fitting_source = fitting_source                # R56 OPTIONAL SUPPLIED fitting-manifest readback (Registry p132 seven duties); None => legacy, unchanged
@@ -171,6 +176,14 @@ class TrackerPipeline:
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
                 adm.classification = FAILED_REQUESTED_BUILD
                 return self._reject(pkg, adm, "CLASSIFICATION", None, [("CLASSIFICATION", "NO_QUANT_FLAG_CONTRADICTS_GOVERNED_LINEAGE:" + ",".join(lineage))])
+            if not self._simulation and self._classification_source is not None:
+                from .request_classification_source import verify_supplied_classification
+                ok, ref, why = verify_supplied_classification(self._classification_source, pkg, NO_QUANT_FEATURE)
+                if ok:
+                    self._emit("NO_QUANT_FEATURE", attempt=pkg.attempt_id)
+                    return Outcome("CLASSIFICATION", NO_QUANT_FEATURE, admission=adm, simulation=False, classification_source_ref=ref)
+                self._emit("CLASSIFICATION_UNRESOLVED_HELD", attempt=pkg.attempt_id)
+                return Outcome("CLASSIFICATION", CLASSIFICATION_UNRESOLVED, admission=adm, failures=[("CLASSIFICATION", why)])
             if not self._simulation:
                 # QUALIFIED route: the three-way DIRECT_TRACKER / COMPOSER_BUILT_QUANT / NO_QUANT router sits at Tracker<->Composer (Build Plan para 1256) and its source-owned mapping from the governed
                 # request to a classification is NOT bound here. An empty ClaimService.lineage() is absence in THIS journal, not proof that the governed request asked for no feature (unknown or
