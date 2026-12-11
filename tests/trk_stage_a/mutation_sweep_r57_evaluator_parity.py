@@ -1,10 +1,11 @@
-"""R57 scoped mutation sweep (one mutant deliberately omitted as EQUIVALENT: the mean quotient of a finite sum by n>=1 cannot be non-finite, so removing its finiteness check has no observable effect): the independent reference evaluator's window/deferred-failure logic (stage_a/tracker/verification/independent_traversal.py). Honest accounting through mutation_sweep_common (baseline first; assertion vs in-test-exception kills; missing patterns are NOT executed).
+"""R57 scoped mutation sweep (two mutants deliberately omitted as EQUIVALENT: neutering ONLY `reference_outcome_admissible` is redundant with the receipt shape check plus text equality (both guards are load-bearing together: see the widened-taxonomy mutant); and the mean quotient of a finite sum by n>=1 cannot be non-finite, so removing its finiteness check has no observable effect): the independent reference evaluator's window/deferred-failure logic (stage_a/tracker/verification/independent_traversal.py). Honest accounting through mutation_sweep_common (baseline first; assertion vs in-test-exception kills; missing patterns are NOT executed).
+Also omitted as EQUIVALENT: the shape sub-checks of `_probe_result_wellformed` (extra keys, list element form, tuple-for-list), which are subsumed by exact equality against an admissible reference result (kept as receipt self-validation).
 Usage: python tests/trk_stage_a/mutation_sweep_r57_evaluator_parity.py"""
 import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from mutation_sweep_common import sweep
 F = "stage_a/tracker/verification/independent_traversal.py"
-T = ["tests/trk_stage_a/test_r57_evaluator_window_failure_parity.py", "tests/trk_stage_a/test_r46_lazy_parity.py", "tests/trk_stage_a/test_r47_select_incremental.py", "tests/trk_stage_a/test_r45_select_compare.py", "tests/trk_stage_a/test_r11_arithmetic.py", "tests/trk_stage_a/test_verifier_independence.py"]
+T = ["tests/trk_stage_a/test_r57_evaluator_window_failure_parity.py", "tests/trk_stage_a/test_r57_receipt_category_boundary.py", "tests/trk_stage_a/test_r46_lazy_parity.py", "tests/trk_stage_a/test_r47_select_incremental.py", "tests/trk_stage_a/test_r45_select_compare.py", "tests/trk_stage_a/test_r11_arithmetic.py", "tests/trk_stage_a/test_verifier_independence.py"]
 M = [
  (F, "if x is None: out = None; break", "if x is None: continue", "window: a missing element does not decide"),
  (F, "if isinstance(x, _Fail): out = x; break", "if isinstance(x, _Fail): out = _Fail(\"DOMAIN_FAILURE\"); break", "window: failure class erased to DOMAIN_FAILURE"),
@@ -16,5 +17,8 @@ M = [
  (F, "if not lazy: raise\n            return _Fail(str(e))", "if True: raise", "failures never deferred under select"),
  (F, "elif isinstance(c, _Fail): res.append(c)", "elif isinstance(c, _Fail): res.append(None)", "select: failing condition treated as missing"),
  (F, "res.append(v if v is None or isinstance(v, _Fail) else _z(v))", "res.append(None if isinstance(v, _Fail) else (v if v is None else _z(v)))", "select: a taken failing branch is dropped"),
+ ('stage_a/tracker/verification/stateful_verifier.py', 'return set(v) == {"error"} and type(v["error"]) is str and v["error"] in _ADMISSIBLE_PROBE_ERRORS', 'return set(v) == {"error"} and type(v["error"]) is str', 'receipt: category membership not checked'),
+ ('stage_a/tracker/verification/stateful_verifier.py', '_ADMISSIBLE_PROBE_ERRORS = ("NON_FINITE", "DOMAIN_FAILURE")', '_ADMISSIBLE_PROBE_ERRORS = ("NON_FINITE", "DOMAIN_FAILURE", "MIXED_FAILURE_CLASSES")', 'taxonomy widened to the internal mixed diagnostic (both guards)'),
+ ('stage_a/tracker/verification/stateful_verifier.py', 'chk("equivalence_" + name, wf and isinstance(got, list) and got == ref)', 'chk("equivalence_" + name, isinstance(got, list) and got == ref)', 'finite vector equivalence ignores shape')
 ]
 sys.exit(sweep(M, T))

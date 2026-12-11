@@ -9,6 +9,16 @@ from .verification_result import _issue_result, PASS, FAIL, INSUFFICIENT_EVIDENC
 _REC_KEYS = {"feature_key", "feature_version", "instrument", "timeframe", "object_key", "manifest_hash",
              "graph_hash", "program_hash", "byte_length", "probe_batch", "probe_incremental", "materialization_hash"}
 
+# The producer's recorded probe-error taxonomy (re-declared here from the written protocol, NOT imported from the materializer): ONLY these two categories are admissible as a probe result.
+# Any other reference diagnostic (an internal fail-closed signal such as an unclassified/mixed outcome, a bad constant, an unknown opcode) is never a comparable category: it can never PASS.
+_ADMISSIBLE_PROBE_ERRORS = ("NON_FINITE", "DOMAIN_FAILURE")
+
+def _probe_result_wellformed(v):
+    """A recorded probe result is EITHER a list of exact 16-hex-digit binary64 strings / None, OR exactly {"error": <admissible category>}."""
+    if type(v) is dict:
+        return set(v) == {"error"} and type(v["error"]) is str and v["error"] in _ADMISSIBLE_PROBE_ERRORS
+    return type(v) is list and all(x is None or (type(x) is str and len(x) == 16 and all(c in "0123456789abcdef" for c in x)) for x in v)
+
 def probe_for(manifest_bytes: bytes):
     """The probe the materializer must run. Authored here, derived only from the stored manifest bytes."""
     p = parse(manifest_bytes)
@@ -66,12 +76,15 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
         ref = [bits(x) for x in reference_evaluate(p, probe)]
     except RefEvalError as e:
         ref = {"error": str(e)}
+    ref_ok = not isinstance(ref, dict) or ref["error"] in _ADMISSIBLE_PROBE_ERRORS
+    chk("reference_outcome_admissible", ref_ok, "" if ref_ok else "reference diagnostic %r is not an admissible probe category" % (ref["error"],))     # an internal / unclassified reference error is never comparable, whatever the record says
     for name in ("probe_batch", "probe_incremental"):
         got = record[name]
+        wf = chk("probe_result_wellformed_" + name, _probe_result_wellformed(got), "" if _probe_result_wellformed(got) else "not an admissible producer receipt")
         if isinstance(ref, dict):
             chk("equivalence_" + name, got == ref, "reference refused; materializer=%r" % (got,))
         else:
-            chk("equivalence_" + name, isinstance(got, list) and got == ref)
+            chk("equivalence_" + name, wf and isinstance(got, list) and got == ref)
     status = PASS if all(ok for _, ok in checks) else FAIL
     subject["graph_hash"] = record["graph_hash"]
     subject["program_hash"] = record["program_hash"]
