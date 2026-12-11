@@ -104,7 +104,14 @@ def _fin(x):
         raise RefEvalError("NON_FINITE")
     return _z(x)
 
-_FAIL = object()
+class _Fail:
+    """A DEFERRED failure (lazy select semantics) carrying its CLASS ("NON_FINITE" / "DOMAIN_FAILURE"): the class is never erased into another one, and it surfaces only if the failing row is actually selected into the output."""
+    __slots__ = ("code",)
+    def __init__(self, code): self.code = code
+
+def _first_fail(xs):
+    """The first deferred failure in ascending/argument order (the order in which the evaluators demand their inputs), else None."""
+    return next((x for x in xs if isinstance(x, _Fail)), None)
 
 def _one(op, row):
     if op == "add": return _fin(row[0] + row[1])
@@ -130,9 +137,9 @@ def reference_evaluate(p, series):
     lazy = any(nd["op"] == "select" for nd in by.values())   # R45: with select, a failing row is a deferred FAIL marker; only a SELECTED failure surfaces
     def _guard(f):
         try: return f()
-        except RefEvalError:
+        except RefEvalError as e:
             if not lazy: raise
-            return _FAIL
+            return _Fail(str(e))
     for nid in order:
         nd = by[nid]; op = nd["op"]
         if op == "input":
@@ -152,13 +159,18 @@ def reference_evaluate(p, series):
                 w = src[t - k + 1:t + 1] if t - k + 1 >= 0 else None
                 if w is None:
                     res.append(None); continue
-                first = next((x for x in w if x is None or x is _FAIL), 0)   # ascending: the first undefined/failed element decides (matches demand order)
-                if first is None:
-                    res.append(None); continue
-                if first is _FAIL:
-                    res.append(_FAIL); continue
-                s = _guard(lambda: reduce(lambda acc, x: _fin(acc + _z(x)), w, 0.0))
-                res.append(s if (s is _FAIL or op == "rolling_sum") else _guard(lambda: _fin(s / float(k))))
+                # ONE ascending pass that reads and accumulates INTERLEAVED, exactly as the demand order does: the first undefined element, the first deferred failure, or the first
+                # non-finite partial sum decides, whichever comes FIRST in ascending order (a later missing element never masks an earlier overflow, an earlier missing one always wins)
+                acc, out = 0.0, None
+                for x in w:
+                    if x is None: out = None; break
+                    if isinstance(x, _Fail): out = x; break
+                    nxt = _guard(lambda acc=acc, x=x: _fin(acc + _z(x)))
+                    if isinstance(nxt, _Fail): out = nxt; break
+                    acc = nxt
+                else:
+                    out = acc if op == "rolling_sum" else _guard(lambda acc=acc: _fin(acc / float(k)))
+                res.append(out)
             col[nid] = res
         else:
             cols = [col[a] for a in nd["args"]]
@@ -167,13 +179,14 @@ def reference_evaluate(p, series):
                 if op == "select":
                     c = row[0]
                     if c is None: res.append(None)
-                    elif c is _FAIL: res.append(_FAIL)
+                    elif isinstance(c, _Fail): res.append(c)
                     else:
                         v = row[1] if c is True else row[2]
-                        res.append(v if v is None or v is _FAIL else _z(v))
+                        res.append(v if v is None or isinstance(v, _Fail) else _z(v))
                     continue
-                if any(x is _FAIL for x in row):
-                    res.append(_FAIL); continue
+                ff = _first_fail(row)
+                if ff is not None:
+                    res.append(ff); continue
                 if any(x is None for x in row):
                     res.append(None); continue
                 row = tuple(_z(x) for x in row)
@@ -184,8 +197,11 @@ def reference_evaluate(p, series):
             col[nid] = res
             continue
     out = col[p["output"]]
-    if any(x is _FAIL for x in out):
-        raise RefEvalError("DOMAIN_FAILURE")
+    fails = [x for x in out if isinstance(x, _Fail)]
+    if fails:
+        classes = {x.code for x in fails}
+        if len(classes) != 1: raise RefEvalError("MIXED_FAILURE_CLASSES")      # different failure classes in different selected rows: the order between them is not pinned here, so the verifier fails CLOSED (a recorded single category cannot equal this)
+        raise RefEvalError(classes.pop())
     return out
 
 def bits(x):
