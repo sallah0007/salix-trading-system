@@ -291,3 +291,26 @@ def test_lease_effect_keeps_all_binding_refusals():
     s.revoke_grant("BG1", "builder") if False else None
     j.append(j.head(), "GRANT_REVOKED", {"grant_id": "BG1", "role": "builder"})
     with pytest.raises(Refusal, match="GRANT_REVOKED"): lease(s, port)
+
+
+# ---- R57 Segment C: R7 s5 order terminality after a final disposition (selected scope, candidate semantics) -----------
+def test_r57_final_disposition_makes_order_audit_only():
+    j, s = base(); admit(s)
+    disp(s, verdict="ACCEPT_FOR_REGISTRY")
+    n = j.head().seq
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION"): s.reject_attempt("B1", "late")      # cannot revive via report-only reject
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION"): admit(s, bid="B2", parent="B1")
+    assert j.head().seq == n and s.current_disposition("P1")["verdict"] == "ACCEPT_FOR_REGISTRY" and s.attempt("B1")["state"] == "ADMITTED"
+
+
+def test_r57_second_final_on_same_order_refused_even_via_other_package_attempt():
+    j, s = base(); admit(s)
+    disp(s, verdict="REUSE_EXISTING")
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION|ATTEMPT_ALREADY"): admit(s, bid="B2", parent="B1")
+    with pytest.raises(Refusal, match="FINAL_DISPOSITION_EXISTS|ATTEMPT_ALREADY_HAS_FINAL|ORDER_TERMINAL"): disp(s, pkg="P2", ph="p2", rid="R9", rh="h9", verdict="ACCEPT_FOR_REGISTRY")
+
+
+def test_r57_nonfinal_paths_unchanged_reject_review_and_correct():
+    j, s = base(); admit(s); disp(s)                       # REVIEW_REQUIRED nonterminal
+    s.reject_attempt("B1", "x"); admit(s, bid="B2", parent="B1")      # correctable new linked attempt still works (no final yet)
+    assert s.attempt("B2")["reservation_generation"] == 2

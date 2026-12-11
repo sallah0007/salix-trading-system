@@ -112,6 +112,8 @@ class ReplicaLifecycle(ClaimService):
         creation_request_id, builder_grant, correction_parent = binding["creation_request_id"], binding["builder_grant"], binding["correction_parent"]
         self._need_grant(builder_grant)
         self._verify_order(order_id, None, head.seq)
+        if self._order_final(order_id):
+            raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", order_id)      # R7 s5: audit-only once ACCEPTED/REUSED
         c = self._p.claims.get(claim_id)
         if c is None or c["order_id"] != order_id or c["request_id"] != creation_request_id:
             raise Refusal("ATTEMPT_BINDING_MISMATCH")      # CREATION_REQUEST_ID == claim request id is a CANDIDATE reading
@@ -148,6 +150,8 @@ class ReplicaLifecycle(ClaimService):
             a = self._p.attempts.get(build_id)
             if a is None or a["state"] != "ADMITTED":
                 raise Refusal("ATTEMPT_NOT_ADMITTED", build_id)
+            if self._order_final(a["order_id"]):
+                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # a final effect cannot be turned into a rejected attempt
             return ATTEMPT_REJECTED, {"build_id": build_id, "reason": reason}
         self._commit(build)
         return copy.deepcopy(self._p.attempts[build_id])
@@ -158,6 +162,11 @@ class ReplicaLifecycle(ClaimService):
         return None if a is None else copy.deepcopy(a)
 
     # -- s5 RD4b -----------------------------------------------------------------------------------------------------
+    def _order_final(self, order_id):
+        """R7 s5: an order whose any attempt holds a FINAL (accept/reuse) disposition is terminal (audit-only); a report-only reject cannot revive it."""
+        return any(d["verdict"] in FINAL and (self._p.attempts.get(d["build_id"]) or {}).get("order_id") == order_id
+                   for dd in self._p.dispositions.values() for d in dd)
+
     def _final(self, package_id):
         return next((d for d in self._p.dispositions.get(package_id, []) if d["verdict"] in FINAL), None)
 

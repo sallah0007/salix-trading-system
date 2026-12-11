@@ -6,6 +6,8 @@ CM = [("if not self._order_terminal(order_id) and self._order_grant_revoked(orde
       ("roles.get(issued_by) == \"issuer\"", "roles.get(issued_by) == \"x\""),
       ("if not self._order_terminal(order_id) and self._order_grant_revoked(order_id, order.issued_by):\n            raise", "if False:\n            raise")]
 M = [
+     ('            if self._order_final(a["order_id"]):\n                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # a final', '            if False:\n                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", a["order_id"])      # a final'),
+     ('        if self._order_final(order_id):\n            raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", order_id)', '        if False:\n            raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", order_id)'),
      ('if c["state"] != "BOUND":\n            raise Refusal("CLAIM_NOT_BOUND", c["state"])\n        prev', 'if False:\n            raise Refusal("CLAIM_NOT_BOUND", c["state"])\n        prev'),
      ('raise Refusal("ATTEMPT_ALREADY_LIVE")', "pass"),
      ('if mine and correction_parent != mine[-1]["build_id"]', "if False"),

@@ -28,7 +28,7 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | B22 | MR | N | accept_finding records only 4 named fields; authorizes nothing | 68/78 | principal admission D2 | Owner: which identities may submit findings? |
 | B23 | IA | N (callsite analysis in R54_ROW_AUDIT) | ml/consumer_path exercised over the real Composition Gateway in tests only; no owning caller | 48/104 | ML-owned instances (schedule, event id, reverse-H1, grants) | - |
 | B24 | MR | N (Blueprint prefix only) | no code claim | 0/0 | bounded prefix reviewed by Manager | Manager: confirm no further Blueprint obligation outside the prefix for the Tracker (Appendix A and AI spans unread). |
-| D1 | MR | N | construction_binding qualified resolver always False; callsite authorizes() | 50/63 | principal/grant appointment | Owner/Manager: which principal class may issue and which may certify construction authority, and is the replica role pair in R7 s1-6 the intended authority split? |
+| D1 | MR | N | construction_binding qualified resolver always False; callsite authorizes() | 53/67 | principal/grant appointment | Owner/Manager: which principal class may issue and which may certify construction authority, and is the replica role pair in R7 s1-6 the intended authority split? |
 | D2 | MR | N | GRANT_EVIDENCE_FIELDS shape only; replica role names only | 7/2 | Owner appointment | Owner: name the principals for acceptance-origin and replica-commit-service? |
 | D3 | SD | N (S2/S5 recorded; not re-opened) | candidate_code_tables has no caller (tests only) by design; lazy select vs RPN reconciled in the pack | 0/0 | numeric code assignments/program grammar (R54_DECISION_PACK s1) | - |
 | D4 | MR | N | verification/independent_* share an author (Claude); staffing = Claude authors / Codex reviews | 17/8 | independent oracle re-derivation | Codex: re-derive A02 arithmetic oracle and first case independently; supply the K3 instance. |
@@ -37,7 +37,7 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | D7 | MR | N | no code | 0/0 | certified-ABSENT certifier role/scope/interval | Manager: which function certifies ABSENT lookups and over what interval? |
 | D8 | SD | N | route_from_adapter maps QUANT/NO_QUANT; DIRECT_TRACKER_FEATURE has no producer; FAILED_BUILD_NOT_ROUTABLE refusal verified in code | 0/0 | DIRECT_TRACKER_FEATURE selector | - |
 | D9 | MR | N | dependency-direction test | 4/0 | Manager mapping stage_a -> tracker_component | Manager: record the mapping or confirm the delta stays code-side. |
-| D10 | OP | N | status emitter and lifecycle apply are parameter-supplied callers; shadow publisher has NO caller (R54 withdrawal) | 30/55 | provider/time primitive; governed shadow caller | - |
+| D10 | OP | N | status emitter and lifecycle apply are parameter-supplied callers; shadow publisher has NO caller (R54 withdrawal) | 33/59 | provider/time primitive; governed shadow caller | - |
 | D11 | SF | N | PACKAGE_CLASS labels | 2/5 | lane-name instances | - |
 | D12 | SF | N | code follows source text | 0/0 | - | - |
 | D12' | SD | N | unknown reasons REJECTED | 0/0 | new-request trigger | - |
