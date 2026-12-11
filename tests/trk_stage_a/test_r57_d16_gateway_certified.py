@@ -74,3 +74,11 @@ def test_legacy_plain_policy_keeps_accepting_a_bare_historical_tuple_and_refuses
 def test_policy_equality_ignores_the_audit_labels_and_a_non_policy_is_still_refused():
     assert pol() == G.SettlementPolicy(S, LAG) and pol().expected_basis == (U, CK) and "fixture-certifier" in pol().certification_ref
     with pytest.raises(Refusal): G.SimulatedGateway.set_settlement_authority(object.__new__(G.SimulatedGateway), cert())
+
+@pytest.mark.parametrize("c", CONS)
+def test_BOUNDARY_set_settlement_authority_still_accepts_a_plain_policy_so_certification_is_opt_in_not_universal(c):
+    w = fresh_w(c); g = w.make(w.raw); plain = G.SettlementPolicy(S, LAG)
+    g.set_settlement_authority(plain); assert g.settlement is plain and plain.expected_basis is None and plain.certification_ref is None      # accepted exactly as in Step 1
+    g.final_store.recover(); w.at(F - 1); assert cc(w.call, g) == "RESOLUTION_BEFORE_SETTLEMENT"
+    with pytest.raises(Refusal): g.set_settlement_authority(cert())          # a bare record is never a policy: only an exact SettlementPolicy wires
+    assert g.settlement is plain

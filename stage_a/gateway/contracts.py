@@ -93,6 +93,7 @@ class SettlementPolicy:
     certification_ref: Optional[str] = field(default=None, compare=False, repr=False)      # R57 D16: certifier/evidence labels of the record wiring validated (audit label only; NOT stored in any basis)
     @classmethod
     def certified(cls, cert, *, expected_unit, expected_clock_domain, historical_policy=None):
+        """BOUNDED CONSTRUCTOR (R57 D16): validates SUPPLIED certification metadata when the policy is BUILT and makes historical recovery under THIS policy require a certified record. It is NOT universal certification: `set_settlement_authority` still accepts any exact `SettlementPolicy`, so a plain policy keeps its accepted Step 1 behaviour (bare-tuple history, no metadata), the stored basis is the unchanged 4-tuple (no source defines a byte layout for certification metadata), no certifier or delay is qualified here, and no production caller wires either form."""
         """R57 D16: build the policy from a SUPPLIED certification record. Missing/incomplete/mismatched metadata raises (fail-closed at wiring: the Gateway then has no policy and holds fresh windows as SETTLEMENT_NOT_WIRED_HELD). No value, unit, clock or certifier is defined or defaulted here; a supplied record is not qualified."""
         from .settlement_certification import validate_certification
         validate_certification(cert, expected_unit, expected_clock_domain)
