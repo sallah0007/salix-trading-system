@@ -20,10 +20,19 @@ class Sink:
     def readback(self, eid):
         if self.unreadable: raise RuntimeError("readback down")
         return self.store.get(eid)
+class TermStore:
+    """TEST idempotent terminal store (in-memory dict) for MODEL_ABSTAINED / LIFECYCLE_FENCED: commit(eid, disposition, detail) / readback(eid) -> (disposition, detail)|None. Synthetic; not a provider."""
+    def __init__(self): self.store = {}; self.commits = []
+    def commit(self, eid, out, detail):
+        self.commits.append(eid)
+        if eid in self.store and self.store[eid] != (out, detail): raise RuntimeError("different terminal")
+        self.store[eid] = (out, detail)
+    def readback(self, eid): return self.store.get(eid)
+ELIG_OK = lambda k, t, e: ("PASS", "PASS")      # SYNTHETIC resolver: a test double, not a lifecycle-ledger reconstruction
 class Rig:
     def __init__(self, fenced=(), verdicts=None, sched=SCHED, eid=None):
-        self.l = ShadowLedger(); self.sink = Sink(); self.calls = []; self.fenced = set(fenced); self.v = verdicts or {}
-        self.p = ShadowPublisher(self.l, schedule=sched, fence=lambda k, t: t in self.fenced, event_id=eid or (lambda k, t: "E-%s-%s" % (k, t)), model=self.model, sink=self.sink)
+        self.l = ShadowLedger(); self.sink = Sink(); self.term = TermStore(); self.calls = []; self.fenced = set(fenced); self.v = verdicts or {}
+        self.p = ShadowPublisher(self.l, schedule=sched, fence=lambda k, t: t in self.fenced, event_id=eid or (lambda k, t: "E-%s-%s" % (k, t)), model=self.model, sink=self.sink, historical_eligibility=ELIG_OK, terminal_store=self.term)
     def model(self, slot):
         self.calls.append(slot[1]); v = self.v.get(slot[1], ("PUBLISH", {"p": slot[1]}))
         if isinstance(v, Exception): raise v
@@ -104,7 +113,7 @@ class Caller(unittest.TestCase):
     def _fresh(self, r):
         """A restarted process: NEW ledger + publisher, SAME deterministic event id, SAME sink and fence state."""
         l = ShadowLedger(); calls = []
-        p = ShadowPublisher(l, schedule=SCHED, fence=lambda k, t: t in r.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=lambda s: calls.append(s[1]) or ("PUBLISH", {"p": s[1]}), sink=r.sink); p.declare_schedule(); return l, p, calls
+        p = ShadowPublisher(l, schedule=SCHED, fence=lambda k, t: t in r.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=lambda s: calls.append(s[1]) or ("PUBLISH", {"p": s[1]}), sink=r.sink, historical_eligibility=ELIG_OK, terminal_store=r.term); p.declare_schedule(); return l, p, calls
     def test_known_commit_then_a_late_fence_keeps_PUBLISHED_for_the_same_and_a_fresh_publisher(self):
         r = Rig(); r.p.declare_schedule(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); r.fenced.add("t1")
         self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); l, p, calls = self._fresh(r)
