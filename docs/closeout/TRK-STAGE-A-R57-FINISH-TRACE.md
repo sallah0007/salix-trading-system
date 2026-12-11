@@ -85,22 +85,27 @@ Manager/Owner acts are acts, not external blockers. Real external inputs are sou
 - BLOCKED_EXTERNAL | Composer function (applicability predicate, keys/types, fitting-contract ref) with Spec function: D6
 - BLOCKED_EXTERNAL | Health: TR-08
 - BLOCKED_EXTERNAL | Health function: B15, D18
-- BLOCKED_EXTERNAL | ML function (schedule/event-id/fence/lifecycle matrix): D10
 - BLOCKED_EXTERNAL | Platform function: B18
 - BLOCKED_EXTERNAL | Registry function: B11
 - BLOCKED_EXTERNAL | Registry/Spec function: B01
 - BLOCKED_EXTERNAL | Registry/provider: B19
 - BLOCKED_EXTERNAL | Research function: B20
 - BLOCKED_EXTERNAL | Spec: TR-03, TR-04
-- BLOCKED_EXTERNAL | Spec function: B09, B16, D13
+- BLOCKED_EXTERNAL | Spec function: B09, D13
 - BLOCKED_EXTERNAL | provider: D5, TR-11
 - BLOCKED_EXTERNAL | see row: A07-3
+- OPEN_SEMANTIC_GAPS_PORTS_ONLY | ML function: B23
+- OPEN_SEMANTIC_GAPS_PORTS_ONLY | ML function (historical resolver, event-id derivation, MISSED/QUARANTINED taxonomy, schedule, fence source): D10
+- OPEN_SEMANTIC_GAPS_PORTS_ONLY | Owner (grants/principals) and ML function: TR-14
+- SOURCE_DEFERRED_DECISION_REQUIRED | see row: B16
 - MANAGER_OR_OWNER_ACT | ML source owner/Manager: A07-1
 - MANAGER_OR_OWNER_ACT | Manager: B17, B24, D1, D7, D9, A07-2, A07-4, TR-05, TR-09
 - MANAGER_OR_OWNER_ACT | Manager (a decision, not an external input): D17
 - MANAGER_OR_OWNER_ACT | Manager/Codex: D4
 - MANAGER_OR_OWNER_ACT | Manager/Owner: TR-02
 - MANAGER_OR_OWNER_ACT | Owner: B05, B22, D2
+
+(Generated from the row Disposition cells above; a row appears under exactly the disposition its own cell carries. VERIFIED_AT_SCOPE and FIXED_THIS_PASS rows that still name a supplied slot are NOT fully closed: see TRK-STAGE-A-R57-REMAINING-WORK-MAP.md, section 0.)
 
 ## Source verification
 See docs/closeout/TRK-STAGE-A-R57-SOURCE-VERIFICATION.md (identity/currentness records opened, D10/B23/TR-14 clause mapping, proposals P1/P2, UNVERIFIED list).
