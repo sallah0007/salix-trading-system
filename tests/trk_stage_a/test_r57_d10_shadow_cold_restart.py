@@ -7,7 +7,7 @@ from stage_a.errors import Refusal
 from .test_r50_shadow_publication import Rig, Sink, SCHED, ELIG_OK, TermStore
 
 def cold(old, fenced=(), verdicts=None):
-    """A brand-new ledger + publisher over the SAME durable sink (a process restart); the model/fence are fresh supplied objects."""
+    """FRESH ledger + publisher OBJECTS over the SAME in-memory test sink/terminal store (retained test state). NOT a process restart and not durable-provider evidence."""
     n = Rig(fenced=fenced, verdicts=verdicts); n.sink = old.sink; n.term = old.term
     n.p = ShadowPublisher(n.l, schedule=SCHED, fence=lambda k, t: t in n.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=n.model, sink=n.sink, historical_eligibility=ELIG_OK, terminal_store=n.term); n.p.declare_schedule(); return n
 
@@ -74,3 +74,51 @@ class ColdRestart(unittest.TestCase):
         with self.assertRaises(Refusal) as c: b.p.trigger("k", "t1")
         self.assertEqual(c.exception.code, "SHADOW_TRIGGER_NOT_EXPECTED_HELD_UNBOUND")
 if __name__ == "__main__": unittest.main()
+
+class PortWitnesses(unittest.TestCase):
+    def _no_store_fresh(self, a):
+        n = cold(a, verdicts={"t4": ("PUBLISH", {"p": "t4"})}); n.p._term = None; return n
+    def test_W1_an_absent_terminal_store_is_unknown_not_proof_of_no_earlier_terminal(self):
+        a = Rig(verdicts={"t4": ("ABSTAIN", "x")}); a.p.declare_schedule(); self.assertEqual(a.p.trigger("k", "t4"), "MODEL_ABSTAINED")
+        b = self._no_store_fresh(a)
+        with self.assertRaises(Refusal) as c: b.p.trigger("k", "t4")
+        self.assertEqual(c.exception.code, "SHADOW_TERMINAL_STORE_HELD"); self.assertEqual((b.calls, a.sink.commits, a.sink.store, b.l.coverage("k")), ([], [], {}, (0, 4)))
+        for kw in ({}, {"fenced": {"t1"}}):                                             # fresh attempt and fenced path with no store: held, no model, no sink write
+            r = Rig(**kw); r.p._term = None; r.p.declare_schedule()
+            with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
+            self.assertEqual(c.exception.code, "SHADOW_TERMINAL_STORE_HELD"); self.assertEqual((r.calls, r.sink.commits), ([], []))
+        pub = Rig(); pub.p.declare_schedule(); pub.p.trigger("k", "t1"); f = cold(pub); f.p._term = None      # recovery path: a PUBLISHED event cannot be confirmed single-terminal without a store
+        with self.assertRaises(Refusal) as c: f.p.trigger("k", "t1")
+        self.assertEqual(c.exception.code, "SHADOW_TERMINAL_STORE_HELD")
+    def test_W2_refused_terminal_paths_leave_the_terminal_store_unchanged_and_a_valid_control_commits(self):
+        def snap(r): return (dict(r.term.store), list(r.term.commits))
+        # sealed key, initial fenced branch
+        r = Rig(fenced={"t1"}); r.p.declare_schedule(); r.l.seal("k"); before = snap(r)
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
+        self.assertEqual(c.exception.code, "SHADOW_RETROACTIVE_BACKFILL_PROHIBITED"); self.assertEqual(snap(r), before); self.assertEqual(r.sink.commits, [])
+        # sealed key, abstain branch and fence-after-compute branch
+        for kw, fence_late in (({"verdicts": {"t1": ("ABSTAIN", "x")}}, False), ({}, True)):
+            r = Rig(**kw); r.p.declare_schedule(); r.l.seal("k"); before = snap(r)
+            if fence_late: r.p._model = lambda slot, r=r: (r.fenced.add("t1"), ("PUBLISH", {"p": 1}))[1]
+            with self.assertRaises(Refusal): r.p.trigger("k", "t1")
+            self.assertEqual(snap(r), before); self.assertEqual(r.sink.commits, [])
+        # event-id conflict: id already bound to another slot
+        r = Rig(fenced={"t2"}); r.p.declare_schedule(); r.p._eid = lambda k, t: "E-same"; r.l.record("k", "t1", "E-same", "MODEL_ABSTAINED"); before = snap(r)
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t2")
+        self.assertEqual(c.exception.code, "SHADOW_EVENT_ID_CONFLICT"); self.assertEqual(snap(r), before)
+        # valid positive control: store gets exactly one commit
+        r = Rig(fenced={"t1"}); r.p.declare_schedule(); self.assertEqual(r.p.trigger("k", "t1"), "LIFECYCLE_FENCED"); self.assertEqual(snap(r), ({"E-k-t1": ("LIFECYCLE_FENCED", "")}, ["E-k-t1"]))
+    def test_W3_terminal_commit_failure_readback_cases(self):
+        def flaky(r, mode):
+            real = r.term.commit
+            def commit(eid, out, d):
+                if mode == "land": real(eid, out, d)
+                raise RuntimeError("commit failed")
+            r.term.commit = commit
+        r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "land"); self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED")      # landed: readback equal proceeds
+        r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "no")
+        with self.assertRaises(RuntimeError): r.p.trigger("k", "t1")                                                                               # confirmed absent: original failure; slot not terminal
+        self.assertEqual(r.l.coverage("k"), (0, 4)); r.term.commit = TermStore.commit.__get__(r.term); self.assertEqual(r.p.trigger("k", "t1"), "MODEL_ABSTAINED")   # retry succeeds
+        r = Rig(verdicts={"t1": ("ABSTAIN", "x")}); r.p.declare_schedule(); flaky(r, "no"); r.term.readback = lambda e: (_ for _ in ()).throw(RuntimeError("down"))
+        with self.assertRaises(Refusal) as c: r.p.trigger("k", "t1")
+        self.assertEqual(c.exception.code, "SHADOW_TERMINAL_OUTCOME_UNKNOWN")

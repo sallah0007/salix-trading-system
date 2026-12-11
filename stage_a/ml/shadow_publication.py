@@ -68,9 +68,12 @@ class ShadowPublisher:
             except Exception: raise Refusal(eid, code="SHADOW_TERMINAL_OUTCOME_UNKNOWN")
             if got is None: raise
             if got != (out, detail): raise Refusal(eid, code="SHADOW_TERMINAL_CONFLICT")
+    def _finalize(self, k, t, eid, out, detail):
+        """Non-PUBLISHED terminal: EVERY ledger constraint is validated (read-only) BEFORE the terminal-store effect (R51 duty extended to the store), then store, then ledger."""
+        self._l.check_record(k, t, eid, out, detail); self._terminal_commit(k, t, eid, out, detail); self._l.record(k, t, eid, out, detail); return out
     def _recover_terminal(self, k, t, eid):
         """A non-PUBLISHED terminal already in the supplied store is recorded and returned with NO model/sink effect; an unreadable store is UNKNOWN (never 'no terminal')."""
-        if self._term is None: return None
+        if self._term is None: raise Refusal("terminal_store", code="SHADOW_TERMINAL_STORE_HELD")          # no store = an earlier non-PUBLISHED terminal is UNKNOWABLE, never proof that none exists: held before any model/publication effect
         try: got = self._term.readback(eid)
         except Exception: raise Refusal(eid, code="SHADOW_TERMINAL_OUTCOME_UNKNOWN")
         if got is None: return None
@@ -92,15 +95,15 @@ class ShadowPublisher:
         prior = self._recover_terminal(logical_key, trigger_id, eid)
         if prior is not None:                                                                              # s32.C: ONE terminal per logical event survives a fresh ledger; a PUBLISHED sink record for the same id is a two-terminal conflict
             self._l.check_record(logical_key, trigger_id, eid, prior[0]); self._l.record(logical_key, trigger_id, eid, prior[0], prior[1]); return prior[0]
-        if self._fenced(logical_key, trigger_id): self._terminal_commit(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", ""); self._l.record(logical_key, trigger_id, eid, "LIFECYCLE_FENCED"); return "LIFECYCLE_FENCED"          # genuine fence BEFORE any first commit: no model, no sink write
+        if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "")          # genuine fence BEFORE any first commit: no model, no sink write
         self._eligible(logical_key, trigger_id, eid)                                                       # s31.B/s32.A: no model call unless historical eligibility is proven
         verdict = self._model(slot)
         if not (isinstance(verdict, tuple) and len(verdict) == 2 and verdict[0] in ("PUBLISH", "ABSTAIN")): raise Refusal("model", code="SHADOW_MODEL_VERDICT_MALFORMED")
         if verdict[0] == "ABSTAIN":
             self._l.provisional_abstain(logical_key, trigger_id, eid)
             out = "LIFECYCLE_FENCED" if self._fenced(logical_key, trigger_id) else "MODEL_ABSTAINED"
-            self._terminal_commit(logical_key, trigger_id, eid, out, str(verdict[1])); self._l.record(logical_key, trigger_id, eid, out, str(verdict[1])); return out
-        if self._fenced(logical_key, trigger_id): self._terminal_commit(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", ""); self._l.record(logical_key, trigger_id, eid, "LIFECYCLE_FENCED"); return "LIFECYCLE_FENCED"          # fence after compute, before the commit
+            return self._finalize(logical_key, trigger_id, eid, out, str(verdict[1]))
+        if self._fenced(logical_key, trigger_id): return self._finalize(logical_key, trigger_id, eid, "LIFECYCLE_FENCED", "")          # fence after compute, before the commit
         self._l.check_record(logical_key, trigger_id, eid, "PUBLISHED")                                    # R51: every ledger constraint is known BEFORE the side effect (sealed key, global event id, provisional, terminal)
         h = _h(verdict[1]); self._pending[slot] = (eid, h)
         try: self._sink.commit(eid, verdict[1])                                                            # commit FIRST; PUBLISHED is recorded only after it is known to have landed

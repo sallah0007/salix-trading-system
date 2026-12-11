@@ -111,7 +111,7 @@ class Caller(unittest.TestCase):
         r = Rig(); r.p._sink = AtomicRecordSink(a); r.p.declare_schedule(); self.assertEqual(r.p.trigger("k", "t1"), "PUBLISHED"); self.assertEqual(r.p._sink.readback("E-k-t1"), {"p": "t1"})
     # ---- R52: historical publication is resolved BEFORE the current fence ----------------------------------------------------------------------------------------------------------------
     def _fresh(self, r):
-        """A restarted process: NEW ledger + publisher, SAME deterministic event id, SAME sink and fence state."""
+        """FRESH ledger + publisher OBJECTS (not a process restart): SAME deterministic event id, SAME in-memory sink, terminal store and fence state."""
         l = ShadowLedger(); calls = []
         p = ShadowPublisher(l, schedule=SCHED, fence=lambda k, t: t in r.fenced, event_id=lambda k, t: "E-%s-%s" % (k, t), model=lambda s: calls.append(s[1]) or ("PUBLISH", {"p": s[1]}), sink=r.sink, historical_eligibility=ELIG_OK, terminal_store=r.term); p.declare_schedule(); return l, p, calls
     def test_known_commit_then_a_late_fence_keeps_PUBLISHED_for_the_same_and_a_fresh_publisher(self):
