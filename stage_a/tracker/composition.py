@@ -30,6 +30,10 @@ class L2Applicability:
 class CompositionResult:
     status: str; steps: list = field(default_factory=list); outcome: object = None; untrusted_supplied: object = None; recovery_verification: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
     def log(self, step, state, detail=""): self.steps.append((step, state, detail)); return self
+def _derived_stage(store, pkg, mh):
+    """The trusted stage label is DERIVED from durable evidence, never read from (or compared with) the supplied outcome: SEPARATED_ACCEPTED when the separated flow's own staged acceptance input for THIS operation exists, otherwise CANONICAL_ACCEPTANCE (the in-process pipeline's own name)."""
+    from ..ops.separated_handlers import operation_id
+    return "SEPARATED_ACCEPTED" if store.get("sep/acceptin/" + operation_id(pkg.request_id, pkg.attempt_id, mh)) is not None else "CANONICAL_ACCEPTANCE"
 class Composition:
     def __init__(self, *, pipeline, journals, store, core, path, gateway_factory, upstream=None, l2_scope_resolver=None):
         """path: SimulationPublicationPath over the SAME feature journal namespace; gateway_factory(projection) -> SimulatedGateway (the caller chooses watermark/final_store/health_source; this module does not)."""
@@ -119,7 +123,7 @@ class Composition:
                 if cand["FINAL_REPORT_HASH"] == body.get("safe_intake_report_hash"): rebuilt = cand; break
             if rebuilt is None: return "PACKAGE_REPORT_DIFFERS_FROM_RECORD"
             if isinstance(rpt, dict) and rpt != rebuilt: return "OUTCOME_REPORT_NOT_THE_REBUILT_REPORT"          # a supplied report whose hash matches but whose CONTENT (e.g. INTAKE_VERDICT) does not is never carried through
-            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=out.stage if out.stage in ("CANONICAL_ACCEPTANCE", "SEPARATED_ACCEPTED") else "CANONICAL_ACCEPTED_VERIFIED",          # a label THIS code derives; the caller-supplied stage string is untrusted metadata and is never carried under untrusted=False
+            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=_derived_stage(self._st, pkg, mh),          # a label THIS code derives; the caller-supplied stage string is untrusted metadata and is never carried under untrusted=False
                                          
                                          verification=None if vobj is None else types.SimpleNamespace(result_hash=vh, status="PASS"), certification=None if cobj is None else types.SimpleNamespace(cert_hash=cert, status="CERTIFIED"), report=rebuilt, rh=vh)
         except Refusal as e: return e.code
@@ -167,6 +171,7 @@ class Composition:
             self._core.record_verification(key, fk.feature_version, "REQUIRED", "UNAVAILABLE", l1, now, max_age, SV.VERIFIER_ID, digest)
             r.stored_values = {"overall": "UNAVAILABLE", "reason": why, "l1": l1, "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": digest}; r.l2_scope = {"scope_ref": getattr(l2_applicability, "scope_ref", None), "contract_ref": getattr(l2_applicability, "contract_ref", None), "required": True if l2_applicability is not None else None}; r.log("stored_values_l2", "UNAVAILABLE", why); l2_ok[0] = False
         if stored_inputs is not None:
+            SV._block_during_evaluation(self._core, key)          # R57 amendment 6 item 2: BEFORE any source callback (persist reads the source too) the earlier health is superseded by a durable request; only the result recorded afterwards can restore it
             try: SV.persist_stored_values(journal=j, store=self._st, feature_key=fk, **stored_inputs)
             except Refusal as e:
                 if e.code == "STORED_VALUES_CLASS_MISMATCH": raise
@@ -272,22 +277,31 @@ class Composition:
         except Refusal as e: raise Refusal(key, code="COMPOSITION_RECOVERY_NO_ACCEPTED_RECORD:" + e.code)
         if not any(b.get("feature_key") == key for b in self._path.records()): raise Refusal(key, code="COMPOSITION_RECOVERY_NO_COMMITTED_STATUS")
         if not self._path.source_current(): raise Refusal(key, code="COMPOSITION_RECOVERY_SOURCE_HEAD_ADVANCED")
-        r = CompositionResult("RECOVERED_PUBLISHED_SIMULATION", feature_key=feature_key); proj = self._path.status_projection(); gw = self._gf(proj); fs = getattr(gw, "final_store", None)
+        r = CompositionResult("RECOVERED_PUBLISHED_SIMULATION", feature_key=feature_key); v = None
+        if stored_inputs is not None:          # R57 amendment 6 item 2: supplied evidence is either absent (None: nothing is observed) or COMPLETE; an incomplete/malformed supplied dict is refused, never silently treated as absent
+            if not (type(stored_inputs) is dict and callable(stored_inputs.get("fetch")) and callable(stored_inputs.get("series_hash"))): raise Refusal(key, code="COMPOSITION_RECOVERY_STORED_INPUTS_MALFORMED")
+            self._recovering = getattr(self, "_recovering", set()); self._recovering.add(key)
+            try:
+                try: v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])          # BEFORE anything is published: a re-entrant source callback has no result to consume through
+                except Exception as e: v = {"overall": "UNAVAILABLE", "reason": "RECOVERY_VERIFICATION_RAISED:" + type(e).__name__, "segments": {}, "unverified_keys": [], "materialization_hash": None}
+                r.recovery_verification = v
+                if v.get("materialization_hash"): SV.note_unverified(self._st, v["materialization_hash"], v.get("unverified_keys", []))
+                if not v["overall"].startswith("VERIFIED"):
+                    # R57 amendment 5 item 2 / 6: a REQUIRED L2 observed FAILED or UNAVAILABLE blocks new dependent work through the EXISTING durable Core reverification request (health UNKNOWN for FW and ML, across restarts, until a valid verification is recorded). No time, policy or Core evidence is invented; previous final outcomes are untouched.
+                    self._core.request_reverification(key, "STALE" if v["overall"] == "FAIL" else "ABSENT")
+            finally: self._recovering.discard(key)
+        proj = self._path.status_projection(); gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
         self.gateway = gw; r.projection = proj; r.published_rows = self._path.feed(gw); r.log("recovered_committed_status_and_rows", "OK", "rows=%d" % r.published_rows); self._published[key] = r
-        if stored_inputs is not None and callable(stored_inputs.get("fetch")) and callable(stored_inputs.get("series_hash")):
-            try: v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])
-            except Exception as e: v = {"overall": "UNAVAILABLE", "reason": "RECOVERY_VERIFICATION_RAISED:" + type(e).__name__, "segments": {}}          # an unreadable source is OBSERVED unavailable evidence, never silently healthy
-            r.recovery_verification = v
-            if not v["overall"].startswith("VERIFIED"):
-                # R57 amendment 5 item 2: a REQUIRED L2 observed FAILED or UNAVAILABLE blocks new dependent work NOW. The EXISTING Core mechanism is used: a durable reverification request supersedes the earlier health evidence (health -> UNKNOWN, which every gateway_health consumer, FW and ML, refuses) and survives every later restart until a valid verification is recorded under the existing rules. No time, policy or Core evidence is invented; previous final outcomes are untouched.
-                self._core.request_reverification(key, "STALE" if v["overall"] == "FAIL" else "ABSENT"); r.log("stored_basis", "RECOVERY_OBSERVED_NOT_VERIFIED_DEPENDENT_WORK_BLOCKED", v["overall"] + ":" + str(v.get("reason", "")))
+        if v is not None:
+            if not v["overall"].startswith("VERIFIED"): r.log("stored_basis", "RECOVERY_OBSERVED_NOT_VERIFIED_DEPENDENT_WORK_BLOCKED", v["overall"] + ":" + str(v.get("reason", "")))
             if v["segments"]: self._pub[key] = (r, r.status, stored_inputs["fetch"], stored_inputs["series_hash"]); r.log("stored_basis", "RESTORED_FROM_STORED_SEGMENTS", v["overall"])
             else: r.log("stored_basis", "NOT_RESTORED", v["reason"])
         return r
     def _owning_subject(self, result, entry, binding):
         """R54: delivery selects Core health from the RESULT's feature key, and a result is a caller-held mutable object. The result must be the very object this Composition published for that subject, and the requested entry and health binding must name that subject's feature id/version; otherwise refuse (the Gateway's HEALTH_BINDING_MISMATCH is a second, independent check, not the only one)."""
         fk = result.feature_key
+        if fk.key() in getattr(self, "_recovering", ()): raise Refusal(fk.key(), code="COMPOSITION_RECOVERY_IN_PROGRESS")          # R57 amendment 6: no consumer through ANY earlier result while this Composition verifies a recovery
         if self._published.get(fk.key()) is not result: raise Refusal(fk.key(), code="COMPOSITION_RESULT_NOT_THIS_PUBLICATION")
         if getattr(binding, "feature_id", None) != getattr(entry, "feature_id", object()) or getattr(binding, "feature_version", None) != fk.feature_version or getattr(entry, "feature_version", None) != fk.feature_version: raise Refusal(fk.key(), code="COMPOSITION_ENTRY_BINDING_SUBJECT_MISMATCH")
         return fk
