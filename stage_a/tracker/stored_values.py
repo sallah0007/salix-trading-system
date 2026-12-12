@@ -7,7 +7,7 @@ import json
 from ..errors import Refusal, IntegrityFailure
 from ..storage.byte_primitives import canonical_bytes, domain_hash
 from .materialization.stateful_materializer import IncrementalEvaluator, _bits
-from .reverification import accepted_as_found
+from .reverification import accepted_as_found, strict_load
 from . import source_inputs as SI
 from ..storage.authority_class import authority_class_of, SIMULATION, QUALIFIED
 VERIFIER_ID = "tracker.stored_values.verify_stored_values"
@@ -21,6 +21,7 @@ def _check_bindings(b):
     return isinstance(b, dict) and b and all(isinstance(n, str) and SI._shape_ok(v) for n, v in b.items())
 def persist_stored_values(*, journal, store, feature_key, bindings, fetch, series_hash) -> dict:
     """Write-once producer record for the ACCEPTED materialization: values evaluated by the producer path over the fetched series whose hashes equal the supplied bindings. Identical retry idempotent; different bytes under the same accepted materialization AND SEGMENT refuse (IntegrityFailure); a different segment (different bound input hashes) is a different record (R38)."""
+    bindings = SI.snap_bindings(bindings)          # R57 amendment 5 item 1: one detached binding map for every later read and callback
     if not (_check_bindings(bindings) and callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
     if authority_class_of(journal) != authority_class_of(store): raise Refusal("journal/store class", code="STORED_VALUES_CLASS_MISMATCH")      # R38: before any write
     names, raw, p, why = SI._as_found(journal, store, feature_key)
@@ -29,10 +30,10 @@ def persist_stored_values(*, journal, store, feature_key, bindings, fetch, serie
     if set(bindings) != set(names): raise Refusal(",".join(sorted(set(bindings) ^ set(names))), code="STORED_VALUES_INPUT_SET_MISMATCH")
     series = {}
     for n in sorted(names):
-        v = fetch(bindings[n]["ref"])
-        if not (isinstance(v, (list, tuple)) and v and all(type(x) is float and SI._bits_finite(x) for x in v)): raise Refusal(n, code="STORED_VALUES_SERIES_UNUSABLE")
-        if series_hash(list(v)) != bindings[n]["hash"]: raise Refusal(n, code="STORED_VALUES_SERIES_HASH_MISMATCH")
-        series[n] = list(v)
+        d, bad = SI.detach_series(fetch(bindings[n]["ref"]))          # detached ONCE: validated, hashed and evaluated as the SAME copy
+        if bad is not None: raise Refusal(n, code="STORED_VALUES_SERIES_UNUSABLE")
+        if series_hash(list(d)) != bindings[n]["hash"]: raise Refusal(n, code="STORED_VALUES_SERIES_HASH_MISMATCH")
+        series[n] = d
     if len({len(v) for v in series.values()}) != 1: raise Refusal("length", code="STORED_VALUES_SERIES_LENGTH_DIFFERS")
     from ..composer.expression.manifest import Manifest
     inc = IncrementalEvaluator(Manifest.from_dict(p)); length = len(next(iter(series.values())))
@@ -46,13 +47,14 @@ def persist_stored_values(*, journal, store, feature_key, bindings, fetch, serie
 def verify_stored_values(*, journal, store, feature_key, bindings, fetch, series_hash) -> dict:
     """L2 maintenance verification. overall: VERIFIED_STORED_EQUALS_RECOMPUTED | FAIL | UNAVAILABLE. UNAVAILABLE (no accepted-as-found record, no stored record, or no usable inputs) is `l2 = UNAVAILABLE`, `health_effect = NOT_HEALTHY`, `l1_fallback = False`: a missing L2 is never a PASS and never replaced by the L1 result."""
     base = {"stream_verified": False, "provider_vintage_clock_proof": "HELD", "l1_fallback": False, "stored_values_compared": False}
+    bindings = SI.snap_bindings(bindings)
     if not (_check_bindings(bindings) and callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
     names, raw, p, why = SI._as_found(journal, store, feature_key)
     if names is None: return dict(base, overall="UNAVAILABLE", reason=why, l1="FAIL", l2="UNAVAILABLE", health_effect="NOT_HEALTHY")
     body = accepted_as_found(journal, store, feature_key)[0]; got = store.get(stored_values_key(body["materialization_hash"], segment_id(bindings)))
     if got is None: return dict(base, overall="UNAVAILABLE", reason="STORED_VALUES_ABSENT", l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY")
-    try: rec = json.loads(got[0])
-    except (ValueError, UnicodeDecodeError): return dict(base, overall="FAIL", reason="STORED_VALUES_UNPARSEABLE", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY")
+    rec = strict_load(got[0])          # R57 amendment 5 item 3: canonical writer bytes only
+    if rec is None: return dict(base, overall="FAIL", reason="STORED_VALUES_UNPARSEABLE", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY")
     if not (isinstance(rec, dict) and rec.get("materialization_hash") == body["materialization_hash"] and rec.get("feature_key") == feature_key.key() and rec.get("feature_version") == feature_key.feature_version and rec.get("segment_id") == segment_id(bindings) and isinstance(rec.get("values"), list)):
         return dict(base, overall="FAIL", reason="STORED_VALUES_NOT_BOUND_TO_ACCEPTED_MATERIALIZATION", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY")
     if rec.get("bindings") != {n: dict(bindings[n]) for n in sorted(bindings)}: return dict(base, overall="FAIL", reason="STORED_INPUT_BINDINGS_DIFFER_FROM_SUPPLIED", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY")
@@ -86,7 +88,7 @@ def verify_all_stored_segments(*, journal, store, feature_key, fetch, series_has
     out = {}
     for k in keys:
         got = store.get(k)
-        try: rec = json.loads(got[0]); b = rec["bindings"]; assert _check_bindings(b)
+        try: rec = strict_load(got[0]); b = SI.snap_bindings(rec["bindings"]); assert _check_bindings(b)
         except Exception: out[k] = dict(base, overall="FAIL", reason="STORED_VALUES_UNPARSEABLE", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY"); continue
         if k != stored_values_key(mh, segment_id(b)) or rec.get("segment_id") != segment_id(b) or rec.get("materialization_hash") != mh or rec.get("feature_key") != feature_key.key():      # R39: the ENUMERATED key/body/segment/accepted identity must agree; never follow another record
             out[k] = dict(base, overall="FAIL", reason="STORED_VALUES_KEY_BODY_SEGMENT_MISMATCH", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY"); continue

@@ -387,6 +387,8 @@ class TrackerPipeline:
                 # R57: equal manifest alone is NOT an exact replay (two subjects can share a manifest). The existing result is returned ONLY when it is THIS operation's own recorded acceptance;
                 # otherwise it is refused (fail closed) and nothing is attached to, spent for, or released from the other operation.
                 self._require_exact_replay(pkg, adm, cert, rec, ver, report, fk, claim_id, st.accepted_body)
+                _g1 = self._store.get(accepted_materialization_key(rec["materialization_hash"]))          # R57 amendment 5 item 3: a replay is not allowed to hide a retained accepted copy that is NOT the canonical writer's bytes (LF, UTF-16, prefixed duplicate member...): refused as found, nothing rewritten or repaired. ABSENT stays visible as negative evidence downstream.
+                if _g1 is not None and _g1[0] != canonical_bytes(rec): raise IntegrityFailure("accepted materialization key holds non-canonical or different bytes at replay; refused as found")
                 return self._exact_accepted_record(j, st, basis)       # exact replay of this operation's own acceptance: zero extra spend, zero extra append; returns the REAL verified journal record (never a synthetic view)
             c = self._claims.claim(claim_id)
             if c is None:

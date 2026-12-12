@@ -28,7 +28,7 @@ class L2Applicability:
         if not (isinstance(self.scope_ref, str) and self.scope_ref and isinstance(self.contract_ref, str) and self.contract_ref and type(self.required) is bool): raise Refusal("l2_applicability", code="COMPOSITION_L2_APPLICABILITY_INVALID")
 @dataclass
 class CompositionResult:
-    status: str; steps: list = field(default_factory=list); outcome: object = None; untrusted_supplied: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
+    status: str; steps: list = field(default_factory=list); outcome: object = None; untrusted_supplied: object = None; recovery_verification: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
     def log(self, step, state, detail=""): self.steps.append((step, state, detail)); return self
 class Composition:
     def __init__(self, *, pipeline, journals, store, core, path, gateway_factory, upstream=None, l2_scope_resolver=None):
@@ -119,13 +119,17 @@ class Composition:
                 if cand["FINAL_REPORT_HASH"] == body.get("safe_intake_report_hash"): rebuilt = cand; break
             if rebuilt is None: return "PACKAGE_REPORT_DIFFERS_FROM_RECORD"
             if isinstance(rpt, dict) and rpt != rebuilt: return "OUTCOME_REPORT_NOT_THE_REBUILT_REPORT"          # a supplied report whose hash matches but whose CONTENT (e.g. INTAKE_VERDICT) does not is never carried through
-            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=out.stage if type(out.stage) is str else "",
+            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=out.stage if out.stage in ("CANONICAL_ACCEPTANCE", "SEPARATED_ACCEPTED") else "CANONICAL_ACCEPTED_VERIFIED",          # a label THIS code derives; the caller-supplied stage string is untrusted metadata and is never carried under untrusted=False
+                                         
                                          verification=None if vobj is None else types.SimpleNamespace(result_hash=vh, status="PASS"), certification=None if cobj is None else types.SimpleNamespace(cert_hash=cert, status="CERTIFIED"), report=rebuilt, rh=vh)
         except Refusal as e: return e.code
         except (AttributeError, TypeError, KeyError, ValueError, IndexError): return "OUTCOME_MALFORMED"
     def accept_and_publish(self, pkg, supplied, status_token, *, sequence, now, max_age, stored_inputs=None, l2_applicability=None, research_lineage=None, lineage_expect=None, lifecycle=None, lifecycle_transition=None, registry_gate=None, accept_fn=None, status_emitter=None, emit=None):
         if l2_applicability is not None and type(l2_applicability) is not L2Applicability: raise Refusal("l2_applicability", code="COMPOSITION_L2_APPLICABILITY_INVALID")
         r = CompositionResult("STARTED")
+        if isinstance(stored_inputs, dict) and "bindings" in stored_inputs:          # R57 amendment 5 item 1: ONE detached binding map for persist, verify and the registered maintenance basis (a callback can no longer change what a later step binds)
+            _sb = SV.SI.snap_bindings(stored_inputs["bindings"])
+            if _sb is not None: stored_inputs = dict(stored_inputs, bindings=_sb)
         if research_lineage is not None:                                     # R40: the attempt checked is the one the PACKAGE actually records (never a caller-chosen known id); family/battery/input lineage must match a caller-supplied expectation (no universal family vocabulary is defined here)
             if not (type(lineage_expect) is tuple and len(lineage_expect) == 3 and all(type(x) is str and x for x in lineage_expect)): r.status = "HELD_ATTEMPT_LINEAGE_EXPECTATION_UNBOUND"; return r.log("attempt_lineage", "HELD", "lineage_expect=(family, battery, input_hash) must be supplied with research_lineage")
             att = research_lineage.attempt(getattr(pkg, "attempt_id", None))
@@ -272,7 +276,12 @@ class Composition:
         if fs is not None and hasattr(fs, "recover"): fs.recover()
         self.gateway = gw; r.projection = proj; r.published_rows = self._path.feed(gw); r.log("recovered_committed_status_and_rows", "OK", "rows=%d" % r.published_rows); self._published[key] = r
         if stored_inputs is not None and callable(stored_inputs.get("fetch")) and callable(stored_inputs.get("series_hash")):
-            v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])
+            try: v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])
+            except Exception as e: v = {"overall": "UNAVAILABLE", "reason": "RECOVERY_VERIFICATION_RAISED:" + type(e).__name__, "segments": {}}          # an unreadable source is OBSERVED unavailable evidence, never silently healthy
+            r.recovery_verification = v
+            if not v["overall"].startswith("VERIFIED"):
+                # R57 amendment 5 item 2: a REQUIRED L2 observed FAILED or UNAVAILABLE blocks new dependent work NOW. The EXISTING Core mechanism is used: a durable reverification request supersedes the earlier health evidence (health -> UNKNOWN, which every gateway_health consumer, FW and ML, refuses) and survives every later restart until a valid verification is recorded under the existing rules. No time, policy or Core evidence is invented; previous final outcomes are untouched.
+                self._core.request_reverification(key, "STALE" if v["overall"] == "FAIL" else "ABSENT"); r.log("stored_basis", "RECOVERY_OBSERVED_NOT_VERIFIED_DEPENDENT_WORK_BLOCKED", v["overall"] + ":" + str(v.get("reason", "")))
             if v["segments"]: self._pub[key] = (r, r.status, stored_inputs["fetch"], stored_inputs["series_hash"]); r.log("stored_basis", "RESTORED_FROM_STORED_SEGMENTS", v["overall"])
             else: r.log("stored_basis", "NOT_RESTORED", v["reason"])
         return r

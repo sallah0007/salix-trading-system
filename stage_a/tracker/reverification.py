@@ -22,6 +22,19 @@ from ..storage.keys import accepted_materialization_key
 
 VERIFIER_ID = COMPOSED_VERIFIER_ID
 
+def _no_dupes(pairs):
+    d = {}
+    for k, v in pairs:
+        if k in d: raise ValueError("duplicate member " + k)
+        d[k] = v
+    return d
+def strict_load(raw):
+    """The value of retained evidence bytes, or None. R57 amendment 5 item 3: the bytes must be STRICT UTF-8 (a UTF-16/32 recoding is never auto-detected), have no duplicate member, and equal EXACTLY what the canonical writer (`canonical_bytes`) produces for the parsed value (a trailing LF, re-spacing or a prefixed contradictory member is a different byte string). None is NEGATIVE evidence for the caller (verified as found, never repaired)."""
+    try:
+        v = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes)
+        return v if canonical_bytes(v) == raw else None
+    except (ValueError, UnicodeDecodeError, AttributeError, TypeError, RecursionError): return None
+
 def _require_class(core, store):
     want = SIMULATION if core.simulation else QUALIFIED
     got = authority_class_of(store)
@@ -43,8 +56,7 @@ def reverify_pinned(core, *, manifest, declared: dict, store, now: int, max_age:
         rec = StatefulMaterializer(store).materialize(manifest, probe_for(encode_manifest(manifest)))
         store.put_if_absent(k, canonical_bytes(rec)); got = store.get(k); state = "PINNED_NEW"
         if got is None: raise Refusal(k, code="PINNED_EVIDENCE_NOT_READABLE")
-    try: rec = json.loads(got[0]); rec = rec if isinstance(rec, dict) else {}
-    except (ValueError, UnicodeDecodeError): rec = {}
+    rec = strict_load(got[0]); rec = rec if isinstance(rec, dict) else {}          # R57 amendment 5: canonical writer bytes only; anything else is verified as found and fails
     res = verify_materialization(store_get=lambda key: (lambda g: None if g is None else g[0])(store.get(key)), record=rec, declared=declared, expect_scope_key=fk.key())
     l1, l2 = split_levels(res)
     core.record_verification(fk.key(), manifest.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res)
@@ -79,8 +91,7 @@ def accepted_as_found(journal, store, feature_key):
     try: got = store.get(accepted_materialization_key(body["materialization_hash"]))
     except Refusal: got = None
     if got is not None:
-        try: r = json.loads(got[0])
-        except (ValueError, UnicodeDecodeError): r = None
+        r = strict_load(got[0])          # R57 amendment 5 item 3: canonical writer bytes, no duplicate member, strict UTF-8; otherwise the accepted copy is UNBOUND (negative evidence, never repaired)
         if isinstance(r, dict) and r.get("materialization_hash") == body["materialization_hash"] and r.get("feature_key") == feature_key.key() and r.get("feature_version") == feature_key.feature_version: rec, state = r, "ACCEPTED_RECORD_AS_FOUND"
     return body, rec, state, declared
 

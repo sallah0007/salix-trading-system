@@ -16,11 +16,33 @@ def _as_found(journal, store, feature_key):
     """(names, artifact_bytes, p, reason). reason != "" means nothing may be read from the record. The artifact is read ONLY after the accepted receipt, the stored record and the artifact bytes bind (hashes recomputed by the independent verifier against the acceptance's own declared hashes)."""
     body, rec, state, declared = accepted_as_found(journal, store, feature_key)
     if state != "ACCEPTED_RECORD_AS_FOUND": return None, None, None, "ACCEPTED_RECORD_ABSENT_OR_UNBOUND"
-    res = verify_materialization(store_get=lambda k: (lambda g: None if g is None else g[0])(store.get(k)), record=rec, declared=declared, expect_scope_key=feature_key.key())
+    seen = {}
+    def sg(k):
+        g = store.get(k); b = None if g is None else g[0]
+        seen.setdefault(k, b); return seen[k]          # R57 amendment 5 item 3: ONE read per key; the artifact bytes the verifier verified ARE the bytes parsed below
+    res = verify_materialization(store_get=sg, record=rec, declared=declared, expect_scope_key=feature_key.key())
     if res.status != PASS: return None, None, None, "ACCEPTED_RECORD_NOT_VERIFIED_AS_FOUND:" + ",".join(res.reasons)
-    raw = store.get(rec["object_key"])[0]; p = parse(raw)
+    raw = seen.get(rec["object_key"])
+    if raw is None: return None, None, None, "ACCEPTED_ARTIFACT_NOT_READ_BY_THE_VERIFIER"
+    p = parse(raw)
     return tuple(p["inputs"]), raw, p, ""
 
+def snap_bindings(b):
+    """ONE detached copy of a binding map {name: {"ref","hash"}} (None when it is not a dict of dicts). Every later read, hash callback argument, fetch ref and record uses this copy, never the caller's mutable map (R57 amendment 5 item 1)."""
+    if type(b) is not dict: return None
+    out = {}
+    for n, v in b.items():
+        if type(v) is not dict: return None
+        out[n] = dict(v)
+    return out
+def detach_series(v):
+    """(list_of_float, None) or (None, status): the series is copied ONCE from whatever fetch returned (a reused/shared buffer included); validation, hashing and evaluation all use THAT copy."""
+    if v is None: return None, "UNRESOLVED"
+    if not isinstance(v, (list, tuple)): return None, "SERIES_MALFORMED"
+    d = list(v)
+    if not d or not all(type(x) is float for x in d): return None, "SERIES_MALFORMED"
+    if not all(_bits_finite(x) for x in d): return None, "SERIES_NONFINITE"
+    return d, None
 def _shape_ok(b): return isinstance(b, dict) and set(b) == {"ref", "hash"} and isinstance(b["ref"], str) and b["ref"] and isinstance(b["hash"], str) and bool(_H.match(b["hash"]))
 
 def verify_accepted_source_inputs(*, journal, store, feature_key, bindings, resolver=None) -> dict:
@@ -51,6 +73,8 @@ def verify_source_values(*, journal, store, feature_key, bindings, fetch, series
     Overall: VERIFIED_RECOMPUTED only if every input hash verified, no extras, the evaluation did not refuse, and any expected output matched. `stream_verified` is ALWAYS False and `provider_vintage_clock_proof` is HELD:
     a value series equal to its binding is not proof that a provider delivered it, of its vintage or of its as-of clock."""
     if not isinstance(bindings, dict) or not callable(fetch) or not callable(series_hash): raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
+    bindings = snap_bindings(bindings)
+    if bindings is None: raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
     names, raw, p, why = _as_found(journal, store, feature_key)
     base = {"stream_verified": False, "provider_vintage_clock_proof": "HELD", "recomputed": None, "matches_expected": None}
     if names is None: return dict(base, overall="FAIL", reason=why, inputs={}, extra=())
@@ -58,11 +82,9 @@ def verify_source_values(*, journal, store, feature_key, bindings, fetch, series
     for n in sorted(names):
         b = bindings.get(n)
         if not _shape_ok(b): out[n] = "MISSING"; continue
-        v = fetch(b["ref"])
-        if v is None: out[n] = "UNRESOLVED"; continue
-        if not isinstance(v, (list, tuple)) or not v or not all(type(x) is float for x in v): out[n] = "SERIES_MALFORMED"; continue
-        if not all(_bits_finite(x) for x in v): out[n] = "SERIES_NONFINITE"; continue                # checked BEFORE hash comparison and evaluation: a matching hash does not make NaN/Inf admissible
-        out[n] = "BOUND_VERIFIED" if series_hash(list(v)) == b["hash"] else "MISMATCH"; series[n] = list(v)
+        d, bad = detach_series(fetch(b["ref"]))          # detached ONCE before validation, hashing and evaluation
+        if bad is not None: out[n] = bad; continue          # non-finite is checked BEFORE hash comparison and evaluation: a matching hash does not make NaN/Inf admissible
+        out[n] = "BOUND_VERIFIED" if series_hash(list(d)) == b["hash"] else "MISMATCH"; series[n] = d          # the hash callback gets its OWN copy; nothing is re-read from the source
     extra = tuple(sorted(set(bindings) - set(names)))
     if extra or any(v != "BOUND_VERIFIED" for v in out.values()): return dict(base, overall="FAIL", reason="INPUTS_NOT_VERIFIED", inputs=out, extra=extra)
     if len({len(v) for v in series.values()}) > 1: return dict(base, overall="FAIL", reason="SERIES_LENGTH_DIFFERS", inputs=out, extra=extra)
