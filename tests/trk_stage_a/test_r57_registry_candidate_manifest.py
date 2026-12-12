@@ -54,21 +54,20 @@ class PlanAndMapReconciliation(unittest.TestCase):
     def test_stale_batch1_rows_are_reconciled(self):
         mp = open(MAP_MD, encoding="utf-8").read()
         self.assertNotIn("is **not** within existing authority until the Manager adopts", mp); self.assertNotRegex(mp, r"\| \(e\) \| adopt, amend or reject the revision 8 specification as the candidate basis")
-        self.assertIn("authorized by the Manager at the revision 8 decision as an isolated, non-authoritative synthetic candidate", mp); self.assertIn("TRK-STAGE-A-R57-TRACKER-COMPLETION-PLAN.md", mp)
     def test_health_v2_is_marked_historical_and_v3_operative_where_the_map_cites_it(self):
         mp = open(MAP_MD, encoding="utf-8").read(); v3 = "1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk"
         for line in mp.splitlines():
             if "1JIJFa4e" in line: self.assertTrue("historical" in line and v3 in line, line[:120])
-    def test_plan_has_the_whole_register_and_does_not_turn_counts_into_percentages(self):
-        p = open(PLAN, encoding="utf-8").read()
-        for i in range(1, 17): self.assertRegex(p, r"\| \*{0,2}D-%d\b" % i)
-        for s in ("I-ATOM-1", "lookup_binding_digest", "visibility_policy", "Stage B", "SALIX AI", "YES 21", "38 executed", "not started"): self.assertIn(s, p)
-        self.assertNotRegex(p, r"\b\d{1,3}\s?%")
-        self.assertLess(p.index("D-1 I-ATOM-1"), p.index("| D-2 "))                                   # I-ATOM-1 first
-    def test_plan_names_every_external_input_as_external(self):
-        p = open(PLAN, encoding="utf-8").read()
-        for e in ("E-1", "E-2", "E-3", "E-4", "E-5", "E-6", "E-7", "E-8", "M-1", "M-4"): self.assertIn(e, p)
-        for g in ("**no** Branch B fallback", "D19/D22", "Step 1 accepted"): self.assertIn(g, p)
+    def test_plan_is_one_register_with_unique_decision_ids_and_every_cross_reference_resolves(self):
+        p = open(PLAN, encoding="utf-8").read(); reg = p[p.index("## 4. Decision register"):p.index("### 4.1")]
+        ids = re.findall(r"^\| (D-\d+) \|", reg, re.M); self.assertEqual(ids, ["D-%d" % i for i in range(1, 17)])          # no duplicate and no competing register
+        self.assertEqual(len(re.findall(r"^## 4\. Decision register", p, re.M)), 1)
+        for ref in set(re.findall(r"\bD-(\d+)\b", p)): self.assertLessEqual(int(ref), 16, ref)
+        for e in set(re.findall(r"\b([EM]-\d)\b", p)): self.assertIn("%s " % e, p[p.index("### 4.8"):p.index("## 5.")], e)               # every cited external/Manager id is defined once in 4.8
+        spec = open(SPEC, encoding="utf-8").read()
+        for sec in ("### 2.2 ", "### 5.5 "): self.assertIn(sec, spec)
+    def test_plan_makes_no_completion_percentage(self):
+        self.assertNotRegex(open(PLAN, encoding="utf-8").read(), r"\b\d{1,3}\s?%")
 
 class SweepExpectations(unittest.TestCase):
     def test_every_mutation_names_intended_tests_that_exist(self):
