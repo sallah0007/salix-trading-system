@@ -56,6 +56,7 @@ class Outcome:
     typed_certification: Any = None       # R56 optional supplied typed certification result (None = legacy route: NOT typed-certified)
     provenance_evidence_digest: Optional[str] = None      # R56 B17: digest of the ORIGINAL stored run-provenance evidence (None = legacy/not opted in); an anchor outside the evidence store may hold it
     upstream_basis_digest: Optional[str] = None      # R56 BATCH 46: digest of the ORIGINAL stored checked upstream basis record (None = legacy/not opted in); an ANCHOR OUTSIDE the store may hold it (B17 convention): the stored record's own check is self-consistency only
+    classification_source_ref: Optional[str] = None      # TR-06/D8: set only when a SUPPLIED verified request-classification source confirmed NO_QUANT_FEATURE for exactly this order/request (never set on the caller-flag route)
     terminal_identities: tuple = ()      # typed, subject-bound TerminalIdentity results (report-only); NOT in the intake report: CANONICAL_SURVIVOR stays None
 
     @property
@@ -65,7 +66,9 @@ class Outcome:
         extra = (("SIMULATION_NOT_QUALIFIED", "DUTY_EVIDENCE_IS_SIMULATED:" + self.duty_evidence.evidence_ref),) if (self.simulation and self.accepted is not None) else ()
         if self.terminal_identities:
             extra += (("CANONICAL_SURVIVOR_REPORT_SLOT", "UNBOUND_NO_ACCEPTED_REPORT_ENCODING_FOR_TERMINAL_IDENTITY_NOT_CONNECTED_TO_REPORT"),)
-        if self.classification == NO_QUANT_FEATURE:
+        if self.classification == NO_QUANT_FEATURE and self.classification_source_ref is not None:
+            extra += (("NO_QUANT_CLASSIFICATION", "SUPPLIED_CLASSIFICATION_SOURCE_NOT_QUALIFIED:" + self.classification_source_ref),)
+        elif self.classification == NO_QUANT_FEATURE:
             extra += (("NO_QUANT_CLASSIFICATION", "CALLER_FLAG_NOT_SOURCE_VERIFIED_NO_SOURCE_OWNED_MAPPING"),)
         return tuple(u for u in getattr(self.admission, "unverified", ()) if u[0] not in done) + extra
 
@@ -81,7 +84,7 @@ class Outcome:
 
 PERMANENT_ORDER_REFUSALS = frozenset(("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT", "ORDER_EXPIRED", "ISSUER_NOT_ANCHORED", "SOURCE_BINDING_MISMATCH"))          # Root255: outcomes of ClaimService._verify_order that no later read of the same order can undo
 class TrackerPipeline:
-    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None, upstream_metadata_source=None):
+    def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None, upstream_metadata_source=None, classification_source=None):
         self._store, self._claims, self._journals = store, claims, journals
         self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
@@ -95,6 +98,8 @@ class TrackerPipeline:
         if independence_source is not None and (not callable(independence_source) or provenance_source is None): raise Refusal("independence_source", code="PIPELINE_INDEPENDENCE_PORT_INVALID")
         self._independence_source = independence_source        # R56 B17 OPTIONAL SUPPLIED source-defined independence relation readback (UFV4 p70/p71); requires provenance_source
         self._provenance_source = provenance_source           # R56 B17 OPTIONAL SUPPLIED actual-run composer/evaluator provenance readback; None => legacy, unchanged
+        if classification_source is not None and not callable(classification_source): raise Refusal("classification_source", code="PIPELINE_CLASSIFICATION_SOURCE_PORT_INVALID")
+        self._classification_source = classification_source   # OPTIONAL SUPPLIED verified request-classification readback (TR-06/D8): returns a VerifiedRequestClassification bound to exactly this order/request, or None. Absent => the qualified NO_QUANT route stays HELD (unchanged). A supplied source is NOT a qualified provider: the outcome says so in `limits`.
         self._permitted_source = permitted_contract_source   # R56 B07 OPTIONAL SUPPLIED ordered-contract readback (None => PERMITTED stays HELD)
         self._upstream_metadata_source = upstream_metadata_source      # R56 BATCH 41 OPTIONAL SUPPLIED upstream-metadata readback (MLCore p998), forwarded to the SAME admit; None => legacy unchanged
         self._fitting_source = fitting_source                # R56 OPTIONAL SUPPLIED fitting-manifest readback (Registry p132 seven duties); None => legacy, unchanged
@@ -162,15 +167,37 @@ class TrackerPipeline:
             return c
         read.state = state
         return read
-    def run(self, pkg: BuildPackage) -> Outcome:
-        self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
+    def _admission_of(self, pkg):
+        """The ONE admission read used by `run` and by a caller that must judge a package WITHOUT running it (Composition's supplied-outcome path): the existing `admit` over this pipeline's own sources and the order-local readback. Reads only; returns (admission, order-contract reader)."""
         _rd = self._order_contract_reader(pkg)
         adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd)
+        return adm, _rd
+    def admission_defect(self, pkg):
+        """R57 amendment 3 item 1: a read-only verdict on whether THIS package, on its own, passes the existing admission rules `run` applies before any effect: a quant classification, no admission failure, the verified order present, and no unresolved mandatory verification (held cases stay held). Returns (None, admission) or (code, admission). Nothing is reserved, certified, materialized, accepted or written."""
+        adm, rd = self._admission_of(pkg)
+        if adm.classification == NO_QUANT_FEATURE: return "PACKAGE_IS_NOT_A_QUANT_BUILD", adm
+        if not adm.admissible: return "PACKAGE_NOT_ADMISSIBLE:" + ",".join("%s=%s" % (a, b) for a, b in adm.failed[:3]), adm
+        if rd.state["no_order"]: return "PACKAGE_ORDER_NOT_VERIFIED:NO_ORDER", adm
+        duty_ev = None if self._duty_source is None else self._duty_source(pkg, adm)
+        held = unresolved_mandatory(adm, duty_ev, simulation=self._simulation, baseline_connected=self._baseline is not None)
+        if held: return "PACKAGE_MANDATORY_VERIFICATION_HELD:" + ",".join(str(h) for h in held[:3]), adm
+        return None, adm
+    def run(self, pkg: BuildPackage) -> Outcome:
+        self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
+        adm, _rd = self._admission_of(pkg)
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
                 adm.classification = FAILED_REQUESTED_BUILD
                 return self._reject(pkg, adm, "CLASSIFICATION", None, [("CLASSIFICATION", "NO_QUANT_FLAG_CONTRADICTS_GOVERNED_LINEAGE:" + ",".join(lineage))])
+            if not self._simulation and self._classification_source is not None:
+                from .request_classification_source import verify_supplied_classification
+                ok, ref, why = verify_supplied_classification(self._classification_source, pkg, NO_QUANT_FEATURE)
+                if ok:
+                    self._emit("NO_QUANT_FEATURE", attempt=pkg.attempt_id)
+                    return Outcome("CLASSIFICATION", NO_QUANT_FEATURE, admission=adm, simulation=False, classification_source_ref=ref)
+                self._emit("CLASSIFICATION_UNRESOLVED_HELD", attempt=pkg.attempt_id)
+                return Outcome("CLASSIFICATION", CLASSIFICATION_UNRESOLVED, admission=adm, failures=[("CLASSIFICATION", why)])
             if not self._simulation:
                 # QUALIFIED route: the three-way DIRECT_TRACKER / COMPOSER_BUILT_QUANT / NO_QUANT router sits at Tracker<->Composer (Build Plan para 1256) and its source-owned mapping from the governed
                 # request to a classification is NOT bound here. An empty ClaimService.lineage() is absence in THIS journal, not proof that the governed request asked for no feature (unknown or
@@ -196,6 +223,10 @@ class TrackerPipeline:
         if claim is None:
             return self._reject(pkg, adm, "ADMISSIBILITY")
         claim_id = claim["claim_id"]
+        if claim.get("state") not in ("BOUND", "CONSUMED"):
+            # R57: claims.reserve is idempotent per request id and returns the existing row even when it was RELEASED/ABANDONED. A request whose claim is no longer active is refused BEFORE certification, materialization, baseline lookup (a mutation) or acceptance;
+            # BOUND (live) and CONSUMED (exact replay / crash recovery, decided by _accept's exact-replay guard) proceed unchanged. Nothing is released, rebound or relabelled here.
+            return self._reject(pkg, adm, "CLAIM_NOT_ACTIVE", None, [("CONSTRUCTION_AUTHORITY", "CLAIM_NOT_BOUND:" + str(claim.get("state")))])
         fk, manifest = adm.feature_key, adm.manifest
 
         probe = probe_for(encode_manifest(manifest))      # verifier-authored probe, derived from the stored bytes
@@ -250,6 +281,13 @@ class TrackerPipeline:
                 o.certification, o.materialization, o.verification = cert, rec, ver
                 return o
         if self._baseline is not None:
+            if claim.get("state") == "BOUND" and self._claims.authorizes(adm.subject_key, pkg.request_id) is not True:
+                # R57 item 2: the baseline step ISSUES a structural claim (a mutation) that this pipeline never releases. The claim was BOUND when read at the top of run(); if it was released, expired, revoked or its order closed during the
+                # (possibly long) certification/materialization/verification, the fresh authority check fails here and NOTHING is issued. This is a pre-mutation guard, NOT atomic fencing: a release between this read and identity_lookup is still possible
+                # because the component claims journal and the baseline store share no compare-and-claim primitive. That residual window is HELD, not closed (no re-read atomicity is claimed, no auto-release, no overwrite).
+                o = self._reject(pkg, adm, "CLAIM_NOT_ACTIVE", claim_id, [("CONSTRUCTION_AUTHORITY", "AUTHORITY_LOST_BEFORE_BASELINE")])
+                o.certification, o.materialization, o.verification = cert, rec, ver
+                return o
             problems, terminals = self._register_baseline(pkg, adm, ver)
             if problems:
                 o = self._reject(pkg, adm, "BASELINE_REGISTRATION", claim_id, [("BASELINE_REGISTRATION", p) for p in problems])
@@ -269,13 +307,35 @@ class TrackerPipeline:
         except (Refusal, StaleFence) as e:
             code = getattr(e, "code", "ACCEPTANCE_REFUSED")
             self._emit("ACCEPTANCE_REFUSED", code=code, attempt=pkg.attempt_id)
-            if code in ("VERSION_CONFLICT", "ILLEGAL_TRANSITION"):
+            if code in ("VERSION_CONFLICT", "ILLEGAL_TRANSITION", "ACCEPTED_BY_OTHER_OPERATION"):          # an UNSPENT BOUND claim is released as before; a spent (CONSUMED) loser is never released or relabelled (the claim ledger refuses it)
                 self._release(claim_id, "ACCEPTANCE_REFUSED:" + code)
             raise
         ref = AuthorityRef(fk.namespace(), accepted.seq, accepted.record_hash).to_str()
         self._emit("CANONICAL_ACCEPTED", attempt=pkg.attempt_id, authority=ref)
         return Outcome("CANONICAL_ACCEPTANCE", QUANT_FEATURE, report=report, admission=adm, certification=cert,
                        materialization=rec, verification=ver, accepted=accepted, authority_ref=ref, duty_evidence=duty_ev, simulation=self._simulation, typed_certification=tc, upstream_basis_digest=upstream_digest, provenance_evidence_digest=provenance_digest)
+
+    def _require_exact_replay(self, pkg, adm, cert, rec, ver, report, fk, claim_id, body):
+        """Raise unless the already accepted record is exactly this operation's own acceptance: same claim (consumed, same request/order/subject), same consumption witness, same attempt, same feature key,
+        and the same recorded result (graph/program/verification/certification/materialization/report hashes). A missing or malformed witness holds. Reads only; writes nothing."""
+        def other(why): raise Refusal("%s already accepted by another operation (%s)" % (fk.key(), why), code="ACCEPTED_BY_OTHER_OPERATION")
+        c = self._claims.claim(claim_id)
+        if c is None: other("no claim")
+        if c.get("state") != "CONSUMED": other("claim state %s" % c.get("state"))
+        # order/subject are asserted whenever the caller carries them (TrackerPipeline.run always does). The separated acceptor handler's job payload carries neither, so for that caller the operation identity is
+        # request id + attempt id + the claim's own consumption witness + the recorded hashes (a LIMIT, not a relaxation of run()).
+        po, ps = getattr(pkg, "order_id", None), getattr(adm, "subject_key", None)
+        if c.get("request_id") != pkg.request_id or (po is not None and c.get("order_id") != po) or (ps is not None and c.get("subject_key") != ps): other("claim request/order/subject differ")
+        w = self._claims.consumed_record(claim_id)
+        if w is None: other("no consumption witness")
+        wb = w.body()
+        if wb.get("claim_id") != claim_id or wb.get("identity_ref") != fk.key(): other("witness names another claim or feature")
+        if body.get("claim_witness") != "claims#%d:%s" % (w.seq, w.record_hash): other("recorded claim witness differs")
+        if body.get("attempt_id") != pkg.attempt_id or body.get("feature_key") != fk.key(): other("attempt or feature key differs")
+        recorded = (body.get("graph_hash"), body.get("program_hash"), body.get("verification_hash"), body.get("certification_hash"), body.get("materialization_hash"), body.get("safe_intake_report_hash"))
+        derived = (rec["graph_hash"], rec["program_hash"], ver.result_hash, cert.cert_hash, rec["materialization_hash"], report["FINAL_REPORT_HASH"])
+        if recorded != derived:
+            raise Refusal("%s: the recorded acceptance and the newly derived result differ; a new report is never attached to an old authority" % fk.key(), code="REPLAY_EVIDENCE_MISMATCH")
 
     def _emit(self, kind, **fields):
         try: self._events.emit(kind, **fields)
@@ -300,6 +360,15 @@ class TrackerPipeline:
         return ([] if res.accepted else list(res.errors)), ()
 
     # --------------------------------------------------------------- acceptance
+    @staticmethod
+    def _exact_accepted_record(j, st, basis):
+        """The journal's own record for the replayed acceptance, found by position and checked against the replayed state (kind, seq, hash). Anything else is an integrity failure; nothing is synthesised."""
+        for r in j.read_from(1):
+            if r.seq == st.accepted_seq:
+                if r.seq > basis.seq or r.kind != T.CANONICAL_ACCEPTED or r.record_hash != st.accepted_hash:
+                    raise IntegrityFailure("replayed acceptance %d does not match the journal record" % st.accepted_seq)
+                return r
+        raise IntegrityFailure("replayed acceptance %d not found in the journal" % st.accepted_seq)
     def _accept(self, pkg, adm, cert, rec, ver, report):
         fk = adm.feature_key
         ns, version = fk.namespace(), fk.feature_version
@@ -313,9 +382,12 @@ class TrackerPipeline:
             states = replay(ns, [r for r in j.read_from(1) if r.seq <= basis.seq])
             st = states.get(version)
             if st is not None:
-                if st.accepted_body["manifest_hash"] == rec["manifest_hash"]:
-                    return _RecordView(st.accepted_seq, st.accepted_hash)       # idempotent replay
-                raise Refusal("%s already accepted with a different manifest" % fk.key(), code="VERSION_CONFLICT")
+                if st.accepted_body["manifest_hash"] != rec["manifest_hash"]:
+                    raise Refusal("%s already accepted with a different manifest" % fk.key(), code="VERSION_CONFLICT")
+                # R57: equal manifest alone is NOT an exact replay (two subjects can share a manifest). The existing result is returned ONLY when it is THIS operation's own recorded acceptance;
+                # otherwise it is refused (fail closed) and nothing is attached to, spent for, or released from the other operation.
+                self._require_exact_replay(pkg, adm, cert, rec, ver, report, fk, claim_id, st.accepted_body)
+                return self._exact_accepted_record(j, st, basis)       # exact replay of this operation's own acceptance: zero extra spend, zero extra append; returns the REAL verified journal record (never a synthetic view)
             c = self._claims.claim(claim_id)
             if c is None:
                 raise Refusal(claim_id, code="NO_CLAIM_AT_ACCEPTANCE")

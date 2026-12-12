@@ -125,11 +125,11 @@ def test_abandoned_by_grant_lineage_may_be_replaced():
 
 # ---- RD4b -----------------------------------------------------------------------------------------------------------
 def disp(s, rid="R1", rh="h1", verdict="REVIEW_REQUIRED", prior=None, pkg="P1", ph="ph", origin="INTAKE1", bid="B1"):
-    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, origin_grant=origin, prior_report_hash=prior)
+    return s.dispose(package_id=pkg, package_hash=ph, report_id=rid, report_hash=rh, verdict=verdict, build_id=bid, order_id="O2" if bid == "B2" else "O1", claim_id="CLAIM:C2" if bid == "B2" else "CLAIM:C1", creation_request_id="C2" if bid == "B2" else "C1", origin_grant=origin, prior_report_hash=prior)
 
 
 def review(s, prior="h1", gen=0, origin="REV1"):
-    return s.record_review(package_id="P1", package_hash="ph", prior_report_hash=prior, build_id="B1", expected_review_generation=gen, decision="APPROVE_REVERIFY", origin_grant=origin, decision_evidence_hash="e1")
+    return s.record_review(package_id="P1", package_hash="ph", prior_report_hash=prior, build_id="B1", order_id="O1", claim_id="CLAIM:C1", creation_request_id="C1", expected_review_generation=gen, decision="APPROVE_REVERIFY", origin_grant=origin, decision_evidence_hash="e1")
 
 
 def test_review_then_successor_final_unique_and_immutable_history():
@@ -194,14 +194,16 @@ def test_r49_1_one_attempt_cannot_make_two_finals():
     disp(s, verdict="ACCEPT_FOR_REGISTRY")                                             # positive
     with pytest.raises(Refusal, match="ATTEMPT_ALREADY_HAS_FINAL_EFFECT"): disp(s, pkg="P2", rid="R2", rh="h2", verdict="ACCEPT_FOR_REGISTRY")
     with pytest.raises(Refusal, match="ATTEMPT_ALREADY_HAS_FINAL_EFFECT"): disp(s, pkg="P3", rid="R3", rh="h3", verdict="REUSE_EXISTING")
-    assert disp(s, pkg="P2", rid="R2", rh="h2", verdict="REVIEW_REQUIRED")["verdict"] == "REVIEW_REQUIRED"      # a nonterminal report is not a second effect
+    # R57 Segment D: a NEW package's REVIEW_REQUIRED on an order that already holds a final is refused (R7 s5 audit-only order: no pending review may be advertised on an accepted order). The R49 expectation
+    # that it stays allowed is superseded by that reading; the replica has no audit-record kind, so the late report is returned to the caller unrecorded (source-undefined seam, see the Segment D trace).
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION"): disp(s, pkg="P2", rid="R2", rh="h2", verdict="REVIEW_REQUIRED")
     assert disp(s, pkg="P9", rid="R9", rh="h9", verdict="ACCEPT_FOR_REGISTRY", bid="B2")["build_id"] == "B2"    # another attempt's own final stays allowed
 
 
 def test_r49_2_foreign_attempt_cannot_take_over_review_or_successor():
     j, s = two_orders(); disp(s)
     with pytest.raises(Refusal, match="PACKAGE_OWNED_BY_ANOTHER_ATTEMPT"):
-        s.record_review(package_id="P1", package_hash="ph", prior_report_hash="h1", build_id="B2", expected_review_generation=0, decision="X", origin_grant="REV1", decision_evidence_hash="e")
+        s.record_review(package_id="P1", package_hash="ph", prior_report_hash="h1", build_id="B2", order_id="O2", claim_id="CLAIM:C2", creation_request_id="C2", expected_review_generation=0, decision="X", origin_grant="REV1", decision_evidence_hash="e")
     review(s)                                                                          # own attempt: positive
     with pytest.raises(Refusal, match="PACKAGE_OWNED_BY_ANOTHER_ATTEMPT"): disp(s, rid="R2", rh="h2", verdict="ACCEPT_FOR_REGISTRY", prior="h1", bid="B2")
     with pytest.raises(Refusal, match="PACKAGE_OWNED_BY_ANOTHER_ATTEMPT"): disp(s, rid="R1", rh="h1", verdict="REVIEW_REQUIRED", bid="B2")   # foreign exact replay
@@ -291,3 +293,26 @@ def test_lease_effect_keeps_all_binding_refusals():
     s.revoke_grant("BG1", "builder") if False else None
     j.append(j.head(), "GRANT_REVOKED", {"grant_id": "BG1", "role": "builder"})
     with pytest.raises(Refusal, match="GRANT_REVOKED"): lease(s, port)
+
+
+# ---- R57 Segment C: R7 s5 order terminality after a final disposition (selected scope, candidate semantics) -----------
+def test_r57_final_disposition_makes_order_audit_only():
+    j, s = base(); admit(s)
+    disp(s, verdict="ACCEPT_FOR_REGISTRY")
+    n = j.head().seq
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION"): s.reject_attempt("B1", "late")      # cannot revive via report-only reject
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION"): admit(s, bid="B2", parent="B1")
+    assert j.head().seq == n and s.current_disposition("P1")["verdict"] == "ACCEPT_FOR_REGISTRY" and s.attempt("B1")["state"] == "ADMITTED"
+
+
+def test_r57_second_final_on_same_order_refused_even_via_other_package_attempt():
+    j, s = base(); admit(s)
+    disp(s, verdict="REUSE_EXISTING")
+    with pytest.raises(Refusal, match="ORDER_TERMINAL_FINAL_DISPOSITION|ATTEMPT_ALREADY"): admit(s, bid="B2", parent="B1")
+    with pytest.raises(Refusal, match="FINAL_DISPOSITION_EXISTS|ATTEMPT_ALREADY_HAS_FINAL|ORDER_TERMINAL"): disp(s, pkg="P2", ph="p2", rid="R9", rh="h9", verdict="ACCEPT_FOR_REGISTRY")
+
+
+def test_r57_nonfinal_paths_unchanged_reject_review_and_correct():
+    j, s = base(); admit(s); disp(s)                       # REVIEW_REQUIRED nonterminal
+    s.reject_attempt("B1", "x"); admit(s, bid="B2", parent="B1")      # correctable new linked attempt still works (no final yet)
+    assert s.attempt("B2")["reservation_generation"] == 2

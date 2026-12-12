@@ -26,9 +26,9 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | B20 | OP | N | research_lineage; news_hub_v2.resolve_context; counts are not authority | 17/26 | governed battery definitions/currentness/revocation | - |
 | B21 | IA | Y S6 final resolution identity (4 fields) + structured missing-dependency evidence re-read | FinalResolutionIdentity has the four source fields; NonDeliveryResolutionV038 carries StructuredOmission and NOT_READY requires omissions; retry returns the stored outcome; E05 rebuild + cold restart exercised | 28/67 | identity byte encoding (D13), H1/H3 instances, real Gateway counterpart | - |
 | B22 | MR | N | accept_finding records only 4 named fields; authorizes nothing | 68/78 | principal admission D2 | Owner: which identities may submit findings? |
-| B23 | IA | N (callsite analysis in R54_ROW_AUDIT) | ml/consumer_path exercised over the real Composition Gateway in tests only; no owning caller | 48/99 | ML-owned instances (schedule, event id, reverse-H1, grants) | - |
+| B23 | IA | N (callsite analysis in R54_ROW_AUDIT) | ml/consumer_path exercised over the real Composition Gateway in tests only; no owning caller | 48/104 | ML-owned instances (schedule, event id, reverse-H1, grants) | - |
 | B24 | MR | N (Blueprint prefix only) | no code claim | 0/0 | bounded prefix reviewed by Manager | Manager: confirm no further Blueprint obligation outside the prefix for the Tracker (Appendix A and AI spans unread). |
-| D1 | MR | N | construction_binding qualified resolver always False; callsite authorizes() | 50/63 | principal/grant appointment | Owner/Manager: which principal class may issue and which may certify construction authority, and is the replica role pair in R7 s1-6 the intended authority split? |
+| D1 | MR | N | construction_binding qualified resolver always False; callsite authorizes() | 53/68 | principal/grant appointment | Owner/Manager: which principal class may issue and which may certify construction authority, and is the replica role pair in R7 s1-6 the intended authority split? |
 | D2 | MR | N | GRANT_EVIDENCE_FIELDS shape only; replica role names only | 7/2 | Owner appointment | Owner: name the principals for acceptance-origin and replica-commit-service? |
 | D3 | SD | N (S2/S5 recorded; not re-opened) | candidate_code_tables has no caller (tests only) by design; lazy select vs RPN reconciled in the pack | 0/0 | numeric code assignments/program grammar (R54_DECISION_PACK s1) | - |
 | D4 | MR | N | verification/independent_* share an author (Claude); staffing = Claude authors / Codex reviews | 17/8 | independent oracle re-derivation | Codex: re-derive A02 arithmetic oracle and first case independently; supply the K3 instance. |
@@ -37,7 +37,7 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | D7 | MR | N | no code | 0/0 | certified-ABSENT certifier role/scope/interval | Manager: which function certifies ABSENT lookups and over what interval? |
 | D8 | SD | N | route_from_adapter maps QUANT/NO_QUANT; DIRECT_TRACKER_FEATURE has no producer; FAILED_BUILD_NOT_ROUTABLE refusal verified in code | 0/0 | DIRECT_TRACKER_FEATURE selector | - |
 | D9 | MR | N | dependency-direction test | 4/0 | Manager mapping stage_a -> tracker_component | Manager: record the mapping or confirm the delta stays code-side. |
-| D10 | OP | N | status emitter and lifecycle apply are parameter-supplied callers; shadow publisher has NO caller (R54 withdrawal) | 30/55 | provider/time primitive; governed shadow caller | - |
+| D10 | OP | N | status emitter and lifecycle apply are parameter-supplied callers; shadow publisher has NO caller (R54 withdrawal) | 33/60 | provider/time primitive; governed shadow caller | - |
 | D11 | SF | N | PACKAGE_CLASS labels | 2/5 | lane-name instances | - |
 | D12 | SF | N | code follows source text | 0/0 | - | - |
 | D12' | SD | N | unknown reasons REJECTED | 0/0 | new-request trigger | - |
@@ -64,5 +64,5 @@ SRC=Y means the governing source passage was re-read from the live document in t
 | TR-11 | OP | N | coordination/* and e05 simulated; provider unqualified | 14/20 | provider | - |
 | TR-12 | IA | N (callsite analysis) | context/event_context_store tests only; encoding ports caller-supplied | 10/24 | D13 layouts + consumer requirement class relation | - |
 | TR-13 | IA | Y S6 H1 REQUIRED/CONDITIONAL lists re-read (live) | H1_REQUIRED in v038 equals the source 17 + the health pair + watermark for decision windows; R54: partially present conditional groups (Event/Context set, applicability-map pair, revocation-watermark pair, COVERAGE_BASIS with COVERAGE_STATE) are refused (test_r54_h1_conditional, fails on the unfixed code); typed H1 + OutcomeSeriesDesk via Composition.outcome_desk (R54), fw association via Composition.fw_association | 19/57 | H1/H3 instances; CBID issuer | - |
-| TR-14 | IA | N (callsite analysis) | ML shadow/augmented tests only | 46/94 | ML-owned instances | - |
+| TR-14 | IA | N (callsite analysis) | ML shadow/augmented tests only | 46/99 | ML-owned instances | - |
 | TR-15 | IA | N | identifiers/keys | 11/0 | confirm LATER | - |

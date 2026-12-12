@@ -89,6 +89,15 @@ class SettlementPolicy:
     """SUPPLIED operational inputs (tests use clearly labelled synthetic values): S = versioned settlement delay; certified_max_visibility_lag = the lag S is certified to cover (None = no certification supplied: the Gateway holds, it never assumes one)."""
     settlement_delay: int; certified_max_visibility_lag: Optional[int] = None
     historical_policy: Optional[Callable] = field(default=None, compare=False, repr=False)      # BATCH 104: OPTIONAL owning-source port `historical_policy(receipt_time) -> (S, certified lag, rules revision)`: the policy that was in force AT a recorded receipt time. Used ONLY for an admission whose original basis was not recorded (certification gap, earlier layout); absent/None/raising/malformed = the window is HELD, a newly supplied policy is never assumed to have been in force. SYNTHETIC in tests
+    expected_basis: Optional[tuple] = field(default=None, compare=False, repr=False)      # R57 D16: (unit, clock_domain) the OWNING source expects; set ONLY by `certified`. When set, a historical answer must be a certified record under the same basis (a bare tuple holds). Never defaulted.
+    certification_ref: Optional[str] = field(default=None, compare=False, repr=False)      # R57 D16: certifier/evidence labels of the record wiring validated (audit label only; NOT stored in any basis)
+    @classmethod
+    def certified(cls, cert, *, expected_unit, expected_clock_domain, historical_policy=None):
+        """BOUNDED CONSTRUCTOR (R57 D16): validates SUPPLIED certification metadata when the policy is BUILT and makes historical recovery under THIS policy require a certified record. It is NOT universal certification: `set_settlement_authority` still accepts any exact `SettlementPolicy`, so a plain policy keeps its accepted Step 1 behaviour (bare-tuple history, no metadata), the stored basis is the unchanged 4-tuple (no source defines a byte layout for certification metadata), no certifier or delay is qualified here, and no production caller wires either form."""
+        """R57 D16: build the policy from a SUPPLIED certification record. Missing/incomplete/mismatched metadata raises (fail-closed at wiring: the Gateway then has no policy and holds fresh windows as SETTLEMENT_NOT_WIRED_HELD). No value, unit, clock or certifier is defined or defaulted here; a supplied record is not qualified."""
+        from .settlement_certification import validate_certification
+        validate_certification(cert, expected_unit, expected_clock_domain)
+        return cls(cert.settlement_delay, cert.certified_max_visibility_lag, historical_policy, (expected_unit, expected_clock_domain), cert.certifier_ref + " | " + cert.evidence_ref)
 
 @dataclass(frozen=True)
 class AdmissionFacts:
@@ -737,10 +746,17 @@ class SimulatedGateway:
         except Exception as e: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_PORT_RAISED_HELD") from e
         if got is None: raise Refusal(ident, code="ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD")
         try:
+            if st.expected_basis is None and (type(got) is not tuple or len(got) != 3): raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD")
+            if st.expected_basis is not None:      # R57 D16: a policy built from a certification record accepts only a CERTIFIED historical answer under the same expected basis; a bare tuple holds (never assumed certified)
+                from .settlement_certification import SettlementCertification, validate_certification
+                if not (type(got) is tuple and len(got) == 2 and type(got[0]) is SettlementCertification): raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_CERTIFICATION_REQUIRED_HELD")
+                validate_certification(got[0], *st.expected_basis); got = (got[0].settlement_delay, got[0].certified_max_visibility_lag, got[1])
             if type(got) is not tuple or len(got) != 3: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD")
             h_s, h_lag, h_rev = got; basis = (fence, h_s, h_lag, h_rev); V.FinalResolutionStore.check_basis(basis)
             V.check_settlement(fence, h_s, h_lag, fence + h_s if is_ts(fence + h_s) else fence)
-        except Refusal as e: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD") from e
+        except Refusal as e:
+            if e.code == "ADMISSION_HISTORICAL_POLICY_CERTIFICATION_REQUIRED_HELD": raise
+            raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD") from e
         return self.final_store.complete_basis(identity, basis)
     def _hs(self, name, *a):
         """The SUPPLIED Health source's answer. A provider exception is a TECHNICAL hold (the repository's `*_PORT_RAISED_HELD` convention): it is NOT a Health reading, never becomes a Health status or a stored non-delivery outcome (the window stays undecided and a retry re-asks), and masks nothing: a Refusal the source itself raises passes through unchanged."""

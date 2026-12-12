@@ -17,7 +17,7 @@ def _read(path):
         return fh.read()
 
 VDIR = os.path.join(os.path.dirname(real.__file__))
-STDLIB_OK = {"json", "hashlib", "math", "struct", "functools", "operator", "dataclasses", "typing"}
+STDLIB_OK = {"json", "re", "hashlib", "math", "struct", "functools", "operator", "dataclasses", "typing"}
 
 class StaticIndependence(unittest.TestCase):
     def test_verifier_imports_nothing_from_producer_side(self):
@@ -186,7 +186,7 @@ MUTANTS = [   # (check name, source text to neuter)
      'chk("declared_graph_hash", True)'),
     ("identity_binding_artifact_vs_request", 'chk("identity_binding_artifact_vs_request", key == expect_scope_key, key)',
      'chk("identity_binding_artifact_vs_request", True)'),
-    ("equivalence_probe_batch", 'chk("equivalence_" + name, isinstance(got, list) and got == ref)',
+    ("equivalence_probe_batch", 'chk("equivalence_" + name, comparable and isinstance(got, list) and got == ref)',
      'chk("equivalence_" + name, True)'),
     ("object_key_is_content_address", 'chk("object_key_is_content_address", record["object_key"] == "artifact/" + record["manifest_hash"])',
      'chk("object_key_is_content_address", True)'),

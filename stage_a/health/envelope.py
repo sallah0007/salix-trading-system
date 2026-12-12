@@ -3,6 +3,7 @@ Source: Drive 1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk (read read-only; conn
 classes live in a governed registry this repository does not have; thresholds, flap limits and critical-set membership are DEFERRED by the
 source, so none is invented. News/Context Health has no governed profile home yet (source G): that blocks first FW/ML execution and is not
 solved here. Health evidence never becomes control (H: BLOCK != CONTROL)."""
+import math
 import json
 from ..errors import Refusal
 from ..timestamps import is_ts
@@ -43,17 +44,39 @@ def check_envelope(e: dict, known_schema_versions) -> None:
         raise Refusal(str(e["HEALTH_ENVELOPE_SCHEMA_VERSION"]), code="UNKNOWN_ENVELOPE_SCHEMA_VERSION")
     # LAST_VERIFIED_GOOD_AT is in the B0 required list, so the unknown-onset back-bound is already enforced by the missing-field check.
 
+def exact_json(x, _d=0):
+    """True only for plain JSON-shaped data of EXACT types: dict (str keys), list, str, int, bool, None and finite float; no tuple, set, bytes, subclass or other stand-in. The producer, the sink readback, a restore row and the replay gate compare and advance state only over data that passes this, so a lossy coercion (tuple -> list, set -> sorted list) can never make two different things equal."""
+    if _d > 64: return False
+    t = type(x)
+    if x is None or t in (str, int, bool): return True
+    if t is float: return x == x and x not in (float("inf"), float("-inf"))
+    if t is list: return all(exact_json(v, _d + 1) for v in x)
+    if t is dict: return all(type(k) is str and exact_json(v, _d + 1) for k, v in x.items())
+    return False
+
+def exact_equal(a, b):
+    """Recursive TYPE-EXACT equality of two exact-JSON values (False != 0, 1 != 1.0, tuple != list, a list is not a dict). A side that is not exact JSON is never equal."""
+    if not (exact_json(a) and exact_json(b)): return False
+    def eq(x, y):
+        if type(x) is not type(y): return False
+        if type(x) is list: return len(x) == len(y) and all(eq(p, q) for p, q in zip(x, y))
+        if type(x) is dict: return set(x) == set(y) and all(eq(x[k], y[k]) for k in x)
+        if type(x) is float: return x == y and math.copysign(1.0, x) == math.copysign(1.0, y)          # R57 amendment 3 item 4: 0.0 and -0.0 are equal as numbers but DIFFERENT exact values (their canonical text and integrity digest differ); an admitted finite float keeps its sign through every exact readback
+        return x == y
+    return eq(a, b)
+
 class AntiReplay:
     """PRODUCER_SEQUENCE must strictly increase per (producer, subject). A replayed or stale packet is refused and changes nothing,
     so a replayed HEALTHY cannot restore current Health. In-memory, single process (provider/atomicity decisions unchanged)."""
     def __init__(self):
         self._last = {}
     def admit(self, e: dict, integrity_ok: bool) -> None:
-        if not integrity_ok:
+        if integrity_ok is not True:      # R57: only an actual True admits; 'False', 1, 'yes' or any truthy stand-in is not a verified integrity binding
             raise Refusal("integrity binding failed", code="HEALTH_INTEGRITY_BINDING_FAILED")   # validated before authority-bearing use
         si = e["SUBJECT_IDENTITY"]
         try: subject = json.dumps(si, sort_keys=True, allow_nan=False)           # the FULL validated subject scope (no canonical ID field/layout is invented): distinct subjects never share a sequence
         except (TypeError, ValueError): raise Refusal("SUBJECT_IDENTITY", code="SUBJECT_IDENTITY_NOT_SERIALIZABLE")
+        if not exact_json(e): raise Refusal("envelope", code="HEALTH_ENVELOPE_TYPES_NOT_EXACT")      # R57 amendment 2: a tuple/set/bytes/subclass envelope would serialize like its list/dict look-alike and share its replay key
         key = (e["PRODUCER_ID"], subject, e.get("SUBJECT_VERSION_OR_HASH"))
         last = self._last.get(key)
         if last is not None and e["PRODUCER_SEQUENCE"] <= last:

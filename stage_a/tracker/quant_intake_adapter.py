@@ -37,6 +37,7 @@ NO_QUANT_FEATURE = "NO_QUANT_FEATURE"
 CLASSIFICATION_UNRESOLVED = "CLASSIFICATION_UNRESOLVED_HELD"   # qualified route: the caller flag says no-quant but no source-owned mapping can confirm it; neither no-quant nor a failed build
 FAILED_REQUESTED_BUILD = "FAILED_REQUESTED_BUILD"
 
+PROVENANCE_STR_FIELDS = ("semantic_definition", "created_by", "creation_reason_ref", "authority_ref", "creation_evidence_ref", "era_id")
 @dataclass(frozen=True)
 class BuildPackage:
     package_id: str
@@ -365,6 +366,12 @@ def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None
     a = Admission(QUANT_FEATURE)
     def fail(dim, code):
         a.failed.append((dim, code))
+    for _n in PROVENANCE_STR_FIELDS:      # R57 B04: creation provenance must be exact non-empty str BEFORE anything is parsed or hashed (an object/None/int/empty here used to be accepted in simulation, or crash later with a non-Refusal TypeError). Names only are reported, never values.
+        _v = getattr(pkg, _n, None)
+        if type(_v) is not str or not _v.strip(): fail("PROVENANCE", "PROVENANCE_FIELD_NOT_NONEMPTY_STR:" + _n)
+    if pkg.creation_request_id is not None and (type(pkg.creation_request_id) is not str or not pkg.creation_request_id.strip()): fail("PROVENANCE", "PROVENANCE_FIELD_NOT_NONEMPTY_STR:creation_request_id")
+    if a.failed:
+        a.classification = FAILED_REQUESTED_BUILD; return a
     try:
         if not isinstance(pkg.manifest, dict):
             raise Refusal("no manifest for a requested quant build", code="MANIFEST_MISSING")
