@@ -45,6 +45,46 @@ class Composition:
         if rep.creation_request_id != getattr(pkg, "request_id", None): return "CREATION_REQUEST_DIFFERS_FROM_PACKAGE"
         if type(rep.checked_at) is not int or type(now) is not int or type(max_age) is not int or rep.checked_at > now or now - rep.checked_at > max_age: return "NOT_CURRENT_OR_UNTIMED"
         return None
+    def _supplied_outcome_defect(self, pkg, out):
+        """Returns a refusal code (never raises on a malformed outcome) or None when the outcome is exactly THIS package's own durable acceptance. Reads only."""
+        from ..composer.expression.manifest import Manifest
+        from ..composer.expression.canonical_encoding import encode_manifest
+        from ..storage.keys import artifact_key, accepted_materialization_key
+        from .verification.independent_hashing import manifest_digest, materialization_digest
+        from .verification.independent_encoding import enc_bytes, parse
+        try:
+            adm = out.admission; fk = adm.feature_key; key, version = fk.key(), fk.feature_version
+            if type(key) is not str or type(version) is not str or not isinstance(getattr(pkg, "request_id", None), str) or not isinstance(getattr(pkg, "attempt_id", None), str) or not isinstance(getattr(pkg, "order_id", None), str): return "OUTCOME_MALFORMED"
+            raw = encode_manifest(Manifest.from_dict(pkg.manifest)); mh = manifest_digest(raw)          # derived from the PACKAGE, not from the outcome
+            if pkg.declared_manifest_hash is not None and pkg.declared_manifest_hash != mh: return "PACKAGE_DECLARED_MANIFEST_HASH_DIFFERS"
+            vh = getattr(out, "rh", None)
+            if vh is None: vh = getattr(getattr(out, "verification", None), "result_hash", None)
+            if type(vh) is not str: return "OUTCOME_VERIFICATION_REFERENCE_MISSING"
+            j = self._js.journal(fk.namespace())
+            rec, body = bind_accepted(j, feature_key=fk, manifest_hash=mh, attempt_id=pkg.attempt_id, claimed=out.accepted, expect=dict(verification_hash=vh, graph_hash=pkg.declared_graph_hash, program_hash=pkg.declared_program_hash))
+            if type(adm.hashes) is not tuple or len(adm.hashes) != 3 or adm.hashes != (body.get("manifest_hash"), body.get("graph_hash"), body.get("program_hash")): return "OUTCOME_ADMISSION_HASHES_DIFFER_FROM_RECORD"
+            cert = getattr(getattr(out, "certification", None), "cert_hash", None)
+            if cert is not None and cert != body.get("certification_hash"): return "OUTCOME_CERTIFICATION_DIFFERS_FROM_RECORD"
+            rpt = getattr(out, "report", None)
+            if isinstance(rpt, dict) and rpt.get("FINAL_REPORT_HASH") != body.get("safe_intake_report_hash"): return "OUTCOME_REPORT_DIFFERS_FROM_RECORD"
+            claims = getattr(self._p, "_claims", None)
+            if claims is None: return "CLAIM_EVIDENCE_UNAVAILABLE"
+            c = claims.claim("CLAIM:" + pkg.request_id); w = claims.consumed_record("CLAIM:" + pkg.request_id)
+            if c is None or w is None or c.get("state") != "CONSUMED": return "CLAIM_NOT_CONSUMED_FOR_THIS_REQUEST"
+            if c.get("request_id") != pkg.request_id or c.get("order_id") != pkg.order_id or c.get("subject_key") != adm.subject_key: return "CLAIM_REQUEST_ORDER_SUBJECT_DIFFER"
+            if body.get("claim_witness") != "claims#%d:%s" % (w.seq, w.record_hash) or w.body().get("identity_ref") != key: return "CLAIM_WITNESS_DIFFERS_FROM_RECORD"
+            # required durable evidence: the manifest artifact (recomputed digests via the existing read-back) and the exact materialization record, recomputed from its own bytes
+            rb = read_accepted_manifest(j, self._st, fk)
+            if rb.manifest_hash != mh: return "ARTIFACT_NOT_THE_PACKAGE_MANIFEST"
+            g = self._st.get(artifact_key(mh))
+            if g is None or g[0] != raw: return "ARTIFACT_BYTES_DIFFER_FROM_PACKAGE_MANIFEST"
+            mg = self._st.get(accepted_materialization_key(body["materialization_hash"]))
+            if mg is None: return "MATERIALIZATION_EVIDENCE_ABSENT"
+            mrec = parse(mg[0])
+            if not isinstance(mrec, dict) or enc_bytes(mrec) != mg[0] or mrec.get("materialization_hash") != body["materialization_hash"] or materialization_digest(mrec, enc_bytes) != body["materialization_hash"] or mrec.get("manifest_hash") != mh: return "MATERIALIZATION_EVIDENCE_MISMATCH"
+        except Refusal as e: return e.code
+        except (AttributeError, TypeError, KeyError, ValueError, IndexError): return "OUTCOME_MALFORMED"
+        return None
     def accept_and_publish(self, pkg, supplied, status_token, *, sequence, now, max_age, stored_inputs=None, l2_applicability=None, research_lineage=None, lineage_expect=None, lifecycle=None, lifecycle_transition=None, registry_gate=None, accept_fn=None, status_emitter=None, emit=None):
         if l2_applicability is not None and type(l2_applicability) is not L2Applicability: raise Refusal("l2_applicability", code="COMPOSITION_L2_APPLICABILITY_INVALID")
         r = CompositionResult("STARTED")
@@ -55,13 +95,11 @@ class Composition:
             if not all(type(v) is str for v in (att["family"], att["battery"], att["input_hash"])) or (att["family"], att["battery"], att["input_hash"]) != lineage_expect: r.status = "ATTEMPT_LINEAGE_MISMATCH"; return r.log("attempt_lineage", "REFUSED", "family/battery/input lineage differs from the expectation")
         elif lineage_expect is not None: r.status = "HELD_ATTEMPT_LINEAGE_INPUT_INCOMPLETE"; return r.log("attempt_lineage", "HELD", "lineage_expect without research_lineage")
         out = self._p.run(pkg) if accept_fn is None else accept_fn(pkg); r.outcome = out
-        if getattr(out, "accepted", None) is None or out.accepted.kind != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(getattr(out, "stage", "")))
+        if getattr(getattr(out, "accepted", None), "kind", None) != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(getattr(out, "stage", "")))
+        if accept_fn is not None:        # R57 amendment 2: a caller-supplied outcome is trusted for NOTHING. Both sides of the comparison are derived here: the operation from the PACKAGE (request, attempt, order, manifest), the evidence from this Composition's OWN durable journal, store and claims. Any missing, conflicting or malformed outcome is refused BEFORE any effect (no dependency, Core, status or Gateway write)
+            why = self._supplied_outcome_defect(pkg, out)
+            if why is not None: r.status = "ACCEPTED_RECORD_NOT_BOUND"; return r.log("accept", "REFUSED", why)
         fk = out.admission.feature_key; r.feature_key = fk; key = fk.key()
-        if accept_fn is not None:        # R57: a caller-supplied outcome is not trusted by position: it must be THE unique accepted record bound to this package's key, version, manifest, attempt (and the outcome's own verification reference) BEFORE any effect
-            try:
-                hs = out.admission.hashes
-                bind_accepted(self._js.journal(fk.namespace()), feature_key=fk, manifest_hash=None if hs is None else hs[0], attempt_id=getattr(pkg, "attempt_id", None), claimed=out.accepted, expect=dict(verification_hash=getattr(out, "rh", None)))
-            except Refusal as e: r.status = "ACCEPTED_RECORD_NOT_BOUND"; return r.log("accept", "REFUSED", e.code)
         r.log("accept", "OK", out.accepted.kind)
         j = self._js.journal(fk.namespace())
         if research_lineage is not None:
