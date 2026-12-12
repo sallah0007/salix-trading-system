@@ -99,12 +99,14 @@ class PrototypeWindow(Base, unittest.TestCase):
             return segs.get(ref)
         res = co.accept_and_publish(self.pkgB(), supplied(feature_id=FB), "SIM_CUR", sequence=2, now=14, max_age=50, stored_inputs=dict(bindings=self.good_binding(), fetch=f, series_hash=H))
         self.assertEqual((res.stored_values["reason"], res.stored_values["l2"]), ("VERIFICATION_SUPERSEDED", "UNAVAILABLE")); self.assertNotEqual(res.status, "PUBLISHED_SIMULATION"); self.assertNotEqual(self.health(c2, 15), "HEALTHY")
-    def test_a_subject_without_any_stored_scope_keeps_the_direct_prototype_path(self):
+    def test_a_subject_published_with_MISSING_applicability_is_a_durable_requirement_the_direct_prototype_path_cannot_complete(self):
+        # R57 amendment 8 CORRECTION of the amendment-7 expectation (which wrongly kept the direct prototype path for this subject): missing applicability is an unresolved, HELD L2. The standalone and admitted-not-required controls are in test_r57_amend8_b14_writers.py.
         from .test_r38_composition import comp
         from .test_r37_sim_publication_path import supplied
         rig, pkg, fk, c, co, path = comp(); co.accept_and_publish(pkg, supplied(), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=None)
+        self.assertEqual(c.required_coverage(fk.key()), frozenset({"L2"}))
         res, st = RV.reverify_accepted(c, journal=rig.journals.journal(fk.namespace()), store=rig.store, feature_key=fk, now=12, max_age=50)
-        self.assertEqual(res.status, "PASS"); self.assertEqual(c.recording_health(fk.key(), fk.feature_version, 13).local_state, "HEALTHY")
+        self.assertEqual(res.status, "PASS"); self.assertNotEqual(c.recording_health(fk.key(), fk.feature_version, 13).local_state, "HEALTHY")
 
 class CrossInstanceRecovery(Base, unittest.TestCase):
     def paused_recovery(self, outcome):

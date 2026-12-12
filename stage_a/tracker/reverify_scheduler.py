@@ -17,26 +17,29 @@ class AcceptedBinding:
 class PassItem:
     subject: str
     trigger: str
-    outcome: str            # VERIFIED | UNBOUND | REFUSED | KEY_MISMATCH | SKIPPED_BOUND_EXCEEDED
+    outcome: str            # VERIFIED (Health record committed) | PROBE_ONLY_HEALTH_HELD | UNBOUND | REFUSED | KEY_MISMATCH | SKIPPED_BOUND_EXCEEDED
     detail: str = ""        # verifier status (PASS/FAIL/INSUFFICIENT_EVIDENCE) or refusal code
     evidence: str = ""      # PINNED_NEW | PINNED_EXISTING (VERIFIED items only)
 
+def _outcome(core, subject, token):
+    """R57 amendment 8: a probe SUCCESS is not a Health promotion. VERIFIED means the evaluation's own Health record was committed; PROBE_ONLY_HEALTH_HELD means the probe ran but a durably required scope kept the earlier verdicts standing (the subject's Health is whatever the Core says, never this item)."""
+    return "VERIFIED" if core.evaluation_completed(subject, token) else "PROBE_ONLY_HEALTH_HELD"
 def _one(core, bindings, subject, trigger, now, max_age):
     b = bindings.get(subject)
     if b is None: return PassItem(subject, trigger, "UNBOUND")
     if isinstance(b, AcceptedBinding):
         if b.feature_key.key() != subject: return PassItem(subject, trigger, "KEY_MISMATCH")
         try:
-            core.request_reverification(subject, trigger)
-            res, st = reverify_accepted(core, journal=b.journal, store=b.store, feature_key=b.feature_key, now=now, max_age=max_age)
-            return PassItem(subject, trigger, "VERIFIED", res.status, st)
+            token = core.request_reverification(subject, trigger)
+            res, st = reverify_accepted(core, journal=b.journal, store=b.store, feature_key=b.feature_key, now=now, max_age=max_age, token=token)
+            return PassItem(subject, trigger, _outcome(core, subject, token), res.status, st)
         except Refusal as e: return PassItem(subject, trigger, "REFUSED", getattr(e, "code", "") or str(e))
     manifest, declared, store = b
     if FeatureKey(Scope(manifest.instrument, manifest.timeframe), manifest.feature_id, manifest.feature_version).key() != subject: return PassItem(subject, trigger, "KEY_MISMATCH")
     try:
-        core.request_reverification(subject, trigger)
-        res, pin = reverify_pinned(core, manifest=manifest, declared=declared, store=store, now=now, max_age=max_age)      # verifies the EXISTING pinned record; builds+pins once only if none exists
-        return PassItem(subject, trigger, "VERIFIED", res.status, pin)
+        token = core.request_reverification(subject, trigger)
+        res, pin = reverify_pinned(core, manifest=manifest, declared=declared, store=store, now=now, max_age=max_age, token=token)      # verifies the EXISTING pinned record; builds+pins once only if none exists
+        return PassItem(subject, trigger, _outcome(core, subject, token), res.status, pin)
     except Refusal as e: return PassItem(subject, trigger, "REFUSED", getattr(e, "code", "") or str(e))
 
 SLOT_NAMES = ("max_age", "max_items", "max_cost")

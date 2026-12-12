@@ -178,6 +178,7 @@ class Composition:
         l2_ok = [True]
         def absent(why):          # R39: a REQUIRED (or unbound=HELD) stored-value comparison that is absent is UNAVAILABLE - the prototype recomputation above is NOT a stored-value PASS and must not mask it
             SV._require_same_class(self._core, j, self._st); l1 = RV.split_levels(res)[0]
+            self._core.require_coverage(key, "L2")          # R57 amendment 8: a REQUIRED (or unresolved = HELD) L2 is a DURABLE fact about the subject; no later writer, restart or fresh token can complete it with the prototype PASS alone
             digest = domain_hash("SALIX_STORED_VALUE_L2_ABSENT_V1", canonical_bytes({"overall": "UNAVAILABLE", "reason": why, "l1": l1, "l2": "UNAVAILABLE"}))
             self._core.record_verification(key, fk.feature_version, "REQUIRED", "UNAVAILABLE", l1, now, max_age, SV.VERIFIER_ID, digest, token=token)
             r.stored_values = {"overall": "UNAVAILABLE", "reason": why, "l1": l1, "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": digest}; r.l2_scope = {"scope_ref": getattr(l2_applicability, "scope_ref", None), "contract_ref": getattr(l2_applicability, "contract_ref", None), "required": True if l2_applicability is not None else None}; r.log("stored_values_l2", "UNAVAILABLE", why); l2_ok[0] = False
@@ -187,7 +188,7 @@ class Composition:
                 if e.code == "STORED_VALUES_CLASS_MISMATCH": raise
                 absent("STORED_VALUES_NOT_PERSISTABLE:" + e.code); stored_inputs = None                           # source unusable/unavailable at write time => UNAVAILABLE in the Core, never the prototype PASS
             if stored_inputs is not None:
-                try: sv = SV.record_stored_value_maintenance(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, token=token, **stored_inputs)
+                try: sv = SV.record_stored_value_maintenance(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, token=token, mark=False, **stored_inputs)
                 except Refusal as e:
                     if e.code != "VERIFICATION_SUPERSEDED": raise
                     sv = {"overall": "UNAVAILABLE", "reason": "VERIFICATION_SUPERSEDED", "l1": RV.split_levels(res)[0], "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": None}          # a newer evaluation owns the subject: this one records nothing and is never a PASS
@@ -196,7 +197,7 @@ class Composition:
             sstate, swhy = L2S.judge_l2_scope(self._l2r, l2_applicability.scope_ref, l2_applicability.contract_ref, key, fk.feature_version)
             if sstate == "NOT_REQUIRED_ADMITTED": r.l2_scope = {"scope_ref": l2_applicability.scope_ref, "contract_ref": l2_applicability.contract_ref, "required": False, "resolved": True}; r.log("stored_values_l2", "NOT_REQUIRED_PER_RESOLVED_ADMITTED_SCOPE", l2_applicability.scope_ref)
             if sstate == "NOT_REQUIRED_ADMITTED":
-                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token)          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
+                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token, covers=("L2_NOT_REQUIRED",))          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
                 except Refusal as e:
                     if e.code != "VERIFICATION_SUPERSEDED": raise
                     l2_ok[0] = False; r.log("stored_values_l2", "UNAVAILABLE", "VERIFICATION_SUPERSEDED")
@@ -309,12 +310,13 @@ class Composition:
                 if key in self._recovering: raise Refusal(key, code="COMPOSITION_RECOVERY_IN_PROGRESS")          # R57 amendment 7: ONE recovery per key per instance at a time (a nested or overlapping second one is refused, never interleaved)
                 self._recovering.add(key)
             try:
-                token = SV._block_during_evaluation(self._core, key)          # R57 amendment 7: the durable request comes BEFORE any source callback, so ANY other Composition / Core instance on the same journal (and a crash or restart here) sees the subject UNKNOWN for the whole verification: no instance binds new FW or ML work through an earlier result while a recovery is observing. No time is recorded or invented: a verified observation only re-asserts the earlier Health evidence unchanged (`reaffirm_health`)
-                try: v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])          # BEFORE anything is published: a re-entrant source callback has no result to consume through
+                token = SV._block_during_evaluation(self._core, key, "RECOVERY_OBSERVATION")          # R57 amendment 7: the durable request comes BEFORE any source callback, so ANY other Composition / Core instance on the same journal (and a crash or restart here) sees the subject UNKNOWN for the whole verification: no instance binds new FW or ML work through an earlier result while a recovery is observing. No time is recorded or invented: a verified observation only re-asserts the earlier Health evidence unchanged (`reaffirm_health`)
+                try: v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"], anchor=self._core.known_scope_keys(key))          # BEFORE anything is published: a re-entrant source callback has no result to consume through
                 except Exception as e: v = {"overall": "UNAVAILABLE", "reason": "RECOVERY_VERIFICATION_RAISED:" + type(e).__name__, "segments": {}, "unverified_keys": [], "materialization_hash": None}
                 r.recovery_verification = v
+                if v.get("by_key"): SV._observe_scope(self._core, feature_key, v)          # R57 amendment 8: what the observation saw joins the Core's own anchor
                 if v["overall"].startswith("VERIFIED"):
-                    try: restored = self._core.reaffirm_health(key, token)
+                    try: restored = self._core.reaffirm_health(key, token, covers=("SEGMENTS",))
                     except Exception: restored = False
                     r.recovery_health_reaffirmed = restored
                 else:

@@ -134,12 +134,13 @@ def verify_stored_rows(b: RowBinding) -> dict:
     good = overall.startswith("VERIFIED")
     return dict(base, overall=overall, reason=reason, l1="PASS", l2="PASS" if good else overall, stored_values_compared=good, health_effect="NONE_ASSERTED" if good else "NOT_HEALTHY", rows={h[:16]: v for h, v in sorted(out.items())}, unattributable=[h[:16] for h in unattributable], pinned_heads={ns: (h.seq, h.hash) for ns, h in heads.items()}, evidence=evid)
 _RANK = {"PASS": 0, "UNAVAILABLE": 1, "FAIL": 2}
-def verify_feature(b: RowBinding) -> dict:
+def verify_feature(b: RowBinding, core=None) -> dict:
     """Rows, and (when the feature also carries a feature-version StoredBinding) its segments; the WORST of the two is the single L2 outcome (FAIL > UNAVAILABLE > PASS). L1 stays the as-found binding (FAIL if either L1 FAIL)."""
     from . import stored_values as SV
     r = verify_stored_rows(b)
     if b.segments is None: return r
-    s = SV.verify_all_stored_segments(journal=b.segments.journal, store=b.segments.store, feature_key=b.segments.feature_key, fetch=b.segments.fetch, series_hash=b.segments.series_hash)
+    s = SV.verify_all_stored_segments(journal=b.segments.journal, store=b.segments.store, feature_key=b.segments.feature_key, fetch=b.segments.fetch, series_hash=b.segments.series_hash, anchor=(core.known_scope_keys(b.segments.feature_key.key()) if core is not None else frozenset()))
+    if core is not None: SV._observe_scope(core, b.segments.feature_key, s)
     worst = r if _RANK[r["l2"]] >= _RANK[s["l2"]] else s
     return dict(r, overall=worst["overall"], reason=("ROWS:%s|SEGMENTS:%s" % (r["overall"], s["overall"])) if worst["l2"] != "PASS" else "", l1="FAIL" if "FAIL" in (r["l1"], s["l1"]) else "PASS", l2=worst["l2"],
                 health_effect="NONE_ASSERTED" if worst["l2"] == "PASS" else "NOT_HEALTHY", stored_values_compared=r["stored_values_compared"] and s["stored_values_compared"], segments_overall=s["overall"], segments=s.get("segments", {}))
@@ -147,7 +148,9 @@ def record_row_maintenance(core, b: RowBinding, *, now, max_age, token=None) -> 
     from . import stored_values as SV
     SV._require_same_class(core, b.journals, b.store)
     if token is None: token = SV._block_during_evaluation(core, b.feature_key.key())          # R57 amendment 7: durable request BEFORE any read; only the LATEST evaluation may promote
-    r = verify_feature(b)
+    core.require_coverage(b.feature_key.key(), "ROWS")          # R57 amendment 8: the subject REQUIRES its rows from now on (durable, grow-only)
+    if b.segments is not None: core.require_coverage(b.feature_key.key(), "SEGMENTS")
+    r = verify_feature(b, core)
     digest = domain_hash("SALIX_ROW_L2_V1", canonical_bytes({k: r[k] for k in ("overall", "reason", "l1", "l2", "stored_values_compared", "rows")}))
-    core.record_verification(b.feature_key.key(), b.feature_key.feature_version, "REQUIRED", r["l2"], r["l1"], now, max_age, VERIFIER_ID, digest, token=token)
+    core.record_verification(b.feature_key.key(), b.feature_key.feature_version, "REQUIRED", r["l2"], r["l1"], now, max_age, VERIFIER_ID, digest, token=token, covers=("ROWS", "SEGMENTS") if b.segments is not None else ("ROWS",))
     return dict(r, result_digest=digest)
