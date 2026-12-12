@@ -140,7 +140,8 @@ EXPECTED_KIND = {          # mutation name -> 'error' | 'both'; any mutation not
     "P9 snapshot: a non-list/tuple container (iterator) is accepted as a vector": "both",          # amendment 3, observed: the generator test asserts, the BasisVector(None/5/iter) container test escapes TypeError
     "relations: the typed container check is dropped (an iterator is consumed and compared)": "both",          # one test escapes TypeError from the consumed iterator, the one-snapshot test asserts
     "trace A: own query shape validation dropped": "both",          # the stateful-min_basis test asserts, the invalid-forms test escapes TypeError
-    "trace A: min_basis must be an exact BasisVector dropped": "error",          # a bare list as min_basis escapes AttributeError (no .encode) from the codec boundary
+    "trace A: min_basis must be an exact BasisVector dropped": "error",          # a bare list as min_basis escapes AttributeError (no .encode) from the codec boundary,
+    'trace A: selector arity/type validation per kind dropped': 'error', 'trace A: selector kind 1 arity validation dropped': 'error',          # without the shape check the ValueError of the codec escapes: that escape IS the defect the tests catch
 }
 def _kind(message, text):
     """Assertion failure versus an exception that escaped the code under test (or the test). `message` is the junit failure message."""
