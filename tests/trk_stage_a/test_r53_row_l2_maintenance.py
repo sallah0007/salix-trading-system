@@ -76,7 +76,7 @@ class RowL2(Maint):
         st = self.a.rig.store._i; k = AC._PREFIX + key; d = st._d.pop(k); return d
     def test_an_unparseable_sidecar_of_an_ACCEPTED_row_fails_that_feature_via_the_owning_journal_namespace(self):
         self.reg(); h = self.chain["B"][0][1].row_hash; st = self.a.rig.store._i; k = AC._PREFIX + "pending-row-fields/" + h; d, e = st._d[k]; st._d[k] = (b"{not json", e)
-        r = RM.verify_stored_rows(self.o["B"][1]._sv[self.o["B"][0].key()]); self.assertEqual(r["overall"], "FAIL"); self.assertEqual(r["rows"][h[:16]], ("FAIL", "ACCEPTED_ROW_SIDECAR_ABSENT_OR_UNREADABLE"))
+        r = RM.verify_stored_rows(self.o["B"][1]._sv[self.o["B"][0].key()]); self.assertEqual(r["overall"], "FAIL"); self.assertEqual(r["rows"][h[:16]], ("FAIL", "ACCEPTED_ROW_SIDECAR_NOT_AUTHENTIC"))
         self.assertEqual(RM.verify_stored_rows(self.o["A"][1].register_row_maintenance(self.res["A"], self.prof(self.src)))["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED")          # the unrelated feature is not failed
     def test_a_missing_FINAL_accepted_row_sidecar_is_FAIL_not_a_silent_omission_and_both_consumers_deny(self):
         b = self.reg(); r0 = RM.verify_stored_rows(b); self.assertEqual((r0["overall"], sorted(v[0] for v in r0["rows"].values())), ("VERIFIED_ROWS_EQUAL_RECOMPUTED", ["PENDING", "VERIFIED", "VERIFIED"]))      # full control

@@ -45,10 +45,18 @@ def binding_defect(b, subject=None):
     if subject is not None and fk.key() != subject: return "BINDING_SUBJECT_MISMATCH"
     def jns(j): return getattr(j, "namespace", None) or getattr(j, "_ns", None)
     from . import stored_values as SV
+    if isinstance(b, RowBinding):
+        rs = getattr(b.rows, "_s", None) if b.rows is not None else None
+        if b.rows is not None and rs is not b.store: return "BINDING_ROW_READER_FOREIGN_STORE"          # R57 amendment 10: the sidecar AUTHENTICATOR must read the very store the rows are attributed from; a clean reader over another store (even with identical hashes and namespace) would authenticate bytes this store does not hold
+        fj = getattr(b.journals, "journal", None)
+        if fj is not None:
+            try:
+                if getattr(fj(fk.namespace()), "_s", b.store) is not b.store: return "BINDING_ROW_JOURNALS_FOREIGN_STORE"
+            except Exception: return "BINDING_ROW_JOURNALS_UNREADABLE"
     s = getattr(b, "segments", None) if isinstance(b, RowBinding) else b
     if s is None: return None
     if not isinstance(s, SV.StoredBinding): return "BINDING_SEGMENTS_NOT_A_STORED_BINDING"
-    if s.feature_key.key() != fk.key() or s.feature_key.feature_version != fk.feature_version: return "BINDING_SEGMENTS_FOR_ANOTHER_SUBJECT"
+    if s.feature_key.key() != fk.key(): return "BINDING_SEGMENTS_FOR_ANOTHER_SUBJECT"
     if s.store is not b.store and isinstance(b, RowBinding): return "BINDING_SEGMENTS_FOREIGN_STORE"
     if jns(s.journal) != fk.namespace(): return "BINDING_SEGMENTS_FOREIGN_JOURNAL"
     if isinstance(b, RowBinding) and getattr(b.journals, "journal", None) is not None:
@@ -56,11 +64,13 @@ def binding_defect(b, subject=None):
             if jns(b.journals.journal(fk.namespace())) != fk.namespace(): return "BINDING_ROW_JOURNALS_FOREIGN"
         except Exception: return "BINDING_ROW_JOURNALS_UNREADABLE"
     return None
-def _pinned(journals, ns):
+def _pinned(journals, ns, store=None):
     """One coherent read of a row namespace: head, records up to it, head again. Returns (head, records) or None when the basis moved or is unreadable (fail-closed; the pass can be re-run)."""
     for _ in range(2):
         try:
-            j = journals.journal(ns); h1 = j.head(); recs = j.read_from(1) if h1.seq else []; h2 = j.head()
+            j = journals.journal(ns)
+            if store is not None and getattr(j, "_s", store) is not store: return None          # R57 amendment 10: a row journal over a DIFFERENT store than the one attributed from is unprovable (hold), whatever namespace or hashes it shows
+            h1 = j.head(); recs = j.read_from(1) if h1.seq else []; h2 = j.head()
         except (Refusal, IntegrityFailure, KeyError, ValueError, TypeError): return None
         if h1 == h2 and (not recs or (recs[-1].seq == h1.seq and recs[-1].record_hash == h1.hash)): return h1, recs
     return None
@@ -68,7 +78,7 @@ def _expected(journals, store):
     """The REQUIRED accepted row population, derived from the owning ROW_ACCEPTED journals themselves (never from what happens to be stored): {row_hash: (namespace, body)} plus the pinned heads, or (None, reason)."""
     heads, exp = {}, {}
     for k in sorted(store.list_prefix("head/rowtx/")):
-        ns = k[len("head/"):]; p = _pinned(journals, ns)
+        ns = k[len("head/"):]; p = _pinned(journals, ns, store)
         if p is None: return None, "ROW_ACCEPTED_JOURNAL_BASIS_NOT_COHERENT_HELD"
         heads[ns] = p[0]
         for r in p[1]:
@@ -89,7 +99,7 @@ def verify_stored_rows(b: RowBinding) -> dict:
     except (Refusal, IntegrityFailure, KeyError, ValueError, TypeError): return non("UNAVAILABLE", "ACCEPTED_MANIFEST_UNAVAILABLE", l1="FAIL")
     got, why = _expected(b.journals, b.store)
     if got is None: return non("UNAVAILABLE", why)
-    heads, exp = got; fields, bad = _attribute(b, exp); out, p = {}, b.profile; evid = {}
+    heads, exp = got; fields, bad = _attribute(b, exp); badset = set(bad); out, p = {}, b.profile; evid = {}
     rel = getattr(p.get("typed_manifest_check"), "relation", None); typed_hex = typed_m = None; typed_why = None          # R55: the SOURCE-BOUND expression -> persisted typed manifest relation (supplied mapping port + persisted, re-verified typed manifest) used ONLY for attribution; never a guessed equality or a caller boolean
     if rel is not None:
         try: typed_hex, typed_m = rel(mh)
@@ -126,8 +136,8 @@ def verify_stored_rows(b: RowBinding) -> dict:
         if h in fields: continue                                                               # an AUTHENTICATED sidecar of ANOTHER feature/version: not ours
         nf = _fid(ns)                                                                          # the feature id of the OWNING JOURNAL namespace (not a sidecar claim)
         if (my_fids and nf not in my_fids) or (not my_fids and pubhex and nf not in pubhex): continue          # provably another feature (by the journal namespace and this feature's own published identities): never poisoned by an unauthenticated sidecar
-        if my_fids: todo[h] = "SIDECAR_ABSENT_OR_UNREADABLE"                                   # this feature has authenticated rows under this identity: an accepted row with no AUTHENTIC sidecar cannot be excluded
-        else: unattributable.append(h)                                                         # nothing authenticated attributes it (even when this feature's path published under that id): HELD                                                         # no basis to attribute or to exclude: HELD
+        if my_fids: todo[h] = "SIDECAR_NOT_AUTHENTIC" if h in badset else "SIDECAR_ABSENT_OR_UNREADABLE"          # this feature has authenticated rows under this identity: an accepted row with no AUTHENTIC sidecar cannot be excluded (R57 amendment 10: the reason says whether a sidecar EXISTED and failed authentication or was absent)
+        else: unattributable.append(h)                                                         # nothing authenticated attributes it (even when this feature's path published under that id): HELD
     for h in sorted(todo):
         if h in out and out[h][0] == "FAIL": continue                                          # already refused by the identity binding
         acc = exp.get(h, (None, None))[1]

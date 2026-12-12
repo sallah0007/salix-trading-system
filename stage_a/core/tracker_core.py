@@ -61,7 +61,7 @@ class TrackerCore:
 
     # ---- replay: pure function of the journal up to a given sequence ---------------------------
     def _replay(self, upto=None):
-        st = _State(cov={}, scopekeys={}, hard={}, tokens={}, untok={}, obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
+        st = _State(cov={}, scopekeys={}, l2app={}, hard={}, tokens={}, untok={}, obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
         for r in self._j.read_from(0):
             if upto is not None and r.seq > upto: break
             b = json.loads(r.body_json); k = r.kind; st.seq = r.seq          # R57 amendment 7: the last replayed record's seq (== the committed head when replayed to it)
@@ -89,6 +89,7 @@ class TrackerCore:
             elif k == "REVERIFY_REQUESTED":
                 st["reverify"][b["key"]] = r.seq
             elif k == "COVERAGE": st["cov"].setdefault(b["subject"], set()).add(b["scope"])
+            elif k == "L2_BASIS": st["l2app"].setdefault(b["subject"], (b["scope_ref"], b["contract_ref"]))          # R57 amendment 10: the FIRST durable applicability basis wins; a later different one never replaces it
             elif k == "SCOPE_KEYS": st["scopekeys"].setdefault(b["subject"], set()).update(b["keys"])
             elif k == "Q_REASON": st["q"].setdefault(b["subject"], {"reasons": set(), "status": "QUARANTINED"})["reasons"].add(b["reason"]); st["q"][b["subject"]]["status"] = "QUARANTINED"
             elif k == "Q_REASON_WITH_REVIEW":
@@ -449,7 +450,7 @@ class TrackerCore:
     def blocked(self, key: str) -> list: return self._blocked(self._replay(), key)
 
     # ---- B14 verification / Recording Health (caller-asserted evidence until a verifier is bound) ------
-    def record_verification(self, subject: str, version: str, l2_requirement: str, l2_status: str, l1: str, at: int, max_age: int, verifier_id: str, result_digest: str, definition_ref: str = None, evidence_class: str = "CALLER_ASSERTED", result=None, token: int = None, covers=None):
+    def record_verification(self, subject: str, version: str, l2_requirement: str, l2_status: str, l1: str, at: int, max_age: int, verifier_id: str, result_digest: str, definition_ref: str = None, evidence_class: str = "CALLER_ASSERTED", result=None, token: int = None, covers=None, l2_basis=None):
         if evidence_class not in EVIDENCE_CLASSES: raise Refusal(str(evidence_class), code="HEALTH_EVIDENCE_CLASS_UNKNOWN")
         if evidence_class == COMPOSED_RECOMPUTATION:       # the composed label is earned by a typed verifier result bound to THIS subject/digest/levels, never asserted by label alone
             from ..tracker.verification.verification_result import SCOPE_MATERIALIZATION, COMPOSED_VERIFIER_ID, split_levels, result_is_self_consistent, issued_by_verifier_run
@@ -465,9 +466,10 @@ class TrackerCore:
         if not _int(at) or at < 0 or not _int(max_age) or max_age <= 0: raise Refusal("interval", code="HEALTH_INTERVAL_INVALID")
         if not all(isinstance(x, str) and x for x in (subject, version, verifier_id, result_digest)): raise Refusal("binding", code="HEALTH_BINDING_INCOMPLETE")
         if l2_requirement == "NOT_APPLICABLE_BY_GOVERNED_DEFINITION" and not definition_ref: raise Refusal("definition proof", code="NOT_APPLICABLE_NEEDS_DEFINITION_PROOF")
-        promotable = l2_status == "PASS" and l1 != "FAIL"
+        promotable = l1 != "FAIL" and l2_status != "FAIL" and (l2_requirement != "REQUIRED" or l2_status == "PASS")          # R57 amendment 10: EVERY outcome `_health` can read as HEALTHY is promotable (a governed NOT_APPLICABLE with L1 not FAIL and L2 not FAIL, whatever the L2 status, is healthy-capable), so the coverage and token guards bind it too
         if token is not None and not (_int(token) and token > 0): raise Refusal("token", code="HEALTH_TOKEN_INVALID")
         def decide(st):
+            if covers is not None and "L2_NOT_REQUIRED" in covers and (l2_basis is None or tuple(l2_basis) != st["l2app"].get(subject)): raise Refusal(subject, code="L2_NOT_REQUIRED_BASIS_MISSING_OR_MISMATCH")          # R57 amendment 10: an admitted-not-required claim is judged against the DURABLE applicability basis the subject was exempted under; a claim with no basis, or another one, never covers
             if promotable and not self._covered(st, subject, covers): raise Refusal(subject, code="COVERAGE_NARROWER_THAN_REQUIRED")          # R57 amendment 8: the durable requirement is judged at the head the append lands on; NO writer, token or restart can narrow it
             if token is not None and promotable and self._superseded(st, subject, token): raise Refusal(subject, code="VERIFICATION_SUPERSEDED")      # R57 amendment 7: judged against the EXACT head the append lands on (HeadMismatch revalidates), never a precheck
             return None, ("HEALTH", {"subject": subject, "version": version, "req": l2_requirement, "l2": l2_status, "l1": l1, "at": at, "max_age": max_age,
@@ -494,6 +496,16 @@ class TrackerCore:
         """Durably marks `scope` (SEGMENTS | ROWS | L2) as REQUIRED for the subject. Idempotent, grow-only: there is no removal path (a governed waiver would be a later governed decision; none is invented here)."""
         if scope not in ("SEGMENTS", "ROWS", "L2") or not _nes(subject): raise Refusal(str(scope), code="COVERAGE_SCOPE_UNKNOWN")
         self._commit(lambda st: (None, None) if scope in st["cov"].get(subject, ()) else (None, ("COVERAGE", {"subject": subject, "scope": scope})))
+    def note_l2_basis(self, subject: str, scope_ref: str, contract_ref: str) -> None:
+        """R57 amendment 10: the DURABLE applicability basis (scope_ref, contract_ref) under which an admitted NOT-REQUIRED L2 decision was made for the subject. First basis wins; a different one is refused (never replaced). A fresh promotion that claims `L2_NOT_REQUIRED` must present the SAME basis AFTER its writer re-resolved it."""
+        if not (_nes(subject) and _nes(scope_ref) and _nes(contract_ref)): raise Refusal("basis", code="L2_BASIS_INVALID")
+        def decide(st):
+            cur = st["l2app"].get(subject)
+            if cur is None: return None, ("L2_BASIS", {"subject": subject, "scope_ref": scope_ref, "contract_ref": contract_ref})
+            if cur != (scope_ref, contract_ref): raise Refusal(subject, code="L2_BASIS_CHANGE_REFUSED")
+            return None, None
+        self._commit(decide)
+    def l2_basis(self, subject: str): return self._replay()["l2app"].get(subject)
     def required_coverage(self, subject: str) -> frozenset: return frozenset(self._replay()["cov"].get(subject, ()))
     def note_scope_keys(self, subject: str, keys) -> None:
         """Grow-only durable record of the stored-segment keys ever observed for the subject (the Core is the freshness anchor for the object-store ledger: a ledger that lacks a key the Core holds is STALE)."""

@@ -7,7 +7,7 @@ T = ["tests/trk_stage_a/test_r57_amend8_b14_writers.py", "tests/trk_stage_a/test
 TC, SV, RV, SC = "stage_a/core/tracker_core.py", "stage_a/tracker/stored_values.py", "stage_a/tracker/reverification.py", "stage_a/tracker/stored_scope.py"
 M = [
  (TC, 'if token is not None and promotable and self._superseded(st, subject, token): raise', 'if False: raise'),
- (TC, 'promotable = l2_status == "PASS" and l1 != "FAIL"', 'promotable = False'),
+ (TC, 'promotable = l1 != "FAIL" and l2_status != "FAIL" and (l2_requirement != "REQUIRED" or l2_status == "PASS")', 'promotable = False'),
  (TC, 'return st["reverify"].get(subject, 0) != token or', 'return st["reverify"].get(subject, 0) < token or'),          # amendment 8 text
  (TC, 'or st["untok"].get(subject, 0) > token', 'or False'),          # amendment 8 text: an UNTOKENED Health record after the request blocks
  (TC, 'or st["untok"].get(subject, 0) > token', 'or st["untok"].get(subject, 0) > 0'),
@@ -24,7 +24,7 @@ M = [
  (SV, '    if token is None: token = _block_during_evaluation(core, feature_key.key())\n    r = verify_all_stored_segments', '    token = None\n    r = verify_all_stored_segments'),
  (SV, 'series_hash=series_hash, requested=bindings, anchor=', 'series_hash=series_hash, anchor='),
  (SV, 'if k == req_key: out[k] = _verify_segment(found, journal, store, feature_key, requested, got[0], fetch, series_hash, base); continue', 'pass'),
- (RV, 'and prototype_held(core, feature_key.key(), store, body["materialization_hash"]): return res, state', 'and False: return res, state'),
+ (RV, 'and prototype_held(core, feature_key.key(), store, body["materialization_hash"]):\n', 'and False:\n'),
  (RV, 'return scope_known(store, mh) is not False', 'return scope_known(store, mh) is True'),
  (RV, '    if token is None: token = core.request_reverification(feature_key.key(), "SCHEDULED")', '    if token is None: token = 1'),
  (SC, 'except Exception: return None, None', 'except Exception: return set(), None'),

@@ -47,9 +47,18 @@ class SidecarAuthentication(_Fix):
                 self.st()._d[k] = (d, e); h.src["in1"] = 2.0; self.assertEqual([x[2] for x in h.maint(21)], ["VERIFIED"]); h.delivered("B", "w4", 0, 22)          # restored sidecar + real repair: restoration is genuine
     def test_the_forged_row_is_a_FAIL_when_this_feature_has_other_authenticated_rows_and_HELD_when_nothing_authenticates_it(self):
         self.setUp(); h = self.h; self.both(); b = h.o["B"][1]._sv[self.key()]; self.mutate("version_2"); r = RM.verify_stored_rows(b); h1 = h.chain["B"][1][1].row_hash[:16]
-        self.assertEqual((r["overall"], r["rows"][h1]), ("FAIL", ("FAIL", "ACCEPTED_ROW_SIDECAR_ABSENT_OR_UNREADABLE")))
+        self.assertEqual((r["overall"], r["rows"][h1]), ("FAIL", ("FAIL", "ACCEPTED_ROW_SIDECAR_NOT_AUTHENTIC")))
         for i in range(3): self.st()._d[self.sidecar_key(i)] = (b"{not json", self.st()._d[self.sidecar_key(i)][1])
         r = RM.verify_stored_rows(b); self.assertEqual((r["overall"], r["reason"]), ("UNAVAILABLE", "ROW_ACCEPTED_NAMESPACE_UNATTRIBUTABLE_HELD"))
+    def test_a_sidecar_that_cannot_be_read_is_not_authentic_and_the_row_is_never_excluded(self):
+        self.setUp(); h = self.h; self.both(); b = h.o["B"][1]._sv[self.key()]; store = b.store; real = store.get; k = "pending-row-fields/" + h.chain["B"][1][1].row_hash
+        def get(key):
+            if key == k: raise Refusal(key, code="READ_FAILED")
+            return real(key)
+        store.get = get
+        try: r = RM.verify_stored_rows(b)
+        finally: store.get = real
+        self.assertEqual(r["rows"][h.chain["B"][1][1].row_hash[:16]], ("FAIL", "ACCEPTED_ROW_SIDECAR_NOT_AUTHENTIC"))
     def test_an_unauthenticated_sidecar_of_ANOTHER_feature_never_poisons_this_feature_and_authentic_unrelated_rows_stay_unrelated(self):
         self.setUp(); h = self.h; self.both(); b = h.o["B"][1]._sv[self.key()]
         for i in range(3): k = self.sidecar_key(i, "A"); self.st()._d[k] = (b"{not json", self.st()._d[k][1])
@@ -96,6 +105,31 @@ class CoherentPopulation(_Fix):
         h = self.h; self.both(); b = h.o["B"][1]._sv[self.key()]; p0 = RM.population_basis(b); self.assertIsNotNone(p0); self.assertEqual(p0, RM.population_basis(b))
         self.publish_b2(); self.assertNotEqual(p0, RM.population_basis(b))
         self.assertIsNone(RM.population_basis(dataclasses.replace(b, journals=None)))          # unprovable -> None (fail closed)
+
+class SurvivorRepairs(_Fix):
+    """Amendment 10 item 5: mutants 12 and 17 of the amendment-9 sweep were NOT redundant defences; these tests observe their effects."""
+    def test_an_unprovable_basis_at_the_two_population_snapshots_is_UNAVAILABLE_even_when_the_middle_read_is_valid(self):
+        h = self.h; self.both(); b = h.o["B"][1]._sv[self.key()]; real = RM._expected; n = [0]
+        def counting(*a, **k): n[0] += 1; return real(*a, **k)
+        RM._expected = counting
+        try: RM.verify_feature(b, h.c)
+        finally: RM._expected = real
+        total = n[0]; self.assertGreaterEqual(total, 3); n[0] = 0
+        def flaky(*a, **k):
+            n[0] += 1
+            return (None, "BASIS_UNREADABLE_AT_SNAPSHOT") if n[0] in (1, total) else real(*a, **k)
+        RM._expected = flaky
+        try: r = RM.verify_feature(b, h.c)
+        finally: RM._expected = real
+        self.assertEqual((r["overall"], r["reason"]), ("UNAVAILABLE", "COVERAGE_POPULATION_UNPROVABLE"))          # a PASS from the middle read alone is never accepted
+    def test_a_wrong_subject_nested_binding_in_the_scheduler_pass_is_REFUSED_with_no_request_and_the_healthy_subject_stays_healthy(self):
+        h = self.h; self.both(); self.assertEqual(h.c.recording_health(self.key(), h.o["B"][0].feature_version, 14).local_state, "HEALTHY")
+        b = h.o["B"][1]._sv[self.key()]; fkA = h.o["A"][0]; forged = dataclasses.replace(b, segments=dataclasses.replace(b.segments, feature_key=fkA, journal=h.a.rig.journals.journal(fkA.namespace())))
+        head = h.c._j.head().seq
+        out = SV.run_stored_value_pass(h.c, {self.key(): forged}, [self.key()], [(self.key(), "SCHEDULED")], now=14, max_age=50, max_items=4)
+        self.assertEqual([(x[2], x[3]) for x in out], [("REFUSED", "BINDING_SEGMENTS_FOR_ANOTHER_SUBJECT")])
+        self.assertEqual(h.c._j.head().seq, head)          # NO reverification request was committed for the refused binding
+        self.assertEqual(h.c.recording_health(self.key(), h.o["B"][0].feature_version, 14).local_state, "HEALTHY"); h.delivered("B", "keep", 0, 15)
 
 class DurableSegmentCoverage(_Fix):
     def test_a_rows_only_registration_cannot_complete_a_subject_whose_accepted_basis_has_a_known_segment_that_now_fails(self):

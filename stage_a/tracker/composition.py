@@ -197,7 +197,8 @@ class Composition:
             sstate, swhy = L2S.judge_l2_scope(self._l2r, l2_applicability.scope_ref, l2_applicability.contract_ref, key, fk.feature_version)
             if sstate == "NOT_REQUIRED_ADMITTED": r.l2_scope = {"scope_ref": l2_applicability.scope_ref, "contract_ref": l2_applicability.contract_ref, "required": False, "resolved": True}; r.log("stored_values_l2", "NOT_REQUIRED_PER_RESOLVED_ADMITTED_SCOPE", l2_applicability.scope_ref)
             if sstate == "NOT_REQUIRED_ADMITTED":
-                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token, covers=("L2_NOT_REQUIRED",))          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
+                self._core.require_coverage(key, "L2"); self._core.note_l2_basis(key, l2_applicability.scope_ref, l2_applicability.contract_ref)          # R57 amendment 10: the exemption is a DURABLE fact with its applicability basis; every later fresh promotion must re-resolve it
+                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token, covers=("L2_NOT_REQUIRED",), l2_basis=(l2_applicability.scope_ref, l2_applicability.contract_ref))          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
                 except Refusal as e:
                     if e.code != "VERIFICATION_SUPERSEDED": raise
                     l2_ok[0] = False; r.log("stored_values_l2", "UNAVAILABLE", "VERIFICATION_SUPERSEDED")
@@ -288,12 +289,14 @@ class Composition:
         fk = getattr(result, "feature_key", None)
         if fk is None or self._published.get(fk.key()) is not result: raise Refusal(getattr(fk, "key", lambda: None)(), code="COMPOSITION_RESULT_NOT_THIS_PUBLICATION")
         if getattr(row_publication, "_path", None) is not self._path: raise Refusal("row_publication", code="COMPOSITION_ROW_PUBLICATION_FOREIGN_PATH")
+        rows_req = "ROWS" in self._core.required_coverage(fk.key())
+        if rows_req: self._core.request_reverification(fk.key(), "ROW_PUBLISHED")          # R57 amendment 10: the durable invalidation is committed BEFORE the row population can change, so a crash between the side-journal commit and the rest of this method can never leave an earlier verdict standing over the expanded rows (invalidation precedes publication; a second request follows it)
         rec = row_publication.publish(fk, row_hash, token, **supplied)
         proj = self._path.status_projection()
         if not proj.authoritative: raise Refusal(fk.key(), code="COMPOSITION_ROW_PROJECTION_NOT_AUTHORITATIVE")
         gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
-        if "ROWS" in self._core.required_coverage(fk.key()): self._core.request_reverification(fk.key(), "ROW_PUBLISHED")          # R57 amendment 9: a verdict that was earned for the earlier row population is never proof for the expanded one: the subject is UNKNOWN (and any evaluation in flight is superseded) until a maintenance pass covers the new row
+        if rows_req or "ROWS" in self._core.required_coverage(fk.key()): self._core.request_reverification(fk.key(), "ROW_PUBLISHED")          # (second request: supersedes any evaluation that began between the first request and the commit) R57 amendment 9: a verdict that was earned for the earlier row population is never proof for the expanded one: the subject is UNKNOWN (and any evaluation in flight is superseded) until a maintenance pass covers the new row
         self.gateway = gw; result.projection = proj; result.published_rows = self._path.feed(gw); result.log("row_published", "OK", "row=%s rows=%d" % (row_hash[:12], result.published_rows)); return rec
 
     def recover_publication(self, feature_key, *, stored_inputs=None):

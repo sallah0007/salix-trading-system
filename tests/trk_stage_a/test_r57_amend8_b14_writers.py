@@ -63,7 +63,7 @@ class ZeroSegmentAndScope(unittest.TestCase):
         from .test_r37_sim_publication_path import supplied
         rig, pkg, fk, c, co, path = comp(resolver=resolver); r = co.accept_and_publish(pkg, supplied(), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=applic)
         return rig, fk, c, r
-    def direct(self, rig, fk, c): return RV.reverify_accepted(c, journal=rig.journals.journal(fk.namespace()), store=rig.store, feature_key=fk, now=12, max_age=50)
+    def direct(self, rig, fk, c, **kw): return RV.reverify_accepted(c, journal=rig.journals.journal(fk.namespace()), store=rig.store, feature_key=fk, now=12, max_age=50, **kw)
     def test_every_unresolved_or_required_scope_stays_required_for_direct_reverify_accepted_and_the_triggered_AcceptedBinding(self):
         mk = lambda **o: (lambda s, c, k, v: L2S.ResolvedL2Scope(**dict(dict(scope_ref=s, contract_ref=c, feature_key=k, feature_version=v, required=False, admitted=True, current=True, revoked=False), **o)))
         F = CO.L2Applicability("FOREIGN-SCOPE", "arbitrary-unresolved-contract", False)
@@ -80,9 +80,9 @@ class ZeroSegmentAndScope(unittest.TestCase):
                     self.assertNotEqual(c.recording_health(fk.key(), fk.feature_version, 13).local_state, "HEALTHY")
     def test_control_a_resolved_admitted_current_NOT_required_scope_is_a_distinct_legitimate_path(self):
         mk = lambda s, c, k, v: L2S.ResolvedL2Scope(s, c, k, v, False, True, True, False)
-        rig, fk, c, r = self.run_case(mk, CO.L2Applicability("FOREIGN-SCOPE", "arbitrary-unresolved-contract", False)); self.assertEqual(c.required_coverage(fk.key()), frozenset())
-        self.direct(rig, fk, c); self.assertEqual(c.recording_health(fk.key(), fk.feature_version, 13).local_state, "HEALTHY")
-        out = RS.run_triggered_pass(c, {fk.key(): RS.AcceptedBinding(rig.journals.journal(fk.namespace()), rig.store, fk)}, [fk.key()], [(fk.key(), "SCHEDULED")], slots=SLOTS, costs={fk.key(): 1}, now=14, pass_id="p")
+        rig, fk, c, r = self.run_case(mk, CO.L2Applicability("FOREIGN-SCOPE", "arbitrary-unresolved-contract", False)); self.assertEqual(c.required_coverage(fk.key()), frozenset({"L2"}))          # R57 amendment 10: the exemption is a durable fact with its applicability basis
+        self.direct(rig, fk, c, l2_resolver=mk); self.assertEqual(c.recording_health(fk.key(), fk.feature_version, 13).local_state, "HEALTHY")          # renewed ONLY through a re-resolving resolver
+        out = RS.run_triggered_pass(c, {fk.key(): RS.AcceptedBinding(rig.journals.journal(fk.namespace()), rig.store, fk, mk)}, [fk.key()], [(fk.key(), "SCHEDULED")], slots=SLOTS, costs={fk.key(): 1}, now=14, pass_id="p")
         self.assertEqual([i.outcome for i in out], ["VERIFIED"]); self.assertEqual(c.recording_health(fk.key(), fk.feature_version, 15).local_state, "HEALTHY")
     def test_a_later_admitted_NOT_required_completion_satisfies_an_earlier_L2_mark_but_never_a_segment_or_row_mark(self):
         from .test_r24_composed import core
