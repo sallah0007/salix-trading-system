@@ -160,3 +160,55 @@ def test_exception_merely_named_AssertionError_is_not_assertion_evidence_with_re
 def test_mixed_result_exposes_both_counts(work):
     r = one(work, ("guard removed AND k() broken", "calc.py", "    if not isinstance(x, int): raise ValueError('bad')   # GUARD\n    return int.__add__(x, 1) if isinstance(x, int) else x\ndef k():\n    return 1\n", "    return x\ndef k():\n    return 1 + 'a'\n"))[2]
     assert r["status"] == S.ASSERTION and r["summary"]["assertion_failures"] >= 1 and r["summary"]["exception_failures"] >= 1 and "TypeError" in r["summary"]["classes"]
+
+# ======================= stable-population IDENTITY controls (Manager 12:27): equal totals must not hide a changed testcase set ==================
+POP_CALC = "FLAG = False\nNAMES = ['a', 'b']\nVAL = 1\n"
+def _pop_fixture(work, tests):
+    open(os.path.join(work, "calc.py"), "w").write(POP_CALC.replace("\\\n", "\n")); open(os.path.join(work, "test_pop.py"), "w").write(tests)
+    return ["test_pop.py"]
+FLIP = ("FLAG flipped", "calc.py", "FLAG = False\n", "FLAG = True\n")
+
+def test_unchanged_population_with_a_mutating_assertion_on_the_same_executed_test_is_a_kill(work):
+    fl = _pop_fixture(work, "import pytest, calc\n@pytest.mark.skipif(calc.FLAG, reason='x')\ndef test_a(): assert calc.VAL == 1\n@pytest.mark.skipif(True, reason='always')\ndef test_s(): assert False\n")
+    ok, base, res = S.run_sweep(work, fl, [("VAL changed", "calc.py", "VAL = 1\n", "VAL = 2\n")])
+    r = res[0]; assert ok and base["summary"]["ids_ok"] and base["summary"]["skipped"] == 1 and base["summary"]["executed"] == 1
+    assert r["status"] == S.ASSERTION and r["summary"]["collected_ids"] == base["summary"]["collected_ids"] and r["summary"]["skipped_ids"] == base["summary"]["skipped_ids"]
+
+def test_unchanged_population_survivor_is_still_a_survivor(work):
+    fl = _pop_fixture(work, "import calc\ndef test_a(): assert calc.VAL == 1\n")
+    ok, base, res = S.run_sweep(work, fl, [("irrelevant", "calc.py", "NAMES = ['a', 'b']\n", "NAMES = ['a', 'b']  # same\n")]); assert res[0]["status"] == "SURVIVED"
+
+def test_equal_count_skip_swap_is_error_even_though_the_mutant_asserts(work):
+    """Manager's gap with REAL pytest: baseline test_a executes + test_b skips; the mutant skips test_a and newly executes test_b, which asserts. Totals are identical (2 tests, 1 executed, 1 skipped)."""
+    fl = _pop_fixture(work, "import pytest, calc\n@pytest.mark.skipif(calc.FLAG, reason='a off')\ndef test_a(): assert True\n@pytest.mark.skipif(not calc.FLAG, reason='b off')\ndef test_b(): assert False, 'newly exercised'\n")
+    ok, base, res = S.run_sweep(work, fl, [FLIP]); r = res[0]
+    assert ok and (base["summary"]["tests"], base["summary"]["executed"], base["summary"]["skipped"]) == (2, 1, 1)
+    assert (r["summary"]["tests"], r["summary"]["executed"], r["summary"]["skipped"]) == (2, 1, 1) and r["summary"]["assertion_failures"] == 1       # identical totals, an assertion exists ...
+    assert r["status"] == "ERROR" and not S.overall_ok(ok, [r])                                                                                     # ... but the population changed: not evidence
+
+def test_equal_count_collection_substitution_is_error(work):
+    fl = _pop_fixture(work, "import pytest, calc\n@pytest.mark.parametrize('n', calc.NAMES)\ndef test_p(n): assert n != 'c'\n")
+    ok, base, res = S.run_sweep(work, fl, [("NAMES substituted", "calc.py", "NAMES = ['a', 'b']\n", "NAMES = ['a', 'c']\n")]); r = res[0]
+    assert ok and base["summary"]["tests"] == r["summary"]["tests"] == 2 and r["summary"]["skipped"] == 0 and r["summary"]["assertion_failures"] == 1
+    assert r["status"] == "ERROR" and not S.overall_ok(ok, [r])
+
+def test_identity_policy_is_fail_closed_for_missing_or_duplicated_identities(tmp_path, monkeypatch):
+    xml = lambda body: '<?xml version="1.0"?><testsuites><testsuite>%s</testsuite></testsuites>' % body
+    good = tmp_path / "g.xml"; good.write_text(xml('<testcase classname="m" name="t1"/><testcase classname="m" name="t2"><skipped/></testcase>'))
+    sg = S.summarize_junit(str(good)); assert sg["ids_ok"] and sg["collected_ids"] == ("m::t1", "m::t2") and sg["skipped_ids"] == ("m::t2",) and sg["executed"] == 1
+    for label, body in (("duplicate", '<testcase classname="m" name="t1"/><testcase classname="m" name="t1"/>'), ("missing name", '<testcase classname="m"/>'), ("empty name", '<testcase classname="m" name=" "/>')):
+        p = tmp_path / (label.replace(" ", "_") + ".xml"); p.write_text(xml(body)); assert S.summarize_junit(str(p))["ids_ok"] is False, label
+    # an ambiguous BASELINE is not a baseline (synthetic junit through a stand-in run_pytest; real-pytest controls are the tests above)
+    amb = tmp_path / "amb.xml"; amb.write_text(xml('<testcase classname="m" name="t1"/><testcase classname="m" name="t1"/>'))
+    def fake(cwd, files, timeout, junit): shutil.copy(str(amb), junit); return 0, False, ""
+    monkeypatch.setattr(S, "run_pytest", fake)
+    ok, base, res = S.run_sweep(str(tmp_path), ["x"], [("m", "g.xml", "a", "b")]); assert not ok and not base["ok"] and res[0]["status"].startswith("NOT_EXECUTED")
+    # an ambiguous MUTANT run is ERROR even with the baseline's totals
+    calls = []
+    def fake2(cwd, files, timeout, junit): calls.append(1); shutil.copy(str(good if len(calls) == 1 else amb), junit); return (0 if len(calls) == 1 else 1), False, ""
+    monkeypatch.setattr(S, "run_pytest", fake2); (tmp_path / "t.txt").write_text("a")
+    ok, base, res = S.run_sweep(str(tmp_path), ["x"], [("m", "t.txt", "a", "b")]); assert ok and res[0]["status"] == "ERROR"
+
+def test_population_summary_is_reported_in_the_runner_output_fields(work):
+    ok, base, r = one(work, mut("guard removed", "")); sm = r["summary"]
+    assert sm["collected_ids"] == base["summary"]["collected_ids"] and len(sm["collected_ids"]) == sm["tests"] and sm["ids_ok"]
