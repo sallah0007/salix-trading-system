@@ -39,6 +39,9 @@ def _scope_key(*parts) -> str:
     import json
     return json.dumps(list(parts), separators=(",", ":"), ensure_ascii=True)
 
+class _State(dict):
+    """The replayed state: a plain dict plus the seq of the last replayed record (an attribute, so state comparisons by key are unaffected)."""
+    seq = 0
 class TrackerCore:
     PLANES = ("core_market", "event_context", "market_features", "research")       # source-named planes (DOCX s4/s21; registry s18); the write-role/restore ADMISSION is unbound (D2)
 
@@ -58,10 +61,10 @@ class TrackerCore:
 
     # ---- replay: pure function of the journal up to a given sequence ---------------------------
     def _replay(self, upto=None):
-        st = dict(obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
+        st = _State(obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
         for r in self._j.read_from(0):
             if upto is not None and r.seq > upto: break
-            b = json.loads(r.body_json); k = r.kind
+            b = json.loads(r.body_json); k = r.kind; st.seq = r.seq          # R57 amendment 7: the last replayed record's seq (== the committed head when replayed to it)
             if b.get("plane") != self._plane: raise IntegrityFailure("record %s carries plane %r but this Core's identity is %r (omitted/foreign/mixed journal identity; legacy untagged history is attachable only by a plane-less Core)" % (r.seq, b.get("plane"), self._plane))
             if k == "OBS_ADMITTED": st["obs"][b["key"]] = b; st["cands"].setdefault(b["key"], {})[b["cid"]] = b
             elif k == "OBS_AMBIGUOUS":
@@ -440,7 +443,7 @@ class TrackerCore:
     def blocked(self, key: str) -> list: return self._blocked(self._replay(), key)
 
     # ---- B14 verification / Recording Health (caller-asserted evidence until a verifier is bound) ------
-    def record_verification(self, subject: str, version: str, l2_requirement: str, l2_status: str, l1: str, at: int, max_age: int, verifier_id: str, result_digest: str, definition_ref: str = None, evidence_class: str = "CALLER_ASSERTED", result=None):
+    def record_verification(self, subject: str, version: str, l2_requirement: str, l2_status: str, l1: str, at: int, max_age: int, verifier_id: str, result_digest: str, definition_ref: str = None, evidence_class: str = "CALLER_ASSERTED", result=None, token: int = None):
         if evidence_class not in EVIDENCE_CLASSES: raise Refusal(str(evidence_class), code="HEALTH_EVIDENCE_CLASS_UNKNOWN")
         if evidence_class == COMPOSED_RECOMPUTATION:       # the composed label is earned by a typed verifier result bound to THIS subject/digest/levels, never asserted by label alone
             from ..tracker.verification.verification_result import SCOPE_MATERIALIZATION, COMPOSED_VERIFIER_ID, split_levels, result_is_self_consistent, issued_by_verifier_run
@@ -456,9 +459,30 @@ class TrackerCore:
         if not _int(at) or at < 0 or not _int(max_age) or max_age <= 0: raise Refusal("interval", code="HEALTH_INTERVAL_INVALID")
         if not all(isinstance(x, str) and x for x in (subject, version, verifier_id, result_digest)): raise Refusal("binding", code="HEALTH_BINDING_INCOMPLETE")
         if l2_requirement == "NOT_APPLICABLE_BY_GOVERNED_DEFINITION" and not definition_ref: raise Refusal("definition proof", code="NOT_APPLICABLE_NEEDS_DEFINITION_PROOF")
-        self._commit(lambda st: (None, ("HEALTH", {"subject": subject, "version": version, "req": l2_requirement, "l2": l2_status, "l1": l1, "at": at, "max_age": max_age,
-                                                    "verifier_id": verifier_id, "result_digest": result_digest, "definition_ref": definition_ref or "", "evidence_class": evidence_class,
-                                                    "basis": self._basis(st, subject)})))
+        promotable = l2_status == "PASS" and l1 != "FAIL"
+        if token is not None and not (_int(token) and token > 0): raise Refusal("token", code="HEALTH_TOKEN_INVALID")
+        def decide(st):
+            if token is not None and promotable and self._superseded(st, subject, token): raise Refusal(subject, code="VERIFICATION_SUPERSEDED")      # R57 amendment 7: judged against the EXACT head the append lands on (HeadMismatch revalidates), never a precheck
+            return None, ("HEALTH", {"subject": subject, "version": version, "req": l2_requirement, "l2": l2_status, "l1": l1, "at": at, "max_age": max_age,
+                                     "verifier_id": verifier_id, "result_digest": result_digest, "definition_ref": definition_ref or "", "evidence_class": evidence_class,
+                                     "basis": self._basis(st, subject), **({} if token is None else {"token": token})})
+        self._commit(decide)
+    @staticmethod
+    def _superseded(st, subject, token) -> bool:
+        """R57 amendment 7 (common health commit invariant): a completion may PROMOTE only if its evaluation's durable request is still the LATEST request/epoch/reactivation for the subject and no other Health record for the subject was committed after that request. A newer evaluation, an overlapping writer, a retry of the same evaluation, an epoch advance or a stale result all fail this test; a non-promoting record (FAIL / UNAVAILABLE) is never held back."""
+        h = st["health"].get(subject)
+        if st["reverify"].get(subject, 0) != token: return True
+        return h is not None and h["seq"] > token and not (type(h.get("token")) is int and h["token"] < token)          # a Health record after the request blocks, EXCEPT a late record of an OLDER tokened evaluation (it carries its own older token and says nothing about this one)
+    def reaffirm_health(self, subject: str, token: int) -> bool:
+        """R57 amendment 7: after a verification that only OBSERVED (a cold recovery records no timed result) and found the stored scope VERIFIED, re-assert the Health record that stood immediately BEFORE `token` (identical evidence: same at / max_age / digest / class; nothing new is timed or invented). Applied only if `token` is still the latest request for the subject and no Health record followed it; otherwise False and the subject stays UNKNOWN. No earlier Health record -> False."""
+        if not (_int(token) and token > 0): raise Refusal("token", code="HEALTH_TOKEN_INVALID")
+        def decide(st):
+            if self._superseded(st, subject, token): return False, None
+            prior = self._replay(token - 1)["health"].get(subject)
+            if prior is None: return False, None
+            body = {k: v for k, v in prior.items() if k not in ("seq", "plane", "token")}; body["basis"] = self._basis(st, subject)
+            return True, ("HEALTH", body)
+        return self._commit(decide)
 
     def reverify(self, subject: str, version: str, verifier, now: int, l2_requirement: str, max_age: int, definition_ref: str = None):
         """Re-verification trigger path: RUNS the supplied verifier (callable(subject, version) -> (l1, l2, result_digest)) and records its result. Binding this to the real L2 recomputation
@@ -482,7 +506,7 @@ class TrackerCore:
         p = self._replay()["passes"].get(pass_id); return None if p is None else dict(p)
     def request_reverification(self, subject: str, trigger: str):
         if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
-        self._commit(lambda st: (None, ("REVERIFY_REQUESTED", {"key": subject, "trigger": trigger})))
+        return self._commit(lambda st: (st.seq + 1, ("REVERIFY_REQUESTED", {"key": subject, "trigger": trigger})))          # R57 amendment 7: returns the seq of THIS request = the evaluation TOKEN a conditional completion must present
 
     def due_for_reverification(self, subjects, now: int, versions: dict = None) -> list:
         """versions: optional {subject: expected_version}. Health recorded for a DIFFERENT version never satisfies the expected one (it is ABSENT for that version) and never suppresses needed work."""
