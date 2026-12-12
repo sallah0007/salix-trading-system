@@ -1,7 +1,9 @@
 """Negative controls for the R57 Registry candidate substrate (Batch 1). NOT collected by pytest (no test_ prefix).
 
 Each mutation removes or weakens ONE protection in a candidate source file, runs the candidate test files WITHOUT -x, and is classified:
-  CAUGHT_INTENDED   at least one of the mutation's NAMED intended tests failed by an assertion failure (the protection's own test)
+  CAUGHT_INTENDED   at least one of the mutation's NAMED intended tests (resolved to EXACT identities file::Class::name) failed and EVERY failing intended identity failed by an assertion failure
+  CAUGHT_INTENDED_BY_DECLARED_ERROR   the intended identities failed by an escaped exception (or by assertion for some and exception for others) and EXPECTED_KIND declares exactly that kind for this mutation
+  KIND_MISMATCH     the observed per-run kind of the intended failures differs from the declared one (the sweep FAILS: the table no longer describes the evidence)
   CAUGHT_OTHER      tests failed but none of the intended ones (the sweep FAILS: the intended test does not protect what it claims to)
   INFRA             collection/import/syntax/internal error, a timeout or a missing pytest (the sweep FAILS: not evidence)
   SURVIVED          every test passed (the sweep FAILS)
@@ -11,7 +13,7 @@ Run:  python tests/trk_stage_a/mutation_sweep_r57_registry_candidate.py         
 import hashlib, os, re, shutil, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PKG = os.path.join(ROOT, "stage_a", "tracker", "registry_candidate_synthetic")
-TESTS = ["test_r57_registry_candidate_%s.py" % n for n in ("golden", "codec", "checkers", "store", "isolation", "manifest", "legacy_controls", "batch1_repairs")]
+TESTS = ["test_r57_registry_candidate_%s.py" % n for n in ("golden", "codec", "checkers", "store", "isolation", "manifest", "legacy_controls", "batch1_repairs", "amend2")]
 def blob(p): return hashlib.sha1(open(p, "rb").read()).hexdigest()
 CH, OB, WI, ST, IF = (os.path.join(PKG, n) for n in ("checkers.py", "objects.py", "wire.py", "store.py", "interfaces.py"))
 SC = os.path.join(ROOT, "tests", "trk_stage_a", "r57_candidate_scan.py")
@@ -101,83 +103,132 @@ M = [
  ('trace A: own query type guard dropped', CH, '    if type(own_query) is not ContentRequest: return _fail("MALFORMED:MALFORMED_TYPE:own_query", h)\n', '', ['test_an_out_of_profile_own_query_is_a_labelled_fail_not_an_exception']),
  ('R0: digest type guard dropped', CH, '    if not (_hash32(operation_binding_digest) and _hash32(evidence_digest)): return ("MALFORMED_DIGEST", None)', '    pass', ['test_r0_with_none_digests_never_returns_a_record']),
  ('R0: committed record shape guard dropped', CH, '    if type(committed) is not tuple or len(committed) != 3 or not (_hash32(committed[0]) and _hash32(committed[1])): return ("MALFORMED_COMMITTED_RECORD", None)', '    pass', ['test_r0_with_none_digests_never_returns_a_record']),
- ('P9: missing/empty/duplicate vectors accepted', CH, '    if not (_well_formed_vector(cur) and _well_formed_vector(expected)): return False\n', '', ['test_missing_empty_and_duplicate_vectors_are_never_equal']),
+ ('P9: missing/empty/duplicate vectors accepted (vector validation dropped)', CH, '    for name, v in (("cur", cur), ("expected", expected)):\n        why = basis_vector_refusal(v)\n        if why is not None: return False, name + ":" + why\n', '', ['test_missing_empty_and_duplicate_vectors_are_never_equal']),
+ ('basis_vector_refusal: the EMPTY code dropped (the codec bound still refuses; the typed code is the protection)', CH, '    if len(es) == 0: return "EMPTY"\n', '', ['test_codes_are_stable_and_distinct_for_the_distinct_defects']),
  ('P-diagnostics: order_live labelled as P3', CH, '"order_live": "P5_ORDER_LIVE"', '"order_live": "P3_CONFIG_GENERATION"', ['test_the_predicate_diagnostics_are_labelled_as_the_spec_table_and_P2_P3_P4_are_separate']),
  ('store: checked freeze ignores the stored S2', ST, '        if not (ev.result_digest == oe.s2_result_digest and ev.s2_delivery_digest == oe.s2_delivery_digest == sdd): raise StoreError("S2_EVIDENCE_NOT_THE_FROZEN_INPUT_HELD"', '        if False: raise StoreError("S2_EVIDENCE_NOT_THE_FROZEN_INPUT_HELD"', ['test_a_changed_challenge_retry_is_a_safe_hold_with_no_overwrite_and_no_pointer']),
  ('scanner: own directory skipped by bare prefix', SC, '(own_dir and (rel == own_dir or rel.startswith(own_dir.rstrip(os.sep) + os.sep)))', '(own_dir and rel.startswith(own_dir))', ['test_a_sibling_directory_named_like_the_package_is_not_skipped']),
+ ('basis_vector_refusal: codec encode check dropped (P9 amendment 2)', CH, '    try: BasisVector(tuple(es)).encode()\n    except CodecError as e: return "MALFORMED:" + e.code\n', '', ['test_every_malformed_vector_is_refused_with_a_typed_code_never_equal_and_never_a_throw', 'test_codes_are_stable_and_distinct_for_the_distinct_defects']),
+ ('basis_vector_refusal: exact entry types dropped (P9 amendment 2)', CH, 'if not all(type(e.journal_id) is bytes and type(e.head_hash) is bytes and type(e.epoch) is int and type(e.seq) is int for e in es): return "MALFORMED_ENTRY_TYPE"\n', 'pass\n', ['test_every_malformed_vector_is_refused_with_a_typed_code_never_equal_and_never_a_throw', 'test_codes_are_stable_and_distinct_for_the_distinct_defects']),
+ ('exact_heads_compare: the expected vector is not validated (P9 amendment 2)', CH, 'for name, v in (("cur", cur), ("expected", expected)):', 'for name, v in (("cur", cur),):', ['test_every_malformed_vector_is_refused_with_a_typed_code_never_equal_and_never_a_throw']),
+ ('store checked freeze: the Trace B consistency result is ignored', ST, '        if not r.ok: raise StoreError("FREEZE_CHECK_FAILED:" + str(r.code), "the consistency checks did not pass; no pointer written")\n', '', ['test_empty_canonical_query_and_foreign_package_write_no_pointer_though_the_old_primitive_would', 'test_the_check_runs_before_the_pointer_for_every_trace_b_contradiction']),
+ ('store checked freeze: the build key is not derived from the held binding', ST, 'key = build_id_key(OperationBinding.decode(binding_bytes).build_id)', 'key = "BLD-OTHER"', ['test_valid_chain_freezes_under_the_derived_key_and_the_retry_is_idempotent_and_verifies', 'test_another_build_key_is_not_selectable_and_a_foreign_binding_cannot_freeze_this_evidence']),
+
 ]
 
 def git(*a): return subprocess.run(["git", *a], capture_output=True, text=True, cwd=ROOT).stdout.strip()
-ERROR_OK = ("trace A: wrong-type bytes guard dropped", "trace B: wrong-type bytes guard dropped", "trace C: wrong-type bytes guard dropped",
-            "trace C: replay visibility parse outside the CodecError handler", "store: payload type not validated before hashing",
-            "trace A: own query encode outside the CodecError handler", "trace A: own query type guard dropped")
+EXPECTED_KIND = {          # mutation name -> 'error' | 'both'; any mutation not listed is expected to be caught by ASSERTION only. Compared with the per-run observation of EVERY intended identity (KIND_MISMATCH in either direction), never used as an allow-list. Values observed on the exact head (6 entries).
+    "store: pointer value type/length not validated on write": "both",                      # FileStore and InMemoryStore: escaped TypeError; the duck-typed backend test: assertion
+    "store: payload type not validated before hashing": "error",
+    "trace C: replay visibility parse outside the CodecError handler": "error",
+    "trace C: wrong-type bytes guard dropped": "error",
+    "trace A: own query encode outside the CodecError handler": "error",
+    "basis_vector_refusal: exact entry types dropped (P9 amendment 2)": "both",
+}
 def _kind(message, text):
     """Assertion failure versus an exception that escaped the code under test (or the test). `message` is the junit failure message."""
     first = (message or text or "").strip().splitlines()[0] if (message or text) else ""
     token = first.split(":", 1)[0].strip()
     if first.startswith("assert ") or token in ("AssertionError", "assert") or first.startswith("Failed: DID NOT RAISE"): return "assertion"
     return "error:" + (token or "unknown")
+def _identity(classname, name):
+    """file::Class::name from a junit `classname` (dotted module path, then the class) and a test name; parametrization is dropped."""
+    parts = (classname or "").split("."); cls = parts[-1] if parts and parts[-1][:1].isupper() else ""; mod = parts[-2] if cls else (parts[-1] if parts else "")
+    return "%s.py::%s%s" % (mod, cls + "::" if cls else "", (name or "").split(" ")[0].split("[")[0])
+class Run:
+    """One pytest run as EVIDENCE: rc, per-identity outcome ('pass' | 'skipped' | 'assertion' | 'error:<Type>'), the collection/setup errors, and whether a junit report was produced."""
+    def __init__(self, rc, outcomes, errors, summary, have_report): self.rc, self.outcomes, self.errors, self.summary, self.have_report = rc, outcomes, errors, summary, have_report
 def pytest():
-    """Runs the candidate test files once. Returns (rc, failures, errors, summary) where failures = [(function_name, kind)] taken from the junit report (EXACT function identity, assertion/error separated)."""
     import xml.etree.ElementTree as ET
     fd, xml = tempfile.mkstemp(suffix=".xml"); os.close(fd)
     try:
         r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=no", "-rfE", "--junitxml=" + xml] + [os.path.join(ROOT, "tests", "trk_stage_a", t) for t in TESTS], capture_output=True, text=True, cwd=ROOT, timeout=900)
-        failures, errors = [], [l for l in r.stdout.splitlines() if l.startswith("ERROR ")]
+        outcomes, errors = {}, [l for l in r.stdout.splitlines() if l.startswith("ERROR ")]
         try: tree = ET.parse(xml)
         except Exception: tree = None
         if tree is not None:
             for tc in tree.getroot().iter("testcase"):
-                name = (tc.get("name") or "").split(" ")[0].split("[")[0]
+                ident = _identity(tc.get("classname"), tc.get("name")); kind = "pass"
                 for ch in tc:
-                    if ch.tag == "failure": failures.append((name, _kind(ch.get("message"), ch.text)))
-                    elif ch.tag == "error": errors.append("ERROR " + name)
+                    if ch.tag == "failure": kind = _kind(ch.get("message"), ch.text)
+                    elif ch.tag == "error": errors.append("ERROR " + ident); kind = "error:setup"
+                    elif ch.tag == "skipped": kind = "skipped"
+                if ident in outcomes and outcomes[ident] != kind: errors.append("ERROR duplicate identity with different outcomes " + ident)       # a substituted/duplicated report entry is not evidence
+                outcomes[ident] = kind
         elif r.returncode not in (0,): errors.append("ERROR no junit report")
         summary = [l for l in r.stdout.splitlines() if re.search(r"\d+ (passed|failed)", l)]
-        return r.returncode, failures, errors, (summary[-1] if summary else r.stdout[-300:] + r.stderr[-300:])
+        return Run(r.returncode, outcomes, errors, summary[-1] if summary else r.stdout[-300:] + r.stderr[-300:], tree is not None)
     finally:
         try: os.unlink(xml)
         except OSError: pass
 def known_tests():
-    """EXACT function names of every collected test in the candidate files (an intended name that is not one of them is a defect of the sweep table, not a catch)."""
+    """EXACT identities (file::Class::name) of every collected test in the candidate files."""
     r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--collect-only"] + [os.path.join(ROOT, "tests", "trk_stage_a", t) for t in TESTS], capture_output=True, text=True, cwd=ROOT, timeout=300)
-    return {l.split("::")[-1].split("[")[0].strip() for l in r.stdout.splitlines() if "::" in l}
-def classify(m_expected, rc, failures, errors, name=""):
-    if rc == 0: return "SURVIVED"
-    if rc != 1 or errors or not failures: return "INFRA"
-    hit = [(n, k) for n, k in failures if n in m_expected]                    # exact function identity, never a substring
-    if any(k == "assertion" for _, k in hit): return "CAUGHT_INTENDED"
-    if hit: return "CAUGHT_INTENDED" if name in ERROR_OK else "CAUGHT_INTENDED_BY_ERROR"      # the intended test failed, but by an escaped exception: acceptable only where the protection IS "no exception escapes"
-    return "CAUGHT_OTHER"
+    out = set()
+    for l in r.stdout.splitlines():
+        if "::" not in l: continue
+        f, *rest = l.strip().split("::"); out.add("%s::%s" % (os.path.basename(f), "::".join(x.split("[")[0] for x in rest)))
+    return out
+def resolve(intended, collected):
+    """Maps each bare intended function name to ALL collected identities with that name (the store tests run under two backends); an unmatched name is a table defect. Returns (ids, unknown)."""
+    ids, unknown = [], []
+    for n in intended:
+        hit = sorted(i for i in collected if i.split("::")[-1] == n)
+        if hit: ids += hit
+        else: unknown.append(n)
+    return ids, unknown
+def classify(intended_ids, run, name=""):
+    """Returns (class, detail). Fail closed: no junit report, an intended identity absent from the report (substituted/not run) or skipped is INFRA, not a catch."""
+    if run.rc == 0: return "SURVIVED", ""
+    if run.rc != 1 or run.errors or not run.have_report: return "INFRA", "rc=%s %s" % (run.rc, "; ".join(run.errors[:2]))
+    missing = [i for i in intended_ids if i not in run.outcomes]
+    if missing: return "INFRA", "EVIDENCE_MISSING " + missing[0]
+    skipped = [i for i in intended_ids if run.outcomes[i] == "skipped"]
+    if skipped: return "INFRA", "INTENDED_SKIPPED " + skipped[0]
+    hit = {i: run.outcomes[i] for i in intended_ids if run.outcomes[i] not in ("pass", "skipped")}
+    if not hit: return ("CAUGHT_OTHER" if any(k not in ("pass", "skipped") for k in run.outcomes.values()) else "INFRA"), "no intended identity failed"
+    kinds = {"assertion" if k == "assertion" else "error" for k in hit.values()}; observed = "assertion" if kinds == {"assertion"} else ("error" if kinds == {"error"} else "both")
+    declared = EXPECTED_KIND.get(name, "assertion")
+    if observed != declared: return "KIND_MISMATCH", "observed %s, declared %s: %s" % (observed, declared, "; ".join("%s (%s)" % x for x in sorted(hit.items())[:3]))
+    return ("CAUGHT_INTENDED" if observed == "assertion" else "CAUGHT_INTENDED_BY_DECLARED_ERROR"), observed
+CAUGHT = ("CAUGHT_INTENDED", "CAUGHT_INTENDED_BY_DECLARED_ERROR")
 def main():
-    allow_dirty = "--allow-dirty" in sys.argv
+    allow_dirty = "--allow-dirty" in sys.argv; only = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")]          # --only=<substring> (repeatable) restricts the MUTATIONS run (a trial aid; the exact-head run uses none)
     paths = ["stage_a/tracker/registry_candidate_synthetic", "tests/trk_stage_a", "tools/r57_registry_golden.py"]
     dirty = git("status", "--porcelain", "--", *paths)
     print("PROVENANCE head=%s tree=%s" % (git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")))
     print("EXACT_HEAD_RUN = %s" % ("YES (candidate paths clean)" if not dirty else "NO (uncommitted changes in candidate paths)"))
     if dirty and not allow_dirty: print(dirty); print("refusing: uncommitted changes (use --allow-dirty for a pre-commit trial)"); return 2
     originals = {os.path.basename(p): blob(p) for p in (CH, OB, WI, ST, IF)}
-    kt = known_tests(); unknown = sorted({e for _, _, _, _, ex in M for e in ex if e not in kt})
-    if unknown: print("SWEEP TABLE DEFECT: intended test names that are not exact collected test functions:"); [print("  ", u) for u in unknown]; return 5
-    rc, failed, errors, summ = pytest(); print("BASELINE rc=%d %s" % (rc, summ))
-    if rc != 0: print("baseline is not clean: no mutation result can be trusted"); return 3
+    kt = known_tests(); resolved = {}; unknown = []
+    rows_to_run = [m for m in M if not only or any(o in m[0] for o in only)]
+    for row in M:
+        ids, unk = resolve(row[4], kt); resolved[row[0]] = ids; unknown += unk
+    if unknown or sorted(set(EXPECTED_KIND) - {m[0] for m in M}): print("SWEEP TABLE DEFECT: intended names that are not collected test functions, or EXPECTED_KIND entries naming no mutation:"); [print("  ", u) for u in sorted(set(unknown))]; return 5
+    base = pytest(); print("BASELINE rc=%d %s" % (base.rc, base.summary))
+    if base.rc != 0 or not base.have_report or base.errors or any(k != "pass" and k != "skipped" for k in base.outcomes.values()): print("baseline is not clean: no mutation result can be trusted"); return 3
+    unrun = sorted(i for ids in resolved.values() for i in ids if i not in base.outcomes or base.outcomes[i] != "pass")
+    if unrun: print("BASELINE does not pass every intended identity (skipped/absent):", unrun[:3]); return 3
     rows = []
-    for name, path, old, new, expected in M:
+    for name, path, old, new, expected in rows_to_run:
         src = open(path, encoding="utf-8").read()
         if src.count(old) != 1: rows.append((name, "INFRA", "pattern not unique/absent in " + os.path.basename(path))); continue
         before = blob(path); tmp = tempfile.mkdtemp(); backup = os.path.join(tmp, "orig"); shutil.copy2(path, backup)
         try:
             open(path, "w", encoding="utf-8").write(src.replace(old, new))
-            try: rc, failed, errors, summ = pytest(); cls = classify(expected, rc, failed, errors, name); named = ["%s (%s)" % x for x in failed if x[0] in expected][:2] or ["%s (%s)" % x for x in failed[:1]]
-            except subprocess.TimeoutExpired: cls, named = "INFRA", ["timeout"]
-            rows.append((name, cls, "; ".join(named) if named else summ))
+            try:
+                run = pytest(); cls, detail = classify(resolved[name], run, name)
+                fired = ["%s (%s)" % (i, run.outcomes[i]) for i in resolved[name] if run.outcomes.get(i) not in (None, "pass", "skipped")]
+                rows.append((name, cls, "; ".join(fired) if fired else detail or run.summary))
+            except subprocess.TimeoutExpired: rows.append((name, "INFRA", "timeout"))
         finally:
             shutil.copy2(backup, path); shutil.rmtree(tmp)
         if blob(path) != before: print("RESTORE FAILED for", name); return 4
-    for n, c, t in rows: print("%-16s %s  [%s]" % (c, n, t[:150]))
-    bad = [r for r in rows if r[1] != "CAUGHT_INTENDED"]
-    rc, failed, errors, summ = pytest(); print("\nFINAL BASELINE rc=%d %s" % (rc, summ))
+    for n, c, t in rows: print("%-34s %s  [%s]" % (c, n, t[:600]))
+    bad = [r for r in rows if r[1] not in CAUGHT]
+    fin = pytest(); rc = fin.rc; print("\nFINAL BASELINE rc=%d %s" % (rc, fin.summary))
     unchanged = all(blob(p) == originals[os.path.basename(p)] for p in (CH, OB, WI, ST, IF)); print("SOURCE HASHES UNCHANGED = %s" % unchanged)
-    print("%d mutations: %d CAUGHT_INTENDED, %d other" % (len(rows), len(rows) - len(bad), len(bad)))
+    byc = {c: sum(1 for r in rows if r[1] == c) for c in sorted({r[1] for r in rows})}
+    print("%d mutations: %d caught (%s), %d other" % (len(rows), len(rows) - len(bad), ", ".join("%s=%d" % x for x in byc.items()), len(bad)))
     return 0 if (not bad and rc == 0 and unchanged) else 1
 if __name__ == "__main__": sys.exit(main())

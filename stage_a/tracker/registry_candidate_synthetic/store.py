@@ -104,6 +104,19 @@ class CandidateEvidenceStore:
         except CodecError as e: raise StoreError("CORRUPT", e.code)
         if not (ev.result_digest == oe.s2_result_digest and ev.s2_delivery_digest == oe.s2_delivery_digest == sdd): raise StoreError("S2_EVIDENCE_NOT_THE_FROZEN_INPUT_HELD", "stored S2 differs from the delivery the evidence names; nothing overwritten, pointer not advanced")
         return self.freeze_attempt_pointer(build_id, evidence_digest)
+    def freeze_attempt_pointer_after_checks(self, binding_bytes, evidence_digest, originating_evidence):
+        """The CHECKED freeze path: the low-level `freeze_attempt_pointer` / `freeze_attempt_pointer_checked` are NOT a full freeze (they accept an empty canonical query, a foreign package, or any build id). Here the build key is DERIVED from the held operation binding (never supplied) and the whole available Trace B consistency check (binding, package hash, canonical query bytes and digest, result/delivery/companion digests, origin, read-class rules, frozen-evidence match) runs over the STORED S2 and operation evidence BEFORE any pointer is written. Any hold or refusal leaves no pointer and overwrites nothing. Candidate consistency only: B9-B11 authority checks stay HELD, this grants nothing, and it is not an atomic commit (I-ATOM-1 held)."""
+        from .checkers import trace_b                       # lazy: checkers never imports the store, so the module graph stays one-way
+        if type(binding_bytes) is not bytes: raise StoreError("MALFORMED_KEY", "binding_bytes must be bytes")
+        _hash(evidence_digest, "evidence_digest")
+        try: key = build_id_key(OperationBinding.decode(binding_bytes).build_id)
+        except CodecError as e: raise StoreError("CORRUPT", e.code)
+        oe_bytes = self.get_operation_evidence(evidence_digest.hex())
+        try: oe = OperationEvidence.decode(oe_bytes)
+        except CodecError as e: raise StoreError("CORRUPT", e.code)
+        r = trace_b(binding_bytes=binding_bytes, expected_operation_binding_digest=sha(binding_bytes), s2_evidence_bytes=self.get_s2_evidence(oe.operation_binding_digest), operation_evidence_bytes=oe_bytes, frozen_pointer_value=evidence_digest, originating_evidence=originating_evidence)
+        if not r.ok: raise StoreError("FREEZE_CHECK_FAILED:" + str(r.code), "the consistency checks did not pass; no pointer written")
+        return self.freeze_attempt_pointer_checked(key, evidence_digest)
     def read_attempt_pointer(self, build_id):
         _build_id(build_id); got = self._b.get(self._k("attempt-evidence", build_id))
         if got is None: return None

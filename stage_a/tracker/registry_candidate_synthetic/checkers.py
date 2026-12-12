@@ -29,17 +29,31 @@ def satisfies(act, req):
         if e.seq == q.seq and e.head_hash != q.head_hash: return False
     return True
 
-def _well_formed_vector(v):
-    """A basis vector for an EXACT comparison: a non-empty collection of `Basis` entries with each journal id exactly once. Anything else (absent, empty, a duplicate journal id, a foreign entry type) is not comparable."""
-    es = _entries(v)
-    return len(es) > 0 and all(type(e) is Basis for e in es) and len({e.journal_id for e in es}) == len(es)
+def basis_vector_refusal(v):
+    """Typed, non-raising validation of a basis vector for an EXACT comparison, by the SAME rules the wire encode applies (1..8 entries, strictly ascending unique journal ids, exact `bytes` ids and 32-byte hashes, exact `int` epoch and seq in uint64). Returns None when comparable, else a stable code: ABSENT, EMPTY, NOT_A_VECTOR, FOREIGN_ENTRY, MALFORMED_ENTRY_TYPE, or MALFORMED:<codec code>. A comparison never runs over a vector the codec would refuse (head_hash None, seq True, reversed or nine journals, an unhashable bytearray journal id)."""
+    if v is None: return "ABSENT"
+    try: es = _entries(v)
+    except TypeError: return "NOT_A_VECTOR"
+    if len(es) == 0: return "EMPTY"
+    if not all(type(e) is Basis for e in es): return "FOREIGN_ENTRY"
+    if not all(type(e.journal_id) is bytes and type(e.head_hash) is bytes and type(e.epoch) is int and type(e.seq) is int for e in es): return "MALFORMED_ENTRY_TYPE"
+    try: BasisVector(tuple(es)).encode()
+    except CodecError as e: return "MALFORMED:" + e.code
+    return None
+
+def _well_formed_vector(v): return basis_vector_refusal(v) is None
+
+def exact_heads_compare(cur, expected):
+    """P9 as a TYPED result: (equal, refusal). `refusal` is None when both vectors were comparable (then `equal` is the exact journal/epoch/seq/hash comparison for every expected journal; surplus journals in `cur` are not compared - the fork scan is separate), else the stable code of the first vector that was not comparable ('cur:<code>' / 'expected:<code>'). An unusable vector is never 'equal'."""
+    for name, v in (("cur", cur), ("expected", expected)):
+        why = basis_vector_refusal(v)
+        if why is not None: return False, name + ":" + why
+    c = {e.journal_id: e for e in _entries(cur)}
+    return all(c.get(q.journal_id) == q for q in _entries(expected)), None
 
 def exact_heads_equal(cur, expected):
-    """P9: journal, epoch, seq AND hash equal for every expected journal. Equality of supplied values only. FAIL CLOSED: an absent or empty vector on either side is not 'equal' (two missing vectors prove nothing), and a vector that names one journal twice is
-    ambiguous (a last-writer-wins dictionary must never decide which entry counts), so both are False. Surplus journals in `cur` are not compared (this is the lower-level pairwise rule; the fork scan is separate)."""
-    if not (_well_formed_vector(cur) and _well_formed_vector(expected)): return False
-    c = {e.journal_id: e for e in _entries(cur)}
-    return all(c.get(q.journal_id) == q for q in _entries(expected))
+    """Boolean view of `exact_heads_compare` (P9): an absent, empty, duplicate, foreign or codec-malformed vector on either side is False, never a throw and never 'equal' (two missing vectors prove nothing)."""
+    return exact_heads_compare(cur, expected)[0]
 
 def is_fork_pair(a, b):
     return a.journal_id == b.journal_id and a.epoch == b.epoch and a.seq == b.seq and a.head_hash != b.head_hash
