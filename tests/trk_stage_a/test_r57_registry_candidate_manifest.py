@@ -74,7 +74,7 @@ class SweepExpectations(unittest.TestCase):
         import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
         names = set()
         for f in sw.TESTS: names |= {n for _, n in defined_tests(f)}
-        self.assertGreaterEqual(len(sw.M), 97)
+        self.assertGreaterEqual(len(sw.M), 103)
         for name, path, old, new, expected in sw.M:
             self.assertTrue(expected, name); self.assertNotEqual(old, new, name)
             for e in expected: self.assertIn(e, names, (name, e))              # R57 item 5: EXACT test identity (a truncated prefix used to match any longer name)
@@ -108,7 +108,9 @@ class SweepExpectations(unittest.TestCase):
         self.assertEqual(sw._kind("AssertionError: 1 != 2", ""), "assertion"); self.assertEqual(sw._kind("TypeError: x", ""), "error:TypeError"); self.assertEqual(sw._kind("Failed: DID NOT RAISE <class 'X'>", ""), "assertion")
         self.assertEqual(sw._kind("", "CodecError: boom"), "error:CodecError")
     def test_identities_are_exact_file_class_name_and_a_bare_name_resolves_to_every_backend(self):
-        sw = self.sw(); self.assertEqual(sw._identity("tests.trk_stage_a.test_x.Cls", "test_a[p1]"), "test_x.py::Cls::test_a"); self.assertEqual(sw._identity("tests.trk_stage_a.test_x", "test_a"), "test_x.py::test_a")
+        from unittest import mock
+        sw = self.sw()
+        with mock.patch.object(sw, "_MODULES", {"test_x"}): self.assertEqual(sw._identity("tests.trk_stage_a.test_x.Cls", "test_a[p1]"), "test_x.py::Cls::test_a"); self.assertEqual(sw._identity("tests.trk_stage_a.test_x", "test_a"), "test_x.py::test_a")
         col = {"f.py::InMemoryStore::test_k", "f.py::FileStore::test_k", "f.py::Other::test_kk"}
         self.assertEqual(sw.resolve(["test_k"], col), (["f.py::FileStore::test_k", "f.py::InMemoryStore::test_k"], [])); self.assertEqual(sw.resolve(["test_nope"], col), ([], ["test_nope"]))
     def drive(self, runs, expected=None):
@@ -141,6 +143,34 @@ class SweepExpectations(unittest.TestCase):
     def test_a_mutation_run_with_a_missing_report_is_infra_and_fails_the_sweep(self):
         sw = self.sw(); ID = "test_x.py::C::test_a"; R = sw.Run; ok = R(0, {ID: "pass"}, [], "clean", True)
         rc, out, probe = self.drive([ok, R(1, {}, [], "no report", False), ok]); self.assertEqual(rc, 1); self.assertIn("INFRA", out); self.assertEqual(probe, "VALUE = 1\n")
+    def test_junit_identities_must_be_authentic_and_outcomes_unambiguous(self):
+        import xml.etree.ElementTree as ET
+        from unittest import mock
+        sw = self.sw()
+        def tree(*cases):
+            root = ET.Element("testsuite")
+            for cn, name, kids in cases:
+                tc = ET.SubElement(root, "testcase", classname=cn, name=name)
+                for tag, msg in kids: ET.SubElement(tc, tag, message=msg)
+            return ET.ElementTree(root)
+        P = "tests.trk_stage_a.test_x."; F = ("failure", "AssertionError: 1 != 2"); E = ("failure", "KeyError: 'x'"); known = {"test_x.py::C::test_a", "test_x.py::C::test_b"}
+        with mock.patch.object(sw, "_MODULES", {"test_x"}):
+            ok, err = sw.parse_junit(tree((P + "C", "test_a", [F, F]), (P + "C", "test_b", [])), known); self.assertEqual((ok, err), ({"test_x.py::C::test_a": "assertion", "test_x.py::C::test_b": "pass"}, []))      # real forms: several failing subtests under one plain name
+            ok, err = sw.parse_junit(tree((P + "C", "test_a[p1]", [F]), (P + "C", "test_a [m] (i=1)", [F])), known); self.assertEqual((ok, err), ({"test_x.py::C::test_a": "assertion"}, []))      # real parameter and subtest forms resolve to the same test
+            self.assertEqual(sw.parse_junit(tree((P + "C", "test_a", [F, E])), known)[0], {"test_x.py::C::test_a": "error:KeyError"})                                                              # one escaped exception makes the test an error kind
+            for name, cases in (("alien classname aliasing the real one", [("alien.test_x.C", "test_a", [F])]), ("suffix after the name", [(P + "C", "test_a other", [F])]), ("unknown module", [("tests.trk_stage_a.test_y.C", "test_a", [F])]),
+                                ("skipped then failure in ONE testcase", [(P + "C", "test_a", [("skipped", "s"), F])]), ("failure then skipped", [(P + "C", "test_a", [F, ("skipped", "s")])]), ("setup error with a failure", [(P + "C", "test_a", [("error", "x"), F])]),
+                                ("identity not collected", [(P + "C", "test_zzz", [F])]), ("two entries, different outcomes", [(P + "C", "test_a", [F]), (P + "C", "test_a", [])])):
+                with self.subTest(case=name):
+                    ok, err = sw.parse_junit(tree(*cases), known); self.assertTrue(err, name); self.assertFalse(any(v == "assertion" for v in ok.values()) and name.startswith(("alien", "suffix", "skipped", "failure then")), (name, ok))
+    def test_an_ambiguous_testcase_is_never_credited_as_a_catch(self):
+        sw = self.sw(); ID = "test_x.py::C::test_a"; R = sw.Run
+        self.assertEqual(sw.classify([ID], R(1, {}, ["ERROR ambiguous outcome (skipped together with another result) " + ID], "", True))[0], "INFRA")
+        self.assertEqual(sw.classify([ID], R(1, {ID: "assertion"}, ["ERROR unauthentic test identity 'alien.test_x.C' 'test_a'"], "", True))[0], "INFRA")
+    def test_a_clean_run_must_contain_every_collected_test(self):
+        from unittest import mock
+        sw = self.sw(); ID = "test_x.py::C::test_a"; R = sw.Run
+        with mock.patch.object(sw, "_KNOWN", frozenset({ID, "test_x.py::C::test_b"})): self.assertIn("collected tests absent", sw.clean_run_defect([ID], R(0, {ID: "pass"}, [], "", True))); self.assertIsNone(sw.clean_run_defect([ID], R(0, {ID: "pass", "test_x.py::C::test_b": "pass"}, [], "", True)))
     def test_every_expected_kind_entry_names_a_real_mutation_with_a_non_default_kind(self):
         sw = self.sw(); self.assertEqual(sorted(set(sw.EXPECTED_KIND) - {m[0] for m in sw.M}), []); self.assertTrue(set(sw.EXPECTED_KIND.values()) <= {"error", "both"})
 

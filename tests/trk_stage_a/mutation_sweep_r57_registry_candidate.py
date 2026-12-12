@@ -13,22 +13,22 @@ Run:  python tests/trk_stage_a/mutation_sweep_r57_registry_candidate.py         
 import hashlib, os, re, shutil, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PKG = os.path.join(ROOT, "stage_a", "tracker", "registry_candidate_synthetic")
-TESTS = ["test_r57_registry_candidate_%s.py" % n for n in ("golden", "codec", "checkers", "store", "isolation", "manifest", "legacy_controls", "batch1_repairs", "amend2")]
+TESTS = ["test_r57_registry_candidate_%s.py" % n for n in ("golden", "codec", "checkers", "store", "isolation", "manifest", "legacy_controls", "batch1_repairs", "amend2", "amend3")]
 def blob(p): return hashlib.sha1(open(p, "rb").read()).hexdigest()
 CH, OB, WI, ST, IF = (os.path.join(PKG, n) for n in ("checkers.py", "objects.py", "wire.py", "store.py", "interfaces.py"))
 SC = os.path.join(ROOT, "tests", "trk_stage_a", "r57_candidate_scan.py")
 M = [
- ('satisfies: drop equal-sequence hash check', CH, '        if e.seq == q.seq and e.head_hash != q.head_hash: return False\n', '        pass\n', ['test_Y31_equal_sequence_different_hash_is_a_fork_not_a_stale']),
- ('satisfies: allow lower sequence', CH, 'if e is None or e.epoch != q.epoch or e.seq < q.seq: return False', 'if e is None or e.epoch != q.epoch: return False', ['test_lower_sequence_false_equal_exact_true_extra_journal_ok']),
+ ('satisfies: drop equal-sequence hash check', CH, '        if e.seq == r.seq and e.head_hash != r.head_hash: return False, None\n', '        pass\n', ['test_Y31_equal_sequence_different_hash_is_a_fork_not_a_stale']),
+ ('satisfies: allow lower sequence', CH, 'if e is None or e.epoch != r.epoch or e.seq < r.seq: return False, None', 'if e is None or e.epoch != r.epoch: return False, None', ['test_lower_sequence_false_equal_exact_true_extra_journal_ok']),
  ('exact_heads_equal: compare only sequence', CH, 'return all(c.get(q.journal_id) == q for q in snaps[1]), None', 'return all(c.get(q.journal_id) is not None and c[q.journal_id].seq == q.seq for q in snaps[1]), None', ['test_exact_heads_equal_needs_journal_epoch_seq_and_hash']),
  ('fork_scan: never reports a fork', CH, 'if is_fork_pair(a, b): return (a.journal_id, a.epoch, a.seq)', 'if False: return (a.journal_id, a.epoch, a.seq)', ['test_Y09_fork_is_found_in_every_compared_pair']),
- ('trace A: fork not rejected before STALE', CH, '    if fork_scan(*vectors) is not None: return "BASIS_FORK", held\n', '', ['test_A3_bounded_control_fork_rejected_before_stale']),
+ ('trace A: fork not rejected before STALE', CH, '    if fork is not None: return "BASIS_FORK", held\n', '', ['test_A3_bounded_control_fork_rejected_before_stale', 'test_y09_fork_precedence_is_preserved_including_a_same_response_conflict']),
  ('trace A: envelope binding to own request/challenge/reader dropped', CH, 'if (env.request_id, env.challenge, env.reader_context_digest) != (own_request_id, own_challenge, own_reader_digest): return _fail("A2_ENVELOPE_BINDING_MISMATCH", h)', '', ['test_A2_envelope_bound_to_this_consumers_request_challenge_and_reader']),
  ('trace A: visibility bytes comparison dropped', CH, 'if env.visibility_bytes != visibility_bytes: return _fail("A4_VISIBILITY_BYTES_MISMATCH", h)   # bytes to bytes', '', ['test_A4_visibility_bytes_compared_with_bytes_and_digests_with_digests']),
  ('trace A: result digest check dropped', CH, 'if result_digest(crd, vd, result_bytes) != env.result_digest: return _fail("A5_RESULT_DIGEST_MISMATCH", h)', '', ['test_A3_crd_derives_from_the_consumers_own_query_not_the_responders']),
  ('trace A: replay accepted as current', CH, 'if env.delivery_mode != 1 or pkg.origin_proof is not None: return _fail("A1_MODE_NOT_CURRENT", h)', '', ['test_A1_replay_or_origin_is_not_a_current_decision_input']),
  ('trace A: searched_scopes vs request dropped (Y-26)', CH, '        if tuple(x.key() for x in variant.searched_scopes) != tuple(x.key() for x in query.required_scopes): return "SEARCHED_SCOPES_NOT_REQUEST", held\n', '', ['test_Y26_absent_complete_must_search_exactly_the_requested_scopes_over_all_eras']),
- ('trace A: stale-but-satisfied allowed (Y-24)', CH, '        if satisfies(slot.vector, variant.required_basis): return "STALE_BUT_SATISFIED", held\n', '', ['test_Y24_stale_whose_actual_satisfies_required_is_refused']),
+ ('trace A: stale-but-satisfied allowed (Y-24)', CH, '        if satisfies(sv, req_b): return "STALE_BUT_SATISFIED", held\n', '', ['test_Y24_stale_whose_actual_satisfies_required_is_refused']),
  ('trace B: operation_evidence binding field not compared', CH, 'if not (obd == expected_operation_binding_digest == ev.operation_binding_digest == oe.operation_binding_digest)', 'if not (obd == expected_operation_binding_digest == ev.operation_binding_digest)', ['test_A1_supplied_digest_is_compared_with_the_operation_evidence_field_not_just_the_evidence_object']),
  ('trace B: origin attest check dropped', CH, 'if ev.origin_attest_bytes != origin_attest(obd, sdd): return _fail("ORIGIN_MISMATCH", h)', '', ['test_V19_missing_origin_attest_is_refused']),
  ('trace B: frozen pointer check dropped', CH, 'if oe.evidence_digest != frozen_pointer_value: return _fail("FROZEN_POINTER_MISMATCH", h)', '', ['test_frozen_pointer_must_equal_the_operation_evidence_digest']),
@@ -65,9 +65,9 @@ M = [
  ('shared: searched_scopes vs scope_heads rule dropped', OB, '    if variant.TAG == 3 and tuple(s.key() for s in variant.searched_scopes) != tuple(s.key() for s, _ in variant.scope_heads.items): raise CodecError("MALFORMED_CONSISTENCY", "searched_scopes differ from scope_heads")\n', '', ['test_companion_absent_complete_searched_scopes_must_match_scope_heads', 'test_Y26_absent_complete_internal_rules']),
  ('shared: visibility not sufficient for the query accepted', CH, '            if not all(x.key() in visible for x in query.required_scopes): return "VISIBILITY_INSUFFICIENT_FOR_QUERY", held\n', '', ['test_1a_restricted_visibility_that_does_not_cover_the_requested_scopes_is_insufficient']),
  ('shared: class/variant visibility rule dropped', CH, '    if (vis.cls == 0) != (variant.TAG in (7, 8)): return "VISIBILITY_CLASS_VARIANT", held\n', '', ['test_1d_found_with_class0_visibility_is_rejected_on_every_path']),
- ('shared: stored min_basis not enforced for non-stale variants', CH, 'elif slot.vector is not None and query.min_basis is not None and not satisfies(slot.vector, query.min_basis): return "MIN_BASIS_NOT_SATISFIED", held', 'elif False: pass', ['test_1d_non_stale_variant_must_satisfy_the_stored_min_basis']),
- ('shared: stale required_basis vs min_basis dropped', CH, '        if variant.required_basis != query.min_basis: return "STALE_REQUIRED_BASIS_NOT_MIN_BASIS", held\n', '', ['test_1d_stale_required_basis_must_equal_the_stored_min_basis']),
- ('shared: fork scan omits min_basis and AT basis', CH, 'vectors = [slot.vector, query.min_basis, query.basis_at, getattr(variant, "required_basis", None)]', 'vectors = [slot.vector, getattr(variant, "required_basis", None)]', ['test_1c_stored_min_basis_fork_is_rejected_by_B_and_C_as_well_as_A', 'test_1c_a_fork_against_the_stored_at_basis_is_also_rejected']),
+ ('shared: stored min_basis not enforced for non-stale variants', CH, 'elif sv is not None and qmin is not None and not satisfies(sv, qmin): return "MIN_BASIS_NOT_SATISFIED", held', 'elif False: pass', ['test_1d_non_stale_variant_must_satisfy_the_stored_min_basis']),
+ ('shared: stale required_basis vs min_basis dropped', CH, '        if req_b != qmin: return "STALE_REQUIRED_BASIS_NOT_MIN_BASIS", held\n', '', ['test_1d_stale_required_basis_must_equal_the_stored_min_basis']),
+ ('shared: fork scan omits min_basis and AT basis', CH, 'fork, bad = fork_scan_checked(*snaps)', 'fork, bad = fork_scan_checked(snaps[0], snaps[3])', ['test_1c_stored_min_basis_fork_is_rejected_by_B_and_C_as_well_as_A', 'test_1c_a_fork_against_the_stored_at_basis_is_also_rejected']),
  ('trace B: stored query not used for structural validation', CH, '    code, extra = validate_result_against_query(stored_query, vis, variant, slot); h = h + extra\n    if code: return _fail(code, h)\n', '', ['test_1c_stored_min_basis_fork_is_rejected_by_B_and_C_as_well_as_A', 'test_1d_absent_scopes_must_equal_the_stored_query_scopes', 'test_1d_denial_variants_with_a_full_class_are_rejected_on_every_path', 'test_1d_found_with_class0_visibility_is_rejected_on_every_path', 'test_1d_non_stale_variant_must_satisfy_the_stored_min_basis', 'test_1d_stale_required_basis_must_equal_the_stored_min_basis', 'test_1d_stale_whose_actual_basis_already_satisfies_the_requirement_is_rejected']),
  ('trace C: read_authorized not a required input', CH, 'replay_reader_digest=replay_reader_digest,\n                 read_authorized=read_authorized)', 'replay_reader_digest=replay_reader_digest)', ['test_read_authorization_has_three_distinct_states_and_a_supplied_true_is_never_authentication', 'test_every_parameter_of_trace_c_is_covered_by_an_absence_hold']),
  ('trace C: denied read authorization still passes', CH, '    if read_authorized is False: return _fail("UNAUTHORIZED", h)\n', '', ['test_read_authorization_has_three_distinct_states_and_a_supplied_true_is_never_authentication']),
@@ -99,7 +99,7 @@ M = [
  ('B: current read class with an AT query accepted', CH, '    if env.read_class == 1 and stored_query.basis_at is not None: return _fail("B5_CURRENT_READ_CLASS_WITH_AT_QUERY", h)', '    pass', ['test_an_AT_query_delivered_as_class_1_fails_in_A_and_now_also_in_B_and_C']),
  ('B: replay read class accepted on an original', CH, '    if env.read_class == 3: return _fail("B5_ORIGINAL_READ_CLASS_IS_REPLAY", h)', '    pass', ['test_class_3_on_an_original_is_refused_and_class_2_is_a_named_hold_with_no_freshness_claim']),
  ('B: read class 2 hold dropped', CH, '    if env.read_class == 2: h = h + [("read_class_2_semantics_not_specified_no_freshness_claimed", HELD)]', '    pass', ['test_class_3_on_an_original_is_refused_and_class_2_is_a_named_hold_with_no_freshness_claim']),
- ('trace A: own query encode outside the CodecError handler', CH, '    try: own_query_bytes = own_query.encode()                         # an out-of-profile own query (e.g. selector_kind=55) is a labelled FAIL, never an escaped exception\n    except CodecError as e: return _fail("MALFORMED:" + e.code, h)', '    own_query_bytes = own_query.encode()', ['test_an_out_of_profile_own_query_is_a_labelled_fail_not_an_exception']),
+ ('trace A: own query encode outside the CodecError handler', CH, '    try:\n        own_query_bytes = own_query.encode()                          # ONE encoding, over a shape that holds no iterator or stateful container; an out-of-profile own query (e.g. selector_kind=55) is a labelled FAIL, never an escaped exception\n        own_query = ContentRequest.decode(own_query_bytes)            # the SAME canonical request is used for the digest AND every check below\n        if own_query.encode() != own_query_bytes: return _fail("MALFORMED:QUERY_NOT_CANONICAL", h)\n    except CodecError as e: return _fail("MALFORMED:" + e.code, h)\n', '    own_query_bytes = own_query.encode()                          # ONE encoding, over a shape that holds no iterator or stateful container; an out-of-profile own query (e.g. selector_kind=55) is a labelled FAIL, never an escaped exception\n    own_query = ContentRequest.decode(own_query_bytes)            # the SAME canonical request is used for the digest AND every check below\n    if own_query.encode() != own_query_bytes: return _fail("MALFORMED:QUERY_NOT_CANONICAL", h)\n', ['test_an_out_of_profile_own_query_is_a_labelled_fail_not_an_exception']),
  ('trace A: own query type guard dropped', CH, '    if type(own_query) is not ContentRequest: return _fail("MALFORMED:MALFORMED_TYPE:own_query", h)\n', '', ['test_an_out_of_profile_own_query_is_a_labelled_fail_not_an_exception']),
  ('R0: digest type guard dropped', CH, '    if not (_hash32(operation_binding_digest) and _hash32(evidence_digest)): return ("MALFORMED_DIGEST", None)', '    pass', ['test_r0_with_none_digests_never_returns_a_record']),
  ('R0: committed record shape guard dropped', CH, '    if type(committed) is not tuple or len(committed) != 3 or not (_hash32(committed[0]) and _hash32(committed[1])): return ("MALFORMED_COMMITTED_RECORD", None)', '    pass', ['test_r0_with_none_digests_never_returns_a_record']),
@@ -114,8 +114,15 @@ M = [
  ('store checked freeze: the Trace B consistency result is ignored', ST, '        if not r.ok: raise StoreError("FREEZE_CHECK_FAILED:" + str(r.code), "the consistency checks did not pass; no pointer written")\n', '', ['test_empty_canonical_query_and_foreign_package_write_no_pointer_though_the_old_primitive_would', 'test_the_check_runs_before_the_pointer_for_every_trace_b_contradiction']),
  ('store checked freeze: the build key is not derived from the held binding', ST, 'key = build_id_key(OperationBinding.decode(binding_bytes).build_id)', 'key = "BLD-OTHER"', ['test_valid_chain_freezes_under_the_derived_key_and_the_retry_is_idempotent_and_verifies', 'test_another_build_key_is_not_selectable_and_a_foreign_binding_cannot_freeze_this_evidence']),
 
- ('P9 snapshot: a non-list/tuple container (iterator) is accepted as a vector', CH, '    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"\n', '', ['test_distinct_generators_are_a_typed_refusal_never_equal', 'test_invalid_entries_containers_never_raise_and_are_typed']),
- ('P9 snapshot: BasisVector.entries is not read (the wrapper itself is validated as the container)', CH, 'es = v.entries if type(v) is BasisVector else v', 'es = v', ['test_valid_list_tuple_and_basisvector_controls_compare_exactly']),
+ ('P9 snapshot: a non-list/tuple container (iterator) is accepted as a vector', CH, '    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"\n    return tuple(es), None\n', '    return tuple(es), None\n', ['test_distinct_generators_are_a_typed_refusal_never_equal', 'test_invalid_entries_containers_never_raise_and_are_typed']),
+ ('P9 snapshot: BasisVector.entries is not read (the wrapper itself is validated as the container)', CH, 'es = v.entries if type(v) is BasisVector else v\n    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"\n    return tuple(es), None', 'es = v\n    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"\n    return tuple(es), None', ['test_valid_list_tuple_and_basisvector_controls_compare_exactly']),
+
+ ('relations: the typed container check is dropped (an iterator is consumed and compared)', CH, '    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"\n    es = tuple(es)\n', '    es = tuple(es)\n', ['test_untyped_containers_are_typed_refusals_never_iterated_never_raised', 'test_one_snapshot_a_stateful_vector_is_read_at_most_once_per_call']),
+ ('relations: duplicate journals accepted (last-wins)', CH, '        if es is not None and not _unique_ids(es): return None, None, name + ":DUPLICATE_JOURNAL"\n', '        pass\n', ['test_duplicate_different_sequence_journals_are_refused_in_either_order_never_last_wins']),
+ ('relations: a malformed vector is skipped by the fork scan', CH, '        if why is not None: return None, "vector[%d]:%s" % (i, why)\n', '        if why is not None: continue\n', ['test_untyped_containers_are_typed_refusals_never_iterated_never_raised', 'test_one_snapshot_a_stateful_vector_is_read_at_most_once_per_call']),
+ ('relations: no requirement no longer satisfied', CH, '    if q is None: return True, None\n', '    if q is None: return False, None\n', ['test_none_none_and_the_legitimate_controls']),
+ ('trace A: own query shape validation dropped', CH, '    q_why = _query_shape_defect(own_query)\n    if q_why: return _fail("MALFORMED:MALFORMED_TYPE:own_query." + q_why, h)\n', '', ['test_a_stateful_min_basis_never_passes_and_never_raises', 'test_invalid_query_forms_are_typed_fails_not_escaped_errors']),
+ ('trace A: min_basis must be an exact BasisVector dropped', CH, 'type(v) is not BasisVector or _typed_entries(v)[1] is not None', '_typed_entries(v)[1] is not None', ['test_invalid_query_forms_are_typed_fails_not_escaped_errors']),
 ]
 
 def git(*a): return subprocess.run(["git", *a], capture_output=True, text=True, cwd=ROOT).stdout.strip()
@@ -126,6 +133,10 @@ EXPECTED_KIND = {          # mutation name -> 'error' | 'both'; any mutation not
     "trace C: wrong-type bytes guard dropped": "error",
     "trace A: own query encode outside the CodecError handler": "error",
     "basis_vector_refusal: exact entry types dropped (P9 amendment 2)": "both",
+    "P9 snapshot: a non-list/tuple container (iterator) is accepted as a vector": "both",          # amendment 3, observed: the generator test asserts, the BasisVector(None/5/iter) container test escapes TypeError
+    "relations: the typed container check is dropped (an iterator is consumed and compared)": "both",          # one test escapes TypeError from the consumed iterator, the one-snapshot test asserts
+    "trace A: own query shape validation dropped": "both",          # the stateful-min_basis test asserts, the invalid-forms test escapes TypeError
+    "trace A: min_basis must be an exact BasisVector dropped": "error",          # a bare list as min_basis escapes AttributeError (no .encode) from the codec boundary
 }
 def _kind(message, text):
     """Assertion failure versus an exception that escaped the code under test (or the test). `message` is the junit failure message."""
@@ -133,30 +144,47 @@ def _kind(message, text):
     token = first.split(":", 1)[0].strip()
     if first.startswith("assert ") or token in ("AssertionError", "assert") or first.startswith("Failed: DID NOT RAISE"): return "assertion"
     return "error:" + (token or "unknown")
+_NAME = re.compile(r"^(\w+)(?:\[[^\]]*\])?(?: \[.*\])?(?: \(.*\))?$")
+_MODULES = None
 def _identity(classname, name):
-    """file::Class::name from a junit `classname` (dotted module path, then the class) and a test name; parametrization is dropped."""
-    parts = (classname or "").split("."); cls = parts[-1] if parts and parts[-1][:1].isupper() else ""; mod = parts[-2] if cls else (parts[-1] if parts else "")
-    return "%s.py::%s%s" % (mod, cls + "::" if cls else "", (name or "").split(" ")[0].split("[")[0])
+    """file::Class::name from a junit `classname` and a test `name`, or None when the pair is NOT an authentic identity. The classname must be EXACTLY `tests.trk_stage_a.<one of TESTS' modules>[.<Class>]` (a lookalike such as `alien.test_x.C` is not the same test), and the name must be a plain test name optionally followed by a real parameter `[...]` or subtest `[...]`/`(...)` form; any other suffix ('test_a other') is not that test."""
+    mods = _MODULES if _MODULES is not None else {t[:-3] for t in TESTS}
+    m = re.match(r"^tests\.trk_stage_a\.(\w+?)(?:\.([A-Z]\w*))?$", classname or ""); n = _NAME.match(name or "")
+    if not m or not n or m.group(1) not in mods: return None
+    return "%s.py::%s%s" % (m.group(1), (m.group(2) + "::") if m.group(2) else "", n.group(1))
+def parse_junit(tree, known=None):
+    """(outcomes, errors) from a parsed junit tree. Fail closed: an unauthentic identity, an identity the collection did not report (when `known` is given), a testcase whose children contradict each other (skipped AND failure/error, or both a failure and a setup error), and two testcase entries with different outcomes for one identity are each an ERROR; none is ever credited as a catch."""
+    outcomes, errors = {}, []
+    for tc in tree.getroot().iter("testcase"):
+        ident = _identity(tc.get("classname"), tc.get("name"))
+        if ident is None: errors.append("ERROR unauthentic test identity %r %r" % (tc.get("classname"), tc.get("name"))); continue
+        if known is not None and ident not in known: errors.append("ERROR identity not in the collection " + ident); continue
+        kinds = []
+        for ch in tc:
+            if ch.tag == "failure": kinds.append(_kind(ch.get("message"), ch.text))
+            elif ch.tag == "error": kinds.append("error:setup")
+            elif ch.tag == "skipped": kinds.append("skipped")
+        if "skipped" in kinds and len(set(kinds)) > 1: errors.append("ERROR ambiguous outcome (skipped together with another result) " + ident); continue
+        if "error:setup" in kinds and len(set(kinds)) > 1: errors.append("ERROR ambiguous outcome (setup error together with a failure) " + ident); continue
+        errs = [k for k in kinds if k.startswith("error:")]; kind = errs[0] if errs else (kinds[0] if kinds else "pass")      # one escaped exception anywhere in a test makes it an ERROR kind; otherwise every child is an assertion
+        if kind == "error:setup": errors.append("ERROR " + ident)
+        if ident in outcomes and outcomes[ident] != kind: errors.append("ERROR duplicate identity with different outcomes " + ident)
+        outcomes[ident] = kind
+    return outcomes, errors
 class Run:
     """One pytest run as EVIDENCE: rc, per-identity outcome ('pass' | 'skipped' | 'assertion' | 'error:<Type>'), the collection/setup errors, and whether a junit report was produced."""
     def __init__(self, rc, outcomes, errors, summary, have_report): self.rc, self.outcomes, self.errors, self.summary, self.have_report = rc, outcomes, errors, summary, have_report
+_KNOWN = None          # the exact collected identities, set by `main` before the first run (None only in a unit double)
 def pytest():
     import xml.etree.ElementTree as ET
     fd, xml = tempfile.mkstemp(suffix=".xml"); os.close(fd)
     try:
         r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=no", "-rfE", "--junitxml=" + xml] + [os.path.join(ROOT, "tests", "trk_stage_a", t) for t in TESTS], capture_output=True, text=True, cwd=ROOT, timeout=900)
-        outcomes, errors = {}, [l for l in r.stdout.splitlines() if l.startswith("ERROR ")]
+        errors = [l for l in r.stdout.splitlines() if l.startswith("ERROR ")]; outcomes = {}
         try: tree = ET.parse(xml)
         except Exception: tree = None
         if tree is not None:
-            for tc in tree.getroot().iter("testcase"):
-                ident = _identity(tc.get("classname"), tc.get("name")); kind = "pass"
-                for ch in tc:
-                    if ch.tag == "failure": kind = _kind(ch.get("message"), ch.text)
-                    elif ch.tag == "error": errors.append("ERROR " + ident); kind = "error:setup"
-                    elif ch.tag == "skipped": kind = "skipped"
-                if ident in outcomes and outcomes[ident] != kind: errors.append("ERROR duplicate identity with different outcomes " + ident)       # a substituted/duplicated report entry is not evidence
-                outcomes[ident] = kind
+            outcomes, perr = parse_junit(tree, _KNOWN); errors += perr
         elif r.returncode not in (0,): errors.append("ERROR no junit report")
         summary = [l for l in r.stdout.splitlines() if re.search(r"\d+ (passed|failed)", l)]
         return Run(r.returncode, outcomes, errors, summary[-1] if summary else r.stdout[-300:] + r.stderr[-300:], tree is not None)
@@ -198,6 +226,9 @@ def clean_run_defect(intended_ids, run):
     if run.rc != 0 or not run.have_report or run.errors: return "rc=%s have_report=%s errors=%s" % (run.rc, run.have_report, "; ".join(run.errors[:2]))
     bad = [(i, run.outcomes.get(i, "MISSING")) for i in intended_ids if run.outcomes.get(i) != "pass"]
     if bad: return "intended identity not passed: %s=%s" % bad[0]
+    if _KNOWN is not None:
+        absent = sorted(_KNOWN - set(run.outcomes))
+        if absent: return "collected tests absent from the run: %s (+%d)" % (absent[0], len(absent) - 1)
     other = [i for i, k in run.outcomes.items() if k not in ("pass", "skipped")]
     if other: return "failing test in a clean run: " + other[0]
     return None
@@ -210,7 +241,8 @@ def main():
     print("EXACT_HEAD_RUN = %s" % ("YES (candidate paths clean)" if not dirty else "NO (uncommitted changes in candidate paths)"))
     if dirty and not allow_dirty: print(dirty); print("refusing: uncommitted changes (use --allow-dirty for a pre-commit trial)"); return 2
     originals = {os.path.basename(p): blob(p) for p in (CH, OB, WI, ST, IF)}
-    kt = known_tests(); resolved = {}; unknown = []
+    global _KNOWN
+    kt = known_tests(); _KNOWN = frozenset(kt); resolved = {}; unknown = []
     rows_to_run = [m for m in M if not only or any(o in m[0] for o in only)]
     for row in M:
         ids, unk = resolve(row[4], kt); resolved[row[0]] = ids; unknown += unk
