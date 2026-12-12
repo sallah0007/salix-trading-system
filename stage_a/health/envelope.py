@@ -3,6 +3,7 @@ Source: Drive 1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk (read read-only; conn
 classes live in a governed registry this repository does not have; thresholds, flap limits and critical-set membership are DEFERRED by the
 source, so none is invented. News/Context Health has no governed profile home yet (source G): that blocks first FW/ML execution and is not
 solved here. Health evidence never becomes control (H: BLOCK != CONTROL)."""
+import math
 import json
 from ..errors import Refusal
 from ..timestamps import is_ts
@@ -60,6 +61,7 @@ def exact_equal(a, b):
         if type(x) is not type(y): return False
         if type(x) is list: return len(x) == len(y) and all(eq(p, q) for p, q in zip(x, y))
         if type(x) is dict: return set(x) == set(y) and all(eq(x[k], y[k]) for k in x)
+        if type(x) is float: return x == y and math.copysign(1.0, x) == math.copysign(1.0, y)          # R57 amendment 3 item 4: 0.0 and -0.0 are equal as numbers but DIFFERENT exact values (their canonical text and integrity digest differ); an admitted finite float keeps its sign through every exact readback
         return x == y
     return eq(a, b)
 
