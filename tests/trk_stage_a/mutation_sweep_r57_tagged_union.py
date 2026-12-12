@@ -1,11 +1,74 @@
-"""Guard-removal sweep for the R57 tagged-union exact-type family (Coder-authored, CODER_AUTHORED_EXECUTION). Runs in a TEMP COPY of the working tree, never in place. Baseline first; each mutant replaces ONE guard
-(pattern must match exactly once, else PATTERN_MISSING = not executed) and the focused files must FAIL on an assertion for KILLED_ASSERTION. A surviving mutant exits non-zero.  Usage: python3 tests/trk_stage_a/mutation_sweep_r57_tagged_union.py"""
-import subprocess, shutil, sys, os, tempfile
-_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_tmp = tempfile.mkdtemp(prefix="r57_tag_sweep_")
-for _d in ("stage_a", "tests", "tracker_component", "tracker_identity", "population", "tools"):
-    if os.path.isdir(os.path.join(_root, _d)): shutil.copytree(os.path.join(_root, _d), os.path.join(_tmp, _d))
-os.chdir(_tmp)
+"""Guard-removal sweep for the R57 tagged-union exact-type family (Coder-authored, CODER_AUTHORED_EXECUTION). Runs ONLY in a TEMP COPY of the working tree (never in place; removed on every exit path).
+ORDER: (1) an unmutated BASELINE must pass (rc 0, tests ran, 0 failures/errors) - otherwise NO mutant is executed and the run FAILS; (2) each mutant replaces ONE guard (pattern must match exactly once, else PATTERN_MISSING = not executed).
+CLASSIFICATION uses the pytest return code and the junit XML (structured), never the console summary line:
+  SURVIVED          rc 0, same test count as baseline, no failures.
+  KILLED_ASSERTION  >=1 testcase failed with an ASSERTION-class failure (message 'assert ...' / 'AssertionError...' / 'Failed: DID NOT RAISE ...') and NO collection/setup/internal error.
+  KILLED_EXCEPTION  failures exist but none is assertion-class (e.g. TypeError inside a test): detected, but NOT assertion evidence.
+  ERROR             any <error> element (collection/setup), rc not in (0,1), missing/unparseable junit, or a test count that differs from baseline.
+  TIMEOUT           the subprocess exceeded the limit.   PATTERN_MISSING  not executed.
+Overall success (exit 0) requires: baseline passing AND every mutant KILLED_ASSERTION. Usage: python3 tests/trk_stage_a/mutation_sweep_r57_tagged_union.py"""
+import subprocess, shutil, sys, os, tempfile, xml.etree.ElementTree as ET
+from collections import Counter
+
+ASSERTION, EXCEPTION = "KILLED_ASSERTION", "KILLED_EXCEPTION"
+
+def failure_class(message):
+    """-> ('assertion'|'exception', class-token) from the first line of a junit <failure> message."""
+    first = (message or "").split("\n", 1)[0].strip()
+    if first == "assert" or first.startswith("assert ") or first.startswith("AssertionError") or first.startswith("Failed: DID NOT RAISE"):
+        return "assertion", first.split(":", 1)[0] if first.startswith(("AssertionError", "Failed")) else "assert"
+    return "exception", (first.split(":", 1)[0] or "?")[:60]
+
+def summarize_junit(path):
+    """-> dict(tests, failures, errors, skipped, assertion_failures, exception_failures, classes) or None when absent/unparseable."""
+    try: root = ET.parse(path).getroot()
+    except Exception: return None
+    tests = fails = errs = skips = 0; a = x = 0; classes = Counter()
+    for tc in root.iter("testcase"):
+        tests += 1
+        for c in tc:
+            if c.tag == "failure":
+                fails += 1; kind, cls = failure_class(c.get("message")); classes[cls] += 1
+                if kind == "assertion": a += 1
+                else: x += 1
+            elif c.tag == "error": errs += 1; classes["<error:" + (c.get("message") or "")[:40].split("\n")[0] + ">"] += 1
+            elif c.tag == "skipped": skips += 1
+    return dict(tests=tests, failures=fails, errors=errs, skipped=skips, assertion_failures=a, exception_failures=x, classes=dict(classes))
+
+def run_pytest(cwd, files, timeout, junit):
+    """-> (returncode|None, timed_out, stdout_tail)"""
+    try:
+        r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "ignore", "--junitxml=" + junit, *files], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))   # -B: a same-size same-second mutant must never run from a stale .pyc
+        return r.returncode, False, (r.stdout or "")[-400:]
+    except subprocess.TimeoutExpired: return None, True, ""
+
+def classify(rc, timed_out, summ, baseline_tests):
+    if timed_out: return "TIMEOUT"
+    if summ is None or rc not in (0, 1): return "ERROR"
+    if summ["errors"] or summ["tests"] != baseline_tests or summ["tests"] == 0: return "ERROR"
+    if rc == 0: return "SURVIVED" if summ["failures"] == 0 else "ERROR"
+    if summ["failures"] == 0: return "ERROR"                       # rc 1 without a recorded failure is not a kill
+    return ASSERTION if summ["assertion_failures"] >= 1 else EXCEPTION
+
+def run_sweep(work, files, mutants, timeout=600):
+    """work: an ALREADY-COPIED tree (mutated in place there, restored in finally). -> (baseline_ok, baseline_summary, results[list of dict])."""
+    jb = os.path.join(work, "_baseline.xml"); rc, to, tail = run_pytest(work, files, timeout, jb); bs = summarize_junit(jb)
+    ok = (not to) and rc == 0 and bs is not None and bs["tests"] > 0 and bs["failures"] == 0 and bs["errors"] == 0
+    base = dict(rc=rc, timed_out=to, summary=bs, ok=ok)
+    results = []
+    if not ok:
+        return False, base, [dict(name=n, status="NOT_EXECUTED_BASELINE_NOT_PASSING") for n, *_ in mutants]
+    for i, (name, f, old, new) in enumerate(mutants):
+        p = os.path.join(work, f); src = open(p).read()
+        if src.count(old) != 1: results.append(dict(name=name, status="PATTERN_MISSING", matches=src.count(old))); continue
+        open(p, "w").write(src.replace(old, new)); jm = os.path.join(work, "_m%d.xml" % i)
+        try: rc, to, tail = run_pytest(work, files, timeout, jm); summ = summarize_junit(jm)
+        finally: open(p, "w").write(src)
+        results.append(dict(name=name, status=classify(rc, to, summ, bs["tests"]), rc=rc, summary=summ))
+    return True, base, results
+
+def overall_ok(baseline_ok, results): return bool(baseline_ok) and bool(results) and all(r["status"] == ASSERTION for r in results)
+
 FILES=["tests/trk_stage_a/test_r57_tagged_union_exact_type_family.py","tests/trk_stage_a/test_r57_tagged_union_arity_parity.py","tests/trk_stage_a/test_r57_tagged_union_readback_callers.py","tests/trk_stage_a/test_schema_annex.py","tests/trk_stage_a/test_r27_binding.py"]
 M=[
 ("independent._tagged exact tuple/str tag","stage_a/schema/independent.py",'if type(v) is not tuple or not v or type(v[0]) is not str: raise ValueError("tag")','if not v: raise ValueError("tag")'),
@@ -25,20 +88,19 @@ M=[
 ("producer _effective exact-str tag STEP","stage_a/schema/objects.py",'if type(tag) is str and tag == "STEP" and len(e) == 2:','if tag == "STEP" and len(e) == 2:'),
 ("producer _effective INTERVAL arity","stage_a/schema/objects.py",'tag == "INTERVAL" and len(e) == 3:','tag == "INTERVAL":'),
 ]
-res=[]
-for name,f,old,new in M:
-    src=open(f).read()
-    if src.count(old)!=1: res.append((name,"PATTERN_MISSING")); continue
-    open(f,"w").write(src.replace(old,new))
-    try:
-        r=subprocess.run([sys.executable,"-m","pytest","-q","-x","-p","no:cacheprovider","-W","ignore",*FILES],capture_output=True,text=True,timeout=600)
-        out=r.stdout
-        st="SURVIVED" if r.returncode==0 else ("KILLED_ASSERTION" if (" failed" in out and "error" not in out.split("\n")[-2]) else "KILLED_OTHER/ERROR")
-    finally: open(f,"w").write(src)
-    res.append((name,st))
-base=subprocess.run([sys.executable,"-m","pytest","-q","-p","no:cacheprovider",*FILES],capture_output=True,text=True).stdout.strip().split("\n")[-1]
-print("BASELINE:",base)
-for n,s in res: print(s,"|",n)
 
-shutil.rmtree(_tmp, ignore_errors=True)
-sys.exit(0 if all(r[1]=="KILLED_ASSERTION" for r in res) else 1)
+def main():
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    tmp = tempfile.mkdtemp(prefix="r57_tag_sweep_"); code = 1
+    try:
+        for d in ("stage_a", "tests", "tracker_component", "tracker_identity", "population", "tools"):
+            if os.path.isdir(os.path.join(root, d)): shutil.copytree(os.path.join(root, d), os.path.join(tmp, d))
+        bok, base, res = run_sweep(tmp, FILES, M)
+        print("BASELINE_FIRST ok=%s rc=%s summary=%s" % (base["ok"], base["rc"], base["summary"]))
+        for r in res: print("%-18s | %-52s | rc=%s | %s" % (r["status"], r["name"], r.get("rc"), r.get("summary") or {k: v for k, v in r.items() if k not in ("name", "status")}))
+        print("EXECUTED %d / KILLED_ASSERTION %d" % (sum(1 for r in res if r["status"] not in ("PATTERN_MISSING", "NOT_EXECUTED_BASELINE_NOT_PASSING")), sum(1 for r in res if r["status"] == ASSERTION)))
+        code = 0 if overall_ok(bok, res) else 1
+    finally: shutil.rmtree(tmp, ignore_errors=True)
+    return code
+
+if __name__ == "__main__": sys.exit(main())
