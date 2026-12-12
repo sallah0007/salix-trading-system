@@ -82,8 +82,11 @@ class ColdRecovery(unittest.TestCase):
     def _blocked_cases(self):
         wrong = [x + 1 for x in self.base_series]
         def hide(rig):
-            orig = rig.store.list_prefix; rig.store.list_prefix = lambda p: [] if p.startswith(SV.STORED_PREFIX) else orig(p); return lambda: setattr(rig.store, "list_prefix", orig)
-        return (("source altered", lambda: self.si(wrong), None), ("fetch returns None", lambda: self.si(None, lambda ref: None), None), ("fetch raises", lambda: self.si(None, lambda ref: 1 / 0), None), ("segment list hidden", lambda: self.si(self.base_series), hide))
+            orig = rig.store.list_prefix; rig.store.list_prefix = lambda p: [] if p.startswith(SV.STORED_PREFIX) else orig(p)
+            lost = {k: rig.store._i._d.pop(k) for k in [k for k in rig.store._i._d if SV.LEDGER_PREFIX in k]}          # R57 amendment 7: the list alone no longer decides (the KNOWN-scope ledger written at persist still names the segment); this case is the list hidden AND the scope proof lost = no proof of any segment
+            def undo(): rig.store._i._d.update(lost); setattr(rig.store, "list_prefix", orig)
+            return undo
+        return (("source altered", lambda: self.si(wrong), None), ("fetch returns None", lambda: self.si(None, lambda ref: None), None), ("fetch raises", lambda: self.si(None, lambda ref: 1 / 0), None), ("segment list hidden and scope ledger lost", lambda: self.si(self.base_series), hide))
     def test_observed_failed_or_unavailable_required_evidence_blocks_new_FW_and_ML_immediately_and_across_repeated_restart(self):
         for name, mk, hider in self._blocked_cases():
             with self.subTest(case=name):

@@ -81,7 +81,7 @@ class L2(unittest.TestCase):
         r, d, rig, fk = self._go(stored_inputs=dict(bindings=b, fetch=lambda ref: SER, series_hash=H)); self.assertEqual(d, "DELIVERED")
         from stage_a.tracker import stored_values as SV
         for k in [k for k in rig.store._i._d if SV.STORED_PREFIX in k]: rig.store._i._d.pop(k)                                                      # the stored segment goes missing
-        v = SV.verify_all_stored_segments(journal=rig.journals.journal(fk.namespace()), store=rig.store, feature_key=fk, fetch=lambda ref: SER, series_hash=H); self.assertEqual((v["l2"], v["reason"]), ("UNAVAILABLE", "STORED_VALUES_ABSENT"))
+        v = SV.verify_all_stored_segments(journal=rig.journals.journal(fk.namespace()), store=rig.store, feature_key=fk, fetch=lambda ref: SER, series_hash=H); self.assertEqual((v["l2"], v["reason"]), ("UNAVAILABLE", "SEGMENT_UNAVAILABLE"))          # R57 amendment 7: the deleted segment was KNOWN (persisted), so its absence is UNAVAILABLE evidence for that known key (STORED_SEGMENT_ABSENT_BUT_KNOWN), not an empty scope
 from stage_a.coordination.lifecycle_framework import LifecycleFramework as LF, LifecyclePolicy as LP
 from stage_a.tracker.research_lineage import ResearchLineage
 from stage_a.tracker.registry_entry import build_registry_entry
