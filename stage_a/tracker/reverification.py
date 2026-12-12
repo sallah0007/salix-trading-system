@@ -68,11 +68,12 @@ def reverify_manifest(core, *, manifest, declared: dict, store, now: int, max_ag
         raise Refusal("producer-declared hashes are required and must come from the request record", code="DECLARED_HASHES_REQUIRED")
     _require_class(core, store)      # checked BEFORE any materialization write
     fk = FeatureKey(Scope(manifest.instrument, manifest.timeframe), manifest.feature_id, manifest.feature_version)
+    token = core.request_reverification(fk.key(), "SCHEDULED")          # R57 amendment 7: the durable evaluation token precedes every read; only the LATEST evaluation may promote
     raw = encode_manifest(manifest)
     rec = StatefulMaterializer(store).materialize(manifest, probe_for(raw))
     res = verify_materialization(store_get=lambda k: (lambda g: None if g is None else g[0])(store.get(k)), record=rec, declared=declared, expect_scope_key=fk.key())
     l1, l2 = split_levels(res)
-    core.record_verification(fk.key(), manifest.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res)
+    core.record_verification(fk.key(), manifest.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token)
     return res
 
 ACCEPTED_FIELDS = ("feature_key", "feature_version", "manifest_hash", "graph_hash", "program_hash", "materialization_hash")
@@ -95,14 +96,22 @@ def accepted_as_found(journal, store, feature_key):
         if isinstance(r, dict) and r.get("materialization_hash") == body["materialization_hash"] and r.get("feature_key") == feature_key.key() and r.get("feature_version") == feature_key.feature_version: rec, state = r, "ACCEPTED_RECORD_AS_FOUND"
     return body, rec, state, declared
 
-def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: int):
+def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: int, record: bool = True, token: int = None):
     """Verifies the ACCEPTED materialization AS FOUND (R34). The subject is the journal's CANONICAL_ACCEPTED record for `feature_key` (identifiers.FeatureKey) and the exact verified materialization record it names by `materialization_hash`;
     the three hashes the verifier compares against come from THAT accepted record, never from a caller manifest, so a different manifest under the same feature key/version cannot pass or be pinned. Nothing is rebuilt or overwritten: an absent,
     unparseable, unbound (record hash / feature key / version differ from the acceptance) or altered record, or altered manifest bytes, is verified as found and yields FAIL evidence (NOT_HEALTHY), never repaired. No accepted record -> refusal (nothing to
     bind). Evidence class stays COMPOSED_RECOMPUTATION_SIMULATION (verifier authored, same author, not an appointed L2). Returns (result, 'ACCEPTED_RECORD_AS_FOUND' | 'ACCEPTED_RECORD_UNBOUND_OR_ABSENT')."""
     _require_class(core, store)
+    if token is None: token = core.request_reverification(feature_key.key(), "SCHEDULED")          # R57 amendment 7: durable request BEFORE any read; the prior pass can never stand while this evaluation runs, and only the LATEST evaluation may promote
     body, rec, state, declared = accepted_as_found(journal, store, feature_key)
     res = verify_materialization(store_get=lambda key: (lambda g: None if g is None else g[0])(store.get(key)), record=rec, declared=declared, expect_scope_key=feature_key.key())
     l1, l2 = split_levels(res)
-    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res)
+    if record:
+        from .stored_scope import scope_known
+        if l2 == "PASS" and l1 != "FAIL" and scope_known(store, body["materialization_hash"]) is not False: return res, state          # R57 amendment 7: a REQUIRED stored-value scope exists (or cannot be read): the prototype PASS is NOT health evidence for this subject and is never recorded as promotable; the stored-value maintenance owns the final record (the request above keeps the subject UNKNOWN meanwhile, across a crash or restart)
+        record_accepted_result(core, res, feature_key, now, max_age, token)
     return res, state
+def record_accepted_result(core, res, feature_key, now: int, max_age: int, token):
+    """The ONE Core record of a prototype recomputation result, conditional on the caller's evaluation `token` (`Core.record_verification(token=...)`)."""
+    l1, l2 = split_levels(res)
+    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token)

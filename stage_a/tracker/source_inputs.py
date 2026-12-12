@@ -67,7 +67,7 @@ def _bits_finite(x):
     """INDEPENDENT finite test on the IEEE-754 binary64 bit pattern (exponent field != all ones); deliberately does not use the evaluator's or producer's helper. Frozen Parent p90: every operator input must be finite BEFORE evaluation."""
     return ((struct.unpack(">Q", struct.pack(">d", x))[0] >> 52) & 0x7FF) != 0x7FF
 
-def verify_source_values(*, journal, store, feature_key, bindings, fetch, series_hash, expected_output=None, _found=None) -> dict:
+def verify_source_values(*, journal, store, feature_key, bindings, fetch, series_hash, expected_output=None) -> dict:
     """Generic accepted source-VALUE verification under the existing schemas, with INDEPENDENT recomputation.
     After the as-found accepted binding: for every declared input, `fetch(ref)` supplies the actual value series (list of binary64 floats; None = unresolved) and the binding hash must equal `series_hash(series)` - the
     series HASH ENCODING is not defined by any source read, so it is a CALLER-SUPPLIED callable and nothing is invented here. All series must have the same length. The accepted manifest is then evaluated over the
@@ -77,7 +77,10 @@ def verify_source_values(*, journal, store, feature_key, bindings, fetch, series
     if not isinstance(bindings, dict) or not callable(fetch) or not callable(series_hash): raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
     bindings = snap_bindings(bindings)
     if bindings is None: raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
-    names, raw, p, why = _as_found(journal, store, feature_key) if _found is None else _found          # a caller that already holds the ONE as-found snapshot passes it (no second, possibly different, read)
+    return _verify_values(_as_found(journal, store, feature_key), bindings, fetch, series_hash, expected_output)          # the PUBLIC verification is always AS FOUND: it takes its own snapshot and accepts no caller-supplied one (R57 amendment 7 item 5)
+def _verify_values(found, bindings, fetch, series_hash, expected_output=None) -> dict:
+    """One-read INTERNAL form: the caller already holds ONE as-found snapshot `found` = (names, accepted_artifact, program, why) taken by `_as_found` / `_as_found_full` in the same evaluation. Not a public entry point; the public `verify_source_values` is authoritative."""
+    names, raw, p, why = found[:4]
     base = {"stream_verified": False, "provider_vintage_clock_proof": "HELD", "recomputed": None, "matches_expected": None}
     if names is None: return dict(base, overall="FAIL", reason=why, inputs={}, extra=())
     out, series = {}, {}

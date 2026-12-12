@@ -8,10 +8,10 @@ from ..errors import Refusal, IntegrityFailure
 from ..storage.byte_primitives import canonical_bytes, domain_hash
 from .materialization.stateful_materializer import IncrementalEvaluator, _bits
 from .reverification import accepted_as_found, strict_load
+from .stored_scope import STORED_PREFIX
 from . import source_inputs as SI
 from ..storage.authority_class import authority_class_of, SIMULATION, QUALIFIED
 VERIFIER_ID = "tracker.stored_values.verify_stored_values"
-STORED_PREFIX = "candidate/stored-values/"
 def segment_id(bindings) -> str:
     """R38 L2 SCOPE: the stored series is scoped to ONE source segment/window = the exact bound input set (ref + content hash per named input). LABELLED CANDIDATE encoding (no D13 bytes): a later legitimate segment has different bound hashes, hence a different id and its own write-once record under the same accepted materialization."""
     if not _check_bindings(bindings): raise Refusal("bindings", code="STORED_VALUES_INPUTS_INVALID")
@@ -43,6 +43,7 @@ def persist_stored_values(*, journal, store, feature_key, bindings, fetch, serie
     vals = [_bits(inc.push({k: v[t] for k, v in series.items()})) for t in range(length)]
     rec = {"feature_key": feature_key.key(), "feature_version": feature_key.feature_version, "materialization_hash": body["materialization_hash"], "bindings": {n: dict(bindings[n]) for n in sorted(bindings)}, "values": vals}
     rec["segment_id"] = segment_id(bindings); data = canonical_bytes(rec); k = stored_values_key(body["materialization_hash"], rec["segment_id"])
+    if not note_known(store, body["materialization_hash"], {k}): raise Refusal(k, code="STORED_VALUES_SCOPE_NOT_RECORDABLE")          # R57 amendment 7: the REQUIRED scope is durably known BEFORE the segment exists (a lost write refuses the persist; a crash leaves a known-absent key = UNAVAILABLE, never a narrower scope)
     if not store.put_if_absent(k, data):
         got = store.get(k)
         if got is None or got[0] != data: raise IntegrityFailure("stored values for %s differ" % body["materialization_hash"])
@@ -61,7 +62,7 @@ def _verify_segment(found, journal, store, feature_key, bindings, raw, fetch, se
     if not (rec["materialization_hash"] == mh and rec["feature_key"] == feature_key.key() and rec["feature_version"] == feature_key.feature_version and rec["segment_id"] == segment_id(bindings)):
         return dict(base, overall="FAIL", reason="STORED_VALUES_NOT_BOUND_TO_ACCEPTED_MATERIALIZATION", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY")
     if rec["bindings"] != {n: dict(bindings[n]) for n in sorted(bindings)}: return dict(base, overall="FAIL", reason="STORED_INPUT_BINDINGS_DIFFER_FROM_SUPPLIED", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY")
-    v = SI.verify_source_values(journal=journal, store=store, feature_key=feature_key, bindings=bindings, fetch=fetch, series_hash=series_hash, _found=found[:4])
+    v = SI._verify_values(found, bindings, fetch, series_hash)
     if v["overall"] != "VERIFIED_RECOMPUTED":
         unavailable = any(s in ("UNRESOLVED", "MISSING") for s in v["inputs"].values())
         return dict(base, overall="UNAVAILABLE" if unavailable else "FAIL", reason="RECOMPUTATION_" + v["overall"] + ":" + v["reason"], l1="PASS", l2="UNAVAILABLE" if unavailable else "FAIL", health_effect="NOT_HEALTHY", inputs=v["inputs"])
@@ -84,68 +85,71 @@ def _require_same_class(core, journal, store):
     want = SIMULATION if core.simulation else QUALIFIED
     got = (authority_class_of(journal), authority_class_of(store))
     if got != (want, want): raise Refusal("core plane %s, journal %s, store %s" % ((want,) + got), code="STORED_VALUES_CLASS_MISMATCH")
-LEDGER_PREFIX = "candidate/stored-values-observed/"
-def ledger_key(mh): return "%s%s.json" % (LEDGER_PREFIX, mh)
-def read_ledger(store, mh):
-    """(set_of_segment_keys, etag) of segments ONCE OBSERVED not VERIFIED for this accepted materialization, or (None, None) when the ledger exists but is malformed (fail closed by the caller). A missing ledger is the empty set. The ledger only grows; a known failed/unavailable required scope is never forgotten because a provider list omits it."""
-    g = store.get(ledger_key(mh))
-    if g is None: return set(), None
-    v = strict_load(g[0]); pre = "%s%s/" % (STORED_PREFIX, mh)
-    if not (type(v) is dict and set(v) == {"keys"} and type(v["keys"]) is list and all(type(k) is str and k.startswith(pre) for k in v["keys"])): return None, g[1]
-    return set(v["keys"]), g[1]
-def note_unverified(store, mh, keys):
-    """Adds `keys` to the observed-not-verified ledger (grow-only, put_if_absent / put_if_match, bounded retries). Returns True when every key is recorded."""
-    keys = set(keys)
-    if not keys: return True
-    for _ in range(4):
-        cur, etag = read_ledger(store, mh)
-        if cur is None: return False
-        if keys <= cur: return True
-        data = canonical_bytes({"keys": sorted(cur | keys)})
-        if (store.put_if_absent(ledger_key(mh), data) if etag is None else store.put_if_match(ledger_key(mh), data, etag)): return True
-    return False
-def verify_all_stored_segments(*, journal, store, feature_key, fetch, series_hash) -> dict:
-    """R38 'compare stored values AS FOUND': enumerate EVERY stored segment under the accepted materialization, UNION every segment ever OBSERVED not verified (the ledger: no provider completeness guarantee is assumed), and verify each against its OWN recorded bindings. Each segment is read ONCE and that snapshot is the verified snapshot. VERIFIED only when at least one segment exists and every one is VERIFIED; a known segment that is now absent is UNAVAILABLE."""
+from .stored_scope import LEDGER_PREFIX, ledger_key, read_ledger, note_known, scope_known
+note_unverified = note_known          # historical name: the ledger is now the grow-only KNOWN scope (every segment listed, persisted, requested or observed), a superset of the failures it used to hold
+_RK = {"FAIL": 2, "UNAVAILABLE": 1}
+def _rank(o): return _RK.get(o, 0)
+def verify_all_stored_segments(*, journal, store, feature_key, fetch, series_hash, requested=None) -> dict:
+    """R38 'compare stored values AS FOUND': ONE enumeration of the REQUIRED scope = the segments the store LISTS UNION every segment ever known (`stored_scope`: persisted, listed, requested or observed; no provider completeness is assumed) UNION the `requested` segment (the caller's own bindings), each read ONCE and verified from the SAME bytes against its OWN recorded bindings (the requested segment against the SUPPLIED bindings). R57 amendment 7: the known scope is extended with everything observed here and, if that write is not durable (lost race, raising store, malformed ledger), the outcome can never be VERIFIED. `segments` keeps the file-name -> overall shape; detail is in `unverified_keys` and `by_key`."""
     base = dict(_BASE)
     if not (callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
+    requested = SI.snap_bindings(requested) if requested is not None else None
+    if requested is not None and not _check_bindings(requested): raise Refusal("bindings", code="STORED_VALUES_INPUTS_INVALID")
+    def non(overall, reason, l1="PASS", mh=None): return dict(base, overall=overall, reason=reason, l1=l1, l2=overall, health_effect="NOT_HEALTHY", segments={}, unverified_keys=[], materialization_hash=mh, by_key={})
     found = SI._as_found_full(journal, store, feature_key)
-    if found[0] is None: return dict(base, overall="UNAVAILABLE", reason=found[3], l1="FAIL", l2="UNAVAILABLE", health_effect="NOT_HEALTHY", segments={}, unverified_keys=[], materialization_hash=None)
+    if found[0] is None: return non("UNAVAILABLE", found[3], l1="FAIL")
     mh = found[4]["materialization_hash"]; led, _e = read_ledger(store, mh)
-    if led is None: return dict(base, overall="UNAVAILABLE", reason="STORED_VALUES_LEDGER_MALFORMED", l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY", segments={}, unverified_keys=[], materialization_hash=mh)
-    keys = sorted(set(store.list_prefix("%s%s/" % (STORED_PREFIX, mh))) | led)
-    if not keys: return dict(base, overall="UNAVAILABLE", reason="STORED_VALUES_ABSENT", l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY", segments={}, unverified_keys=[], materialization_hash=mh)
-    out = {}
+    if led is None: return non("UNAVAILABLE", "STORED_VALUES_LEDGER_MALFORMED", mh=mh)
+    try: listed = set(store.list_prefix("%s%s/" % (STORED_PREFIX, mh)))
+    except Exception: return non("UNAVAILABLE", "STORED_VALUES_LIST_UNAVAILABLE", mh=mh)
+    req_key = None if requested is None else stored_values_key(mh, segment_id(requested))
+    keys = sorted(listed | led | ({req_key} if req_key else set()))
+    if not keys: return non("UNAVAILABLE", "STORED_VALUES_ABSENT", mh=mh)
+    out, known = {}, set(listed | led)
     for k in keys:
-        got = store.get(k)
-        if got is None: out[k] = dict(base, overall="UNAVAILABLE", reason="STORED_SEGMENT_ABSENT_BUT_KNOWN", l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY"); continue
+        try: got = store.get(k)
+        except Exception: out[k] = dict(base, overall="UNAVAILABLE", reason="STORED_SEGMENT_UNREADABLE", l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY"); continue
+        if got is None:
+            out[k] = dict(base, overall="UNAVAILABLE", reason="STORED_SEGMENT_ABSENT_BUT_KNOWN" if k in known else "STORED_VALUES_ABSENT", l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY"); continue
+        known.add(k)
+        if k == req_key: out[k] = _verify_segment(found, journal, store, feature_key, requested, got[0], fetch, series_hash, base); continue
         rec = strict_load(got[0]); b = SI.snap_bindings(rec["bindings"]) if (type(rec) is dict and _segment_shape_ok(rec)) else None
         if b is None: out[k] = dict(base, overall="FAIL", reason="STORED_VALUES_UNPARSEABLE", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY"); continue
         if k != stored_values_key(mh, segment_id(b)) or rec["segment_id"] != segment_id(b) or rec["materialization_hash"] != mh or rec["feature_key"] != feature_key.key():      # R39: the ENUMERATED key/body/segment/accepted identity must agree; never follow another record
             out[k] = dict(base, overall="FAIL", reason="STORED_VALUES_KEY_BODY_SEGMENT_MISMATCH", l1="PASS", l2="FAIL", health_effect="NOT_HEALTHY"); continue
         out[k] = _verify_segment(found, journal, store, feature_key, b, got[0], fetch, series_hash, base)          # the SAME bytes that were enumerated
-    ov = [v["overall"] for v in out.values()]; overall = "FAIL" if "FAIL" in ov else "UNAVAILABLE" if "UNAVAILABLE" in ov else "VERIFIED_STORED_EQUALS_RECOMPUTED"
+    recorded = note_known(store, mh, known)
+    ov = [v["overall"] for v in out.values()]; overall = "FAIL" if "FAIL" in ov else "UNAVAILABLE" if "UNAVAILABLE" in ov else "VERIFIED_STORED_EQUALS_RECOMPUTED"; reason = "" if overall.startswith("VERIFIED") else "SEGMENT_" + overall
+    if overall.startswith("VERIFIED") and not recorded: overall, reason = "UNAVAILABLE", "STORED_VALUES_SCOPE_NOT_RECORDED"          # an observation whose scope could not be made durable is never a PASS
+    good = overall.startswith("VERIFIED")
     l1 = "FAIL" if any(v["l1"] == "FAIL" for v in out.values()) else "PASS"
-    return dict(base, overall=overall, reason="" if overall.startswith("VERIFIED") else "SEGMENT_" + overall, l1=l1, l2="PASS" if overall.startswith("VERIFIED") else overall, stored_values_compared=overall.startswith("VERIFIED"), health_effect="NONE_ASSERTED" if overall.startswith("VERIFIED") else "NOT_HEALTHY",
-                segments={k.rsplit("/", 1)[1]: v["overall"] for k, v in out.items()}, unverified_keys=sorted(k for k, v in out.items() if not v["overall"].startswith("VERIFIED")), materialization_hash=mh)
+    return dict(base, overall=overall, reason=reason, l1=l1, l2="PASS" if good else overall, stored_values_compared=good, health_effect="NONE_ASSERTED" if good else "NOT_HEALTHY",
+                segments={k.rsplit("/", 1)[1]: v["overall"] for k, v in out.items()}, unverified_keys=sorted(k for k, v in out.items() if not v["overall"].startswith("VERIFIED")), materialization_hash=mh, scope_recorded=recorded, by_key=out, requested_key=req_key)
 def _block_during_evaluation(core, subject):
-    """R57 amendment 6 item 2: BEFORE any source callback runs, the subject's earlier health evidence is superseded by a durable reverification request (existing Core mechanism), so a callback that re-enters a consumer, a crash mid-evaluation or an overlapping request can never see the PRIOR pass as current. The result recorded afterwards (later seq) is the only thing that can restore health."""
-    core.request_reverification(subject, "SCHEDULED")
-def record_stored_value_maintenance(core, *, journal, store, feature_key, bindings, fetch, series_hash, now, max_age) -> dict:
-    """One bounded maintenance call for the supplied segment. R57 amendment 6 item 1: the supplied segment can never make the subject healthy while ANOTHER known segment (listed, or ever observed not verified) is failed/unavailable: the recorded outcome is the worst of the supplied segment and the all-segment set. Digest = domain hash of the typed outcome. UNAVAILABLE/FAIL make the subject NOT HEALTHY in the Core's own calculation."""
-    _require_same_class(core, journal, store); _block_during_evaluation(core, feature_key.key())
-    r = verify_stored_values(journal=journal, store=store, feature_key=feature_key, bindings=bindings, fetch=fetch, series_hash=series_hash)
-    allv = verify_all_stored_segments(journal=journal, store=store, feature_key=feature_key, fetch=fetch, series_hash=series_hash)
-    if allv.get("materialization_hash"): note_unverified(store, allv["materialization_hash"], allv["unverified_keys"])
-    if r["overall"].startswith("VERIFIED") and not allv["overall"].startswith("VERIFIED"): r = dict(r, overall=allv["overall"], reason="SEGMENT_SET_" + allv["overall"] + ":" + allv["reason"], l1=allv["l1"], l2=allv["l2"], stored_values_compared=False, health_effect="NOT_HEALTHY", segments=allv["segments"])
+    """R57 amendment 6 item 2 / amendment 7: BEFORE any source callback runs, the subject's earlier health evidence is superseded by a durable reverification request (existing Core mechanism) and the request's seq is returned as the evaluation TOKEN: only the completion that presents the LATEST token may promote (Core `record_verification(token=...)`), so a callback that re-enters a consumer, a crash mid-evaluation, an overlapping or older evaluation can never see or restore a prior pass."""
+    return core.request_reverification(subject, "SCHEDULED")
+def record_stored_value_maintenance(core, *, journal, store, feature_key, bindings, fetch, series_hash, now, max_age, token=None) -> dict:
+    """One bounded maintenance call for the supplied segment. The supplied segment is verified INSIDE the one all-known-segment snapshot (one read per key), and the recorded outcome is the worst of the supplied segment and the rest of the scope, so the supplied segment can never make the subject healthy while ANOTHER known segment is failed/unavailable, and its own failure is always part of the known scope. `token` = the evaluation token of a caller that already requested (accept_and_publish); absent = this call issues its own request. Digest = domain-separated hash of the typed outcome."""
+    _require_same_class(core, journal, store)
+    if token is None: token = _block_during_evaluation(core, feature_key.key())
+    bindings = SI.snap_bindings(bindings)
+    if bindings is None or not _check_bindings(bindings): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
+    allv = verify_all_stored_segments(journal=journal, store=store, feature_key=feature_key, fetch=fetch, series_hash=series_hash, requested=bindings)
+    req = allv["by_key"].get(allv.get("requested_key"))
+    if req is None: r = dict(allv, stored_values_compared=False)
+    elif _rank(allv["overall"]) > _rank(req["overall"]) or (allv["overall"].startswith("VERIFIED") != req["overall"].startswith("VERIFIED")):
+        r = dict(req, overall=allv["overall"], reason="SEGMENT_SET_" + allv["overall"] + ":" + allv["reason"], l1=allv["l1"], l2=allv["l2"], stored_values_compared=False, health_effect="NOT_HEALTHY")
+    else: r = dict(req)
+    r.update(segments=allv["segments"], unverified_keys=allv["unverified_keys"], materialization_hash=allv["materialization_hash"], scope_recorded=allv.get("scope_recorded", False))
     digest = domain_hash("SALIX_STORED_VALUE_L2_V1", canonical_bytes({k: r[k] for k in ("overall", "reason", "l1", "l2", "stored_values_compared")}))
-    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", r["l2"], r["l1"], now, max_age, VERIFIER_ID, digest)
+    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", r["l2"], r["l1"], now, max_age, VERIFIER_ID, digest, token=token)
     return dict(r, result_digest=digest)
-def record_stored_value_maintenance_all(core, *, journal, store, feature_key, fetch, series_hash, now, max_age) -> dict:
-    _require_same_class(core, journal, store); _block_during_evaluation(core, feature_key.key())
+def record_stored_value_maintenance_all(core, *, journal, store, feature_key, fetch, series_hash, now, max_age, token=None) -> dict:
+    _require_same_class(core, journal, store)
+    if token is None: token = _block_during_evaluation(core, feature_key.key())
     r = verify_all_stored_segments(journal=journal, store=store, feature_key=feature_key, fetch=fetch, series_hash=series_hash)
-    if r.get("materialization_hash"): note_unverified(store, r["materialization_hash"], r["unverified_keys"])
     digest = domain_hash("SALIX_STORED_VALUE_L2_ALL_V1", canonical_bytes({k: r[k] for k in ("overall", "reason", "l1", "l2", "stored_values_compared", "segments")}))
-    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", r["l2"], r["l1"], now, max_age, VERIFIER_ID, digest)
+    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", r["l2"], r["l1"], now, max_age, VERIFIER_ID, digest, token=token)
     return dict(r, result_digest=digest)
 
 from dataclasses import dataclass
@@ -178,6 +182,6 @@ def run_stored_value_pass(core, bindings: dict, subjects, events=(), *, now: int
         if n >= max_items: out.append((sub, work[sub], "SKIPPED_BOUND_EXCEEDED", "")); continue
         if not isinstance(b, (StoredBinding, RowBinding)) or b.feature_key.key() != sub: out.append((sub, work[sub], "UNBOUND", "")); continue
         try:
-            core.request_reverification(sub, work[sub]); r = (record_row_maintenance(core, b, now=now, max_age=max_age) if isinstance(b, RowBinding) else record_stored_value_maintenance_all(core, journal=b.journal, store=b.store, feature_key=b.feature_key, fetch=b.fetch, series_hash=b.series_hash, now=now, max_age=max_age)); out.append((sub, work[sub], "VERIFIED" if r["l2"] == "PASS" else "RECORDED_NOT_PASS", r["overall"]))
+            tok = core.request_reverification(sub, work[sub]); r = (record_row_maintenance(core, b, now=now, max_age=max_age, token=tok) if isinstance(b, RowBinding) else record_stored_value_maintenance_all(core, journal=b.journal, store=b.store, feature_key=b.feature_key, fetch=b.fetch, series_hash=b.series_hash, now=now, max_age=max_age, token=tok)); out.append((sub, work[sub], "VERIFIED" if r["l2"] == "PASS" else "RECORDED_NOT_PASS", r["overall"]))
         except Refusal as e: out.append((sub, work[sub], "REFUSED", e.code))
     return out
