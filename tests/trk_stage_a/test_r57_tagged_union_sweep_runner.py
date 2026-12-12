@@ -195,7 +195,7 @@ def test_equal_count_collection_substitution_is_error(work):
 def test_identity_policy_is_fail_closed_for_missing_or_duplicated_identities(tmp_path, monkeypatch):
     xml = lambda body: '<?xml version="1.0"?><testsuites><testsuite>%s</testsuite></testsuites>' % body
     good = tmp_path / "g.xml"; good.write_text(xml('<testcase classname="m" name="t1"/><testcase classname="m" name="t2"><skipped/></testcase>'))
-    sg = S.summarize_junit(str(good)); assert sg["ids_ok"] and sg["collected_ids"] == ("m::t1", "m::t2") and sg["skipped_ids"] == ("m::t2",) and sg["executed"] == 1
+    sg = S.summarize_junit(str(good)); assert sg["ids_ok"] and sg["collected_ids"] == (("m", "t1"), ("m", "t2")) and sg["skipped_ids"] == (("m", "t2"),) and sg["executed"] == 1
     for label, body in (("duplicate", '<testcase classname="m" name="t1"/><testcase classname="m" name="t1"/>'), ("missing name", '<testcase classname="m"/>'), ("empty name", '<testcase classname="m" name=" "/>')):
         p = tmp_path / (label.replace(" ", "_") + ".xml"); p.write_text(xml(body)); assert S.summarize_junit(str(p))["ids_ok"] is False, label
     # an ambiguous BASELINE is not a baseline (synthetic junit through a stand-in run_pytest; real-pytest controls are the tests above)
@@ -212,3 +212,72 @@ def test_identity_policy_is_fail_closed_for_missing_or_duplicated_identities(tmp
 def test_population_summary_is_reported_in_the_runner_output_fields(work):
     ok, base, r = one(work, mut("guard removed", "")); sm = r["summary"]
     assert sm["collected_ids"] == base["summary"]["collected_ids"] and len(sm["collected_ids"]) == sm["tests"] and sm["ids_ok"]
+
+# ======================= malformed-evidence boundary (Manager 13:06): lossless identity, outcome-node integrity, credit only for executed tests ==============
+def _xml(body): return '<?xml version="1.0"?><testsuites><testsuite>%s</testsuite></testsuites>' % body
+def TC(cn, nm, *outcome): return '<testcase classname="%s" name="%s">%s</testcase>' % (cn, nm, "".join(outcome)) if cn is not None else '<testcase name="%s">%s</testcase>' % (nm, "".join(outcome))
+SKIP = "<skipped/>"; FAILA = '<failure message="AssertionError: test"/>'; FAILT = '<failure message="TypeError: x"/>'; ERR = '<error message="boom"/>'
+def _w(tmp_path, name, text): p = tmp_path / (name + ".xml"); p.write_text(text); return str(p)
+def _sweep_with_reports(tmp_path, monkeypatch, base_body, mut_body):
+    (tmp_path / "t.txt").write_text("a"); calls = []
+    def fake(cwd, files, timeout, junit):
+        calls.append(1); open(junit, "w").write(_xml(base_body if len(calls) == 1 else mut_body)); return (0 if len(calls) == 1 else 1), False, ""
+    monkeypatch.setattr(S, "run_pytest", fake)
+    return S.run_sweep(str(tmp_path), ["x"], [("m", "t.txt", "a", "b")])
+
+def test_managers_witness_skipped_and_failure_on_the_same_testcase_is_error_not_a_kill(tmp_path, monkeypatch):
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, TC("suite", "test_a") + TC("suite", "test_b", SKIP), TC("suite", "test_a") + TC("suite", "test_b", SKIP, FAILA))
+    assert ok and res[0]["status"] == "ERROR" and not S.overall_ok(ok, res)
+
+def test_separator_collision_pairs_are_different_identities(tmp_path, monkeypatch):
+    a = TC("suite", "test_a::param"); b = TC("suite::test_a", "param")
+    sa, sb = [S.summarize_junit(_w(tmp_path, n, _xml(x))) for n, x in (("a", a), ("b", b))]
+    assert sa["collected_ids"] != sb["collected_ids"] and S.population_digest(sa) != S.population_digest(sb) and sa["ids_ok"] and sb["ids_ok"]
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, a, b); assert ok and res[0]["status"] == "ERROR"            # a changed identity is never credited
+
+@pytest.mark.parametrize("body", [TC(None, "test_a"), TC("", "test_a"), TC(" ", "test_a"), TC("suite", ""), TC("suite", "  ")], ids=["no-classname", "empty-classname", "blank-classname", "empty-name", "blank-name"])
+def test_blank_or_missing_class_or_name_makes_the_baseline_invalid_and_the_mutant_error(tmp_path, monkeypatch, body):
+    assert S.summarize_junit(_w(tmp_path, "x", _xml(body)))["ids_ok"] is False
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, body + TC("suite", "test_ok"), body + TC("suite", "test_ok")); assert not ok and res[0]["status"].startswith("NOT_EXECUTED")
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, TC("suite", "test_a"), body); assert ok and res[0]["status"] == "ERROR"
+
+@pytest.mark.parametrize("outcomes", [(SKIP, FAILA), (SKIP, ERR), (FAILA, ERR), (FAILA, FAILA), (SKIP, SKIP), (ERR, ERR), (FAILT, FAILA)], ids=lambda o: "+".join(x[1:6] for x in o))
+def test_repeated_or_contradictory_outcome_nodes_are_ambiguous_on_either_side(tmp_path, monkeypatch, outcomes):
+    bad = TC("suite", "test_a", *outcomes); good = TC("suite", "test_a")
+    assert S.summarize_junit(_w(tmp_path, "x", _xml(bad)))["ids_ok"] is False
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, bad, bad); assert not ok and res[0]["status"].startswith("NOT_EXECUTED")                       # malformed BASELINE
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, good, bad); assert ok and res[0]["status"] == "ERROR" and not S.overall_ok(ok, res)           # malformed MUTANT, identities equal
+
+def test_assertion_credit_requires_an_executed_matched_testcase(tmp_path, monkeypatch):
+    b = TC("suite", "test_a") + TC("suite", "test_b", SKIP)
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, b, TC("suite", "test_a", FAILA) + TC("suite", "test_b", SKIP)); assert res[0]["status"] == S.ASSERTION and res[0]["summary"]["assertion_failures"] == 1       # executed in the baseline: credited
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, b, TC("suite", "test_a") + TC("suite", "test_b", FAILA)); assert res[0]["status"] == "ERROR"                                                         # baseline-skipped test now asserting: not credited
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, b, TC("suite", "test_a") + TC("suite", "test_c", FAILA)); assert res[0]["status"] == "ERROR"                                                         # unmatched identity: not credited
+
+def test_order_of_testcases_does_not_change_the_population(tmp_path, monkeypatch):
+    b = TC("suite", "test_a") + TC("suite", "test_b", SKIP) + TC("suite", "test_c")
+    r = TC("suite", "test_c", FAILA) + TC("suite", "test_a") + TC("suite", "test_b", SKIP)
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, b, r); assert res[0]["status"] == S.ASSERTION
+    assert S.population_digest(S.summarize_junit(_w(tmp_path, "p", _xml(b)))) == S.population_digest(S.summarize_junit(_w(tmp_path, "q", _xml(TC("suite", "test_b", SKIP) + TC("suite", "test_c") + TC("suite", "test_a")))))
+
+def test_digest_is_unambiguous_and_status_sensitive(tmp_path):
+    n = [0]
+    def d(body): n[0] += 1; return S.population_digest(S.summarize_junit(_w(tmp_path, "d%d" % n[0], _xml(body))))
+    assert d(TC("a", "b|c")) != d(TC("a|b", "c")) and d(TC("a", "b")) != d(TC("a", "b", SKIP)) and d(TC("a", "b") + TC("c", "d")) == d(TC("c", "d") + TC("a", "b"))
+    assert d(TC("a&quot;", "b")) != d(TC("a", "&quot;b"))
+
+def test_real_pytest_parametrized_names_with_separators_and_brackets_are_valid_and_stable(work):
+    open(os.path.join(work, "test_calc.py"), "w").write("import pytest, calc\n@pytest.mark.parametrize('n', ['a::b', 'x[1]', 'p|q', 'sp ace'])\ndef test_p(n): assert calc.k() == 1\ndef test_plain(): assert calc.f(1) == 2\n")
+    ok, base, r = one(work, ("k changed", "calc.py", "def k():\n    return 1\n", "def k():\n    return 2\n"))
+    sm = base["summary"]; assert ok and sm["ids_ok"] and sm["tests"] == 5 and len({n for _, n in sm["collected_ids"]}) == 5 and all(cn.strip() for cn, _ in sm["collected_ids"])
+    assert r["status"] == S.ASSERTION and r["summary"]["assertion_failures"] == 4 and r["summary"]["collected_ids"] == sm["collected_ids"]
+    ok, base, r = one(work, ("harmless", "calc.py", "N = 2\n", "N = 2  # same\n")); assert r["status"] == "SURVIVED" and S.population_digest(r["summary"]) == S.population_digest(base["summary"])
+
+def test_real_pytest_skip_swap_still_errors_with_the_lossless_keys(work):
+    fl = _pop_fixture(work, "import pytest, calc\n@pytest.mark.skipif(calc.FLAG, reason='a off')\ndef test_a(): assert True\n@pytest.mark.skipif(not calc.FLAG, reason='b off')\ndef test_b(): assert False\n")
+    ok, base, res = S.run_sweep(work, fl, [FLIP]); assert res[0]["status"] == "ERROR" and res[0]["summary"]["assertion_failures"] == 1
+
+def test_malformed_outcome_testcase_cannot_hide_behind_a_genuine_failure_elsewhere(tmp_path, monkeypatch):
+    """Identities and skip sets equal, rc 1 and a REAL assertion failure on test_c - but test_a carries repeated outcome nodes. The report is ambiguous, so the mutant is ERROR (this is what makes the explicit mutant-side ids_ok guard load-bearing)."""
+    ok, base, res = _sweep_with_reports(tmp_path, monkeypatch, TC("suite", "test_a") + TC("suite", "test_c"), TC("suite", "test_a", FAILA, FAILA) + TC("suite", "test_c", FAILA))
+    assert ok and res[0]["status"] == "ERROR" and res[0]["summary"]["assertion_failures"] == 1 and not S.overall_ok(ok, res)

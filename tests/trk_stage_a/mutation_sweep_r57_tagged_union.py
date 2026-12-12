@@ -9,8 +9,8 @@ CLASSIFICATION uses the pytest return code and the junit XML (structured), never
 Population semantics: EXECUTED = testcases - skipped. The baseline needs executed > 0 (an all-skipped / no-test baseline is not a baseline); legitimate baseline skips are ALLOWED but their count is recorded, and a mutant whose testcase or skipped count differs from the
 baseline is ERROR (a mutant must not silently skip previously exercised checks). Bytecode: copied caches are NOT used - the temp copy excludes __pycache__/*.pyc and every run points PYTHONPYCACHEPREFIX/-X pycache_prefix at a fresh EMPTY directory (-B only stops WRITES;
 a same-size same-mtime source change would otherwise load a stale .pyc). The caller tree is never modified.
-Population IDENTITY: the executed/skipped counts are not enough (a skip-swap or a collection substitution keeps the totals). Each junit testcase has identity `classname::name`; the BASELINE's collected set, skipped set and (hence) executed set must equal the
-mutant's EXACTLY, else ERROR. Fail-closed identity policy: a testcase with a missing/empty name, or a duplicated identity within one report, makes the report AMBIGUOUS (ids_ok False): an ambiguous baseline is not a baseline; an ambiguous mutant run can never equal an unambiguous baseline's identity tuple, so it is ERROR (that check is subsumed by the equality, not a separate guard). A mutating assertion is
+Population IDENTITY: the executed/skipped counts are not enough (a skip-swap or a collection substitution keeps the totals). Each junit testcase has the LOSSLESS identity pair (classname, name) (non-blank, unique; at most one outcome node per testcase, else the report is AMBIGUOUS); the BASELINE's collected set, skipped set and (hence) executed set must equal the
+mutant's EXACTLY, else ERROR. Fail-closed identity policy: a testcase with a missing/empty name, or a duplicated identity within one report, makes the report AMBIGUOUS (ids_ok False): an ambiguous baseline is not a baseline; an ambiguous MUTANT report is ERROR even when its identities equal the baseline's (explicit guard: contradictory outcome nodes keep identities equal). A mutating assertion is
 therefore evidence only for tests that executed in the baseline (same identity, same status).
 Overall success (exit 0) requires: baseline passing AND every mutant KILLED_ASSERTION. Usage: python3 tests/trk_stage_a/mutation_sweep_r57_tagged_union.py"""
 import subprocess, shutil, sys, os, tempfile, xml.etree.ElementTree as ET
@@ -29,16 +29,19 @@ def failure_class(message):
     return "exception", (token or "?")[:60]
 
 def summarize_junit(path):
-    """-> dict(tests, failures, errors, skipped, assertion_failures, exception_failures, classes) or None when absent/unparseable."""
+    """-> dict or None when absent/unparseable. IDENTITY is the LOSSLESS pair (classname, name) - never a joined string (a separator inside a name cannot collide with a different split). Policy for this pytest population: classname AND name must be
+    non-blank, the pair must be unique within the report, and a testcase may carry AT MOST ONE outcome node (<failure>/<error>/<skipped>): repeated or contradictory outcome nodes (e.g. skipped AND failure) make the report AMBIGUOUS (ids_ok False).
+    Failures/errors/skips are only counted from well-formed testcases, and assertion credit exists only for a testcase that actually EXECUTED (no <skipped>)."""
     try: root = ET.parse(path).getroot()
     except Exception: return None
     tests = fails = errs = skips = 0; a = x = 0; classes = Counter(); collected = []; skipped_ids = []; ids_ok = True
     for tc in root.iter("testcase"):
-        tests += 1
-        ident = (tc.get("classname") or "") + "::" + (tc.get("name") or "")
-        if not (tc.get("name") or "").strip(): ids_ok = False
+        tests += 1; cn, nm = tc.get("classname"), tc.get("name"); ident = (cn if cn is not None else "", nm if nm is not None else "")
+        if not (cn or "").strip() or not (nm or "").strip(): ids_ok = False
         collected.append(ident)
-        for c in tc:
+        outcomes = [c for c in tc if c.tag in ("failure", "error", "skipped")]
+        if len(outcomes) > 1: ids_ok = False; continue                      # repeated/contradictory outcome nodes: nothing from this testcase is evidence
+        for c in outcomes:
             if c.tag == "failure":
                 fails += 1; kind, cls = failure_class(c.get("message")); classes[cls] += 1
                 if kind == "assertion": a += 1
@@ -46,7 +49,14 @@ def summarize_junit(path):
             elif c.tag == "error": errs += 1; classes["<error:" + (c.get("message") or "")[:40].split("\n")[0] + ">"] += 1
             elif c.tag == "skipped": skips += 1; skipped_ids.append(ident)
     if len(set(collected)) != len(collected): ids_ok = False                          # duplicated identity: ambiguous population
-    return dict(ids_ok=ids_ok, collected_ids=tuple(sorted(collected)), skipped_ids=tuple(sorted(skipped_ids)), tests=tests, executed=tests - skips, failures=fails, errors=errs, skipped=skips, assertion_failures=a, exception_failures=x, classes=dict(classes))
+    return dict(ids_ok=ids_ok, collected_ids=tuple(sorted(collected)), skipped_ids=tuple(sorted(skipped_ids)), tests=tests, executed=tests - skips, failures=fails, errors=errs, skipped=skips,
+                assertion_failures=a, exception_failures=x, classes=dict(classes))
+
+def population_digest(summ):
+    """Unambiguous digest of the population: sha256 over the canonical JSON of sorted [classname, name, 'RUN'|'SKIP'] triples (JSON quoting makes any separator character harmless)."""
+    import hashlib, json
+    sk = set(summ.get("skipped_ids") or ())
+    return hashlib.sha256(json.dumps(sorted([cn, nm, "SKIP" if (cn, nm) in sk else "RUN"] for cn, nm in (summ.get("collected_ids") or ())), separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 def run_pytest(cwd, files, timeout, junit):
     """-> (returncode|None, timed_out, stdout_tail). Every run gets a fresh EMPTY bytecode cache prefix (read AND write are redirected there), so no copied or stale .pyc can supply code."""
@@ -63,7 +73,7 @@ def classify(rc, timed_out, summ, baseline):
     if timed_out: return "TIMEOUT"
     if summ is None or rc not in (0, 1): return "ERROR"
     if summ["errors"] or summ["tests"] != baseline["tests"] or summ["skipped"] != baseline["skipped"]: return "ERROR"
-    if summ["collected_ids"] != baseline["collected_ids"] or summ["skipped_ids"] != baseline["skipped_ids"]: return "ERROR"      # same collected AND same skipped/executed testcase identities
+    if not summ["ids_ok"] or summ["collected_ids"] != baseline["collected_ids"] or summ["skipped_ids"] != baseline["skipped_ids"]: return "ERROR"      # same collected AND same skipped/executed testcase identities
     if rc == 0: return "SURVIVED" if summ["failures"] == 0 else "ERROR"
     if summ["failures"] == 0: return "ERROR"                       # rc 1 without a recorded failure is not a kill
     return ASSERTION if summ["assertion_failures"] >= 1 else EXCEPTION
@@ -118,7 +128,7 @@ def main():
     try:
         copy_tree(root, tmp)
         bok, base, res = run_sweep(tmp, FILES, M)
-        bs = base["summary"] or {}; print("BASELINE_FIRST ok=%s rc=%s tests=%s executed=%s skipped=%s failures=%s errors=%s" % (base["ok"], base["rc"], bs.get("tests"), bs.get("executed"), bs.get("skipped"), bs.get("failures"), bs.get("errors")) + " ids_ok=%s population_sha256=%s" % (bs.get("ids_ok"), __import__("hashlib").sha256("\n".join(i + ("|SKIP" if i in set(bs.get("skipped_ids") or ()) else "|RUN") for i in (bs.get("collected_ids") or ())).encode()).hexdigest()[:16]))
+        bs = base["summary"] or {}; print("BASELINE_FIRST ok=%s rc=%s tests=%s executed=%s skipped=%s failures=%s errors=%s" % (base["ok"], base["rc"], bs.get("tests"), bs.get("executed"), bs.get("skipped"), bs.get("failures"), bs.get("errors")) + " ids_ok=%s population_sha256=%s" % (bs.get("ids_ok"), population_digest(bs) if bs else None))
         for r in res:
             sm = r.get("summary") or {}
             print("%-18s | %-52s | rc=%s | tests=%s executed=%s skipped=%s assertion=%s exception=%s errors=%s | %s" % (r["status"], r["name"], r.get("rc"), sm.get("tests"), sm.get("executed"), sm.get("skipped"), sm.get("assertion_failures"), sm.get("exception_failures"), sm.get("errors"), sm.get("classes") if sm else {k: v for k, v in r.items() if k not in ("name", "status")}))
