@@ -49,7 +49,7 @@ class SeparatedAcceptor:
         if claim.get("state") not in ("BOUND", "CONSUMED"):         # R57 item 2: claims.reserve returns the EXISTING row for a replayed request even when it was RELEASED/ABANDONED; a stale request must be refused BEFORE it stages anything keyed by manifest (it would block a valid same-manifest request)
             return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_CLAIM_NOT_ACTIVE:" + str(claim.get("state")))
         raw = encode_manifest(adm.manifest); mh = manifest_digest(raw); fk = adm.feature_key
-        opid = domain_hash("SALIX_SEP_OPERATION_V1", canonical_bytes({"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "manifest_hash": mh}))         # operation-bound staging/job identity: two requests over the SAME manifest never share a staged acceptance input or an accept job
+        opid = domain_hash("SALIX_SEP_OPERATION_V1", canonical_bytes({"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "manifest_hash": mh}))         # operation-bound staging/job identity: two operations over the SAME manifest never share a staged acceptance input or an accept job
         cert = certify(adm.manifest, probe_for(raw)); rep = build_safe_intake_report(pkg, adm, clock=FixedClock(), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + fk.key())
         if not self._active(adm, pkg): return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_AUTHORITY_LOST_BEFORE_STAGING")          # lost authority is refused BEFORE anything is staged
         if not self._st.put_if_absent(artifact_key(mh), raw) and (self._st.get(artifact_key(mh)) or (None,))[0] != raw: raise Refusal(mh, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
