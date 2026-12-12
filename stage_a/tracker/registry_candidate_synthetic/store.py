@@ -28,6 +28,15 @@ def _build_id(x):
     if type(x) is not str or not _BUILD.match(x): raise StoreError("MALFORMED_KEY", "build_id")
     return x
 
+def build_id_key(build_id):
+    """Explicit conversion from OperationBinding.build_id (bytes, length 1..256, any octets, spec 9.7) to this test adapter's key profile (printable ASCII, no space, no "/").
+    A candidate ADAPTER constraint, not an adopted identifier policy: a build id outside the profile is REFUSED (never escaped, normalised or hashed into a different identity)."""
+    if type(build_id) is not bytes or not 1 <= len(build_id) <= 256: raise StoreError("MALFORMED_KEY", "build_id must be bytes of length 1..256")
+    try: text = build_id.decode("ascii")
+    except UnicodeDecodeError: raise StoreError("UNREPRESENTABLE_BUILD_ID", "non-ASCII octets: refused, not normalised")
+    if not _BUILD.match(text): raise StoreError("UNREPRESENTABLE_BUILD_ID", "outside the adapter key profile: refused, not normalised")
+    return text
+
 class CandidateEvidenceStore:
     def __init__(self, backend):
         self._b = backend; self.writes = 0

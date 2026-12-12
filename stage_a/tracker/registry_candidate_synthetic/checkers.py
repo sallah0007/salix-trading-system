@@ -59,6 +59,17 @@ class Result:
 
 def _fail(code, held=()): return Result("FAIL", code, HELD, list(held))
 def _hold(code, held=()): return Result("HOLD", code, HELD, list(held))
+def _dedupe(*lists):
+    out = []
+    for l in lists:
+        for x in l:
+            if x not in out: out.append(x)
+    return out
+def _wrong_type(**inputs):
+    """Byte-valued inputs must be exact bytes: a wrong type is a labelled FAIL, not an uncaught TypeError from a decoder. Only types are checked here; a programming error elsewhere still raises."""
+    for k, v in inputs.items():
+        if type(v) is not bytes: return k
+    return None
 def _need(**inputs):
     for k, v in inputs.items():
         if v is None: return _hold(INPUT_ABSENT_HELD + ":" + k)
@@ -120,6 +131,8 @@ def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_rea
     miss = _need(own_query=own_query, own_request_id=own_request_id, own_challenge=own_challenge, own_reader_digest=own_reader_digest,
                  package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
     if miss: return miss
+    bad = _wrong_type(package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
+    if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
     try:
         pkg, env = _pkg(package_bytes); vis = Visibility.decode(visibility_bytes); variant, slot = decode_result(result_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
@@ -142,6 +155,8 @@ def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_byt
     miss = _need(binding_bytes=binding_bytes, expected_operation_binding_digest=expected_operation_binding_digest, s2_evidence_bytes=s2_evidence_bytes,
                  operation_evidence_bytes=operation_evidence_bytes, frozen_pointer_value=frozen_pointer_value, originating_evidence=originating_evidence)
     if miss: return miss
+    bad = _wrong_type(binding_bytes=binding_bytes, s2_evidence_bytes=s2_evidence_bytes, operation_evidence_bytes=operation_evidence_bytes)
+    if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
     try:
         OperationBinding.decode(binding_bytes); ev = EvidenceObject.decode(s2_evidence_bytes); oe = OperationEvidence.decode(operation_evidence_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
@@ -185,8 +200,12 @@ def trace_c(*, binding_bytes, supplied_crd, replay_request_id, replay_challenge,
     if miss: return miss
     if type(read_authorized) is not bool: return _fail("MALFORMED_DIAGNOSTIC_INPUT:read_authorized", h)       # absent (HOLD), denied (below) and supplied-True are three different states
     if read_authorized is False: return _fail("UNAUTHORIZED", h)
+    bad = _wrong_type(binding_bytes=binding_bytes, replay_package_bytes=replay_package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes,
+                      s2_evidence_bytes=s2_evidence_bytes, operation_evidence_bytes=operation_evidence_bytes)
+    if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
     b = trace_b(binding_bytes=binding_bytes, expected_operation_binding_digest=sha(binding_bytes), s2_evidence_bytes=s2_evidence_bytes,
                 operation_evidence_bytes=operation_evidence_bytes, frozen_pointer_value=frozen_pointer_value, originating_evidence=originating_evidence)
+    h = _dedupe(h, b.held)                                          # B's named holds (including the visibility-policy HOLD) survive into C, on PASS and on every later FAIL
     if not b.ok: return Result(b.consistency, "C4_TRACE_B:" + b.code, HELD, h)
     try: _pkg(replay_package_bytes)
     except CodecError as e:
@@ -195,6 +214,7 @@ def trace_c(*, binding_bytes, supplied_crd, replay_request_id, replay_challenge,
     try:
         pkg, env = _pkg(replay_package_bytes); ev = EvidenceObject.decode(s2_evidence_bytes); oe = OperationEvidence.decode(operation_evidence_bytes)
         _, orig_env = _pkg(ev.delivery_package_bytes); variant, slot = decode_result(result_bytes)
+        vis = Visibility.decode(visibility_bytes); stored_query = ContentRequest.decode(ev.canonical_content_request_bytes)      # every replay-supplied and stored parse sits inside this one handler
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
     obd = sha(binding_bytes)
     if (env.request_id, env.challenge, env.reader_context_digest) != (replay_request_id, replay_challenge, replay_reader_digest): return _fail("C1_REPLAY_BINDING_MISMATCH", h)
@@ -205,9 +225,8 @@ def trace_c(*, binding_bytes, supplied_crd, replay_request_id, replay_challenge,
     if env.original_request_id != orig_env.request_id: return _fail("REQUEST_ID_MISMATCH", h)
     if env.visibility_bytes != ev.visibility_bytes or env.slot != slot or result_bytes != ev.result_bytes: return _fail("C8_VISIBILITY_OR_SLOT_MISMATCH", h)
     if env.read_class != 3: return _fail("C8_READ_CLASS", h)
-    stored_query = ContentRequest.decode(ev.canonical_content_request_bytes)
-    code, extra = validate_result_against_query(stored_query, Visibility.decode(visibility_bytes), variant, slot)
-    if code: return _fail(code, h + extra)
+    code, extra = validate_result_against_query(stored_query, vis, variant, slot); h = _dedupe(h, extra)
+    if code: return _fail(code, h)
     if supplied_crd != ev.content_request_digest: return _fail("QUERY_DIGEST_MISMATCH", h)
     if result_digest(supplied_crd, sha(visibility_bytes), result_bytes) != env.result_digest: return _fail("C10_RESULT_DIGEST_MISMATCH", h)
     return Result("PASS", "C_CANDIDATE_HISTORICAL_CONSISTENT_NOT_FRESH", HELD, h)

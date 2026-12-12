@@ -49,12 +49,33 @@ class Manifest(unittest.TestCase):
 
 EXPECTED_COUNTS = {"EXECUTED_NEW": 38, "EXECUTED_LEGACY": 8, "PARTIAL": 20, "HELD": 20}                                # computed from the manifest at authoring time; changing a status must change this on purpose
 
+PLAN = os.path.join(ROOT, "docs", "closeout", "TRK-STAGE-A-R57-TRACKER-COMPLETION-PLAN.md")
+class PlanAndMapReconciliation(unittest.TestCase):
+    def test_stale_batch1_rows_are_reconciled(self):
+        mp = open(MAP_MD, encoding="utf-8").read()
+        self.assertNotIn("is **not** within existing authority until the Manager adopts", mp); self.assertNotRegex(mp, r"\| \(e\) \| adopt, amend or reject the revision 8 specification as the candidate basis")
+        self.assertIn("authorized by the Manager at the revision 8 decision as an isolated, non-authoritative synthetic candidate", mp); self.assertIn("TRK-STAGE-A-R57-TRACKER-COMPLETION-PLAN.md", mp)
+    def test_health_v2_is_marked_historical_and_v3_operative_where_the_map_cites_it(self):
+        mp = open(MAP_MD, encoding="utf-8").read(); v3 = "1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk"
+        for line in mp.splitlines():
+            if "1JIJFa4e" in line: self.assertTrue("historical" in line and v3 in line, line[:120])
+    def test_plan_has_the_whole_register_and_does_not_turn_counts_into_percentages(self):
+        p = open(PLAN, encoding="utf-8").read()
+        for i in range(1, 17): self.assertRegex(p, r"\| \*{0,2}D-%d\b" % i)
+        for s in ("I-ATOM-1", "lookup_binding_digest", "visibility_policy", "Stage B", "SALIX AI", "YES 21", "38 executed", "not started"): self.assertIn(s, p)
+        self.assertNotRegex(p, r"\b\d{1,3}\s?%")
+        self.assertLess(p.index("D-1 I-ATOM-1"), p.index("| D-2 "))                                   # I-ATOM-1 first
+    def test_plan_names_every_external_input_as_external(self):
+        p = open(PLAN, encoding="utf-8").read()
+        for e in ("E-1", "E-2", "E-3", "E-4", "E-5", "E-6", "E-7", "E-8", "M-1", "M-4"): self.assertIn(e, p)
+        for g in ("**no** Branch B fallback", "D19/D22", "Step 1 accepted"): self.assertIn(g, p)
+
 class SweepExpectations(unittest.TestCase):
     def test_every_mutation_names_intended_tests_that_exist(self):
         import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
         names = set()
         for f in sw.TESTS: names |= {n for _, n in defined_tests(f)}
-        self.assertGreaterEqual(len(sw.M), 68)
+        self.assertGreaterEqual(len(sw.M), 74)
         for name, path, old, new, expected in sw.M:
             self.assertTrue(expected, name); self.assertNotEqual(old, new, name)
             for e in expected: self.assertTrue(any(e in n for n in names), (name, e))

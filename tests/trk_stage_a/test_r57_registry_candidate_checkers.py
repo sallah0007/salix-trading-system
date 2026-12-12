@@ -175,7 +175,9 @@ class TraceC(unittest.TestCase):
     def assertFail(self, r, code): self.assertEqual((r.consistency, r.code), ("FAIL", code)); self.assertEqual(r.authority, "HELD")
     def test_success_is_historical_and_not_fresh_with_all_authority_held(self):
         r = K.trace_c(**c_inputs(self.c)); self.assertTrue(r.ok); self.assertEqual(r.code, "C_CANDIDATE_HISTORICAL_CONSISTENT_NOT_FRESH"); self.assertEqual(r.authority, "HELD"); self.assertEqual(r.label, LABEL)
-        self.assertEqual(len(r.held), 4)
+        names = [n for n, _ in r.held]; self.assertEqual(len(names), len(set(names)))
+        for n in ("C11_replay_delivery_proof_I-PROOF-1", "C12_origin_proof_I-AUTH-1", "C13_trace_B_authority", "B9_original_mode1_delivery_proof_I-PROOF-1", "B10_origin_proof_I-AUTH-1", "B11_originating_evidence_I-AUTH-1", "visibility_policy_sufficiency_beyond_scope_coverage"): self.assertIn(n, names)
+        self.assertTrue(any(n.startswith("C14_") for n in names))
     def test_A1_every_input_explicit_absent_means_hold(self):
         for k in c_inputs(self.c):
             r = K.trace_c(**c_inputs(self.c, **{k: None})); self.assertEqual(r.consistency, "HOLD", k); self.assertTrue(r.code.startswith("INPUT_ABSENT_HELD:"), k)
@@ -273,3 +275,44 @@ class SharedStructuralValidation(unittest.TestCase):
         code, held = K.validate_result_against_query(CQ, VIS_FULL, FOUND, slot(B41)); self.assertIsNone(code); self.assertTrue(held)
 
 if __name__ == "__main__": unittest.main()
+
+
+class ReplayBoundaryDiagnostics(unittest.TestCase):
+    """Manager review of 7a1cbc36, Part A: every public A/B/C parse boundary returns a labelled FAIL with authority HELD; nothing escapes as an exception; named holds survive."""
+    BAD_BYTES = (b"junk", b"", VIS_FULL.encode()[:-1], VIS_FULL.encode() + b"\x00", VIS_NONE.encode()[:-1])
+    def setUp(self): self.c = fixture()
+    def assertLabelledFail(self, r, prefix="MALFORMED:"):
+        self.assertEqual(r.consistency, "FAIL"); self.assertTrue(r.code.startswith(prefix), r.code); self.assertEqual(r.authority, "HELD"); self.assertEqual(r.label, LABEL)
+    def test_trace_c_malformed_truncated_trailing_visibility_bytes_are_a_labelled_fail(self):
+        for bad in self.BAD_BYTES: self.assertLabelledFail(K.trace_c(**c_inputs(self.c, visibility_bytes=bad)))
+    def test_wrong_type_bytes_inputs_are_a_labelled_fail_on_A_B_and_C(self):
+        for bad in ("text", 5, bytearray(b"x"), object(), [b"x"]):
+            for k in ("binding_bytes", "replay_package_bytes", "visibility_bytes", "result_bytes", "s2_evidence_bytes", "operation_evidence_bytes"):
+                self.assertLabelledFail(K.trace_c(**c_inputs(self.c, **{k: bad})), "MALFORMED:MALFORMED_TYPE:")
+            for k in ("package_bytes", "visibility_bytes", "result_bytes"): self.assertLabelledFail(K.trace_a(**a_inputs(self.c, **{k: bad})), "MALFORMED:MALFORMED_TYPE:")
+            for k in ("binding_bytes", "s2_evidence_bytes", "operation_evidence_bytes"): self.assertLabelledFail(K.trace_b(**b_inputs(self.c, **{k: bad})), "MALFORMED:MALFORMED_TYPE:")
+    def test_a_and_b_visibility_and_stored_bytes_also_fail_closed(self):
+        for bad in self.BAD_BYTES:
+            self.assertLabelledFail(K.trace_a(**a_inputs(self.c, visibility_bytes=bad)))
+    def test_every_hostile_replay_input_is_a_result_never_an_exception(self):
+        import itertools
+        junk = (b"", b"\x00", b"junk", b"\xff" * 40)
+        for k, bad in itertools.product(("binding_bytes", "replay_package_bytes", "visibility_bytes", "result_bytes", "s2_evidence_bytes", "operation_evidence_bytes"), junk):
+            r = K.trace_c(**c_inputs(self.c, **{k: bad})); self.assertEqual(r.consistency, "FAIL", (k, bad)); self.assertEqual(r.authority, "HELD")
+    def test_named_holds_survive_from_B_into_C_on_pass_and_on_later_failure(self):
+        rb = K.trace_b(**b_inputs(self.c)); rc = K.trace_c(**c_inputs(self.c)); name = "visibility_policy_sufficiency_beyond_scope_coverage"
+        self.assertIn((name, "HELD"), rb.held); self.assertIn((name, "HELD"), rc.held)
+        for h in rb.held: self.assertIn(h, rc.held)
+        late = K.trace_c(**c_inputs(self.c, supplied_crd=b"\x00" * 32)); self.assertEqual(late.code, "QUERY_DIGEST_MISMATCH"); self.assertIn((name, "HELD"), late.held)
+        self.assertEqual(len(rc.held), len(set(rc.held)))
+    def test_a_trace_b_failure_keeps_the_holds_c_already_knew_and_its_own(self):
+        r = K.trace_c(**c_inputs(self.c, frozen_pointer_value=b"\x01" * 32)); self.assertEqual(r.consistency, "FAIL"); self.assertTrue(r.code.startswith("C4_TRACE_B:"))
+        self.assertTrue(any(n.startswith("B9_") for n, _ in r.held)); self.assertTrue(any(n.startswith("C11_") for n, _ in r.held))
+    def test_a_programming_error_is_not_swallowed(self):
+        import unittest.mock as mock
+        for name in ("validate_result_against_query",):
+            with mock.patch.object(K, name, side_effect=RuntimeError("sentinel")):
+                with self.assertRaises(RuntimeError): K.trace_c(**c_inputs(self.c))
+                with self.assertRaises(RuntimeError): K.trace_a(**a_inputs(self.c))
+        with mock.patch.object(K.Visibility, "decode", side_effect=KeyError("sentinel")):
+            with self.assertRaises(KeyError): K.trace_c(**c_inputs(self.c))

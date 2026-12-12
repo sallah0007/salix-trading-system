@@ -160,3 +160,17 @@ class DuckTypedBackend(unittest.TestCase):
         self.assertEqual(c.exception.code, "CORRUPT")
 
 if __name__ == "__main__": unittest.main()
+
+
+class BuildIdKeyProfile(unittest.TestCase):
+    """OperationBinding.build_id is bytes 1..256 (spec 9.7); the test adapter key is narrower (printable ASCII, no space, no "/"). Conversion is explicit and REFUSES; it never normalises."""
+    def test_representable_ids_convert_exactly_and_the_rest_are_refused(self):
+        from stage_a.tracker.registry_candidate_synthetic.store import build_id_key, StoreError
+        self.assertEqual(build_id_key(b"BLD-1"), "BLD-1"); self.assertEqual(build_id_key(b"a" * 256), "a" * 256)
+        for bad, code in ((b"", "MALFORMED_KEY"), (b"a" * 257, "MALFORMED_KEY"), ("BLD-1", "MALFORMED_KEY"), (b"a/b", "UNREPRESENTABLE_BUILD_ID"), (b"a b", "UNREPRESENTABLE_BUILD_ID"),
+                          (b"\xff\x00", "UNREPRESENTABLE_BUILD_ID"), (b"a\nb", "UNREPRESENTABLE_BUILD_ID"), (b"caf\xc3\xa9", "UNREPRESENTABLE_BUILD_ID")):
+            with self.assertRaises(StoreError) as cm: build_id_key(bad)
+            self.assertEqual(cm.exception.code, code, bad)
+    def test_two_distinct_build_ids_never_collide_through_conversion(self):
+        from stage_a.tracker.registry_candidate_synthetic.store import build_id_key
+        a, b = build_id_key(b"BLD-1"), build_id_key(b"BLD-2"); self.assertNotEqual(a, b)
