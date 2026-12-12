@@ -9,7 +9,7 @@ from typing import Tuple
 from . import LABEL
 from .objects import (Companion, ContentRequest, Envelope, EvidenceObject, OperationBinding, OperationEvidence, Package, Visibility, decode_origin_attest,
                       decode_result, delivery_digest, origin_attest, result_digest, sha, Found, Stale)
-from .wire import Basis, BasisVector, CodecError
+from .wire import Basis, BasisVector, CodecError, PolicyRef, Scope
 
 HELD = "HELD"
 INPUT_ABSENT_HELD = "INPUT_ABSENT_HELD"
@@ -17,17 +17,47 @@ INPUT_ABSENT_HELD = "INPUT_ABSENT_HELD"
 
 # ---------------------------------------------------------------- 4.1 basis relations
 def _entries(v):
+    """Legacy raw reader, kept ONLY for the unvalidated callers that predate the typed snapshot; every comparison in this module goes through `_typed_entries`."""
     if v is None: return ()
     return v.entries if isinstance(v, BasisVector) else tuple(v)
 
-def satisfies(act, req):
-    """Lower bound only: per required journal present, same epoch, act.seq >= req.seq, equal hash when equal seq. No ancestry, no provider integrity."""
-    a = {e.journal_id: e for e in _entries(act)}
-    for q in _entries(req):
-        e = a.get(q.journal_id)
-        if e is None or e.epoch != q.epoch or e.seq < q.seq: return False
-        if e.seq == q.seq and e.head_hash != q.head_hash: return False
-    return True
+def _typed_entries(v):
+    """ONE immutable snapshot of a basis vector for a relation (satisfies / fork scan): (tuple_of_exact_Basis, None), (None, "ABSENT") for None, or (None, code). Only an exact BasisVector (exact tuple/list `entries`), an exact list or an exact tuple is a vector; every entry is an exact `Basis` with exact field types. An iterator, set, dict, str, int or a stateful container is NOT_A_VECTOR and is never iterated. Order and uniqueness are NOT judged here (a conflicting duplicate is a FORK, found by the fork scan before anything else)."""
+    if v is None: return None, "ABSENT"
+    es = v.entries if type(v) is BasisVector else v
+    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"
+    es = tuple(es)
+    if len(es) == 0: return None, "EMPTY"
+    if not all(type(e) is Basis for e in es): return None, "FOREIGN_ENTRY"
+    if not all(type(e.journal_id) is bytes and type(e.head_hash) is bytes and type(e.epoch) is int and type(e.seq) is int for e in es): return None, "MALFORMED_ENTRY_TYPE"
+    return es, None
+
+def _relation_pair(act, req):
+    """Typed snapshots for satisfies: (act_entries, req_entries, refusal). None is the legitimate 'no requirement' / 'no basis'."""
+    q, why = _typed_entries(req)
+    if why not in (None, "ABSENT"): return None, None, "req:" + why
+    a, why = _typed_entries(act)
+    if why not in (None, "ABSENT"): return None, None, "act:" + why
+    for name, es in (("act", a), ("req", q)):
+        if es is not None and not _unique_ids(es): return None, None, name + ":DUPLICATE_JOURNAL"
+    return a, q, None
+
+def _unique_ids(es): return len({e.journal_id for e in es}) == len(es)
+
+def satisfies_checked(act, req):
+    """Lower bound only: per required journal present, same epoch, act.seq >= req.seq, equal hash when equal seq. No ancestry, no provider integrity. TYPED: returns (bool, refusal). A refusal (not-a-vector, malformed entry, duplicate journal ids in either vector - never last-wins) is (False, code). No requirement (req None) is (True, None) whatever act is; a requirement with no basis is (False, None)."""
+    a, q, why = _relation_pair(act, req)
+    if why is not None: return False, why
+    if q is None: return True, None
+    if a is None: return False, None
+    m = {e.journal_id: e for e in a}
+    for r in q:
+        e = m.get(r.journal_id)
+        if e is None or e.epoch != r.epoch or e.seq < r.seq: return False, None
+        if e.seq == r.seq and e.head_hash != r.head_hash: return False, None
+    return True, None
+
+def satisfies(act, req): return satisfies_checked(act, req)[0]
 
 def _snapshot(v):
     """ONE immutable snapshot of a basis vector for an exact comparison, taken before anything is validated or compared: (tuple, None) or (None, code). Only an exact `BasisVector` (whose `entries` is an exact tuple or list), an exact list or an exact tuple is a vector; None is ABSENT; a generator/iterator, set, dict, str, int or any other container is NOT_A_VECTOR (an iterator would be consumed by the first reader and a second reader would see it empty). Nothing is caught except the explicit type test: a genuine programming error elsewhere still raises."""
@@ -69,13 +99,23 @@ def exact_heads_equal(cur, expected):
 def is_fork_pair(a, b):
     return a.journal_id == b.journal_id and a.epoch == b.epoch and a.seq == b.seq and a.head_hash != b.head_hash
 
-def fork_scan(*vectors):
-    """BASIS_FORK across EVERY compared pair (all entries of all supplied vectors). Must run before any STALE decision."""
-    flat = [e for v in vectors for e in _entries(v)]
+def fork_scan_checked(*vectors):
+    """BASIS_FORK across EVERY compared pair (all entries of all supplied vectors), over ONE typed snapshot of each vector. Returns (fork, refusal): fork is (journal_id, epoch, seq) or None; refusal is None or 'vector[i]:<code>' for a vector that could not be snapshotted (then fork is None and the caller MUST treat it as a refusal, never as 'no fork')."""
+    flat = []
+    for i, v in enumerate(vectors):
+        es, why = _typed_entries(v)
+        if why == "ABSENT": continue
+        if why is not None: return None, "vector[%d]:%s" % (i, why)
+        flat.extend(es)
     for i, a in enumerate(flat):
         for b in flat[i + 1:]:
-            if is_fork_pair(a, b): return (a.journal_id, a.epoch, a.seq)
-    return None
+            if is_fork_pair(a, b): return (a.journal_id, a.epoch, a.seq), None
+    return None, None
+
+def fork_scan(*vectors):
+    """Fail-closed wrapper: a fork tuple, ('MALFORMED', refusal) for an unusable vector (truthy, never None), else None."""
+    fork, bad = fork_scan_checked(*vectors)
+    return ("MALFORMED", bad) if bad is not None else fork
 
 
 # ---------------------------------------------------------------- results
@@ -148,12 +188,23 @@ def validate_result_against_query(query, vis, variant, slot):
             visible = {x.key() for x in vis.scopes}
             if not all(x.key() in visible for x in query.required_scopes): return "VISIBILITY_INSUFFICIENT_FOR_QUERY", held
         held.append(("visibility_policy_sufficiency_beyond_scope_coverage", HELD))      # what the opaque visibility_policy means is not specified: named HOLD, never a PASS-by-silence
+    names = ("slot.vector", "query.min_basis", "query.basis_at", "variant.required_basis")
     vectors = [slot.vector, query.min_basis, query.basis_at, getattr(variant, "required_basis", None)]
-    if fork_scan(*vectors) is not None: return "BASIS_FORK", held
+    snaps = []                                                       # ONE snapshot per vector, used by the fork scan AND by every satisfies decision below
+    for n, v in zip(names, vectors):
+        es, why = _typed_entries(v)
+        if why not in (None, "ABSENT"): return "BASIS_VECTOR_NOT_COMPARABLE:" + n + ":" + why, held
+        snaps.append(None if es is None else BasisVector(es))
+    fork, bad = fork_scan_checked(*snaps)
+    if bad is not None: return "BASIS_VECTOR_NOT_COMPARABLE:" + bad, held
+    if fork is not None: return "BASIS_FORK", held
+    for n, v in zip(names, snaps):
+        if v is not None and not _unique_ids(v.entries): return "BASIS_VECTOR_NOT_COMPARABLE:" + n + ":DUPLICATE_JOURNAL", held
+    sv, qmin, _qat, req_b = snaps
     if variant.TAG == 6:
-        if variant.required_basis != query.min_basis: return "STALE_REQUIRED_BASIS_NOT_MIN_BASIS", held
-        if satisfies(slot.vector, variant.required_basis): return "STALE_BUT_SATISFIED", held
-    elif slot.vector is not None and query.min_basis is not None and not satisfies(slot.vector, query.min_basis): return "MIN_BASIS_NOT_SATISFIED", held
+        if req_b != qmin: return "STALE_REQUIRED_BASIS_NOT_MIN_BASIS", held
+        if satisfies(sv, req_b): return "STALE_BUT_SATISFIED", held
+    elif sv is not None and qmin is not None and not satisfies(sv, qmin): return "MIN_BASIS_NOT_SATISFIED", held
     if variant.TAG == 1:
         refs = [r for r, _ in variant.chain]
         if len(set(refs)) != len(refs): return "FOUND_CHAIN_REPEATS_REF", held                      # a supersession chain that revisits a ref (1 -> 2 -> 1) is not a chain
@@ -169,6 +220,18 @@ def validate_result_against_query(query, vis, variant, slot):
 def _pkg(pkg_bytes):
     p = Package.decode(pkg_bytes); return p, Envelope.decode(p.envelope_bytes)
 
+def _query_shape_defect(q):
+    """Exact-type shape of an own query BEFORE it is encoded: containers are exact tuple/list, vectors are exact BasisVector with exact tuple/list entries, scopes exact Scope. Returns a field name or None. Nothing is iterated that could be stateful."""
+    for n in ("min_basis", "basis_at"):
+        v = getattr(q, n, None)
+        if v is not None and (type(v) is not BasisVector or _typed_entries(v)[1] is not None): return n          # a request carries an exact BasisVector (a bare list has no encoding)
+    rs = getattr(q, "required_scopes", None)
+    if type(rs) not in (tuple, list) or not all(type(x) is Scope for x in rs): return "required_scopes"
+    sel = getattr(q, "selector", None)
+    if type(sel) not in (tuple, list): return "selector"
+    if type(getattr(q, "search_policy", None)) is not PolicyRef: return "search_policy"
+    return None
+
 def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_reader_digest, package_bytes, visibility_bytes, result_bytes):
     """A current decision: consistency only. Authority (I-PROOF-1 delivery_proof) is HELD. Every input is explicit; absent means HOLD."""
     h = [("delivery_proof_I-PROOF-1", HELD)]
@@ -178,7 +241,12 @@ def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_rea
     bad = _wrong_type(own_request_id=own_request_id, own_challenge=own_challenge, own_reader_digest=own_reader_digest, package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
     if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
     if type(own_query) is not ContentRequest: return _fail("MALFORMED:MALFORMED_TYPE:own_query", h)
-    try: own_query_bytes = own_query.encode()                         # an out-of-profile own query (e.g. selector_kind=55) is a labelled FAIL, never an escaped exception
+    q_why = _query_shape_defect(own_query)
+    if q_why: return _fail("MALFORMED:MALFORMED_TYPE:own_query." + q_why, h)
+    try:
+        own_query_bytes = own_query.encode()                          # ONE encoding, over a shape that holds no iterator or stateful container; an out-of-profile own query (e.g. selector_kind=55) is a labelled FAIL, never an escaped exception
+        own_query = ContentRequest.decode(own_query_bytes)            # the SAME canonical request is used for the digest AND every check below
+        if own_query.encode() != own_query_bytes: return _fail("MALFORMED:QUERY_NOT_CANONICAL", h)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
     try:
         pkg, env = _pkg(package_bytes); vis = Visibility.decode(visibility_bytes); variant, slot = decode_result(result_bytes)
