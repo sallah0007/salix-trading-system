@@ -209,6 +209,10 @@ class TrackerPipeline:
         if claim is None:
             return self._reject(pkg, adm, "ADMISSIBILITY")
         claim_id = claim["claim_id"]
+        if claim.get("state") not in ("BOUND", "CONSUMED"):
+            # R57: claims.reserve is idempotent per request id and returns the existing row even when it was RELEASED/ABANDONED. A request whose claim is no longer active is refused BEFORE certification, materialization, baseline lookup (a mutation) or acceptance;
+            # BOUND (live) and CONSUMED (exact replay / crash recovery, decided by _accept's exact-replay guard) proceed unchanged. Nothing is released, rebound or relabelled here.
+            return self._reject(pkg, adm, "CLAIM_NOT_ACTIVE", None, [("CONSTRUCTION_AUTHORITY", "CLAIM_NOT_BOUND:" + str(claim.get("state")))])
         fk, manifest = adm.feature_key, adm.manifest
 
         probe = probe_for(encode_manifest(manifest))      # verifier-authored probe, derived from the stored bytes
@@ -282,13 +286,35 @@ class TrackerPipeline:
         except (Refusal, StaleFence) as e:
             code = getattr(e, "code", "ACCEPTANCE_REFUSED")
             self._emit("ACCEPTANCE_REFUSED", code=code, attempt=pkg.attempt_id)
-            if code in ("VERSION_CONFLICT", "ILLEGAL_TRANSITION"):
+            if code in ("VERSION_CONFLICT", "ILLEGAL_TRANSITION", "ACCEPTED_BY_OTHER_OPERATION"):          # an UNSPENT BOUND claim is released as before; a spent (CONSUMED) loser is never released or relabelled (the claim ledger refuses it)
                 self._release(claim_id, "ACCEPTANCE_REFUSED:" + code)
             raise
         ref = AuthorityRef(fk.namespace(), accepted.seq, accepted.record_hash).to_str()
         self._emit("CANONICAL_ACCEPTED", attempt=pkg.attempt_id, authority=ref)
         return Outcome("CANONICAL_ACCEPTANCE", QUANT_FEATURE, report=report, admission=adm, certification=cert,
                        materialization=rec, verification=ver, accepted=accepted, authority_ref=ref, duty_evidence=duty_ev, simulation=self._simulation, typed_certification=tc, upstream_basis_digest=upstream_digest, provenance_evidence_digest=provenance_digest)
+
+    def _require_exact_replay(self, pkg, adm, cert, rec, ver, report, fk, claim_id, body):
+        """Raise unless the already accepted record is exactly this operation's own acceptance: same claim (consumed, same request/order/subject), same consumption witness, same attempt, same feature key,
+        and the same recorded result (graph/program/verification/certification/materialization/report hashes). A missing or malformed witness holds. Reads only; writes nothing."""
+        def other(why): raise Refusal("%s already accepted by another operation (%s)" % (fk.key(), why), code="ACCEPTED_BY_OTHER_OPERATION")
+        c = self._claims.claim(claim_id)
+        if c is None: other("no claim")
+        if c.get("state") != "CONSUMED": other("claim state %s" % c.get("state"))
+        # order/subject are asserted whenever the caller carries them (TrackerPipeline.run always does). The separated acceptor handler's job payload carries neither, so for that caller the operation identity is
+        # request id + attempt id + the claim's own consumption witness + the recorded hashes (a LIMIT, not a relaxation of run()).
+        po, ps = getattr(pkg, "order_id", None), getattr(adm, "subject_key", None)
+        if c.get("request_id") != pkg.request_id or (po is not None and c.get("order_id") != po) or (ps is not None and c.get("subject_key") != ps): other("claim request/order/subject differ")
+        w = self._claims.consumed_record(claim_id)
+        if w is None: other("no consumption witness")
+        wb = w.body()
+        if wb.get("claim_id") != claim_id or wb.get("identity_ref") != fk.key(): other("witness names another claim or feature")
+        if body.get("claim_witness") != "claims#%d:%s" % (w.seq, w.record_hash): other("recorded claim witness differs")
+        if body.get("attempt_id") != pkg.attempt_id or body.get("feature_key") != fk.key(): other("attempt or feature key differs")
+        recorded = (body.get("graph_hash"), body.get("program_hash"), body.get("verification_hash"), body.get("certification_hash"), body.get("materialization_hash"), body.get("safe_intake_report_hash"))
+        derived = (rec["graph_hash"], rec["program_hash"], ver.result_hash, cert.cert_hash, rec["materialization_hash"], report["FINAL_REPORT_HASH"])
+        if recorded != derived:
+            raise Refusal("%s: the recorded acceptance and the newly derived result differ; a new report is never attached to an old authority" % fk.key(), code="REPLAY_EVIDENCE_MISMATCH")
 
     def _emit(self, kind, **fields):
         try: self._events.emit(kind, **fields)
@@ -326,9 +352,12 @@ class TrackerPipeline:
             states = replay(ns, [r for r in j.read_from(1) if r.seq <= basis.seq])
             st = states.get(version)
             if st is not None:
-                if st.accepted_body["manifest_hash"] == rec["manifest_hash"]:
-                    return _RecordView(st.accepted_seq, st.accepted_hash)       # idempotent replay
-                raise Refusal("%s already accepted with a different manifest" % fk.key(), code="VERSION_CONFLICT")
+                if st.accepted_body["manifest_hash"] != rec["manifest_hash"]:
+                    raise Refusal("%s already accepted with a different manifest" % fk.key(), code="VERSION_CONFLICT")
+                # R57: equal manifest alone is NOT an exact replay (two subjects can share a manifest). The existing result is returned ONLY when it is THIS operation's own recorded acceptance;
+                # otherwise it is refused (fail closed) and nothing is attached to, spent for, or released from the other operation.
+                self._require_exact_replay(pkg, adm, cert, rec, ver, report, fk, claim_id, st.accepted_body)
+                return _RecordView(st.accepted_seq, st.accepted_hash)       # exact replay of this operation's own acceptance: zero extra spend, zero extra append
             c = self._claims.claim(claim_id)
             if c is None:
                 raise Refusal(claim_id, code="NO_CLAIM_AT_ACCEPTANCE")
