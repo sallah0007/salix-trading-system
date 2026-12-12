@@ -66,4 +66,26 @@ class CheckedFreeze(unittest.TestCase):
             with self.subTest(name=name):
                 st = CandidateEvidenceStore(InMemoryObjectStore()); oe = opev(self.c, **over); st.put_s2_evidence(self.c["obd"], self.c["evo"].encode()); st.put_operation_evidence(oe.encode())
                 self.assertTrue(self.refused(lambda: st.freeze_attempt_pointer_after_checks(BINDING.encode(), oe.evidence_digest, ORIGINATING)).startswith(("FREEZE_CHECK_FAILED:", "S2_EVIDENCE")), name); self.assertIsNone(st.read_attempt_pointer("BLD-1"))
+
+class P9Containers(unittest.TestCase):
+    """Manager review of bea10d9: the P9 path snapshots each side ONCE and compares that same snapshot; an iterator was consumed by validation and then compared as empty (all(empty) -> True)."""
+    a = Basis(b"J", 1, 10, H("a")); b = Basis(b"J", 1, 20, H("b"))
+    def test_distinct_generators_are_a_typed_refusal_never_equal(self):
+        eq, why = K.exact_heads_compare((x for x in [self.a]), (x for x in [self.b])); self.assertEqual((eq, why), (False, "cur:NOT_A_VECTOR"))
+        self.assertFalse(K.exact_heads_equal((x for x in [self.a]), (x for x in [self.a])))                      # even two identical streams are not compared, so not claimed equal
+        g = (x for x in [self.a]); self.assertEqual(K.exact_heads_compare(g, g), (False, "cur:NOT_A_VECTOR")); self.assertEqual(list(g), [self.a])      # the iterator was not consumed by the refusal
+        self.assertEqual(K.exact_heads_compare([self.a], (x for x in [self.a])), (False, "expected:NOT_A_VECTOR")); self.assertEqual(K.exact_heads_compare(iter([self.a]), [self.a])[1], "cur:NOT_A_VECTOR")
+    def test_valid_list_tuple_and_basisvector_controls_compare_exactly(self):
+        for mk in (lambda *e: list(e), lambda *e: tuple(e), lambda *e: BasisVector(tuple(e)), lambda *e: BasisVector(list(e))):
+            self.assertEqual(K.exact_heads_compare(mk(self.a), mk(self.a)), (True, None)); self.assertEqual(K.exact_heads_compare(mk(self.a), mk(self.b)), (False, None))
+        self.assertEqual(K.exact_heads_compare([self.a], BasisVector((self.a,))), (True, None))
+    def test_invalid_entries_containers_never_raise_and_are_typed(self):
+        for name, v in (("None entries", BasisVector(None)), ("int entries", BasisVector(5)), ("iterator entries", BasisVector(iter([self.a]))), ("set", {self.a}), ("dict", {self.a: 1}), ("str", "J1"), ("int", 5), ("bytes", b"x"), ("list subclass", type("L", (list,), {})([self.a]))):
+            with self.subTest(name=name):
+                self.assertEqual(K.basis_vector_refusal(v), "NOT_A_VECTOR"); self.assertEqual(K.exact_heads_compare(v, [self.a]), (False, "cur:NOT_A_VECTOR")); self.assertEqual(K.exact_heads_compare([self.a], v), (False, "expected:NOT_A_VECTOR")); self.assertFalse(K.exact_heads_equal(v, v))
+        self.assertEqual((K.basis_vector_refusal(None), K.basis_vector_refusal([]), K.basis_vector_refusal(()), K.basis_vector_refusal(BasisVector(()))), ("ABSENT", "EMPTY", "EMPTY", "EMPTY"))
+    def test_the_snapshot_is_what_is_compared_a_list_mutated_afterwards_changes_nothing_already_decided(self):
+        c = Basis(b"K", 1, 5, H("c")); cur = [self.a]; before = K.exact_heads_compare(cur, [self.a]); cur.append(c); self.assertEqual(before, (True, None)); self.assertEqual(K.exact_heads_compare(cur, [self.a]), (True, None))      # a new call takes a new snapshot; surplus journals in cur are ignored by the pairwise rule
+        self.assertEqual(K.exact_heads_compare(cur, [c, self.a])[1], "expected:MALFORMED:MALFORMED_ORDER")                 # an unsorted expected vector is the codec's refusal, not a comparison
+
 if __name__ == "__main__": unittest.main()

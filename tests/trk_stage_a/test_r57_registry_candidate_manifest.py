@@ -74,7 +74,7 @@ class SweepExpectations(unittest.TestCase):
         import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
         names = set()
         for f in sw.TESTS: names |= {n for _, n in defined_tests(f)}
-        self.assertGreaterEqual(len(sw.M), 95)
+        self.assertGreaterEqual(len(sw.M), 97)
         for name, path, old, new, expected in sw.M:
             self.assertTrue(expected, name); self.assertNotEqual(old, new, name)
             for e in expected: self.assertIn(e, names, (name, e))              # R57 item 5: EXACT test identity (a truncated prefix used to match any longer name)
@@ -111,6 +111,36 @@ class SweepExpectations(unittest.TestCase):
         sw = self.sw(); self.assertEqual(sw._identity("tests.trk_stage_a.test_x.Cls", "test_a[p1]"), "test_x.py::Cls::test_a"); self.assertEqual(sw._identity("tests.trk_stage_a.test_x", "test_a"), "test_x.py::test_a")
         col = {"f.py::InMemoryStore::test_k", "f.py::FileStore::test_k", "f.py::Other::test_kk"}
         self.assertEqual(sw.resolve(["test_k"], col), (["f.py::FileStore::test_k", "f.py::InMemoryStore::test_k"], [])); self.assertEqual(sw.resolve(["test_nope"], col), ([], ["test_nope"]))
+    def drive(self, runs, expected=None):
+        """Exercises the REAL `main` orchestration over disposable paths with a controlled pytest double (initial run, one mutation run, final run): no real source is mutated."""
+        import contextlib, io, os, tempfile, sys
+        from unittest import mock
+        sw = self.sw(); ID = "test_x.py::C::test_a"; seq = [r(ID) if callable(r) else r for r in runs]
+        with tempfile.TemporaryDirectory() as d:
+            probe = os.path.join(d, "probe.py"); open(probe, "w").write("VALUE = 1\n"); out = io.StringIO()
+            with mock.patch.object(sw, "M", [("probe", probe, "VALUE = 1", "VALUE = 2", ["test_a"])]), mock.patch.object(sw, "known_tests", lambda: {ID}), mock.patch.object(sw, "git", lambda *a: ""), \
+                 mock.patch.object(sw, "pytest", lambda: seq.pop(0)), mock.patch.dict(sw.EXPECTED_KIND, expected or {}, clear=True), mock.patch.object(sys, "argv", ["sweep"]), contextlib.redirect_stdout(out):
+                rc = sw.main()
+            return rc, out.getvalue(), open(probe).read()
+    def test_main_requires_the_final_unmutated_run_to_be_valid_evidence(self):
+        sw = self.sw(); ID = "test_x.py::C::test_a"; R = sw.Run
+        ok = lambda: R(0, {ID: "pass"}, [], "clean", True); caught = lambda: R(1, {ID: "assertion"}, [], "caught", True)
+        rc, out, probe = self.drive([ok(), caught(), ok()]); self.assertEqual(rc, 0, out); self.assertIn("1 mutations: 1 caught", out); self.assertEqual(probe, "VALUE = 1\n")                 # control: restored bytes verified
+        for name, final in (("report absent", R(0, {}, [], "FINAL REPORT ABSENT", False)), ("identity missing", R(0, {}, [], "no tests", True)), ("identity skipped", R(0, {ID: "skipped"}, [], "skipped", True)),
+                            ("identity substituted", R(0, {"test_x.py::D::test_a": "pass"}, [], "other class", True)), ("report errors", R(0, {ID: "pass"}, ["ERROR collection"], "err", True)), ("a failing test", R(1, {ID: "pass", "t.py::X::o": "assertion"}, [], "fail", True)), ("rc 2", R(2, {ID: "pass"}, [], "x", True))):
+            with self.subTest(final=name):
+                rc, out, probe = self.drive([ok(), caught(), final]); self.assertEqual(rc, 1, name); self.assertIn("FINAL RUN IS NOT CLEAN EVIDENCE", out); self.assertEqual(probe, "VALUE = 1\n")
+    def test_main_refuses_an_initial_run_that_is_not_clean_evidence(self):
+        sw = self.sw(); ID = "test_x.py::C::test_a"; R = sw.Run
+        for name, first in (("report absent", R(0, {}, [], "", False)), ("identity missing", R(0, {}, [], "", True)), ("skipped", R(0, {ID: "skipped"}, [], "", True)), ("failing", R(1, {ID: "assertion"}, [], "", True))):
+            with self.subTest(first=name): rc, out, probe = self.drive([first]); self.assertEqual(rc, 3, name)
+    def test_classify_treats_absent_or_malformed_evidence_as_infra_before_survived(self):
+        sw = self.sw(); ID = "t.py::C::test_a"; R = sw.Run
+        self.assertEqual(sw.classify([ID], R(0, {}, [], "", False))[0], "INFRA"); self.assertEqual(sw.classify([ID], R(0, {}, [], "", True))[0], "INFRA"); self.assertEqual(sw.classify([ID], R(0, {ID: "skipped"}, [], "", True))[0], "INFRA")
+        self.assertEqual(sw.classify([ID], R(0, {ID: "pass"}, ["ERROR x"], "", True))[0], "INFRA"); self.assertEqual(sw.classify([ID], R(0, {ID: "pass"}, [], "", True))[0], "SURVIVED")      # only a VALID all-pass report is a survivor
+    def test_a_mutation_run_with_a_missing_report_is_infra_and_fails_the_sweep(self):
+        sw = self.sw(); ID = "test_x.py::C::test_a"; R = sw.Run; ok = R(0, {ID: "pass"}, [], "clean", True)
+        rc, out, probe = self.drive([ok, R(1, {}, [], "no report", False), ok]); self.assertEqual(rc, 1); self.assertIn("INFRA", out); self.assertEqual(probe, "VALUE = 1\n")
     def test_every_expected_kind_entry_names_a_real_mutation_with_a_non_default_kind(self):
         sw = self.sw(); self.assertEqual(sorted(set(sw.EXPECTED_KIND) - {m[0] for m in sw.M}), []); self.assertTrue(set(sw.EXPECTED_KIND.values()) <= {"error", "both"})
 

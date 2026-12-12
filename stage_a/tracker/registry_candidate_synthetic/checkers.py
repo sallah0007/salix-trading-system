@@ -29,27 +29,38 @@ def satisfies(act, req):
         if e.seq == q.seq and e.head_hash != q.head_hash: return False
     return True
 
-def basis_vector_refusal(v):
-    """Typed, non-raising validation of a basis vector for an EXACT comparison, by the SAME rules the wire encode applies (1..8 entries, strictly ascending unique journal ids, exact `bytes` ids and 32-byte hashes, exact `int` epoch and seq in uint64). Returns None when comparable, else a stable code: ABSENT, EMPTY, NOT_A_VECTOR, FOREIGN_ENTRY, MALFORMED_ENTRY_TYPE, or MALFORMED:<codec code>. A comparison never runs over a vector the codec would refuse (head_hash None, seq True, reversed or nine journals, an unhashable bytearray journal id)."""
-    if v is None: return "ABSENT"
-    try: es = _entries(v)
-    except TypeError: return "NOT_A_VECTOR"
+def _snapshot(v):
+    """ONE immutable snapshot of a basis vector for an exact comparison, taken before anything is validated or compared: (tuple, None) or (None, code). Only an exact `BasisVector` (whose `entries` is an exact tuple or list), an exact list or an exact tuple is a vector; None is ABSENT; a generator/iterator, set, dict, str, int or any other container is NOT_A_VECTOR (an iterator would be consumed by the first reader and a second reader would see it empty). Nothing is caught except the explicit type test: a genuine programming error elsewhere still raises."""
+    if v is None: return None, "ABSENT"
+    es = v.entries if type(v) is BasisVector else v
+    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"
+    return tuple(es), None
+
+def _snapshot_refusal(es):
     if len(es) == 0: return "EMPTY"
     if not all(type(e) is Basis for e in es): return "FOREIGN_ENTRY"
     if not all(type(e.journal_id) is bytes and type(e.head_hash) is bytes and type(e.epoch) is int and type(e.seq) is int for e in es): return "MALFORMED_ENTRY_TYPE"
-    try: BasisVector(tuple(es)).encode()
+    try: BasisVector(es).encode()
     except CodecError as e: return "MALFORMED:" + e.code
     return None
+
+def basis_vector_refusal(v):
+    """Typed, non-raising validation of a basis vector for an EXACT comparison, by the SAME rules the wire encode applies (1..8 entries, strictly ascending unique journal ids, exact `bytes` ids and 32-byte hashes, exact `int` epoch and seq in uint64) over ONE snapshot (`_snapshot`). Returns None when comparable, else a stable code: ABSENT, NOT_A_VECTOR, EMPTY, FOREIGN_ENTRY, MALFORMED_ENTRY_TYPE, or MALFORMED:<codec code>."""
+    es, why = _snapshot(v)
+    return why if es is None else _snapshot_refusal(es)
 
 def _well_formed_vector(v): return basis_vector_refusal(v) is None
 
 def exact_heads_compare(cur, expected):
-    """P9 as a TYPED result: (equal, refusal). `refusal` is None when both vectors were comparable (then `equal` is the exact journal/epoch/seq/hash comparison for every expected journal; surplus journals in `cur` are not compared - the fork scan is separate), else the stable code of the first vector that was not comparable ('cur:<code>' / 'expected:<code>'). An unusable vector is never 'equal'."""
+    """P9 as a TYPED result: (equal, refusal). Each side is snapshotted ONCE; the SAME snapshot is validated and compared, so equality is never claimed over anything that was not compared. `refusal` is None when both vectors were comparable (then `equal` is the exact journal/epoch/seq/hash comparison for every expected journal; surplus journals in `cur` are not compared - the fork scan is separate), else 'cur:<code>' / 'expected:<code>' for the first vector that was not comparable. An unusable vector is never 'equal'."""
+    snaps = []
     for name, v in (("cur", cur), ("expected", expected)):
-        why = basis_vector_refusal(v)
+        es, why = _snapshot(v)
+        if es is not None: why = _snapshot_refusal(es)
         if why is not None: return False, name + ":" + why
-    c = {e.journal_id: e for e in _entries(cur)}
-    return all(c.get(q.journal_id) == q for q in _entries(expected)), None
+        snaps.append(es)
+    c = {e.journal_id: e for e in snaps[0]}
+    return all(c.get(q.journal_id) == q for q in snaps[1]), None
 
 def exact_heads_equal(cur, expected):
     """Boolean view of `exact_heads_compare` (P9): an absent, empty, duplicate, foreign or codec-malformed vector on either side is False, never a throw and never 'equal' (two missing vectors prove nothing)."""

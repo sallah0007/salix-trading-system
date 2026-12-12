@@ -114,6 +114,8 @@ M = [
  ('store checked freeze: the Trace B consistency result is ignored', ST, '        if not r.ok: raise StoreError("FREEZE_CHECK_FAILED:" + str(r.code), "the consistency checks did not pass; no pointer written")\n', '', ['test_empty_canonical_query_and_foreign_package_write_no_pointer_though_the_old_primitive_would', 'test_the_check_runs_before_the_pointer_for_every_trace_b_contradiction']),
  ('store checked freeze: the build key is not derived from the held binding', ST, 'key = build_id_key(OperationBinding.decode(binding_bytes).build_id)', 'key = "BLD-OTHER"', ['test_valid_chain_freezes_under_the_derived_key_and_the_retry_is_idempotent_and_verifies', 'test_another_build_key_is_not_selectable_and_a_foreign_binding_cannot_freeze_this_evidence']),
 
+ ('P9 snapshot: a non-list/tuple container (iterator) is accepted as a vector', CH, '    if type(es) not in (tuple, list): return None, "NOT_A_VECTOR"\n', '', ['test_distinct_generators_are_a_typed_refusal_never_equal', 'test_invalid_entries_containers_never_raise_and_are_typed']),
+ ('P9 snapshot: BasisVector.entries is not read (the wrapper itself is validated as the container)', CH, 'es = v.entries if type(v) is BasisVector else v', 'es = v', ['test_valid_list_tuple_and_basisvector_controls_compare_exactly']),
 ]
 
 def git(*a): return subprocess.run(["git", *a], capture_output=True, text=True, cwd=ROOT).stdout.strip()
@@ -179,18 +181,26 @@ def resolve(intended, collected):
     return ids, unknown
 def classify(intended_ids, run, name=""):
     """Returns (class, detail). Fail closed: no junit report, an intended identity absent from the report (substituted/not run) or skipped is INFRA, not a catch."""
-    if run.rc == 0: return "SURVIVED", ""
-    if run.rc != 1 or run.errors or not run.have_report: return "INFRA", "rc=%s %s" % (run.rc, "; ".join(run.errors[:2]))
+    if run.rc not in (0, 1) or run.errors or not run.have_report: return "INFRA", "rc=%s %s" % (run.rc, "; ".join(run.errors[:2]) or ("NO_REPORT" if not run.have_report else ""))      # absent/malformed evidence is INFRA FIRST, never SURVIVED
     missing = [i for i in intended_ids if i not in run.outcomes]
     if missing: return "INFRA", "EVIDENCE_MISSING " + missing[0]
     skipped = [i for i in intended_ids if run.outcomes[i] == "skipped"]
     if skipped: return "INFRA", "INTENDED_SKIPPED " + skipped[0]
+    if run.rc == 0: return "SURVIVED", ""
     hit = {i: run.outcomes[i] for i in intended_ids if run.outcomes[i] not in ("pass", "skipped")}
     if not hit: return ("CAUGHT_OTHER" if any(k not in ("pass", "skipped") for k in run.outcomes.values()) else "INFRA"), "no intended identity failed"
     kinds = {"assertion" if k == "assertion" else "error" for k in hit.values()}; observed = "assertion" if kinds == {"assertion"} else ("error" if kinds == {"error"} else "both")
     declared = EXPECTED_KIND.get(name, "assertion")
     if observed != declared: return "KIND_MISMATCH", "observed %s, declared %s: %s" % (observed, declared, "; ".join("%s (%s)" % x for x in sorted(hit.items())[:3]))
     return ("CAUGHT_INTENDED" if observed == "assertion" else "CAUGHT_INTENDED_BY_DECLARED_ERROR"), observed
+def clean_run_defect(intended_ids, run):
+    """None only when a run is valid evidence of an UNMUTATED, fully passing tree: rc 0, a report was produced, no report/collection errors, and EVERY intended identity is present and passed (not missing, skipped, substituted or failed). Used for the initial baseline AND the final run, so the final evidence cannot be weaker than the first."""
+    if run.rc != 0 or not run.have_report or run.errors: return "rc=%s have_report=%s errors=%s" % (run.rc, run.have_report, "; ".join(run.errors[:2]))
+    bad = [(i, run.outcomes.get(i, "MISSING")) for i in intended_ids if run.outcomes.get(i) != "pass"]
+    if bad: return "intended identity not passed: %s=%s" % bad[0]
+    other = [i for i, k in run.outcomes.items() if k not in ("pass", "skipped")]
+    if other: return "failing test in a clean run: " + other[0]
+    return None
 CAUGHT = ("CAUGHT_INTENDED", "CAUGHT_INTENDED_BY_DECLARED_ERROR")
 def main():
     allow_dirty = "--allow-dirty" in sys.argv; only = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")]          # --only=<substring> (repeatable) restricts the MUTATIONS run (a trial aid; the exact-head run uses none)
@@ -205,10 +215,9 @@ def main():
     for row in M:
         ids, unk = resolve(row[4], kt); resolved[row[0]] = ids; unknown += unk
     if unknown or sorted(set(EXPECTED_KIND) - {m[0] for m in M}): print("SWEEP TABLE DEFECT: intended names that are not collected test functions, or EXPECTED_KIND entries naming no mutation:"); [print("  ", u) for u in sorted(set(unknown))]; return 5
-    base = pytest(); print("BASELINE rc=%d %s" % (base.rc, base.summary))
-    if base.rc != 0 or not base.have_report or base.errors or any(k != "pass" and k != "skipped" for k in base.outcomes.values()): print("baseline is not clean: no mutation result can be trusted"); return 3
-    unrun = sorted(i for ids in resolved.values() for i in ids if i not in base.outcomes or base.outcomes[i] != "pass")
-    if unrun: print("BASELINE does not pass every intended identity (skipped/absent):", unrun[:3]); return 3
+    all_ids = sorted({i for ids in resolved.values() for i in ids}); base = pytest(); print("BASELINE rc=%d %s" % (base.rc, base.summary))
+    why = clean_run_defect(all_ids, base)
+    if why: print("baseline is not clean evidence: no mutation result can be trusted (%s)" % why); return 3
     rows = []
     for name, path, old, new, expected in rows_to_run:
         src = open(path, encoding="utf-8").read()
@@ -226,9 +235,10 @@ def main():
         if blob(path) != before: print("RESTORE FAILED for", name); return 4
     for n, c, t in rows: print("%-34s %s  [%s]" % (c, n, t[:600]))
     bad = [r for r in rows if r[1] not in CAUGHT]
-    fin = pytest(); rc = fin.rc; print("\nFINAL BASELINE rc=%d %s" % (rc, fin.summary))
+    fin = pytest(); rc = fin.rc; print("\nFINAL BASELINE rc=%d %s" % (rc, fin.summary)); final_why = clean_run_defect(all_ids, fin)
+    if final_why: print("FINAL RUN IS NOT CLEAN EVIDENCE: %s" % final_why)
     unchanged = all(blob(p) == originals[os.path.basename(p)] for p in (CH, OB, WI, ST, IF)); print("SOURCE HASHES UNCHANGED = %s" % unchanged)
     byc = {c: sum(1 for r in rows if r[1] == c) for c in sorted({r[1] for r in rows})}
     print("%d mutations: %d caught (%s), %d other" % (len(rows), len(rows) - len(bad), ", ".join("%s=%d" % x for x in byc.items()), len(bad)))
-    return 0 if (not bad and rc == 0 and unchanged) else 1
+    return 0 if (not bad and final_why is None and unchanged) else 1
 if __name__ == "__main__": sys.exit(main())
