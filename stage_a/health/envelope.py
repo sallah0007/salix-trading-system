@@ -49,7 +49,7 @@ class AntiReplay:
     def __init__(self):
         self._last = {}
     def admit(self, e: dict, integrity_ok: bool) -> None:
-        if not integrity_ok:
+        if integrity_ok is not True:      # R57: only an actual True admits; 'False', 1, 'yes' or any truthy stand-in is not a verified integrity binding
             raise Refusal("integrity binding failed", code="HEALTH_INTEGRITY_BINDING_FAILED")   # validated before authority-bearing use
         si = e["SUBJECT_IDENTITY"]
         try: subject = json.dumps(si, sort_keys=True, allow_nan=False)           # the FULL validated subject scope (no canonical ID field/layout is invented): distinct subjects never share a sequence

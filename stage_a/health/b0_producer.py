@@ -19,6 +19,15 @@ def _canon(x):
     try: return json.dumps(x, sort_keys=True, allow_nan=False, separators=(",", ":"), default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else (_ for _ in ()).throw(TypeError(type(o).__name__)))
     except (TypeError, ValueError): raise Refusal("fact", code="B0_FACT_NOT_SERIALIZABLE")
 
+def _canon_or_none(x):
+    try: return _canon(x)
+    except Refusal: return None
+
+def _same(a, b):
+    """Exact, TYPE-SENSITIVE equality of two envelopes: equal canonical JSON (False != 0, 1 != True, 1 != 1.0, a list is not a dict). Python `==` is not used for an envelope comparison anywhere in this producer. A non-serializable side is simply not the same."""
+    try: return _canon(a) == _canon(b)
+    except Refusal: return False
+
 @dataclass(frozen=True)
 class OwnedFactReceipt:
     kind: str; subject: tuple; source_ref: str; basis: tuple; fact_digest: str
@@ -110,7 +119,7 @@ class B0Producer:
             seen.add(eid)
             try: got = self._sink.readback(eid)
             except Exception: raise Refusal(eid, code="B0_RESTORE_SINK_UNREADABLE")
-            if got != env: raise Refusal(eid, code="B0_RESTORE_ROW_NOT_THE_SINK_ENVELOPE")
+            if not _same(got, env): raise Refusal(eid, code="B0_RESTORE_ROW_NOT_THE_SINK_ENVELOPE")
             key = (env["PRODUCER_ID"], tuple(tuple(x) for x in sub)); seq = env["PRODUCER_SEQUENCE"]
             if type(seq) is not int or seq != seqs.get(key, -1) + 1: raise Refusal(eid, code="B0_RESTORE_SEQUENCE_GAP_OR_ORDER")
             ar.admit(env, True); seqs[key] = seq                                    # integrity: the row IS the sink-committed envelope (this producer's own prior output), not a re-verification of its binding
@@ -144,16 +153,18 @@ class B0Producer:
         elif not own: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD")      # arbitrary resolver can supply BOTH body and digest: no admission without a bound pin
         return "PROFILE_PINNED_BODY_VERIFIED"
     def _commit(self, env):
-        eid = env["HEALTH_EVENT_ID"]; pre = self._sink.readback(eid)
+        """`env` is the validated envelope. Its canonical bytes are taken ONCE, BEFORE any sink call, and every comparison below is against those bytes: the sink is handed a fresh private copy on each call, so a sink that edits what it was given (before it copies, returns or times out) can neither change the envelope this producer then reports nor make its own edited store look equal."""
+        eid = env["HEALTH_EVENT_ID"]; want = _canon(env); handed = lambda: json.loads(want)
+        pre = self._sink.readback(eid)
         if pre is not None:
-            if pre != env: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
+            if _canon_or_none(pre) != want: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
             return "ALREADY_COMMITTED"
-        try: self._sink.commit(eid, env)
+        try: self._sink.commit(eid, handed())
         except Exception:
             got = self._sink.readback(eid)
             if got is None: raise Refusal(eid, code="B0_SINK_OUTCOME_UNKNOWN")
-            if got != env: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
+            if _canon_or_none(got) != want: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
             return "COMMITTED_AFTER_UNKNOWN"
         got = self._sink.readback(eid)
-        if got != env: raise Refusal(eid, code="B0_SINK_READBACK_NOT_THE_ENVELOPE")
+        if _canon_or_none(got) != want: raise Refusal(eid, code="B0_SINK_READBACK_NOT_THE_ENVELOPE")
         return "COMMITTED"
