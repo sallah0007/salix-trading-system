@@ -13,19 +13,21 @@ from .verification.independent_traversal import reference_evaluate, RefEvalError
 _H = re.compile(r"[0-9a-f]{64}\Z")
 
 def _as_found(journal, store, feature_key):
-    """(names, artifact_bytes, p, reason). reason != "" means nothing may be read from the record. The artifact is read ONLY after the accepted receipt, the stored record and the artifact bytes bind (hashes recomputed by the independent verifier against the acceptance's own declared hashes)."""
+    n, raw, p, why, _body = _as_found_full(journal, store, feature_key); return n, raw, p, why
+def _as_found_full(journal, store, feature_key):
+    """(names, artifact_bytes, p, reason, accepted_body): ONE as-found snapshot (the accepted body is returned so a caller never re-reads the journal/accepted copy for a second answer). (names, artifact_bytes, p, reason). reason != "" means nothing may be read from the record. The artifact is read ONLY after the accepted receipt, the stored record and the artifact bytes bind (hashes recomputed by the independent verifier against the acceptance's own declared hashes)."""
     body, rec, state, declared = accepted_as_found(journal, store, feature_key)
-    if state != "ACCEPTED_RECORD_AS_FOUND": return None, None, None, "ACCEPTED_RECORD_ABSENT_OR_UNBOUND"
+    if state != "ACCEPTED_RECORD_AS_FOUND": return None, None, None, "ACCEPTED_RECORD_ABSENT_OR_UNBOUND", body
     seen = {}
     def sg(k):
         g = store.get(k); b = None if g is None else g[0]
         seen.setdefault(k, b); return seen[k]          # R57 amendment 5 item 3: ONE read per key; the artifact bytes the verifier verified ARE the bytes parsed below
     res = verify_materialization(store_get=sg, record=rec, declared=declared, expect_scope_key=feature_key.key())
-    if res.status != PASS: return None, None, None, "ACCEPTED_RECORD_NOT_VERIFIED_AS_FOUND:" + ",".join(res.reasons)
+    if res.status != PASS: return None, None, None, "ACCEPTED_RECORD_NOT_VERIFIED_AS_FOUND:" + ",".join(res.reasons), body
     raw = seen.get(rec["object_key"])
-    if raw is None: return None, None, None, "ACCEPTED_ARTIFACT_NOT_READ_BY_THE_VERIFIER"
+    if raw is None: return None, None, None, "ACCEPTED_ARTIFACT_NOT_READ_BY_THE_VERIFIER", body
     p = parse(raw)
-    return tuple(p["inputs"]), raw, p, ""
+    return tuple(p["inputs"]), raw, p, "", body
 
 def snap_bindings(b):
     """ONE detached copy of a binding map {name: {"ref","hash"}} (None when it is not a dict of dicts). Every later read, hash callback argument, fetch ref and record uses this copy, never the caller's mutable map (R57 amendment 5 item 1)."""
@@ -65,7 +67,7 @@ def _bits_finite(x):
     """INDEPENDENT finite test on the IEEE-754 binary64 bit pattern (exponent field != all ones); deliberately does not use the evaluator's or producer's helper. Frozen Parent p90: every operator input must be finite BEFORE evaluation."""
     return ((struct.unpack(">Q", struct.pack(">d", x))[0] >> 52) & 0x7FF) != 0x7FF
 
-def verify_source_values(*, journal, store, feature_key, bindings, fetch, series_hash, expected_output=None) -> dict:
+def verify_source_values(*, journal, store, feature_key, bindings, fetch, series_hash, expected_output=None, _found=None) -> dict:
     """Generic accepted source-VALUE verification under the existing schemas, with INDEPENDENT recomputation.
     After the as-found accepted binding: for every declared input, `fetch(ref)` supplies the actual value series (list of binary64 floats; None = unresolved) and the binding hash must equal `series_hash(series)` - the
     series HASH ENCODING is not defined by any source read, so it is a CALLER-SUPPLIED callable and nothing is invented here. All series must have the same length. The accepted manifest is then evaluated over the
@@ -75,16 +77,19 @@ def verify_source_values(*, journal, store, feature_key, bindings, fetch, series
     if not isinstance(bindings, dict) or not callable(fetch) or not callable(series_hash): raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
     bindings = snap_bindings(bindings)
     if bindings is None: raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
-    names, raw, p, why = _as_found(journal, store, feature_key)
+    names, raw, p, why = _as_found(journal, store, feature_key) if _found is None else _found          # a caller that already holds the ONE as-found snapshot passes it (no second, possibly different, read)
     base = {"stream_verified": False, "provider_vintage_clock_proof": "HELD", "recomputed": None, "matches_expected": None}
     if names is None: return dict(base, overall="FAIL", reason=why, inputs={}, extra=())
     out, series = {}, {}
     for n in sorted(names):
         b = bindings.get(n)
         if not _shape_ok(b): out[n] = "MISSING"; continue
-        d, bad = detach_series(fetch(b["ref"]))          # detached ONCE before validation, hashing and evaluation
+        try: d, bad = detach_series(fetch(b["ref"]))          # detached ONCE before validation, hashing and evaluation
+        except Exception: out[n] = "UNRESOLVED"; continue          # R57 amendment 6: a raising source is UNAVAILABLE evidence (OSError included), never an escaping exception that leaves earlier health standing
         if bad is not None: out[n] = bad; continue          # non-finite is checked BEFORE hash comparison and evaluation: a matching hash does not make NaN/Inf admissible
-        out[n] = "BOUND_VERIFIED" if series_hash(list(d)) == b["hash"] else "MISMATCH"; series[n] = d          # the hash callback gets its OWN copy; nothing is re-read from the source
+        try: hh = series_hash(list(d))
+        except Exception: out[n] = "UNRESOLVED"; continue
+        out[n] = "BOUND_VERIFIED" if hh == b["hash"] else "MISMATCH"; series[n] = d          # the hash callback gets its OWN copy; nothing is re-read from the source
     extra = tuple(sorted(set(bindings) - set(names)))
     if extra or any(v != "BOUND_VERIFIED" for v in out.values()): return dict(base, overall="FAIL", reason="INPUTS_NOT_VERIFIED", inputs=out, extra=extra)
     if len({len(v) for v in series.values()}) > 1: return dict(base, overall="FAIL", reason="SERIES_LENGTH_DIFFERS", inputs=out, extra=extra)
