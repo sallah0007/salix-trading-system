@@ -68,9 +68,10 @@ def _need(**inputs):
 # ---------------------------------------------------------------- R0 and P1-P9
 def r0(committed, operation_binding_digest, evidence_digest, read_authorized):
     """Recorded-result branch. `committed` = None or (recorded_binding_digest, recorded_evidence_digest, recorded_result).
-    Requires CURRENT read authorization (supplied boolean here is only a diagnostic input; it is never authority and is never consumed)."""
+    Requires CURRENT read authorization: the supplied value must be an exact bool and is only a DIAGNOSTIC input (a True is never authentication and is never consumed)."""
+    if type(read_authorized) is not bool: return ("MALFORMED_READ_AUTHORIZATION", None)      # truthy strings, ints and objects never authorize; None is not "False"
     if committed is None: return ("NOT_RECORDED", None)
-    if not read_authorized: return ("UNAUTHORIZED", None)
+    if read_authorized is not True: return ("UNAUTHORIZED", None)
     b, e, res = committed
     if b != operation_binding_digest or e != evidence_digest: return ("OP_ID_CONFLICT", None)
     return ("RECORDED_RESULT", res)
@@ -86,14 +87,38 @@ def p1_p9(state):
     return all(out.values()), [k for k, v in out.items() if not v]
 
 
+# ---------------------------------------------------------------- shared structural validation (pure; used by Traces A, B and C)
+def validate_result_against_query(query, vis, variant, slot):
+    """Internally-legal (query, visibility, variant, basis slot) combination, independent of authority. Returns (failure_code or None, held list).
+    Order matters: the BASIS_FORK scan over EVERY compared pair runs before any STALE or minimum-basis decision."""
+    held = []
+    if (vis.cls == 0) != (variant.TAG in (7, 8)): return "VISIBILITY_CLASS_VARIANT", held
+    if variant.TAG not in (7, 8):
+        if vis.cls == 2:                                                   # necessary condition only: every requested scope must lie inside the visible scopes
+            visible = {x.key() for x in vis.scopes}
+            if not all(x.key() in visible for x in query.required_scopes): return "VISIBILITY_INSUFFICIENT_FOR_QUERY", held
+        held.append(("visibility_policy_sufficiency_beyond_scope_coverage", HELD))      # what the opaque visibility_policy means is not specified: named HOLD, never a PASS-by-silence
+    vectors = [slot.vector, query.min_basis, query.basis_at, getattr(variant, "required_basis", None)]
+    if fork_scan(*vectors) is not None: return "BASIS_FORK", held
+    if variant.TAG == 6:
+        if variant.required_basis != query.min_basis: return "STALE_REQUIRED_BASIS_NOT_MIN_BASIS", held
+        if satisfies(slot.vector, variant.required_basis): return "STALE_BUT_SATISFIED", held
+    elif slot.vector is not None and query.min_basis is not None and not satisfies(slot.vector, query.min_basis): return "MIN_BASIS_NOT_SATISFIED", held
+    if variant.TAG == 3:
+        if tuple(x.key() for x in variant.searched_scopes) != tuple(x.key() for x in query.required_scopes): return "SEARCHED_SCOPES_NOT_REQUEST", held
+        if query.lookup_era_scope != 2: return "ABSENCE_NOT_ALL_ERAS", held
+    return None, held
+
+
 # ---------------------------------------------------------------- traces
 def _pkg(pkg_bytes):
     p = Package.decode(pkg_bytes); return p, Envelope.decode(p.envelope_bytes)
 
-def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_reader_digest, package_bytes, visibility_bytes, result_bytes, allowed_classes=(1, 2)):
-    """A current decision: consistency only. Authority (I-PROOF-1 delivery_proof) is HELD."""
+def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_reader_digest, package_bytes, visibility_bytes, result_bytes):
+    """A current decision: consistency only. Authority (I-PROOF-1 delivery_proof) is HELD. Every input is explicit; absent means HOLD."""
     h = [("delivery_proof_I-PROOF-1", HELD)]
-    miss = _need(own_query=own_query, package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
+    miss = _need(own_query=own_query, own_request_id=own_request_id, own_challenge=own_challenge, own_reader_digest=own_reader_digest,
+                 package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
     if miss: return miss
     try:
         pkg, env = _pkg(package_bytes); vis = Visibility.decode(visibility_bytes); variant, slot = decode_result(result_bytes)
@@ -103,19 +128,12 @@ def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_rea
     crd = sha(own_query.encode())                                  # A3: derived from OWN query bytes, never from the responder
     if env.visibility_bytes != visibility_bytes: return _fail("A4_VISIBILITY_BYTES_MISMATCH", h)   # bytes to bytes
     vd = sha(visibility_bytes)                                      # digests to digests below
-    if variant.TAG not in (7, 8) and vis.cls not in (1, 2) or variant.TAG in (7, 8) and vis.cls != 0: return _fail("A4_VISIBILITY_CLASS_VARIANT", h)
     if result_digest(crd, vd, result_bytes) != env.result_digest: return _fail("A5_RESULT_DIGEST_MISMATCH", h)
     if env.slot != slot: return _fail("A6_SLOT_MISMATCH", h)
     if env.read_class != 1 or own_query.basis_at is not None: return _fail("A6_READ_CLASS_OR_MODE", h)
-    fk = fork_scan(slot.vector, own_query.min_basis, getattr(variant, "required_basis", None))   # BEFORE any STALE decision
-    if fk is not None: return _fail("BASIS_FORK", h)
-    if own_query.min_basis is not None and variant.TAG != 6 and not satisfies(slot.vector, own_query.min_basis): return _fail("A6_MIN_BASIS_NOT_SATISFIED", h)
-    if variant.TAG == 3 and tuple(x.key() for x in variant.searched_scopes) != tuple(x.key() for x in own_query.required_scopes): return _fail("A6_SEARCHED_SCOPES_NOT_REQUEST", h)
-    if variant.TAG == 3 and own_query.lookup_era_scope != 2: return _fail("A6_ABSENCE_NOT_ALL_ERAS", h)
-    if isinstance(variant, Stale):
-        if variant.required_basis != own_query.min_basis: return _fail("A6_STALE_REQUIRED_BASIS_NOT_MIN_BASIS", h)
-        if satisfies(slot.vector, variant.required_basis): return _fail("A6_STALE_BUT_SATISFIED", h)
-    return Result("PASS", "A_CANDIDATE_CONSISTENT", HELD, h)
+    code, extra = validate_result_against_query(own_query, vis, variant, slot)
+    if code: return _fail(code, h + extra)
+    return Result("PASS", "A_CANDIDATE_CONSISTENT", HELD, h + extra)
 
 
 def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_bytes, operation_evidence_bytes, frozen_pointer_value, originating_evidence):
@@ -132,7 +150,7 @@ def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_byt
     if not ev.canonical_content_request_bytes: return _fail("QUERY_BYTES_ABSENT", h)
     crd = sha(ev.canonical_content_request_bytes)
     if crd != ev.content_request_digest: return _fail("QUERY_DIGEST_MISMATCH", h)
-    try: ContentRequest.decode(ev.canonical_content_request_bytes)
+    try: stored_query = ContentRequest.decode(ev.canonical_content_request_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
     vd = sha(ev.visibility_bytes)
     rd = result_digest(crd, vd, ev.result_bytes)
@@ -144,7 +162,8 @@ def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_byt
     if not (sdd == ev.s2_delivery_digest == oe.s2_delivery_digest): return _fail("DELIVERY_DIGEST_MISMATCH", h)
     if env.delivery_mode != 1 or pkg.origin_proof is not None: return _fail("B5_ORIGINAL_NOT_MODE1", h)
     if env.result_digest != rd or env.visibility_bytes != ev.visibility_bytes or env.slot != slot: return _fail("B5_ENVELOPE_MISMATCH", h)
-    if fork_scan(slot.vector, getattr(variant, "required_basis", None)) is not None: return _fail("BASIS_FORK", h)
+    code, extra = validate_result_against_query(stored_query, vis, variant, slot); h = h + extra
+    if code: return _fail(code, h)
     if ev.origin_attest_bytes != origin_attest(obd, sdd): return _fail("ORIGIN_MISMATCH", h)
     try: comp = Companion.decode(ev.companion_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
@@ -156,13 +175,16 @@ def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_byt
 
 
 def trace_c(*, binding_bytes, supplied_crd, replay_request_id, replay_challenge, replay_reader_digest, replay_package_bytes, visibility_bytes, result_bytes,
-            s2_evidence_bytes, operation_evidence_bytes, frozen_pointer_value, originating_evidence, read_authorized=None):
+            s2_evidence_bytes, operation_evidence_bytes, frozen_pointer_value, originating_evidence, read_authorized):
     """C historical replay. Every input explicit; absent = HOLD. Calls B. Result is historical evidence only and satisfies no CURRENT decision."""
-    h = [("C11_replay_delivery_proof_I-PROOF-1", HELD), ("C12_origin_proof_I-AUTH-1", HELD), ("C13_trace_B_authority", HELD), ("C14_current_read_authorization", HELD)]
+    h = [("C11_replay_delivery_proof_I-PROOF-1", HELD), ("C12_origin_proof_I-AUTH-1", HELD), ("C13_trace_B_authority", HELD), ("C14_current_read_authorization_supplied_diagnostic_boolean_is_not_authentication", HELD)]
     miss = _need(binding_bytes=binding_bytes, supplied_crd=supplied_crd, replay_package_bytes=replay_package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes,
                  s2_evidence_bytes=s2_evidence_bytes, operation_evidence_bytes=operation_evidence_bytes, frozen_pointer_value=frozen_pointer_value,
-                 originating_evidence=originating_evidence, replay_request_id=replay_request_id, replay_challenge=replay_challenge, replay_reader_digest=replay_reader_digest)
+                 originating_evidence=originating_evidence, replay_request_id=replay_request_id, replay_challenge=replay_challenge, replay_reader_digest=replay_reader_digest,
+                 read_authorized=read_authorized)
     if miss: return miss
+    if type(read_authorized) is not bool: return _fail("MALFORMED_DIAGNOSTIC_INPUT:read_authorized", h)       # absent (HOLD), denied (below) and supplied-True are three different states
+    if read_authorized is False: return _fail("UNAUTHORIZED", h)
     b = trace_b(binding_bytes=binding_bytes, expected_operation_binding_digest=sha(binding_bytes), s2_evidence_bytes=s2_evidence_bytes,
                 operation_evidence_bytes=operation_evidence_bytes, frozen_pointer_value=frozen_pointer_value, originating_evidence=originating_evidence)
     if not b.ok: return Result(b.consistency, "C4_TRACE_B:" + b.code, HELD, h)
@@ -183,7 +205,9 @@ def trace_c(*, binding_bytes, supplied_crd, replay_request_id, replay_challenge,
     if env.original_request_id != orig_env.request_id: return _fail("REQUEST_ID_MISMATCH", h)
     if env.visibility_bytes != ev.visibility_bytes or env.slot != slot or result_bytes != ev.result_bytes: return _fail("C8_VISIBILITY_OR_SLOT_MISMATCH", h)
     if env.read_class != 3: return _fail("C8_READ_CLASS", h)
-    if fork_scan(slot.vector, getattr(variant, "required_basis", None)) is not None: return _fail("BASIS_FORK", h)
+    stored_query = ContentRequest.decode(ev.canonical_content_request_bytes)
+    code, extra = validate_result_against_query(stored_query, Visibility.decode(visibility_bytes), variant, slot)
+    if code: return _fail(code, h + extra)
     if supplied_crd != ev.content_request_digest: return _fail("QUERY_DIGEST_MISMATCH", h)
     if result_digest(supplied_crd, sha(visibility_bytes), result_bytes) != env.result_digest: return _fail("C10_RESULT_DIGEST_MISMATCH", h)
     return Result("PASS", "C_CANDIDATE_HISTORICAL_CONSISTENT_NOT_FRESH", HELD, h)

@@ -60,7 +60,7 @@ class StoreContract:
         w2, created2 = self.st.freeze_attempt_pointer("BLD-1", H("a-second-digest")); self.assertEqual((w2, created2), (self.oe.evidence_digest, False)); self.assertEqual(self.st.read_attempt_pointer("BLD-1"), self.oe.evidence_digest)
         self.assertEqual(self.st.freeze_attempt_pointer("BLD-1", self.oe.evidence_digest), (self.oe.evidence_digest, False))
     def test_pointer_bounds_and_corruption(self):
-        self.assertEqual(self.code(lambda: self.st.freeze_attempt_pointer("BLD-1", b"short")), "MALFORMED"); self.assertIsNone(self.st.read_attempt_pointer("BLD-9"))
+        self.assertEqual(self.code(lambda: self.st.freeze_attempt_pointer("BLD-1", b"short")), "MALFORMED_HASH256"); self.assertIsNone(self.st.read_attempt_pointer("BLD-9"))
         k = NAMESPACE + "attempt-evidence/BLD-2"; self.be.put_if_absent(k, b"xx"); self.assertEqual(self.code(lambda: self.st.read_attempt_pointer("BLD-2")), "CORRUPT"); self.assertEqual(self.code(lambda: self.st.freeze_attempt_pointer("BLD-2", H("x"))), "CORRUPT")
     def test_V01_V02_a_rebuilt_package_gets_new_evidence_but_the_frozen_pointer_keeps_the_first(self):             # V-01, V-02 (store level)
         first = self.oe; rebuilt = opev(self.c, report_hash=H("report-one-second-later"))
@@ -92,6 +92,21 @@ class StoreContract:
         k = NAMESPACE + "operation-evidence/" + self.oe.evidence_digest.hex(); self.assertTrue(self.be.put_if_absent(k, b"planted-different-bytes"))
         self.assertEqual(self.code(lambda: self.st.put_operation_evidence(self.oe.encode())), "CONFLICT_DIFFERENT_CONTENT"); self.assertEqual(self.be.get(k)[0], b"planted-different-bytes")      # nothing overwritten
         self.assertEqual(self.code(lambda: self.st.get_operation_evidence(self.oe.evidence_digest.hex())), "CORRUPT")
+    def test_pointer_value_must_be_exact_hash256_bytes_on_write_and_on_read(self):                                  # review item 2 (store)
+        for bad in ("x" * 32, bytearray(32), memoryview(bytes(32)), b"x" * 31, b"x" * 33, None, 7, [b"x" * 32]): self.assertEqual(self.code(lambda: self.st.freeze_attempt_pointer("BLD-1", bad)), "MALFORMED_HASH256", repr(bad))
+        self.assertEqual(self.keys(), [])
+        for n, planted in (("BLD-S", b"x" * 31), ("BLD-L", b"x" * 33), ("BLD-E", b"")):                                # malformed EXISTING pointers on the real adapters
+            self.be.put_if_absent(NAMESPACE + "attempt-evidence/" + n, planted)
+            self.assertEqual(self.code(lambda: self.st.read_attempt_pointer(n)), "CORRUPT"); self.assertEqual(self.code(lambda: self.st.freeze_attempt_pointer(n, H("x"))), "CORRUPT")
+    def test_store_key_and_payload_types_are_validated_at_the_public_boundary(self):
+        for bad in ("", "a/b", "a b", "x" * 257, b"BLD-1", None, 5, "bld\n"): 
+            self.assertEqual(self.code(lambda: self.st.read_attempt_pointer(bad)), "MALFORMED_KEY", repr(bad)); self.assertEqual(self.code(lambda: self.st.freeze_attempt_pointer(bad, H("x"))), "MALFORMED_KEY", repr(bad))
+        for bad in ("zz" * 32, "AB" * 32, "ab" * 31, b"ab" * 32, None, "ab" * 32 + "\n"):
+            self.assertEqual(self.code(lambda: self.st.get_entry_preimage(bad)), "MALFORMED_KEY"); self.assertEqual(self.code(lambda: self.st.get_operation_evidence(bad)), "MALFORMED_KEY")
+        for bad in (b"x" * 31, "x" * 32, None): self.assertEqual(self.code(lambda: self.st.get_s2_evidence(bad)), "MALFORMED_HASH256"); self.assertEqual(self.code(lambda: self.st.put_s2_evidence(bad, self.c["evo"].encode())), "MALFORMED_HASH256")
+        for f in (self.st.put_entry_preimage, self.st.put_operation_evidence): 
+            for bad in ("text", bytearray(b"x"), None, 5): self.assertEqual(self.code(lambda: f(bad)), "MALFORMED_TYPE")
+        self.assertEqual(self.code(lambda: self.st.put_s2_evidence(self.c["obd"], bytearray(self.c["evo"].encode()))), "MALFORMED_TYPE"); self.assertEqual(self.keys(), [])
     def test_writes_counter_counts_only_created_objects(self):
         n = self.st.writes; self.st.put_entry_preimage(ENTRY.encode()); self.st.put_entry_preimage(ENTRY.encode()); self.st.freeze_attempt_pointer("B", H("a")); self.st.freeze_attempt_pointer("B", H("b")); self.assertEqual(self.st.writes, n + 2)
 
@@ -118,5 +133,30 @@ class FileStore(StoreContract, unittest.TestCase):
     def reopen(self, backend): return FileObjectStore(backend._r)                                                     # a cold process: new adapter object over the same directory
     def test_files_are_confined_to_the_given_root(self):
         import os; self.st.put_entry_preimage(ENTRY.encode()); self.assertTrue(all(n.startswith("o_") or n == ".lock" for n in os.listdir(self.be._r)))
+
+class _DuckBackend:
+    """A duck-typed backend returning non-bytes values: the store must refuse them rather than read back a str."""
+    def __init__(self): self.d = {}
+    def get(self, k): return self.d.get(k)
+    def put_if_absent(self, k, v):
+        if k in self.d: return False
+        self.d[k] = (v, 1); return True
+    def list_prefix(self, p): return sorted(k for k in self.d if k.startswith(p))
+
+class DuckTypedBackend(unittest.TestCase):
+    def test_a_str_pointer_is_never_written_or_read_back(self):
+        be = _DuckBackend(); st = CandidateEvidenceStore(be)
+        with self.assertRaises(StoreError) as c: st.freeze_attempt_pointer("BLD-1", "x" * 32)
+        self.assertEqual(c.exception.code, "MALFORMED_HASH256"); self.assertEqual(be.d, {})
+        be.d[NAMESPACE + "attempt-evidence/BLD-1"] = ("x" * 32, 1)                                           # a pre-existing str value on a duck-typed adapter
+        for f in (lambda: st.read_attempt_pointer("BLD-1"), lambda: st.freeze_attempt_pointer("BLD-1", H("y"))):
+            with self.assertRaises(StoreError) as c: f()
+            self.assertEqual(c.exception.code, "CORRUPT")
+    def test_non_bytes_content_objects_read_as_corrupt(self):
+        be = _DuckBackend(); st = CandidateEvidenceStore(be); be.d[NAMESPACE + "operation-evidence/" + "ab" * 32] = ("text", 1); be.d[NAMESPACE + "s2-evidence/" + "cd" * 32] = ("text", 1)
+        with self.assertRaises(StoreError) as c: st.get_operation_evidence("ab" * 32)
+        self.assertEqual(c.exception.code, "CORRUPT")
+        with self.assertRaises(StoreError) as c: st.get_s2_evidence(bytes.fromhex("cd" * 32))
+        self.assertEqual(c.exception.code, "CORRUPT")
 
 if __name__ == "__main__": unittest.main()

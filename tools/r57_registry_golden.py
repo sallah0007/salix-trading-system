@@ -85,64 +85,43 @@ VARIANTS = (("found", FOUND), ("found_with_chain", FOUND_CHAIN), ("near_match", 
 def rd(crd, visd, rb): return sha(bs(b"SALIX_R57_S2_RESULT"), crd, visd, rb)
 for n, rb in VARIANTS: put("result_" + n, rb, result_digest_full_visibility=rd(CRD, sha(VIS1), rb).hex())
 
-# ---- delivery envelope, package, digests: FOUND current chain
+# ---- complete positive chains. EACH chain carries its OWN independently written query (CCRB): a chain is only "positive" if a consumer holding that query accepts it.
+Q_FOUND = CQ                                                                       # by_identity, scopes (SC1), CURRENT, no min_basis
+REQ_ABSENT = u8(2) + lst([SC2, SC1]) + SEARCHPOL                                   # ALL_ERAS over (D1, H4) in raw-key order
+Q_ABSENT = ccrb(SEL_ID, REQ_ABSENT, u8(1), u8(0))
+Q_STALE = ccrb(SEL_ID, REQ, u8(1), u8(1) + vec([B50]))                              # min_basis = B50 (the STALE body's required_basis)
+Q_UNAUTH = CQ
+put("chain_query_found", Q_FOUND, digest=sha(Q_FOUND).hex()); put("chain_query_absent", Q_ABSENT, digest=sha(Q_ABSENT).hex()); put("chain_query_stale", Q_STALE, digest=sha(Q_STALE).hex()); put("chain_query_unauthorized", Q_UNAUTH, digest=sha(Q_UNAUTH).hex())
+
 def envelope(mode, rd_, rid, chal, rctx, visb, rclass, sl, tail=b""):
     return bs(b"SALIX_R57_S2_DELIVERY_V1") + u16(1) + rd_ + bs(rid) + bs(chal) + rctx + bs(visb) + u8(mode) + u8(rclass) + sl + tail
-def chain(prefix, rb, visb, sl_bytes, rclass_cur=1, read_class_note=""):
-    vd = sha(visb); RD = rd(CRD, vd, rb)
-    env = envelope(1, RD, b"R7", b"C" * 16, H("reader"), visb, rclass_cur, sl_bytes)
+def companion_header(RD, SDD, vd, tag, rclass): return bs(b"SALIX_R57_S2_COMPANION_V1") + u16(1) + OBD + RD + SDD + u8(tag) + u8(rclass) + vd
+def make_chain(tag, query, rb, visb, sl_bytes, tagno, body_and_slot, derived=b""):
+    crd = sha(query); vd = sha(visb); RD = rd(crd, vd, rb)
+    env = envelope(1, RD, b"R7", b"C" * 16, H("reader"), visb, 1, sl_bytes)
     pkg = bs(env) + proof(b"DELIVERY", b"responder-1", b"delivery-statement") + u8(0)
     SDD = sha(bs(b"SALIX_R57_S2_DELIVERY_DIGEST"), env)
     att = bs(b"SALIX_R57_S2_ORIGIN_ATTEST_V1") + OBD + SDD
-    return dict(RD=RD, env=env, pkg=pkg, SDD=SDD, att=att, vd=vd)
-def companion_header(c, tag, rclass):
-    return bs(b"SALIX_R57_S2_COMPANION_V1") + u16(1) + OBD + c["RD"] + c["SDD"] + u8(tag) + u8(rclass) + c["vd"]
-def evidence_object(c, comp):
-    return (bs(b"SALIX_R57_S2_EVIDENCE_V1") + u16(1) + OBD + bs(CQ) + CRD + bs(VISB_CUR) + bs(RB_CUR) + c["RD"] + bs(c["pkg"]) + c["SDD"]
-            + bs(c["att"]) + proof(b"ORIGIN", b"origin-signer-1", b"origin-statement") + bs(comp) + sha(comp))
+    comp = companion_header(RD, SDD, vd, tagno, 1) + body_and_slot + derived
+    evo = (bs(b"SALIX_R57_S2_EVIDENCE_V1") + u16(1) + OBD + bs(query) + crd + bs(visb) + bs(rb) + RD + bs(pkg) + SDD + bs(att)
+           + proof(b"ORIGIN", b"origin-signer-1", b"origin-statement") + bs(comp) + sha(comp))
+    opev = (bs(b"SALIX_R57_OPERATION_EVIDENCE_V1") + OBD + sha(ENTRY) + H("package") + H("report") + H("cert") + H("verif") + H("material") + RD + SDD + H("lookup") + H("pins"))
+    rtail = OBD + bs(b"R7") + RD + SDD
+    renv = envelope(2, RD, b"R9", b"D" * 16, H("reader2"), visb, 3, sl_bytes, rtail)
+    rpkg = bs(renv) + proof(b"DELIVERY", b"responder-1", b"replay-delivery-statement") + u8(1) + proof(b"ORIGIN", b"origin-signer-1", b"origin-statement")
+    put("chain_%s_envelope" % tag, env, result_digest=RD.hex()); put("chain_%s_package" % tag, pkg, s2_delivery_digest=SDD.hex()); put("chain_%s_origin_attest" % tag, att)
+    put("chain_%s_companion" % tag, comp, report_companion_digest=sha(comp).hex()); put("chain_%s_evidence_object" % tag, evo, digest=sha(evo).hex())
+    put("chain_%s_operation_evidence" % tag, opev, evidence_digest=sha(opev).hex())
+    put("chain_%s_replay_envelope" % tag, renv, own_digest=sha(bs(b"SALIX_R57_S2_DELIVERY_DIGEST"), renv).hex()); put("chain_%s_replay_package" % tag, rpkg)
+    return dict(RD=RD, SDD=SDD, opev=opev)
 
-# 1. current FOUND
-VISB_CUR, RB_CUR = VIS1, FOUND
-c1 = chain("found", FOUND, VIS1, slot([B41]))
-body_found_slot = FOUND[1:]
-comp1 = companion_header(c1, 1, 1) + body_found_slot + u8(1) + u8(2) + DERPOL   # derived: state_class 1? see below
-comp1 = companion_header(c1, 1, 1) + body_found_slot + u8(1) + u8(2) + DERPOL    # state_class 1 LISTED_REGISTRY_CORE, terminal_by_source 2 TERMINAL_UNDETERMINED
-put("chain_found_envelope_mode1", c1["env"], result_digest=c1["RD"].hex())
-put("chain_found_package_mode1", c1["pkg"], s2_delivery_digest=c1["SDD"].hex())
-put("chain_found_origin_attest", c1["att"])
-put("chain_found_companion", comp1, report_companion_digest=sha(comp1).hex())
-ev1 = evidence_object(c1, comp1)
-put("chain_found_evidence_object", ev1, digest=sha(ev1).hex())
-# operation evidence (frozen digests)
-OPEV = (bs(b"SALIX_R57_OPERATION_EVIDENCE_V1") + OBD + sha(ENTRY) + H("package") + H("report") + H("cert") + H("verif") + H("material") + c1["RD"] + c1["SDD"] + H("lookup") + H("pins"))
-put("operation_evidence_v1", OPEV, evidence_digest=sha(OPEV).hex())
-put("attempt_evidence_pointer_value", sha(OPEV))
-# 5. historical replay of the FOUND chain (mode 2)
-tail = OBD + bs(b"R7") + c1["RD"] + c1["SDD"]
-env2 = envelope(2, c1["RD"], b"R9", b"D" * 16, H("reader2"), VIS1, 3, slot([B41]), tail)
-pkg2 = bs(env2) + proof(b"DELIVERY", b"responder-1", b"replay-delivery-statement") + u8(1) + proof(b"ORIGIN", b"origin-signer-1", b"origin-statement")
-put("chain_replay_envelope_mode2", env2, own_digest=sha(bs(b"SALIX_R57_S2_DELIVERY_DIGEST"), env2).hex())
-put("chain_replay_package_mode2", pkg2)
-
-# 2. ABSENT_COMPLETE
-c2 = chain("absent", ABSENT, VIS1, slot([B41, B2]))
-comp2 = companion_header(c2, 3, 1) + ABSENT[1:]
-put("chain_absent_envelope", c2["env"], result_digest=c2["RD"].hex()); put("chain_absent_package", c2["pkg"], s2_delivery_digest=c2["SDD"].hex()); put("chain_absent_companion", comp2, report_companion_digest=sha(comp2).hex())
-# 3. STALE
-c3 = chain("stale", STALE, VIS1, slot([B41]))
-comp3 = companion_header(c3, 6, 1) + STALE[1:]
-put("chain_stale_envelope", c3["env"], result_digest=c3["RD"].hex()); put("chain_stale_package", c3["pkg"], s2_delivery_digest=c3["SDD"].hex()); put("chain_stale_companion", comp3, report_companion_digest=sha(comp3).hex())
-# 4. UNAUTHORIZED (visibility class 0)
-c4 = chain("unauth", UNAUTH, VIS0, slot(None))
-comp4 = companion_header(c4, 7, 1) + UNAUTH[1:]
-put("chain_unauthorized_envelope", c4["env"], result_digest=c4["RD"].hex()); put("chain_unauthorized_package", c4["pkg"], s2_delivery_digest=c4["SDD"].hex()); put("chain_unauthorized_companion", comp4, report_companion_digest=sha(comp4).hex())
-# visibility changes the result digest (restricted class, same query/body/slot)
+c1 = make_chain("found", Q_FOUND, FOUND, VIS1, slot([B41]), 1, FOUND[1:], u8(1) + u8(2) + DERPOL)       # derived: state_class 1, terminal_by_source 2
+put("attempt_evidence_pointer_value", sha(c1["opev"]))
+make_chain("absent", Q_ABSENT, ABSENT, VIS1, slot([B41, B2]), 3, ABSENT[1:])
+make_chain("stale", Q_STALE, STALE, VIS1, slot([B41]), 6, STALE[1:])
+make_chain("unauthorized", Q_UNAUTH, UNAUTH, VIS0, slot(None), 7, UNAUTH[1:])
 put("result_found_restricted_visibility_digest", sha(VIS2), result_digest=rd(CRD, sha(VIS2), FOUND).hex())
-
-# ---- ORIGIN_ATTEST
 put("origin_attest_v1", bs(b"SALIX_R57_S2_ORIGIN_ATTEST_V1") + OBD + c1["SDD"])
-
-# ---- store keys / pointer
-F["keys"] = dict(entry_preimage="entry-preimage/" + sha(ENTRY).hex(), operation_evidence="operation-evidence/" + sha(OPEV).hex(),
+F["keys"] = dict(entry_preimage="entry-preimage/" + sha(ENTRY).hex(), operation_evidence="operation-evidence/" + sha(c1["opev"]).hex(),
                  attempt_evidence="attempt-evidence/BLD-1", s2_evidence="s2-evidence/" + OBD.hex())
 json.dump(F, sys.stdout, indent=1, sort_keys=True); print()

@@ -112,3 +112,23 @@ A_CONTROLS = {
  "A3-no-ancestry-claim-satisfies-later-sequence": K + "::BasisRelations::test_Y30_later_sequence_satisfies_with_any_hash_but_p9_does_not",
  "A4-closure-count-labels-and-pointer": "test_r57_registry_candidate_manifest.py::SpecAndMapWording::test_closure_map_labels_and_pointer",
 }
+
+# A-control ids added at revision 10 (the Manager's AMEND review of head 3a5c6156), each tied to named tests
+A_CONTROLS.update({
+ "R10-1a-visibility-sufficiency-for-the-query": K + "::SharedStructuralValidation::test_1a_restricted_visibility_that_does_not_cover_the_requested_scopes_is_insufficient",
+ "R10-1b-two-survivors-needs-two-candidates": K + "::SharedStructuralValidation::test_1b_two_survivors_with_one_candidate_is_malformed_on_every_codec_path",
+ "R10-1c-stored-min_basis-fork-through-b-and-c": K + "::SharedStructuralValidation::test_1c_stored_min_basis_fork_is_rejected_by_B_and_C_as_well_as_A",
+ "R10-1d-stored-historical-internal-consistency": K + "::SharedStructuralValidation::test_1d_found_with_class0_visibility_is_rejected_on_every_path",
+ "R10-1d-valid-denial-and-incomplete-evidence-preserved": K + "::SharedStructuralValidation::test_valid_denial_and_incomplete_evidence_is_preserved",
+ "R10-2-exact-enums": C + "::ExactEnumsAndCompanionRules::test_selector_kind_and_era_scope_reject_bool_float_and_str_before_branch_selection",
+ "R10-2-companion-closed-read-class": C + "::ExactEnumsAndCompanionRules::test_companion_read_class_is_closed_on_encode_and_decode",
+ "R10-2-store-pointer-exact-hash256": S + "::StoreContract::test_pointer_value_must_be_exact_hash256_bytes_on_write_and_on_read",
+ "R10-2-store-key-and-payload-types": S + "::StoreContract::test_store_key_and_payload_types_are_validated_at_the_public_boundary",
+ "R10-3-read-authorization-three-states": K + "::TraceC::test_read_authorization_has_three_distinct_states_and_a_supplied_true_is_never_authentication",
+ "R10-3-truthy-non-boolean-never-authorizes": K + "::R0AndPredicates::test_truthy_strings_integers_and_objects_never_authorize_a_recorded_result",
+ "R10-3-trace-a-own-inputs-are-holds": K + "::TraceA::test_every_absent_input_is_a_hold_never_a_pass_including_own_request_challenge_and_reader",
+ "R10-4-golden-chains-run-a-b-c-absent": G + "::GoldenChains::test_absent_complete_chain",
+ "R10-4-golden-chains-run-a-b-c-stale": G + "::GoldenChains::test_stale_chain",
+ "R10-4-carried-query-is-the-chains-query": G + "::GoldenChains::test_the_carried_query_bytes_are_the_chains_query_not_the_default",
+ "R10-5-scanner-can-fail": ISO + "::NoCoupling::test_the_actual_scanner_fails_on_a_planted_import_and_passes_the_clean_control",
+})

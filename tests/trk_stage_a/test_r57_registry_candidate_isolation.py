@@ -6,6 +6,7 @@ from stage_a.storage.object_store import InMemoryObjectStore
 from stage_a.tracker.registry_candidate_synthetic import interfaces as I, checkers as K, objects as O
 from stage_a.tracker.registry_candidate_synthetic.store import CandidateEvidenceStore, NAMESPACE
 from tests.trk_stage_a.r57_candidate_fixtures import *
+from tests.trk_stage_a.r57_candidate_scan import find_references
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PKG = "registry_candidate_synthetic"
@@ -13,21 +14,24 @@ def blob(path):
     d = open(os.path.join(ROOT, path), "rb").read(); return hashlib.sha1(b"blob %d\0" % len(d) + d).hexdigest()
 
 class NoCoupling(unittest.TestCase):
+    OWN = os.path.join("stage_a", "tracker", PKG)
     def test_no_production_module_imports_or_names_the_candidate_package(self):
-        offenders = []
-        for base, dirs, files in os.walk(ROOT):
-            rel = os.path.relpath(base, ROOT)
-            if rel.split(os.sep)[0] in (".git", "tests", "tools", "docs", "__pycache__", ".pytest_cache", "node_modules") or rel.startswith(os.path.join("stage_a", "tracker", PKG)): dirs[:] = []; continue
-            dirs[:] = [d for d in dirs if d != "__pycache__"]
-            for f in files:
-                if f.endswith(".py") and PKG in open(os.path.join(base, f), encoding="utf-8", errors="replace").read(): offenders.append(os.path.join(rel, f))
-        self.assertEqual(offenders, [], "production code must not reference the candidate package")
-    def test_the_scan_can_fail(self):                                                                       # the checker above is not vacuous: it sees a planted reference
+        self.assertEqual(find_references(ROOT, PKG, self.OWN), [], "production code must not reference the candidate package")
+    def test_the_actual_scanner_fails_on_a_planted_import_and_passes_the_clean_control(self):
         import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "x.py"), "w").write("import " + PKG)
-            self.assertIn(PKG, open(os.path.join(d, "x.py")).read())
-        self.assertTrue(os.path.isdir(os.path.join(ROOT, "stage_a", "tracker", PKG)))
+        def tree(d, files):
+            for rel, text in files.items():
+                p = os.path.join(d, rel); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(text)
+        clean = {"stage_a/tracker/pipeline.py": "import json\n", "stage_a/tracker/%s/__init__.py" % PKG: "X = 1\n", "tests/t.py": "import stage_a.tracker.%s\n" % PKG, "tools/x.py": PKG + "\n", "docs/a.py": PKG}
+        with tempfile.TemporaryDirectory() as d:                                                       # clean control: only the package itself, tests, tools and docs mention it
+            tree(d, clean); self.assertEqual(find_references(d, PKG, self.OWN), [])
+        for planted in ("from stage_a.tracker.%s import checkers\n" % PKG, "import stage_a.tracker.%s\n" % PKG, "__import__('stage_a.tracker.%s')\n" % PKG):
+            with tempfile.TemporaryDirectory() as d:
+                tree(d, dict(clean, **{"stage_a/ops/handler.py": planted})); self.assertEqual(find_references(d, PKG, self.OWN), [os.path.normpath("stage_a/ops/handler.py")])
+        with tempfile.TemporaryDirectory() as d:                                                       # a planted import in a TOP-LEVEL production file and in a nested non-stage directory is also seen
+            tree(d, dict(clean, **{"gateway/x.py": "import %s\n" % PKG, "top.py": "import %s\n" % PKG})); self.assertEqual(find_references(d, PKG, self.OWN), ["gateway/x.py", "top.py"])
+    def test_the_real_scan_sees_the_real_package_directory(self):
+        self.assertTrue(os.path.isdir(os.path.join(ROOT, self.OWN))); self.assertEqual(find_references(ROOT, PKG, None)[:1] and [p for p in find_references(ROOT, PKG, None) if not p.startswith(self.OWN)], [])
     def test_runtime_blobs_are_unchanged(self):
         self.assertEqual(blob("stage_a/tracker/pipeline.py"), "bc22ef4dda8b24c5e975cc85f964a4c20a0178eb")        # C-1 / C-2 at f15e6f54
         self.assertEqual(blob("stage_a/tracker/composition.py"), "20c6757b2d2628ce602cebfc1f835bb0d60ae24b")

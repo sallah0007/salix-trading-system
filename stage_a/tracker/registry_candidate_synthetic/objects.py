@@ -3,7 +3,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from .wire import (Basis, BasisSlot, BasisVector, CodecError, PolicyRef, Proof, Reader, Scope, ScopeHeads, bstr, enc_scope_list, hash256, id128,
+from .wire import (enum, Basis, BasisSlot, BasisVector, CodecError, PolicyRef, Proof, Reader, Scope, ScopeHeads, bstr, enc_scope_list, hash256, id128,
                    lst, name64, opaque128, read_scope_list, token64, u8, u16, u32, u64, version_id, _sorted_unique)
 
 D_ENTRY = b"SALIX_R57_ENTRY_PREIMAGE_V1"; D_BINDING = b"SALIX_R57_OPERATION_BINDING_V1"; D_OPEV = b"SALIX_R57_OPERATION_EVIDENCE_V1"
@@ -77,7 +77,7 @@ class Visibility:
     policy: PolicyRef
     scopes: Tuple[Scope, ...] = ()
     def encode(self):
-        if self.cls not in (0, 1, 2): raise CodecError("MALFORMED_TAG", "visibility class")
+        enum(self.cls, (0, 1, 2), "visibility class")
         if (self.cls == 2) != (len(self.scopes) > 0): raise CodecError("MALFORMED_BOUND", "visible_scopes only for class 2 and then 1..64")
         return bstr(D_VIS) + u16(1) + u8(self.cls) + self.policy.encode() + enc_scope_list(self.scopes, 0, 64, "visible_scopes")
     @property
@@ -101,14 +101,14 @@ class ContentRequest:
     basis_at: Optional[BasisVector] = None    # None = CURRENT
     min_basis: Optional[BasisVector] = None
     def encode(self):
-        k = self.selector_kind
+        k = enum(self.selector_kind, (1, 2, 3), "selector kind")
         if k == 1: (ref,) = self.selector; sel = u8(1) + bstr(_entry_ref(ref))
         elif k == 2:
             fid, ver, sc = self.selector; sel = u8(2) + id128(fid) + bstr(version_id(ver)) + (u8(0) if sc is None else u8(1) + sc.encode())
         elif k == 3:
             dg, content, sch = self.selector; sel = u8(3) + hash256(dg) + bstr(content, 0, 65536, "content_bytes") + sch.encode()
         else: raise CodecError("MALFORMED_TAG", "selector kind")
-        if self.lookup_era_scope not in (1, 2): raise CodecError("MALFORMED_TAG", "lookup_era_scope")
+        enum(self.lookup_era_scope, (1, 2), "lookup_era_scope")
         req = u8(self.lookup_era_scope) + enc_scope_list(self.required_scopes, 1, 64, "required_scopes") + self.search_policy.encode()
         mode = u8(1) if self.basis_at is None else u8(2) + self.basis_at.encode()
         mb = u8(0) if self.min_basis is None else u8(1) + self.min_basis.encode()
@@ -166,8 +166,7 @@ class AbsentComplete:
     lookup_era_scope: int; searched_scopes: Tuple[Scope, ...]; scope_heads: ScopeHeads; lookup_complete: int
     TAG = 3; VISIBILITY = (1, 2)
     def body(self):
-        if self.lookup_era_scope != 2: raise CodecError("MALFORMED_TAG", "ABSENT_COMPLETE requires ALL_ERAS")
-        if self.lookup_complete != 1: raise CodecError("MALFORMED_TAG", "lookup_complete must be 1")
+        enum(self.lookup_era_scope, (2,), "ABSENT_COMPLETE lookup_era_scope (ALL_ERAS)"); enum(self.lookup_complete, (1,), "ABSENT_COMPLETE lookup_complete")
         return u8(2) + enc_scope_list(self.searched_scopes, 1, 64, "searched_scopes") + self.scope_heads.encode() + u8(1)
 @dataclass(frozen=True)
 class Incomplete:
@@ -181,6 +180,7 @@ class Conflict:
     TAG = 5; VISIBILITY = (1, 2)
     def body(self):
         _sorted_unique([c[0] for c in self.candidates], "CONFLICT candidates")
+        if self.reason == b"TWO_SURVIVORS" and len(self.candidates) < 2: raise CodecError("MALFORMED_BOUND", "TWO_SURVIVORS needs at least 2 candidates (spec 9.3)")
         return bstr(name64(self.reason)) + lst([_ref_state(a, b) for a, b in self.candidates], 1, 32, "candidates")
 @dataclass(frozen=True)
 class Stale:
@@ -196,18 +196,22 @@ class Unavailable:
     retryable: int
     TAG = 8; VISIBILITY = (0,)
     def body(self):
-        if self.retryable not in (0, 1): raise CodecError("MALFORMED_TAG", "retryable")
+        enum(self.retryable, (0, 1), "retryable")
         return u8(self.retryable)
 
 VARIANT_TAGS = {c.TAG: c for c in (Found, NearMatch, AbsentComplete, Incomplete, Conflict, Stale, Unauthorized, Unavailable)}
 
-def encode_result(variant, slot):
-    """result_bytes = UINT8 tag || body || BASIS_SLOT, with the per-variant slot rule and the SCOPE_HEADS/slot journal-set rule enforced."""
+def check_result_consistency(variant, slot):
+    """Rules shared by EVERY codec path that carries a (variant, basis slot) pair: result_bytes encode/decode AND the companion encode/decode."""
     absent_slot = variant.TAG in (7, 8)
     if absent_slot != (slot.vector is None): raise CodecError("MALFORMED_SLOT", "slot presence is wrong for tag %d" % variant.TAG)
     if variant.TAG in (1, 3) and _heads_journals(variant.scope_heads) != _slot_journals(slot): raise CodecError("MALFORMED_CONSISTENCY", "scope_heads journals differ from the basis vector's")
     if variant.TAG == 3 and tuple(s.key() for s in variant.searched_scopes) != tuple(s.key() for s, _ in variant.scope_heads.items): raise CodecError("MALFORMED_CONSISTENCY", "searched_scopes differ from scope_heads")
-    return u8(variant.TAG) + variant.body() + slot.encode()
+
+def encode_result(variant, slot):
+    """result_bytes = UINT8 tag || body || BASIS_SLOT, with the per-variant slot rule and the SCOPE_HEADS/slot journal-set rule enforced."""
+    check_result_consistency(variant, slot); body = variant.body()
+    return u8(variant.TAG) + body + slot.encode()
 
 def read_variant_body(r, tag):
     if tag == 1:
@@ -224,7 +228,9 @@ def read_variant_body(r, tag):
     if tag == 4:
         n = r.count(1, 16, "reasons"); rs = tuple(name64(r.bstr(1, 64)) for _ in range(n)); _sorted_unique(list(rs), "reasons"); return Incomplete(rs)
     if tag == 5:
-        reason = name64(r.bstr(1, 64)); n = r.count(1, 32, "candidates"); cs = tuple(_read_ref_state(r) for _ in range(n)); _sorted_unique([c[0] for c in cs], "CONFLICT candidates"); return Conflict(reason, cs)
+        reason = name64(r.bstr(1, 64)); n = r.count(1, 32, "candidates"); cs = tuple(_read_ref_state(r) for _ in range(n)); _sorted_unique([c[0] for c in cs], "CONFLICT candidates")
+        if reason == b"TWO_SURVIVORS" and len(cs) < 2: raise CodecError("MALFORMED_BOUND", "TWO_SURVIVORS needs at least 2 candidates (spec 9.3)")
+        return Conflict(reason, cs)
     if tag == 6: return Stale(BasisVector.read(r))
     if tag == 7: return Unauthorized()
     if tag == 8:
@@ -234,11 +240,7 @@ def read_variant_body(r, tag):
     raise CodecError("MALFORMED_UNKNOWN_TAG", "variant tag %r" % tag)
 
 def decode_result(b):
-    r = Reader(b); tag = r.u8(); v = read_variant_body(r, tag); slot = BasisSlot.read(r); r.done()
-    if (tag in (7, 8)) != (slot.vector is None): raise CodecError("MALFORMED_SLOT", "slot presence is wrong for tag %d" % tag)
-    if tag in (1, 3) and _heads_journals(v.scope_heads) != _slot_journals(slot): raise CodecError("MALFORMED_CONSISTENCY", "scope_heads journals differ from the basis vector's")
-    if tag == 3 and tuple(s.key() for s in v.searched_scopes) != tuple(s.key() for s, _ in v.scope_heads.items): raise CodecError("MALFORMED_CONSISTENCY", "searched_scopes differ from scope_heads")
-    return v, slot
+    r = Reader(b); tag = r.u8(); v = read_variant_body(r, tag); slot = BasisSlot.read(r); r.done(); check_result_consistency(v, slot); return v, slot
 
 def result_digest(content_request_digest, visibility_digest, result_bytes):
     return sha(bstr(D_RESULT), hash256(content_request_digest), hash256(visibility_digest), result_bytes)
@@ -252,6 +254,7 @@ class Envelope:
     original_operation_binding_digest: Optional[bytes] = None; original_request_id: Optional[bytes] = None
     original_result_digest: Optional[bytes] = None; original_s2_delivery_digest: Optional[bytes] = None
     def _tail(self):
+        enum(self.delivery_mode, (1, 2), "delivery_mode")
         t = (self.original_operation_binding_digest, self.original_request_id, self.original_result_digest, self.original_s2_delivery_digest)
         if self.delivery_mode == 1:
             if any(x is not None for x in t): raise CodecError("MALFORMED_FORBIDDEN_FIELD", "mode 1 forbids original_* fields")
@@ -261,7 +264,7 @@ class Envelope:
             return hash256(t[0]) + bstr(opaque128(t[1])) + hash256(t[2]) + hash256(t[3])
         raise CodecError("MALFORMED_TAG", "delivery_mode must be 1 or 2")
     def encode(self):
-        if self.read_class not in (1, 2, 3): raise CodecError("MALFORMED_TAG", "read_class")
+        enum(self.read_class, (1, 2, 3), "read_class"); enum(self.delivery_mode, (1, 2), "delivery_mode")
         Visibility.decode(self.visibility_bytes)
         return (bstr(D_DELIV) + u16(1) + hash256(self.result_digest) + bstr(opaque128(self.request_id)) + bstr(self.challenge, 16, 64, "challenge") + hash256(self.reader_context_digest)
                 + bstr(self.visibility_bytes, 1, 8192) + u8(self.delivery_mode) + u8(self.read_class) + self.slot.encode() + self._tail())
@@ -308,7 +311,7 @@ def decode_origin_attest(b):
 class Derived:
     state_class: int; terminal_by_source: int; derivation_policy: PolicyRef     # 1..3 ; 1..2
     def encode(self):
-        if self.state_class not in (1, 2, 3) or self.terminal_by_source not in (1, 2): raise CodecError("MALFORMED_TAG", "derived")
+        enum(self.state_class, (1, 2, 3), "state_class"); enum(self.terminal_by_source, (1, 2), "terminal_by_source")
         return u8(self.state_class) + u8(self.terminal_by_source) + self.derivation_policy.encode()
 
 @dataclass(frozen=True)
@@ -317,6 +320,7 @@ class Companion:
     variant: object; slot: BasisSlot; derived: Optional[Derived] = None
     def encode(self):
         if (self.derived is not None) != (self.variant.TAG == 1): raise CodecError("MALFORMED_DERIVED", "a derived block exists for FOUND only")
+        check_result_consistency(self.variant, self.slot); enum(self.read_class, (1, 2, 3), "read_class")
         return (bstr(D_COMP) + u16(1) + hash256(self.operation_binding_digest) + hash256(self.result_digest) + hash256(self.s2_delivery_digest) + u8(self.variant.TAG)
                 + u8(self.read_class) + hash256(self.visibility_digest) + self.variant.body() + self.slot.encode() + (b"" if self.derived is None else self.derived.encode()))
     @property
@@ -324,7 +328,7 @@ class Companion:
     @staticmethod
     def decode(b):
         r = Reader(b); _domain(r, D_COMP); obd, rd, sdd = r.fixed(32), r.fixed(32), r.fixed(32); tag = r.u8(); rcl = r.u8(); vd = r.fixed(32)
-        v = read_variant_body(r, tag); sl = BasisSlot.read(r); d = None
+        enum(rcl, (1, 2, 3), "read_class"); v = read_variant_body(r, tag); sl = BasisSlot.read(r); check_result_consistency(v, sl); d = None
         if tag == 1:
             sc, tb = r.u8(), r.u8()
             if sc not in (1, 2, 3) or tb not in (1, 2): raise CodecError("MALFORMED_TAG", "derived")

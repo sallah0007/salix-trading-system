@@ -20,7 +20,10 @@ SH1 = ScopeHeads(((SC1, b"J1"),)); SH2 = ScopeHeads(((SC2, b"J2"), (SC1, b"J1"))
 ENTRY = O.EntryPreimage(FEATURE_ID, b"v1", b"XAUUSD", b"H4", b"subject-1", H("manifest"), H("graph"), H("program"))
 BINDING = O.OperationBinding(b"ACCEPT_NEW", b"OP-1", b"REQ-1", b"ORD-1", b"BLD-1", b"CLM-1", 3, 4, 5, b"subject-1", b"XAUUSD/H4/mom3", H("package"))
 REQ_KW = dict(lookup_era_scope=2, required_scopes=(SC1,), search_policy=SEARCHPOL)
+import dataclasses as _dc
 CQ = O.ContentRequest(2, (FEATURE_ID, b"v1", None), **REQ_KW)
+Q_ABSENT = _dc.replace(CQ, required_scopes=(SC2, SC1))              # the independently written golden queries (tools/r57_registry_golden.py): ABSENT searches (D1, H4)
+Q_STALE = _dc.replace(CQ, min_basis=BasisVector((B50,)))            # STALE: min_basis = the body's required_basis
 VIS_FULL = O.Visibility(1, VISPOL); VIS_RESTRICTED = O.Visibility(2, VISPOL, (SC1,)); VIS_NONE = O.Visibility(0, VISPOL)
 FOUND = O.Found(b"ENTRY-REF-1", b"ACTIVE_NAME", (), SH1)
 FOUND_CHAIN = O.Found(b"ENTRY-REF-1", b"ACTIVE_NAME", ((b"ENTRY-REF-1", b"ACTIVE_NAME"), (b"ENTRY-REF-2", b"RETIRED")), SH1)
@@ -41,7 +44,7 @@ def build_chain(variant, slot_, vis=VIS_FULL, derived=None, query=None):
     pkg = O.Package(env, DELIVERY_PROOF).encode(); sdd = O.delivery_digest(env); obd = BINDING.digest
     comp = O.Companion(obd, rd, sdd, 1, vd, variant, slot_, derived).encode()
     evo = O.EvidenceObject(obd, query.encode(), crd, vis.encode(), rb, rd, pkg, sdd, O.origin_attest(obd, sdd), ORIGIN_PROOF, comp, hashlib.sha256(comp).digest())
-    return dict(rb=rb, rd=rd, env=env, pkg=pkg, sdd=sdd, obd=obd, comp=comp, evo=evo, vis=vis.encode())
+    return dict(rb=rb, rd=rd, env=env, pkg=pkg, sdd=sdd, obd=obd, comp=comp, evo=evo, vis=vis.encode(), slot=slot_, query=query)
 FOUND_DERIVED = O.Derived(1, 2, DERPOL)
 
 def opev(chain, **over):
@@ -50,15 +53,24 @@ def opev(chain, **over):
     f.update(over); return O.OperationEvidence(**f)
 
 def build_replay(chain, request_id=b"R9", challenge=b"D" * 16, reader=None):
-    env = O.Envelope(chain["rd"], request_id, challenge, reader or H("reader2"), chain["vis"], 2, 3, slot(B41), chain["obd"], b"R7", chain["rd"], chain["sdd"]).encode()
+    env = O.Envelope(chain["rd"], request_id, challenge, reader or H("reader2"), chain["vis"], 2, 3, chain["slot"], chain["obd"], b"R7", chain["rd"], chain["sdd"]).encode()
     return env, O.Package(env, Proof(b"DELIVERY", b"responder-1", b"replay-delivery-statement"), ORIGIN_PROOF).encode()
 
-def fixture(variant=FOUND, slot_=None, vis=VIS_FULL, derived=FOUND_DERIVED, query=CQ):
-    c = build_chain(variant, slot_ or slot(B41), vis, derived if variant.TAG == 1 else None); return c
+# the four POSITIVE chains, each with the query a consumer would actually hold (names match tools/r57_registry_golden.py)
+CHAIN_CASES = {"found": (FOUND, lambda: slot(B41), VIS_FULL, FOUND_DERIVED, CQ), "absent": (ABSENT, lambda: slot(B41, B2), VIS_FULL, None, Q_ABSENT),
+               "stale": (STALE, lambda: slot(B41), VIS_FULL, None, Q_STALE), "unauthorized": (UNAUTH, lambda: slot(), VIS_NONE, None, CQ)}
+def case_chain(name):
+    v, sl, vis, der, q = CHAIN_CASES[name]; return build_chain(v, sl(), vis, der, q)
+def fixture(variant=FOUND, slot_=None, vis=VIS_FULL, derived=FOUND_DERIVED, query=None):
+    """The query is carried into the chain (the stored canonical bytes and the result digest both use it)."""
+    return build_chain(variant, slot_ or slot(B41), vis, derived if variant.TAG == 1 else None, query)
 def b_inputs(c, **over):
     oe = opev(c)
     kw = dict(binding_bytes=BINDING.encode(), expected_operation_binding_digest=BINDING.digest, s2_evidence_bytes=c["evo"].encode(), operation_evidence_bytes=oe.encode(), frozen_pointer_value=oe.evidence_digest, originating_evidence=b"ORIGINATING-EVIDENCE-PRESENT"); kw.update(over); return kw
+def a_inputs(c, **over):
+    kw = dict(own_query=c["query"], own_request_id=b"R7", own_challenge=CHAL, own_reader_digest=READER, package_bytes=c["pkg"], visibility_bytes=c["vis"], result_bytes=c["rb"]); kw.update(over); return kw
 def c_inputs(c, **over):
     env2, pkg2 = build_replay(c); kw = dict(b_inputs(c)); kw.pop("expected_operation_binding_digest")
-    kw.update(supplied_crd=CQ.digest, replay_request_id=b"R9", replay_challenge=b"D" * 16, replay_reader_digest=H("reader2"), replay_package_bytes=pkg2, visibility_bytes=c["vis"], result_bytes=c["rb"]); kw.update(over); return kw
-
+    kw.update(supplied_crd=c["query"].digest, replay_request_id=b"R9", replay_challenge=b"D" * 16, replay_reader_digest=H("reader2"), replay_package_bytes=pkg2, visibility_bytes=c["vis"], result_bytes=c["rb"],
+              read_authorized=True)                                                                  # an explicit SYNTHETIC DIAGNOSTIC boolean: never authentication
+    kw.update(over); return kw

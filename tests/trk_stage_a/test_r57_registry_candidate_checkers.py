@@ -5,7 +5,7 @@ from stage_a.tracker.registry_candidate_synthetic import LABEL, objects as O
 from stage_a.tracker.registry_candidate_synthetic import checkers as K
 from stage_a.tracker.registry_candidate_synthetic import wire as W
 from tests.trk_stage_a.r57_candidate_fixtures import *
-from tests.trk_stage_a.r57_candidate_fixtures import fixture, b_inputs, c_inputs
+from tests.trk_stage_a.r57_candidate_fixtures import fixture, a_inputs, b_inputs, c_inputs, case_chain, Q_ABSENT, Q_STALE
 
 def B(j, e, q, h): return W.Basis(j, e, q, H(h))
 
@@ -43,6 +43,10 @@ class R0AndPredicates(unittest.TestCase):
         self.assertIsNone(K.r0((self.OB, self.EV, "R"), self.OB, H("other"), True)[1])
     def test_X11_no_read_authorization_means_no_recorded_result(self):                                          # X-11
         self.assertEqual(K.r0((self.OB, self.EV, "R"), self.OB, self.EV, False), ("UNAUTHORIZED", None)); self.assertEqual(K.r0((self.OB, self.EV, "R"), H("x"), H("y"), False)[0], "UNAUTHORIZED")
+    def test_truthy_strings_integers_and_objects_never_authorize_a_recorded_result(self):
+        rec = (self.OB, self.EV, "RESULT")
+        for bad in ("False", "True", "", 1, 0, object(), None, [True]): self.assertEqual(K.r0(rec, self.OB, self.EV, bad), ("MALFORMED_READ_AUTHORIZATION", None), repr(bad))
+        self.assertEqual(K.r0(None, self.OB, self.EV, "False"), ("MALFORMED_READ_AUTHORIZATION", None))
     def test_not_recorded_falls_through_to_the_fresh_branch(self): self.assertEqual(K.r0(None, self.OB, self.EV, True), ("NOT_RECORDED", None))
     def test_a_supplied_read_authorization_boolean_is_never_authority(self):
         r = K.r0((self.OB, self.EV, "R"), self.OB, self.EV, True); self.assertEqual(r[0], "RECORDED_RESULT")              # diagnostic: no consumption API exists on r0
@@ -58,8 +62,8 @@ class R0AndPredicates(unittest.TestCase):
     def test_F03_basis_moved_after_freeze_is_not_exact(self):                                                    # F-03 (P9 diagnostic)
         self.assertFalse(K.exact_heads_equal(vec(B(b"J1", 1, 42, "new")), vec(B41)))
 
-def trace_a(c, **over):
-    kw = dict(own_query=CQ, own_request_id=b"R7", own_challenge=CHAL, own_reader_digest=READER, package_bytes=c["pkg"], visibility_bytes=c["vis"], result_bytes=c["rb"]); kw.update(over); return K.trace_a(**kw)
+def trace_a(c, **over): return K.trace_a(**a_inputs(c, **over))
+
 class TraceA(unittest.TestCase):
     def assertFail(self, r, code): self.assertEqual((r.consistency, r.code), ("FAIL", code)); self.assertEqual(r.authority, "HELD")
     def test_success_is_consistency_only_with_held_authority(self):
@@ -80,8 +84,8 @@ class TraceA(unittest.TestCase):
         self.assertFail(trace_a(c, visibility_bytes=c["env"]), "MALFORMED:MALFORMED_DOMAIN")                       # a digest-typed or foreign object in the bytes slot is refused, never coerced
         self.assertEqual(trace_a(c, visibility_bytes=O.sha(c["vis"])).consistency, "FAIL")                          # the 32-byte digest in the bytes slot is never accepted
     def test_Y25_visibility_class_must_fit_the_variant(self):                                                     # Y-25 (consistency)
-        c = build_chain(FOUND, slot(B41), VIS_NONE, FOUND_DERIVED); self.assertFail(trace_a(c), "A4_VISIBILITY_CLASS_VARIANT")
-        c = build_chain(UNAUTH, slot(), VIS_FULL); self.assertFail(trace_a(c), "A4_VISIBILITY_CLASS_VARIANT")
+        c = build_chain(FOUND, slot(B41), VIS_NONE, FOUND_DERIVED); self.assertFail(trace_a(c), "VISIBILITY_CLASS_VARIANT")
+        c = build_chain(UNAUTH, slot(), VIS_FULL); self.assertFail(trace_a(c), "VISIBILITY_CLASS_VARIANT")
     def test_A5_result_digest_mismatch(self):
         c = fixture(); env = O.Envelope.decode(c["env"]); bad = O.Package(dataclasses.replace(env, result_digest=H("x")).encode(), DELIVERY_PROOF).encode(); self.assertFail(trace_a(c, package_bytes=bad), "A5_RESULT_DIGEST_MISMATCH")
     def test_Y19_envelope_slot_read_class_and_query_mode(self):                                                  # Y-19
@@ -90,9 +94,9 @@ class TraceA(unittest.TestCase):
         for rc in (2, 3): self.assertFail(trace_a(c, package_bytes=O.Package(dataclasses.replace(env, read_class=rc).encode(), DELIVERY_PROOF).encode()), "A6_READ_CLASS_OR_MODE")
         qa = dataclasses.replace(CQ, basis_at=vec(B41)); self.assertFail(trace_a(build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED, qa), own_query=qa), "A6_READ_CLASS_OR_MODE")
     def test_Y24_stale_whose_actual_satisfies_required_is_refused(self):                                          # Y-24
-        s = O.Stale(vec(B41)); q = dataclasses.replace(CQ, min_basis=vec(B41)); c = build_chain(s, slot(B41), VIS_FULL, None, q); r = trace_a(c, own_query=q); self.assertFail(r, "A6_STALE_BUT_SATISFIED")
+        s = O.Stale(vec(B41)); q = dataclasses.replace(CQ, min_basis=vec(B41)); c = build_chain(s, slot(B41), VIS_FULL, None, q); r = trace_a(c, own_query=q); self.assertFail(r, "STALE_BUT_SATISFIED")
     def test_stale_must_name_the_consumers_min_basis(self):
-        q60 = dataclasses.replace(CQ, min_basis=vec(B(b"J1", 1, 60, "m"))); self.assertFail(trace_a(build_chain(STALE, slot(B41), VIS_FULL, None, q60), own_query=q60), "A6_STALE_REQUIRED_BASIS_NOT_MIN_BASIS")
+        q60 = dataclasses.replace(CQ, min_basis=vec(B(b"J1", 1, 60, "m"))); self.assertFail(trace_a(build_chain(STALE, slot(B41), VIS_FULL, None, q60), own_query=q60), "STALE_REQUIRED_BASIS_NOT_MIN_BASIS")
         q50 = dataclasses.replace(CQ, min_basis=vec(B50)); self.assertTrue(trace_a(build_chain(STALE, slot(B41), VIS_FULL, None, q50), own_query=q50).ok)
     def test_A3_bounded_control_fork_rejected_before_stale(self):                                                # Y-31 / Manager A3
         fork_actual = B(b"J1", 1, 50, "different-hash-at-same-seq"); q = dataclasses.replace(CQ, min_basis=vec(B50)); c = build_chain(STALE, slot(fork_actual), VIS_FULL, None, q)
@@ -100,15 +104,16 @@ class TraceA(unittest.TestCase):
     def test_fork_against_min_basis_is_rejected_for_a_non_stale_variant(self):
         q = dataclasses.replace(CQ, min_basis=vec(B50)); c = build_chain(FOUND, slot(B(b"J1", 1, 50, "fork")), VIS_FULL, FOUND_DERIVED, q); self.assertFail(trace_a(c, own_query=q), "BASIS_FORK")
     def test_min_basis_not_satisfied_for_a_non_stale_variant(self):
-        q = dataclasses.replace(CQ, min_basis=vec(B50)); self.assertFail(trace_a(build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED, q), own_query=q), "A6_MIN_BASIS_NOT_SATISFIED")
+        q = dataclasses.replace(CQ, min_basis=vec(B50)); self.assertFail(trace_a(build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED, q), own_query=q), "MIN_BASIS_NOT_SATISFIED")
     def test_Y26_absent_complete_must_search_exactly_the_requested_scopes_over_all_eras(self):                    # Y-26 (consistency)
         def go(**kw):
             q = dataclasses.replace(CQ, **kw); return trace_a(build_chain(ABSENT, slot(B41, B2), VIS_FULL, None, q), own_query=q)
-        self.assertFail(go(required_scopes=(SC1,)), "A6_SEARCHED_SCOPES_NOT_REQUEST"); self.assertFail(go(required_scopes=(SC2, SC1), lookup_era_scope=1), "A6_ABSENCE_NOT_ALL_ERAS"); self.assertTrue(go(required_scopes=(SC2, SC1)).ok)
-    def test_absent_input_is_a_hold_never_a_pass(self):
+        self.assertFail(go(required_scopes=(SC1,)), "SEARCHED_SCOPES_NOT_REQUEST"); self.assertFail(go(required_scopes=(SC2, SC1), lookup_era_scope=1), "ABSENCE_NOT_ALL_ERAS"); self.assertTrue(go(required_scopes=(SC2, SC1)).ok)
+    def test_every_absent_input_is_a_hold_never_a_pass_including_own_request_challenge_and_reader(self):
         c = fixture()
-        for k in ("own_query", "package_bytes", "visibility_bytes", "result_bytes"):
-            r = trace_a(c, **{k: None}); self.assertEqual(r.consistency, "HOLD"); self.assertTrue(r.code.startswith(K.INPUT_ABSENT_HELD))
+        for k in a_inputs(c):                                                                                      # iterates the REAL parameter set, not a hand-picked subset
+            r = trace_a(c, **{k: None}); self.assertEqual((r.consistency, r.code), ("HOLD", K.INPUT_ABSENT_HELD + ":" + k), k)
+        import inspect; self.assertEqual(set(a_inputs(c)), set(inspect.signature(K.trace_a).parameters))            # a new parameter without a hold test would fail here
     def test_malformed_input_fails_closed(self):
         c = fixture(); self.assertEqual(trace_a(c, package_bytes=c["pkg"][:-3]).consistency, "FAIL"); self.assertEqual(trace_a(c, result_bytes=c["rb"] + b"x").consistency, "FAIL")
 
@@ -117,7 +122,7 @@ class TraceB(unittest.TestCase):
     def assertFail(self, r, code): self.assertEqual((r.consistency, r.code), ("FAIL", code)); self.assertEqual(r.authority, "HELD")
     def test_success_lists_every_authority_check_as_held_not_authenticated(self):
         r = K.trace_b(**b_inputs(self.c)); self.assertTrue(r.ok); self.assertEqual(r.authority, "HELD"); self.assertEqual(r.label, LABEL)
-        self.assertEqual([h[0] for h in r.held], ["B9_original_mode1_delivery_proof_I-PROOF-1", "B10_origin_proof_I-AUTH-1", "B11_originating_evidence_I-AUTH-1"])
+        self.assertEqual([h[0] for h in r.held], ["B9_original_mode1_delivery_proof_I-PROOF-1", "B10_origin_proof_I-AUTH-1", "B11_originating_evidence_I-AUTH-1", "visibility_policy_sufficiency_beyond_scope_coverage"]); self.assertTrue(all(h[1] == "HELD" for h in r.held))
     def test_A1_every_input_is_explicit_and_absent_means_hold_including_the_originating_evidence(self):
         for k in b_inputs(self.c):
             r = K.trace_b(**b_inputs(self.c, **{k: None})); self.assertEqual(r.consistency, "HOLD", k); self.assertEqual(r.code, "INPUT_ABSENT_HELD:" + k)
@@ -174,6 +179,16 @@ class TraceC(unittest.TestCase):
     def test_A1_every_input_explicit_absent_means_hold(self):
         for k in c_inputs(self.c):
             r = K.trace_c(**c_inputs(self.c, **{k: None})); self.assertEqual(r.consistency, "HOLD", k); self.assertTrue(r.code.startswith("INPUT_ABSENT_HELD:"), k)
+    def test_every_parameter_of_trace_c_is_covered_by_an_absence_hold(self):
+        import inspect; self.assertEqual(set(c_inputs(self.c)), set(inspect.signature(K.trace_c).parameters))
+    def test_read_authorization_has_three_distinct_states_and_a_supplied_true_is_never_authentication(self):
+        absent = K.trace_c(**c_inputs(self.c, read_authorized=None)); denied = K.trace_c(**c_inputs(self.c, read_authorized=False)); supplied = K.trace_c(**c_inputs(self.c, read_authorized=True))
+        self.assertEqual((absent.consistency, absent.code), ("HOLD", "INPUT_ABSENT_HELD:read_authorized")); self.assertEqual((denied.consistency, denied.code), ("FAIL", "UNAUTHORIZED"))
+        self.assertTrue(supplied.ok); self.assertEqual(supplied.authority, "HELD"); self.assertTrue(any(h[0].startswith("C14_") and h[1] == "HELD" and "not_authentication" in h[0] for h in supplied.held))
+        self.assertEqual(len({absent.code, denied.code, supplied.code}), 3)
+    def test_truthy_non_booleans_are_not_a_read_authorization(self):
+        for bad in ("False", "True", 1, 0, "yes", object(), [True], b"1"):
+            r = K.trace_c(**c_inputs(self.c, read_authorized=bad)); self.assertEqual((r.consistency, r.code), ("FAIL", "MALFORMED_DIAGNOSTIC_INPUT:read_authorized"), repr(bad))
     def test_A1_trace_C_requires_the_operation_evidence_pointer_and_originating_evidence(self):
         for k in ("operation_evidence_bytes", "frozen_pointer_value", "originating_evidence"): self.assertEqual(K.trace_c(**c_inputs(self.c, **{k: None})).code, "INPUT_ABSENT_HELD:" + k)
     def test_C4_trace_B_failures_propagate(self):
@@ -207,9 +222,54 @@ class TraceC(unittest.TestCase):
         self.assertFail(K.trace_c(**c_inputs(self.c, supplied_crd=H("x"))), "QUERY_DIGEST_MISMATCH")
     def test_the_replay_never_satisfies_a_current_decision(self):
         env2, pkg2 = build_replay(self.c); r = trace_a(self.c, package_bytes=pkg2, own_request_id=b"R9", own_challenge=b"D" * 16, own_reader_digest=H("reader2")); self.assertEqual((r.consistency, r.code), ("FAIL", "A1_MODE_NOT_CURRENT"))
-    def test_historical_chains_for_stale_and_unauthorized_variants_are_also_consistent(self):
-        for v, s, vis in ((STALE, slot(B41), VIS_FULL), (UNAUTH, slot(), VIS_NONE), (ABSENT, slot(B41, B2), VIS_FULL)):
-            c = build_chain(v, s, vis); env = O.Envelope(c["rd"], b"R9", b"D" * 16, H("reader2"), c["vis"], 2, 3, s, c["obd"], b"R7", c["rd"], c["sdd"]).encode()
-            r = K.trace_c(**c_inputs(c, replay_package_bytes=O.Package(env, DELIVERY_PROOF, ORIGIN_PROOF).encode())); self.assertTrue(r.ok, (v.TAG, r.code))
+    def test_historical_chains_for_every_positive_variant_use_their_own_queries(self):
+        for name in ("found", "absent", "stale", "unauthorized"):
+            c = case_chain(name); r = K.trace_c(**c_inputs(c)); self.assertTrue(r.ok, (name, r.code))
+
+class SharedStructuralValidation(unittest.TestCase):
+    """The same internally-legal-combination rules hold on the current (A), stored (B) and historical (C) paths."""
+    def all_paths(self, c, code, c_code=None):
+        a = K.trace_a(**a_inputs(c)); b = K.trace_b(**b_inputs(c)); h = K.trace_c(**c_inputs(c))
+        self.assertEqual((a.consistency, a.code), ("FAIL", code)); self.assertEqual((b.consistency, b.code), ("FAIL", code)); self.assertEqual((h.consistency, h.code), ("FAIL", "C4_TRACE_B:" + code))
+        for r in (a, b, h): self.assertEqual(r.authority, "HELD")
+    def test_1a_restricted_visibility_that_does_not_cover_the_requested_scopes_is_insufficient(self):
+        c = build_chain(FOUND, slot(B41), O.Visibility(2, VISPOL, (SC2,)), FOUND_DERIVED); self.all_paths(c, "VISIBILITY_INSUFFICIENT_FOR_QUERY")
+    def test_1a_restricted_visibility_that_covers_the_scopes_passes_with_the_policy_remainder_named_as_a_hold(self):
+        c = build_chain(FOUND, slot(B41), VIS_RESTRICTED, FOUND_DERIVED); a = K.trace_a(**a_inputs(c)); self.assertTrue(a.ok); self.assertIn(("visibility_policy_sufficiency_beyond_scope_coverage", "HELD"), a.held)
+        self.assertTrue(K.trace_b(**b_inputs(c)).ok); self.assertTrue(K.trace_c(**c_inputs(c)).ok)
+    def test_1a_full_registry_visibility_passes_and_denial_variants_keep_class_0(self):
+        for n in ("found", "unauthorized"): self.assertTrue(K.trace_a(**a_inputs(case_chain(n))).ok)
+    def test_1b_two_survivors_with_one_candidate_is_malformed_on_every_codec_path(self):
+        one = O.Conflict(b"TWO_SURVIVORS", ((b"ENTRY-REF-1", b"ACTIVE_NAME"),))
+        with self.assertRaises(W.CodecError): O.encode_result(one, slot(B41))
+        raw = b"\x05" + W.bstr(b"TWO_SURVIVORS") + W.u32(1) + W.bstr(b"ENTRY-REF-1") + W.bstr(b"ACTIVE_NAME") + slot(B41).encode()
+        with self.assertRaises(W.CodecError): O.decode_result(raw)
+        with self.assertRaises(W.CodecError): O.Companion(H("o"), H("r"), H("s"), 1, H("v"), one, slot(B41)).encode()
+        self.assertTrue(O.encode_result(O.Conflict(b"CHAIN_CYCLE", ((b"ENTRY-REF-1", b"ACTIVE_NAME"),)), slot(B41)))            # other reasons keep their own rule
+        self.assertTrue(O.encode_result(CONFL, slot(B41)))
+    def test_1c_stored_min_basis_fork_is_rejected_by_B_and_C_as_well_as_A(self):
+        q = dataclasses.replace(CQ, min_basis=vec(dataclasses.replace(B41, head_hash=H("fork")))); c = build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED, q); self.all_paths(c, "BASIS_FORK")
+    def test_1c_a_fork_against_the_stored_at_basis_is_also_rejected(self):
+        q = dataclasses.replace(CQ, basis_at=vec(dataclasses.replace(B41, head_hash=H("fork")))); c = build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED, q)
+        self.assertEqual(K.trace_b(**b_inputs(c)).code, "BASIS_FORK")
+    def test_1d_found_with_class0_visibility_is_rejected_on_every_path(self):
+        self.all_paths(build_chain(FOUND, slot(B41), VIS_NONE, FOUND_DERIVED), "VISIBILITY_CLASS_VARIANT")
+    def test_1d_denial_variants_with_a_full_class_are_rejected_on_every_path(self):
+        self.all_paths(build_chain(UNAUTH, slot(), VIS_FULL), "VISIBILITY_CLASS_VARIANT"); self.all_paths(build_chain(UNAVAIL, slot(), VIS_RESTRICTED), "VISIBILITY_CLASS_VARIANT")
+    def test_1d_stale_required_basis_must_equal_the_stored_min_basis(self):
+        self.all_paths(build_chain(STALE, slot(B41), VIS_FULL, None, CQ), "STALE_REQUIRED_BASIS_NOT_MIN_BASIS")
+        q = dataclasses.replace(CQ, min_basis=vec(B(b"J1", 1, 60, "m"))); self.all_paths(build_chain(STALE, slot(B41), VIS_FULL, None, q), "STALE_REQUIRED_BASIS_NOT_MIN_BASIS")
+    def test_1d_stale_whose_actual_basis_already_satisfies_the_requirement_is_rejected(self):
+        q = dataclasses.replace(CQ, min_basis=vec(B41)); self.all_paths(build_chain(O.Stale(vec(B41)), slot(B41), VIS_FULL, None, q), "STALE_BUT_SATISFIED")
+    def test_1d_absent_scopes_must_equal_the_stored_query_scopes(self):
+        self.all_paths(build_chain(ABSENT, slot(B41, B2), VIS_FULL, None, CQ), "SEARCHED_SCOPES_NOT_REQUEST")
+        q = dataclasses.replace(Q_ABSENT, lookup_era_scope=1); self.all_paths(build_chain(ABSENT, slot(B41, B2), VIS_FULL, None, q), "ABSENCE_NOT_ALL_ERAS")
+    def test_1d_non_stale_variant_must_satisfy_the_stored_min_basis(self):
+        q = dataclasses.replace(CQ, min_basis=vec(B50)); self.all_paths(build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED, q), "MIN_BASIS_NOT_SATISFIED")
+    def test_valid_denial_and_incomplete_evidence_is_preserved(self):
+        for v, s_, vis in ((UNAUTH, slot(), VIS_NONE), (UNAVAIL, slot(), VIS_NONE), (INCOMP, slot(B41), VIS_FULL), (INCOMP, slot(B41), VIS_RESTRICTED)):
+            c = build_chain(v, s_, vis); self.assertTrue(K.trace_a(**a_inputs(c)).ok, v.TAG); self.assertTrue(K.trace_b(**b_inputs(c)).ok, v.TAG); self.assertTrue(K.trace_c(**c_inputs(c)).ok, v.TAG)
+    def test_shared_layer_is_pure_and_returns_named_holds_not_passes_by_silence(self):
+        code, held = K.validate_result_against_query(CQ, VIS_FULL, FOUND, slot(B41)); self.assertIsNone(code); self.assertTrue(held)
 
 if __name__ == "__main__": unittest.main()

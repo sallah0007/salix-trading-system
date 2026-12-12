@@ -4,6 +4,7 @@ from stage_a.tracker.registry_candidate_synthetic import objects as O
 from stage_a.tracker.registry_candidate_synthetic import wire as W
 from stage_a.tracker.registry_candidate_synthetic.wire import CodecError
 from tests.trk_stage_a.r57_candidate_fixtures import *
+from tests.trk_stage_a.r57_candidate_fixtures import Q_STALE
 
 def refuses(tc, f, code=None):
     with tc.assertRaises(CodecError) as c: f()
@@ -192,5 +193,59 @@ class CompanionAndEvidence(unittest.TestCase):
         bad = bytearray(a); bad[5] ^= 1; refuses(self, lambda: O.decode_origin_attest(bytes(bad)), "MALFORMED_DOMAIN"); self.assertNotEqual(O.origin_attest(H("s"), H("o")), a)
 
 def bstr_ref(): return W.bstr(b"ENTRY-REF-1")
+
+class ExactEnumsAndCompanionRules(unittest.TestCase):
+    """Review item 2: no enum/count encoder may normalize bool/float/str into a literal; the companion obeys the same per-variant rules as the result codec."""
+    NOT_INTS = (True, False, 1.0, 2.0, "1", b"\x01", None)
+    def test_selector_kind_and_era_scope_reject_bool_float_and_str_before_branch_selection(self):
+        for bad in self.NOT_INTS: refuses(self, lambda: dataclasses.replace(CQ, selector_kind=bad, selector=(b"REF",)).encode(), "MALFORMED_TYPE")
+        for bad in self.NOT_INTS: refuses(self, lambda: dataclasses.replace(CQ, lookup_era_scope=bad).encode(), "MALFORMED_TYPE")
+        refuses(self, lambda: dataclasses.replace(CQ, selector_kind=4).encode(), "MALFORMED_TAG"); refuses(self, lambda: dataclasses.replace(CQ, lookup_era_scope=0).encode(), "MALFORMED_TAG")
+    def test_absent_complete_flags_reject_bool_and_float(self):
+        for bad in self.NOT_INTS:
+            refuses(self, lambda: dataclasses.replace(ABSENT, lookup_complete=bad).body(), "MALFORMED_TYPE"); refuses(self, lambda: dataclasses.replace(ABSENT, lookup_era_scope=bad).body(), "MALFORMED_TYPE")
+    def test_unavailable_retryable_derived_visibility_and_delivery_enums_reject_non_int(self):
+        for bad in self.NOT_INTS:
+            refuses(self, lambda: O.Unavailable(bad).body(), "MALFORMED_TYPE"); refuses(self, lambda: O.Derived(bad, 1, DERPOL).encode(), "MALFORMED_TYPE"); refuses(self, lambda: O.Derived(1, bad, DERPOL).encode(), "MALFORMED_TYPE")
+            refuses(self, lambda: O.Visibility(bad, VISPOL).encode(), "MALFORMED_TYPE")
+            env = dict(result_digest=H("r"), request_id=b"R7", challenge=CHAL, reader_context_digest=READER, visibility_bytes=VIS_FULL.encode(), slot=slot(B41))
+            refuses(self, lambda: O.Envelope(delivery_mode=bad, read_class=1, **env).encode(), "MALFORMED_TYPE"); refuses(self, lambda: O.Envelope(delivery_mode=1, read_class=bad, **env).encode(), "MALFORMED_TYPE")
+    def test_integers_are_exact_int_only(self):
+        class MyInt(int): pass
+        for fn in (W.u8, W.u16, W.u32, W.u64): refuses(self, lambda: fn(MyInt(1)), "MALFORMED_TYPE")                    # no int subclasses, no bool
+        refuses(self, lambda: W.enum(MyInt(1), (1,), "x"), "MALFORMED_TYPE"); self.assertEqual(W.enum(1, (1,), "x"), 1)
+    def _comp(self, **kw):
+        c = build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED)
+        a = dict(operation_binding_digest=c["obd"], result_digest=c["rd"], s2_delivery_digest=c["sdd"], read_class=1, visibility_digest=VIS_FULL.digest, variant=FOUND, slot=slot(B41), derived=FOUND_DERIVED); a.update(kw); return O.Companion(**a)
+    def test_companion_read_class_is_closed_on_encode_and_decode(self):
+        for rc in (0, 4, 255): refuses(self, lambda: self._comp(read_class=rc).encode(), "MALFORMED_TAG")
+        for bad in self.NOT_INTS: refuses(self, lambda: self._comp(read_class=bad).encode(), "MALFORMED_TYPE")
+        raw = bytearray(self._comp().encode()); i = len(W.bstr(O.D_COMP)) + 2 + 32 * 3 + 1; self.assertEqual(raw[i], 1)
+        for rc in (0, 4, 255):
+            raw[i] = rc; refuses(self, lambda: O.Companion.decode(bytes(raw)), "MALFORMED_TAG")                         # hostile bytes
+    def test_companion_slot_presence_per_variant_on_encode_and_decode(self):
+        refuses(self, lambda: self._comp(slot=slot()).encode(), "MALFORMED_SLOT")                                       # FOUND with no basis slot
+        c = O.Companion(H("o"), H("r"), H("s"), 1, H("v"), UNAUTH, slot(B41)); refuses(self, lambda: c.encode(), "MALFORMED_SLOT")
+        good = self._comp().encode(); hostile = good.replace(slot(B41).encode() + FOUND_DERIVED.encode(), slot().encode() + FOUND_DERIVED.encode()); self.assertNotEqual(hostile, good); refuses(self, lambda: O.Companion.decode(hostile), "MALFORMED_SLOT")
+        un = O.Companion(H("o"), H("r"), H("s"), 1, H("v"), UNAUTH, slot()).encode(); self.assertTrue(O.Companion.decode(un))
+        bad_un = un[:-1] + slot(B41).encode(); refuses(self, lambda: O.Companion.decode(bad_un), "MALFORMED_SLOT")
+    def test_companion_scope_heads_must_match_the_basis_vector_journals(self):
+        refuses(self, lambda: self._comp(slot=slot(B2)).encode(), "MALFORMED_CONSISTENCY"); refuses(self, lambda: self._comp(slot=slot(B41, B2)).encode(), "MALFORMED_CONSISTENCY")
+        good = self._comp().encode(); hostile = good.replace(slot(B41).encode(), slot(B2).encode()); self.assertNotEqual(hostile, good); refuses(self, lambda: O.Companion.decode(hostile), "MALFORMED_CONSISTENCY")
+    def test_companion_absent_complete_searched_scopes_must_match_scope_heads(self):
+        c = build_chain(ABSENT, slot(B41, B2), VIS_FULL); good = O.Companion.decode(c["comp"]); self.assertEqual(good.variant, ABSENT)
+        bad = dataclasses.replace(ABSENT, searched_scopes=(SC2,)); refuses(self, lambda: O.Companion(c["obd"], c["rd"], c["sdd"], 1, VIS_FULL.digest, bad, slot(B41, B2)).encode(), "MALFORMED_CONSISTENCY")
+        hostile = c["comp"].replace(W.u32(2) + SC2.encode() + SC1.encode(), W.u32(1) + SC2.encode(), 1); self.assertNotEqual(hostile, c["comp"]); refuses(self, lambda: O.Companion.decode(hostile))
+    def test_companion_unknown_tags_forbidden_fields_and_derived_rules_on_hostile_bytes(self):
+        c = build_chain(FOUND, slot(B41), VIS_FULL, FOUND_DERIVED); raw = bytearray(c["comp"]); i = len(W.bstr(O.D_COMP)) + 2 + 32 * 3
+        self.assertEqual(raw[i], 1)
+        for tag in (0, 9, 255): raw[i] = tag; refuses(self, lambda: O.Companion.decode(bytes(raw)), "MALFORMED_UNKNOWN_TAG")
+        refuses(self, lambda: O.Companion.decode(c["comp"] + b"\x00"), "MALFORMED_TRAILING"); refuses(self, lambda: O.Companion.decode(c["comp"][:-1]))
+        no_derived = c["comp"][:-len(FOUND_DERIVED.encode())]; refuses(self, lambda: O.Companion.decode(no_derived))                                                    # FOUND without a derived block
+        stale = build_chain(STALE, slot(B41), VIS_FULL, None, Q_STALE); refuses(self, lambda: O.Companion.decode(stale["comp"] + FOUND_DERIVED.encode()), "MALFORMED_TRAILING")   # derived block on a non-FOUND variant
+        bad_derived = bytearray(c["comp"]); bad_derived[-len(DERPOL.encode()) - 2] = 9; refuses(self, lambda: O.Companion.decode(bytes(bad_derived)), "MALFORMED_TAG")
+    def test_the_same_per_variant_rules_hold_for_result_bytes_and_companion_bytes(self):
+        for name, (v, s) in RESULT_CASES.items():
+            comp = O.Companion(H("o"), H("r"), H("s"), 1, H("v"), v, s, FOUND_DERIVED if v.TAG == 1 else None); self.assertEqual(O.Companion.decode(comp.encode()), comp, name)
 
 if __name__ == "__main__": unittest.main()

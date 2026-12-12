@@ -49,6 +49,23 @@ class Manifest(unittest.TestCase):
 
 EXPECTED_COUNTS = {"EXECUTED_NEW": 38, "EXECUTED_LEGACY": 8, "PARTIAL": 20, "HELD": 20}                                # computed from the manifest at authoring time; changing a status must change this on purpose
 
+class SweepExpectations(unittest.TestCase):
+    def test_every_mutation_names_intended_tests_that_exist(self):
+        import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
+        names = set()
+        for f in sw.TESTS: names |= {n for _, n in defined_tests(f)}
+        self.assertGreaterEqual(len(sw.M), 68)
+        for name, path, old, new, expected in sw.M:
+            self.assertTrue(expected, name); self.assertNotEqual(old, new, name)
+            for e in expected: self.assertTrue(any(e in n for n in names), (name, e))
+    def test_the_sweep_classifier_can_fail(self):
+        import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
+        self.assertEqual(sw.classify(["test_a"], 0, [], []), "SURVIVED")
+        self.assertEqual(sw.classify(["test_a"], 2, [], []), "INFRA")                      # collection/internal error is not a catch
+        self.assertEqual(sw.classify(["test_a"], 1, ["f.py::C::test_other"], ["ERROR x"]), "INFRA")
+        self.assertEqual(sw.classify(["test_a"], 1, ["f.py::C::test_other"], []), "CAUGHT_OTHER")
+        self.assertEqual(sw.classify(["test_a"], 1, ["f.py::C::test_a_x"], []), "CAUGHT_INTENDED")
+
 class SpecAndMapWording(unittest.TestCase):
     def test_closure_map_labels_and_pointer(self):
         spec = open(SPEC, encoding="utf-8").read(); mp = open(MAP_MD, encoding="utf-8").read()

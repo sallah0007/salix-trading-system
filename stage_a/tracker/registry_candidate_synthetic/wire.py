@@ -11,8 +11,14 @@ class CodecError(Exception):
 
 
 def _int(n, bits, what):
-    if isinstance(n, bool) or not isinstance(n, int): raise CodecError("MALFORMED_TYPE", "%s must be an exact int, not %r" % (what, type(n).__name__))
+    if type(n) is not int: raise CodecError("MALFORMED_TYPE", "%s must be an exact int, not %r" % (what, type(n).__name__))
     if n < 0 or n >= (1 << bits): raise CodecError("MALFORMED_RANGE", "%s out of range" % what)
+    return n
+
+def enum(n, allowed, what):
+    """Closed enumeration: exact int only (no bool, no float, no str, no normalization), then membership. Selects NO branch before this passes."""
+    if type(n) is not int: raise CodecError("MALFORMED_TYPE", "%s must be an exact int, not %s" % (what, type(n).__name__))
+    if n not in allowed: raise CodecError("MALFORMED_TAG", "%s value %d not in %s" % (what, n, sorted(allowed)))
     return n
 
 def u8(n): return _int(n, 8, "UINT8").to_bytes(1, "big")
