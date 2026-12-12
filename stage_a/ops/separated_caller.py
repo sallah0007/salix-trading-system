@@ -12,6 +12,7 @@ from ..tracker.quant_intake_adapter import reserve_authority, build_safe_intake_
 from ..clocks import FixedClock
 from ..tracker.accepted_binding import bind_accepted
 from . import workers as W
+from . import separated_handlers as H
 class SeparatedAcceptor:
     def __init__(self, supervisor, queue, store, journals, claims, anchor, admit_fn, *, reacquire_claims=None, max_drain=20):
         self._s, self._q, self._st, self._js, self._cl, self._an, self._admit, self._max, self._re = supervisor, queue, store, journals, claims, anchor, admit_fn, max_drain, reacquire_claims
@@ -26,7 +27,7 @@ class SeparatedAcceptor:
         if c is not None and c.get("state") == "CONSUMED": return True          # already spent by THIS request: the durable acceptance and evidence checks decide, no new authority is exercised
         return self._cl.authorizes(adm.subject_key, pkg.request_id) is True
     def _ptr(self, kind, h):
-        g = self._st.get("sep/%s/%s" % (kind, h)); return None if g is None else g[0].decode()
+        g = self._st.get("sep/%s/%s" % (kind, h)); return None if g is None else H._hex_ref(g[0], "SEP_CALLER_POINTER_MALFORMED")      # R57 amendment 3 item 3: a retained pointer is 64 lowercase hex ASCII chars or a TYPED refusal, never a decode exception
     def _evidence(self, matH, rh, mh):
         """Re-derives (hash arithmetic over the retained bytes; nothing is rerun) that the pointers this caller followed lead to the exact content-addressed materialization record, the accepted-materialization copy, the verification receipt and the verifier handler's link. A pointer is a hint, never evidence."""
         from . import separated_handlers as H
@@ -35,12 +36,17 @@ class SeparatedAcceptor:
             if g is None: raise Refusal(key, code=code)
             return g[0]
         try:
-            raw = need("sep/materialization/" + matH, "SEP_CALLER_MATERIALIZATION_EVIDENCE_ABSENT"); rec = json.loads(raw); ver = json.loads(need("sep/verification/" + rh, "SEP_CALLER_VERIFICATION_EVIDENCE_ABSENT"))
+            raw = need("sep/materialization/" + matH, "SEP_CALLER_MATERIALIZATION_EVIDENCE_ABSENT"); rec = H._load(raw, "SEP_CALLER_EVIDENCE_MALFORMED"); ver = H._load(need("sep/verification/" + rh, "SEP_CALLER_VERIFICATION_EVIDENCE_ABSENT"), "SEP_CALLER_EVIDENCE_MALFORMED")
             if need(accepted_materialization_key(matH), "SEP_CALLER_ACCEPTED_MATERIALIZATION_ABSENT") != raw: raise Refusal(matH, code="SEP_CALLER_ACCEPTED_MATERIALIZATION_DIFFERS")
             H._check_bindings(self._st, rh, matH, mh, rec, ver)
         except Refusal: raise
         except (ValueError, TypeError, KeyError, AttributeError): raise Refusal(matH, code="SEP_CALLER_EVIDENCE_MALFORMED")
     def __call__(self, pkg):
+        try: return self._call(pkg)
+        except Refusal as e:
+            if e.code != "SEP_CALLER_POINTER_MALFORMED": raise
+            return types.SimpleNamespace(accepted=None, admission=None, stage="SEP_CALLER_POINTER_MALFORMED")          # a malformed retained pointer is a typed outcome, never a decode exception; nothing is spent or appended on this path
+    def _call(self, pkg):
         adm = self._admit(pkg)
         if not adm.admissible: return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_NOT_ADMISSIBLE")
         if self._re is not None: self._re()           # the claims journal is single-writer per EPOCH: the child acceptor acquires its own epoch, which fences this caller's writer; the caller must re-acquire (explicitly supplied) before its next claim write
@@ -49,12 +55,13 @@ class SeparatedAcceptor:
         if claim.get("state") not in ("BOUND", "CONSUMED"):         # R57 item 2: claims.reserve returns the EXISTING row for a replayed request even when it was RELEASED/ABANDONED; a stale request must be refused BEFORE it stages anything keyed by manifest (it would block a valid same-manifest request)
             return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_CLAIM_NOT_ACTIVE:" + str(claim.get("state")))
         raw = encode_manifest(adm.manifest); mh = manifest_digest(raw); fk = adm.feature_key
-        opid = domain_hash("SALIX_SEP_OPERATION_V1", canonical_bytes({"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "manifest_hash": mh}))         # operation-bound staging/job identity: two operations over the SAME manifest never share a staged acceptance input or an accept job
+        opid = H.operation_id(pkg.request_id, pkg.attempt_id, mh)         # operation-bound staging/job identity: two operations over the SAME manifest never share a staged acceptance input or an accept job
         cert = certify(adm.manifest, probe_for(raw)); rep = build_safe_intake_report(pkg, adm, clock=FixedClock(), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + fk.key())
         if not self._active(adm, pkg): return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_AUTHORITY_LOST_BEFORE_STAGING")          # lost authority is refused BEFORE anything is staged
         if not self._st.put_if_absent(artifact_key(mh), raw) and (self._st.get(artifact_key(mh)) or (None,))[0] != raw: raise Refusal(mh, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
         self._put("sep/declared/" + mh, {"manifest_hash": mh, "graph_hash": pkg.declared_graph_hash, "program_hash": pkg.declared_program_hash, "scope_key": fk.key()})
-        self._put("sep/acceptin/" + opid, {"manifest_hash": mh, "operation": opid, "request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "instrument": fk.scope.instrument, "timeframe": fk.scope.timeframe, "feature_id": fk.feature_id, "feature_version": fk.feature_version, "cert_hash": cert.cert_hash, "report_hash": rep["FINAL_REPORT_HASH"]})
+        staged = {"manifest_hash": mh, "operation": opid, "request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "instrument": fk.scope.instrument, "timeframe": fk.scope.timeframe, "feature_id": fk.feature_id, "feature_version": fk.feature_version, "cert_hash": cert.cert_hash, "report_hash": rep["FINAL_REPORT_HASH"]}
+        self._put("sep/acceptin/" + opid, staged); sdig = H.acceptin_digest(staged)          # derived here from what THIS caller staged, carried in the job, re-checked by the child before any spend
         self._put("sep/anchor", {"issuers": sorted(self._an.issuer_ids), "binding": self._an.source_binding_hash})
         tag = mh[:12]; otag = opid[:12]
         def bound(matH_, rh_):
@@ -85,7 +92,7 @@ class SeparatedAcceptor:
             st = run_own(W.Job("v-" + tag, "tracker.verify", "idem-v-" + tag, (("materialization", matH), ("declared", mh)))); rh = self._ptr("ver-by-mat", matH)
             if rh is None: return refuse("SEP_CALLER_JOB_NOT_DONE:v-%s=%s" % (tag, st))
         if not self._active(adm, pkg): return refuse("SEP_CALLER_AUTHORITY_LOST_BEFORE_ACCEPT_JOB")          # recheck before the one-shot job is submitted (not atomic: a release after this read is HELD)
-        st = run_own(W.Job("a-" + otag, "tracker.accept", "idem-a-" + otag, (("verification", rh), ("materialization", matH), ("acceptin", opid))))
+        st = run_own(W.Job("a-" + otag, "tracker.accept", "idem-a-" + otag, (("verification", rh), ("materialization", matH), ("acceptin", opid), ("acceptdigest", sdig))))
         try: rec, _ = bound(matH, rh)
         except Refusal as e: return refuse("SEP_CALLER_ACCEPTED_RECORD_NOT_BOUND:%s:a-%s=%s" % (e.code, tag, st))
         return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)
