@@ -54,6 +54,39 @@ class Retained(Base):
         def hook(refs, p): k = "sep/materialization/" + refs["materialization"]; self.rewrite(k, lambda raw: raw + LF); keys["k"] = (k, self.rig.store.get(k)[0])
         p, fk, o, e = self.go(hook); self.assertEqual(self.rig.store.get(keys["k"][0])[0], keys["k"][1])
 
+class DeclaredAndAcceptedCopy(Base):
+    """R57 amendment 5 item 4: the staged DECLARATION is checked at the accept boundary (the verify child read it earlier), and the accepted copy preseeded in the separated flow is refused BEFORE the claim is consumed. The caller's `_evidence` runs on bound READBACK; the child's checks run before spend. Late races between a check and the write stay limited to the post-write conflict protection."""
+    def go(self, hook):
+        p, fk = self.pkg("1", 3, 1)
+        def h(job): hook(dict(job.governing_refs), p)
+        try: return p, fk, self.acc(p, self.queue(h)), None
+        except Refusal as e: return p, fk, None, e
+    def clean(self, p, fk, o, e, why):
+        self.assertFalse(self.spent(p, fk), why)
+        if o is not None: self.assertIsNone(o.accepted, (why, o.stage))
+        st = (self.rig.claims.claim("CLAIM:" + p.request_id) or {}).get("state"); self.assertNotEqual(st, "CONSUMED", why)
+    def declared_key(self): return [k for k in self.rig.store.list_prefix("sep/declared/")][0]
+    def test_a_trailing_lf_or_a_changed_value_on_the_staged_declaration_is_refused_before_spend_and_never_succeeds_cold(self):
+        cases = {"LF": lambda raw: raw + LF, "other graph hash": lambda raw: SH.canonical_bytes(dict(json.loads(raw), graph_hash="0" * 64)), "extra field": lambda raw: SH.canonical_bytes(dict(json.loads(raw), x="y")), "scope key": lambda raw: SH.canonical_bytes(dict(json.loads(raw), scope_key="X/Y/z/1"))}
+        for name, fn in cases.items():
+            with self.subTest(case=name):
+                self.tearDown(); self.setUp(); p, fk, o, e = self.go(lambda refs, p, f=fn: self.rewrite(self.declared_key(), f)); self.clean(p, fk, o, e, name); before = self.snap(fk)
+                try: o2 = self.acc(p); self.assertIsNone(o2.accepted, name)
+                except Refusal: pass
+                self.assertEqual(self.snap(fk), before, name)
+    def test_the_declaration_control_is_accepted(self): p, fk, o, e = self.go(lambda refs, p: None); self.assertEqual(o.stage, "SEPARATED_ACCEPTED")
+    def test_a_preseeded_accepted_copy_lf_is_refused_before_consume_exact_and_absent_succeed(self):
+        for name, mk, ok in (("absent", None, True), ("exact existing bytes", lambda raw: raw, True), ("sep materialization bytes + LF", lambda raw: raw + LF, False)):
+            with self.subTest(case=name):
+                self.tearDown(); self.setUp()
+                def hook(refs, p, m=mk):
+                    if m is None: return
+                    raw = self.rig.store.get("sep/materialization/" + refs["materialization"])[0]; self.assertTrue(self.rig.store.put_if_absent(accepted_materialization_key(refs["materialization"]), m(raw)))
+                p, fk, o, e = self.go(hook)
+                if ok: self.assertEqual(o.stage, "SEPARATED_ACCEPTED", name); self.assertEqual(len(self.accepted(fk)), 1)
+                else:
+                    self.clean(p, fk, o, e, name); self.assertEqual(len(self.accepted(fk)), 0); k = accepted_materialization_key([x for x in self.rig.store.list_prefix("sep/materialization/")][0].rsplit("/", 1)[1]); self.assertTrue(self.rig.store.get(k)[0].endswith(LF))          # the conflicting copy is kept, never overwritten
+
 class SharedAccept(unittest.TestCase):
     def mat(self, rig, pkg):
         out = rig.pipe.run(pkg); return out

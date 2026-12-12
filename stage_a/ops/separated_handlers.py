@@ -117,6 +117,9 @@ def _check_bindings(store, rh, matH, mh, rec, ver):
     if mlink is None or _hex_ref(mlink[0], "SEP_ACCEPT_MATERIALIZATION_NOT_LINKED_BY_MATERIALIZER_HANDLER") != matH: raise why("SEP_ACCEPT_MATERIALIZATION_NOT_LINKED_BY_MATERIALIZER_HANDLER")
     link = store.get(K("ver-by-mat", matH))
     if link is None or _hex_ref(link[0], "SEP_ACCEPT_RECEIPT_NOT_LINKED_BY_VERIFIER_HANDLER") != rh: raise why("SEP_ACCEPT_RECEIPT_NOT_LINKED_BY_VERIFIER_HANDLER")
+    dg = _load_canonical(_get(store, K("declared", mh), "SEP_DECLARED_ABSENT"), "SEP_DECLARED_MALFORMED")          # R57 amendment 5 item 4: the staged DECLARATION is read at THIS boundary too (the verify child read it earlier): canonical writer bytes, exact fields, and equal to the record the verified receipt bound
+    if not (type(dg) is dict and set(dg) == {"manifest_hash", "graph_hash", "program_hash", "scope_key"} and all(type(v) is str and v for v in dg.values())): raise why("SEP_ACCEPT_DECLARED_NOT_EXACT")
+    if dg["manifest_hash"] != mh or dg["graph_hash"] != rec.get("graph_hash") or dg["program_hash"] != rec.get("program_hash") or dg["scope_key"] != rec.get("feature_key"): raise why("SEP_ACCEPT_DECLARED_DIFFERS_FROM_RECORD")
 def accept(job):
     from tracker_component.claims import ClaimService
     from tracker_component.order import TrustAnchor
