@@ -110,4 +110,56 @@ class R41Callers(unittest.TestCase):
         co = CO.Composition(pipeline=self.rig.pipe, journals=self.rig.journals, store=self.rig.store, core=self.c, path=path, gateway_factory=lambda proj: _g(proj, self.c), l2_scope_resolver=RES)
         r = co.accept_and_publish(p1, supplied(), "SIM_CUR", sequence=1, now=10, max_age=50, l2_applicability=AP, accept_fn=lambda p: types.SimpleNamespace(accepted=o2.accepted, admission=a1, stage="SEPARATED_ACCEPTED", rh=o2.rh))
         self.assertEqual(r.status, "ACCEPTED_RECORD_NOT_BOUND"); self.assertEqual(sj.head().seq, 0)
+
+# ----------------------------------------------------------------------------- item 2
+from unittest import mock
+from tracker_identity import CanonicalIdentityStore
+from .test_pipeline import baseline_binding
+import stage_a.tracker.pipeline as PL
+
+class _StaleHolder:
+    def test_stale_a_after_release_stages_nothing_and_does_not_block_valid_b(self):
+        pa, fka = self.pkg("1", 3, 1)
+        pb = package(momentum_manifest(version="1", window=3), identity_fields=dict(IDENTITY_FIELDS, parameters={"lookback_bars": 3}), request_id="REQ-9", attempt_id="ATT-9", order_id=OA.order_id_for("cand-9"))
+        aa = admit(pa, accepted_fit_generations=self.rig.fits, conformance=SIM_CONF)
+        cl = self.rig.claims.claim("CLAIM:" + pa.request_id) or self.rig.claims.reserve(subject_key=aa.subject_key, request_id=pa.request_id, order_id=pa.order_id, lookup_outcome=pa.lookup_outcome)
+        self.assertTrue(self.rig.claims.release(cl["claim_id"], "TEST_CONTROL"))
+        issue(self.rig.claims, rec(CANDIDATE_IDENTITY="cand-9"), subject_key=aa.subject_key); abs_(self.rig.claims, pb.order_id, br(CANDIDATE_IDENTITY="cand-9"))
+        before = sorted(k for k in os.listdir(self.root)) if os.path.isdir(self.root) else []
+        oa = self.acc(pa); self.assertIsNone(oa.accepted); self.assertTrue(oa.stage.startswith("SEP_CALLER_CLAIM_NOT_ACTIVE:RELEASED"), oa.stage)
+        self.assertIsNone(self.rig.store.get("sep/acceptin/" + __import__("stage_a.tracker.verification.independent_hashing", fromlist=["x"]).manifest_digest(__import__("stage_a.composer.expression.canonical_encoding", fromlist=["x"]).encode_manifest(aa.manifest))))   # nothing staged by stale A
+        ob = self.acc(pb); self.assertNotIn("CONFLICT", ob.stage); self.assertEqual(ob.stage, "SEPARATED_ACCEPTED")
+
+R41Callers.test_stale_a_after_release_stages_nothing_and_does_not_block_valid_b = _StaleHolder.test_stale_a_after_release_stages_nothing_and_does_not_block_valid_b
+del _StaleHolder
+
+class PreBaselineAuthority(unittest.TestCase):
+    def setUp(self):
+        self.bb = baseline_binding(); self.rig = Rig(baseline=self.bb); self.p1 = package(); self.rig.issue(self.p1)
+    def _states(self): return [(c.request_id, c.state) for c in self.bb.store.claims]
+    def _run_with(self, between):
+        real = PL.verify_materialization
+        def hooked(**k):
+            out = real(**k); between(); return out                  # deterministic pause AFTER materialization/verification and BEFORE the baseline step
+        with mock.patch.object(PL, "verify_materialization", side_effect=hooked): return self.rig.pipe.run(self.p1)
+    def test_component_claim_released_during_the_pause_issues_no_structural_claim_and_b_is_not_blocked(self):
+        subj = None
+        def rel(): self.assertTrue(self.rig.claims.release(self.rig.claims.claim("CLAIM:REQ-1")["claim_id"], "TEST_CONTROL"))
+        o = self._run_with(rel)
+        self.assertEqual((o.stage, o.failures), ("CLAIM_NOT_ACTIVE", [("CONSTRUCTION_AUTHORITY", "AUTHORITY_LOST_BEFORE_BASELINE")]))
+        self.assertEqual(self._states(), []); self.assertEqual(self.bb.store.all(), ())                 # NO structural claim issued, nothing born
+        p2 = package(request_id="REQ-2", attempt_id="ATT-2", order_id="ORD-2"); self.rig.issue(p2); b = self.rig.pipe.run(p2)
+        self.assertEqual(b.failures, [("BASELINE_REGISTRATION", "REGISTRATION_REFUSED:CLAIM_NOT_CONSTRUCTION_AUTHORIZED")])     # B reaches the intentional hold, NOT PENDING_CLAIM_EXISTS
+        self.assertEqual(self._states(), [("REQ-2", "ACTIVE")])
+    def test_order_revoked_during_the_pause_issues_no_structural_claim(self):
+        o = self._run_with(lambda: self.rig.claims.revoke_order("ORD-1", "TEST_CONTROL"))
+        self.assertEqual((o.stage, o.failures), ("CLAIM_NOT_ACTIVE", [("CONSTRUCTION_AUTHORITY", "AUTHORITY_LOST_BEFORE_BASELINE")])); self.assertEqual(self._states(), [])
+    def test_control_unchanged_authority_still_reaches_the_baseline_hold(self):
+        o = self._run_with(lambda: None); self.assertEqual(o.failures, [("BASELINE_REGISTRATION", "REGISTRATION_REFUSED:CLAIM_NOT_CONSTRUCTION_AUTHORIZED")]); self.assertEqual(self._states(), [("REQ-1", "ACTIVE")])
+    def test_the_residual_window_is_held_not_closed(self):
+        """HELD: a release landing between the guard's read and identity_lookup is NOT prevented (no shared compare-and-claim primitive). Pinned so nobody reads the guard as atomic fencing."""
+        real = CanonicalIdentityStore
+        with mock.patch.object(PL, "identity_lookup", side_effect=lambda **k: (self.rig.claims.release(self.rig.claims.claim("CLAIM:REQ-1")["claim_id"], "TEST_CONTROL"), __import__("tracker_identity").identity_lookup(**k))[1]):
+            self.rig.pipe.run(self.p1)
+        self.assertEqual(self._states(), [("REQ-1", "ACTIVE")])
 if __name__ == "__main__": unittest.main()

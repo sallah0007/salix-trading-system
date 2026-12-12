@@ -33,7 +33,7 @@ class NoCoupling(unittest.TestCase):
     def test_the_real_scan_sees_the_real_package_directory(self):
         self.assertTrue(os.path.isdir(os.path.join(ROOT, self.OWN))); self.assertEqual(find_references(ROOT, PKG, None)[:1] and [p for p in find_references(ROOT, PKG, None) if not p.startswith(self.OWN)], [])
     def test_runtime_blobs_are_unchanged(self):
-        self.assertEqual(blob("stage_a/tracker/pipeline.py"), "c8919778b285651531f4c539d3decc9adb791e9b")        # DELIBERATE R57 item-1 change (was bc22ef4d at f15e6f54): exact replay returns the real journal record
+        self.assertEqual(blob("stage_a/tracker/pipeline.py"), "d6dae17e5183fa74b2399d956a40038208120623")        # DELIBERATE R57 item-1+2 change (was bc22ef4d at f15e6f54): exact replay returns the real journal record; fresh authority check before the baseline mutation
         self.assertEqual(blob("stage_a/tracker/composition.py"), "995176a92ed8b116f041739c60402692f5981bb0")        # DELIBERATE R57 item-1 change (was 20c6757b): accept_fn outcome bound before any effect
         self.assertEqual(blob("stage_a/ops/separated_handlers.py"), "b13054221f4972715a0f1c86feb582943df0d8f1")
     def test_package_imports_nothing_from_the_runtime_or_journals(self):

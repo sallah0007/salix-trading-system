@@ -26,7 +26,10 @@ class SeparatedAcceptor:
         adm = self._admit(pkg)
         if not adm.admissible: return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_NOT_ADMISSIBLE")
         if self._re is not None: self._re()           # the claims journal is single-writer per EPOCH: the child acceptor acquires its own epoch, which fences this caller's writer; the caller must re-acquire (explicitly supplied) before its next claim write
-        if reserve_authority(self._cl, pkg, adm) is None: return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_AUTHORITY_NOT_RESERVED")
+        claim = reserve_authority(self._cl, pkg, adm)
+        if claim is None: return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_AUTHORITY_NOT_RESERVED")
+        if claim.get("state") not in ("BOUND", "CONSUMED"):         # R57 item 2: claims.reserve returns the EXISTING row for a replayed request even when it was RELEASED/ABANDONED; a stale request must be refused BEFORE it stages anything keyed by manifest (it would block a valid same-manifest request)
+            return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_CLAIM_NOT_ACTIVE:" + str(claim.get("state")))
         raw = encode_manifest(adm.manifest); mh = manifest_digest(raw); fk = adm.feature_key
         if not self._st.put_if_absent(artifact_key(mh), raw) and (self._st.get(artifact_key(mh)) or (None,))[0] != raw: raise Refusal(mh, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
         cert = certify(adm.manifest, probe_for(raw)); rep = build_safe_intake_report(pkg, adm, clock=FixedClock(), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + fk.key())

@@ -267,6 +267,13 @@ class TrackerPipeline:
                 o.certification, o.materialization, o.verification = cert, rec, ver
                 return o
         if self._baseline is not None:
+            if claim.get("state") == "BOUND" and self._claims.authorizes(adm.subject_key, pkg.request_id) is not True:
+                # R57 item 2: the baseline step ISSUES a structural claim (a mutation) that this pipeline never releases. The claim was BOUND when read at the top of run(); if it was released, expired, revoked or its order closed during the
+                # (possibly long) certification/materialization/verification, the fresh authority check fails here and NOTHING is issued. This is a pre-mutation guard, NOT atomic fencing: a release between this read and identity_lookup is still possible
+                # because the component claims journal and the baseline store share no compare-and-claim primitive. That residual window is HELD, not closed (no re-read atomicity is claimed, no auto-release, no overwrite).
+                o = self._reject(pkg, adm, "CLAIM_NOT_ACTIVE", claim_id, [("CONSTRUCTION_AUTHORITY", "AUTHORITY_LOST_BEFORE_BASELINE")])
+                o.certification, o.materialization, o.verification = cert, rec, ver
+                return o
             problems, terminals = self._register_baseline(pkg, adm, ver)
             if problems:
                 o = self._reject(pkg, adm, "BASELINE_REGISTRATION", claim_id, [("BASELINE_REGISTRATION", p) for p in problems])
