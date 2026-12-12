@@ -9,7 +9,7 @@ from typing import Tuple
 from . import LABEL
 from .objects import (Companion, ContentRequest, Envelope, EvidenceObject, OperationBinding, OperationEvidence, Package, Visibility, decode_origin_attest,
                       decode_result, delivery_digest, origin_attest, result_digest, sha, Found, Stale)
-from .wire import BasisVector, CodecError
+from .wire import Basis, BasisVector, CodecError
 
 HELD = "HELD"
 INPUT_ABSENT_HELD = "INPUT_ABSENT_HELD"
@@ -29,8 +29,15 @@ def satisfies(act, req):
         if e.seq == q.seq and e.head_hash != q.head_hash: return False
     return True
 
+def _well_formed_vector(v):
+    """A basis vector for an EXACT comparison: a non-empty collection of `Basis` entries with each journal id exactly once. Anything else (absent, empty, a duplicate journal id, a foreign entry type) is not comparable."""
+    es = _entries(v)
+    return len(es) > 0 and all(type(e) is Basis for e in es) and len({e.journal_id for e in es}) == len(es)
+
 def exact_heads_equal(cur, expected):
-    """P9: journal, epoch, seq AND hash equal for every expected journal. Equality of supplied values only."""
+    """P9: journal, epoch, seq AND hash equal for every expected journal. Equality of supplied values only. FAIL CLOSED: an absent or empty vector on either side is not 'equal' (two missing vectors prove nothing), and a vector that names one journal twice is
+    ambiguous (a last-writer-wins dictionary must never decide which entry counts), so both are False. Surplus journals in `cur` are not compared (this is the lower-level pairwise rule; the fork scan is separate)."""
+    if not (_well_formed_vector(cur) and _well_formed_vector(expected)): return False
     c = {e.journal_id: e for e in _entries(cur)}
     return all(c.get(q.journal_id) == q for q in _entries(expected))
 
@@ -70,6 +77,7 @@ def _wrong_type(**inputs):
     for k, v in inputs.items():
         if type(v) is not bytes: return k
     return None
+def _hash32(x): return type(x) is bytes and len(x) == 32
 def _need(**inputs):
     for k, v in inputs.items():
         if v is None: return _hold(INPUT_ABSENT_HELD + ":" + k)
@@ -81,19 +89,25 @@ def r0(committed, operation_binding_digest, evidence_digest, read_authorized):
     """Recorded-result branch. `committed` = None or (recorded_binding_digest, recorded_evidence_digest, recorded_result).
     Requires CURRENT read authorization: the supplied value must be an exact bool and is only a DIAGNOSTIC input (a True is never authentication and is never consumed)."""
     if type(read_authorized) is not bool: return ("MALFORMED_READ_AUTHORIZATION", None)      # truthy strings, ints and objects never authorize; None is not "False"
+    if not (_hash32(operation_binding_digest) and _hash32(evidence_digest)): return ("MALFORMED_DIGEST", None)      # None == None must never look like a matching record: both supplied digests are exact 32-byte `bytes`
     if committed is None: return ("NOT_RECORDED", None)
+    if type(committed) is not tuple or len(committed) != 3 or not (_hash32(committed[0]) and _hash32(committed[1])): return ("MALFORMED_COMMITTED_RECORD", None)
     if read_authorized is not True: return ("UNAUTHORIZED", None)
     b, e, res = committed
     if b != operation_binding_digest or e != evidence_digest: return ("OP_ID_CONFLICT", None)
     return ("RECORDED_RESULT", res)
 
-P_NAMES = ("P1_ORIGINATING_EVIDENCE", "P2_GENERATIONS", "P3_ORDER_LIVE", "P4_CLAIM_BOUND_ATTEMPT_ADMITTED", "P5_NO_REVIEW_PENDING", "P6_FROZEN_POINTER_AND_UNCOMMITTED", "P7_RESERVED", "P8_RESERVED", "P9_HEADS_EXACT")
+P_NAMES = ("P1_ORIGINATING_EVIDENCE", "P2_GRANT_GENERATION", "P3_CONFIG_GENERATION", "P4_RESERVATION_GENERATION", "P5_ORDER_LIVE", "P6_CLAIM_BOUND_ATTEMPT_ADMITTED", "P7_NO_REVIEW_PENDING", "P8_FROZEN_POINTER_AND_UNCOMMITTED", "P9_HEADS_EXACT")
+# supplied-state key -> the spec 2.1 predicate it diagnoses (P8 is TWO conditions in one row: the frozen pointer equality and no committed result)
+P_OF_KEY = {"originating_evidence_ok": "P1_ORIGINATING_EVIDENCE", "grant_generation_ok": "P2_GRANT_GENERATION", "config_generation_ok": "P3_CONFIG_GENERATION", "reservation_generation_ok": "P4_RESERVATION_GENERATION",
+            "order_live": "P5_ORDER_LIVE", "claim_bound_attempt_admitted": "P6_CLAIM_BOUND_ATTEMPT_ADMITTED", "no_review_pending": "P7_NO_REVIEW_PENDING", "frozen_pointer_matches": "P8_FROZEN_POINTER_AND_UNCOMMITTED",
+            "operation_uncommitted": "P8_FROZEN_POINTER_AND_UNCOMMITTED", "heads_exact": "P9_HEADS_EXACT"}
 
 def p1_p9(state):
     """DIAGNOSTIC over SUPPLIED values. This is NOT an atomicity proof: values can change between this read and any effect (I-ATOM-1 held).
     `state` is a dict of supplied booleans/values; missing keys are failures (fail closed)."""
-    need = ("originating_evidence_ok", "generations_ok", "order_live", "claim_bound_attempt_admitted", "no_review_pending", "frozen_pointer_matches", "operation_uncommitted",
-            "heads_exact")
+    need = tuple(P_OF_KEY)
+    if type(state) is not dict: return False, list(need)
     out = {k: (state.get(k) is True) for k in need}
     return all(out.values()), [k for k, v in out.items() if not v]
 
@@ -115,6 +129,11 @@ def validate_result_against_query(query, vis, variant, slot):
         if variant.required_basis != query.min_basis: return "STALE_REQUIRED_BASIS_NOT_MIN_BASIS", held
         if satisfies(slot.vector, variant.required_basis): return "STALE_BUT_SATISFIED", held
     elif slot.vector is not None and query.min_basis is not None and not satisfies(slot.vector, query.min_basis): return "MIN_BASIS_NOT_SATISFIED", held
+    if variant.TAG == 1:
+        refs = [r for r, _ in variant.chain]
+        if len(set(refs)) != len(refs): return "FOUND_CHAIN_REPEATS_REF", held                      # a supersession chain that revisits a ref (1 -> 2 -> 1) is not a chain
+        if query.selector_kind == 1 and query.selector[0] != variant.entry_ref and query.selector[0] not in refs: return "FOUND_NOT_THE_REQUESTED_REF", held     # a by_ref query is answered by THAT ref or a chain that contains it, never by an unrelated entry
+        held.append(("by_ref_chain_direction_and_by_identity_match_semantics", HELD))             # which end of a chain a by_ref query may land on, and how by_identity/by_content_identity select a FOUND entry, are not specified: named HOLD
     if variant.TAG == 3:
         if tuple(x.key() for x in variant.searched_scopes) != tuple(x.key() for x in query.required_scopes): return "SEARCHED_SCOPES_NOT_REQUEST", held
         if query.lookup_era_scope != 2: return "ABSENCE_NOT_ALL_ERAS", held
@@ -131,14 +150,17 @@ def trace_a(*, own_query: ContentRequest, own_request_id, own_challenge, own_rea
     miss = _need(own_query=own_query, own_request_id=own_request_id, own_challenge=own_challenge, own_reader_digest=own_reader_digest,
                  package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
     if miss: return miss
-    bad = _wrong_type(package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
+    bad = _wrong_type(own_request_id=own_request_id, own_challenge=own_challenge, own_reader_digest=own_reader_digest, package_bytes=package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes)
     if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
+    if type(own_query) is not ContentRequest: return _fail("MALFORMED:MALFORMED_TYPE:own_query", h)
+    try: own_query_bytes = own_query.encode()                         # an out-of-profile own query (e.g. selector_kind=55) is a labelled FAIL, never an escaped exception
+    except CodecError as e: return _fail("MALFORMED:" + e.code, h)
     try:
         pkg, env = _pkg(package_bytes); vis = Visibility.decode(visibility_bytes); variant, slot = decode_result(result_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
     if env.delivery_mode != 1 or pkg.origin_proof is not None: return _fail("A1_MODE_NOT_CURRENT", h)
     if (env.request_id, env.challenge, env.reader_context_digest) != (own_request_id, own_challenge, own_reader_digest): return _fail("A2_ENVELOPE_BINDING_MISMATCH", h)
-    crd = sha(own_query.encode())                                  # A3: derived from OWN query bytes, never from the responder
+    crd = sha(own_query_bytes)                                      # A3: derived from OWN query bytes, never from the responder
     if env.visibility_bytes != visibility_bytes: return _fail("A4_VISIBILITY_BYTES_MISMATCH", h)   # bytes to bytes
     vd = sha(visibility_bytes)                                      # digests to digests below
     if result_digest(crd, vd, result_bytes) != env.result_digest: return _fail("A5_RESULT_DIGEST_MISMATCH", h)
@@ -155,13 +177,15 @@ def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_byt
     miss = _need(binding_bytes=binding_bytes, expected_operation_binding_digest=expected_operation_binding_digest, s2_evidence_bytes=s2_evidence_bytes,
                  operation_evidence_bytes=operation_evidence_bytes, frozen_pointer_value=frozen_pointer_value, originating_evidence=originating_evidence)
     if miss: return miss
-    bad = _wrong_type(binding_bytes=binding_bytes, s2_evidence_bytes=s2_evidence_bytes, operation_evidence_bytes=operation_evidence_bytes)
+    bad = _wrong_type(binding_bytes=binding_bytes, expected_operation_binding_digest=expected_operation_binding_digest, frozen_pointer_value=frozen_pointer_value, s2_evidence_bytes=s2_evidence_bytes,
+                      operation_evidence_bytes=operation_evidence_bytes)
     if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
     try:
-        OperationBinding.decode(binding_bytes); ev = EvidenceObject.decode(s2_evidence_bytes); oe = OperationEvidence.decode(operation_evidence_bytes)
+        binding = OperationBinding.decode(binding_bytes); ev = EvidenceObject.decode(s2_evidence_bytes); oe = OperationEvidence.decode(operation_evidence_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
     obd = sha(binding_bytes)
     if not (obd == expected_operation_binding_digest == ev.operation_binding_digest == oe.operation_binding_digest): return _fail("OPERATION_BINDING_MISMATCH", h)
+    if binding.package_hash != oe.package_hash: return _fail("PACKAGE_HASH_MISMATCH", h)           # the frozen evidence names the package THIS operation binding names (a rebuilt pointer over a foreign package is not the operation's evidence)
     if not ev.canonical_content_request_bytes: return _fail("QUERY_BYTES_ABSENT", h)
     crd = sha(ev.canonical_content_request_bytes)
     if crd != ev.content_request_digest: return _fail("QUERY_DIGEST_MISMATCH", h)
@@ -179,9 +203,13 @@ def trace_b(*, binding_bytes, expected_operation_binding_digest, s2_evidence_byt
     if env.result_digest != rd or env.visibility_bytes != ev.visibility_bytes or env.slot != slot: return _fail("B5_ENVELOPE_MISMATCH", h)
     code, extra = validate_result_against_query(stored_query, vis, variant, slot); h = h + extra
     if code: return _fail(code, h)
+    if env.read_class == 3: return _fail("B5_ORIGINAL_READ_CLASS_IS_REPLAY", h)                    # class 3 is the replay class (trace C requires it with mode 2); an original mode-1 delivery cannot carry it
+    if env.read_class == 1 and stored_query.basis_at is not None: return _fail("B5_CURRENT_READ_CLASS_WITH_AT_QUERY", h)      # the same mode/basis rule trace A applies (A6), now also on the stored evidence
+    if env.read_class == 2: h = h + [("read_class_2_semantics_not_specified_no_freshness_claimed", HELD)]
     if ev.origin_attest_bytes != origin_attest(obd, sdd): return _fail("ORIGIN_MISMATCH", h)
     try: comp = Companion.decode(ev.companion_bytes)
     except CodecError as e: return _fail("MALFORMED:" + e.code, h)
+    if comp.derived is not None: h = h + [("companion_derived_block_not_independently_bound", HELD)]     # state_class / terminal_by_source / derivation_policy are not bound by any independent field: a regenerated companion with a different flag verifies by its own digest, so it is NEVER read as bound
     if (comp.operation_binding_digest, comp.result_digest, comp.s2_delivery_digest, comp.visibility_digest) != (obd, rd, sdd, vd) or comp.read_class != env.read_class: return _fail("COMPANION_MISMATCH", h)
     if comp.variant.TAG != variant.TAG or comp.variant.body() != variant.body() or comp.slot != slot: return _fail("COMPANION_MISMATCH", h)
     if sha(ev.companion_bytes) != ev.report_companion_digest: return _fail("COMPANION_MISMATCH", h)
@@ -200,7 +228,8 @@ def trace_c(*, binding_bytes, supplied_crd, replay_request_id, replay_challenge,
     if miss: return miss
     if type(read_authorized) is not bool: return _fail("MALFORMED_DIAGNOSTIC_INPUT:read_authorized", h)       # absent (HOLD), denied (below) and supplied-True are three different states
     if read_authorized is False: return _fail("UNAUTHORIZED", h)
-    bad = _wrong_type(binding_bytes=binding_bytes, replay_package_bytes=replay_package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes,
+    bad = _wrong_type(binding_bytes=binding_bytes, supplied_crd=supplied_crd, replay_request_id=replay_request_id, replay_challenge=replay_challenge, replay_reader_digest=replay_reader_digest,
+                      frozen_pointer_value=frozen_pointer_value, replay_package_bytes=replay_package_bytes, visibility_bytes=visibility_bytes, result_bytes=result_bytes,
                       s2_evidence_bytes=s2_evidence_bytes, operation_evidence_bytes=operation_evidence_bytes)
     if bad: return _fail("MALFORMED:MALFORMED_TYPE:" + bad, h)
     b = trace_b(binding_bytes=binding_bytes, expected_operation_binding_digest=sha(binding_bytes), s2_evidence_bytes=s2_evidence_bytes,

@@ -37,14 +37,14 @@ RESULT_CASES = {"found": (FOUND, slot(B41)), "found_with_chain": (FOUND_CHAIN, s
 DELIVERY_PROOF = Proof(b"DELIVERY", b"responder-1", b"delivery-statement"); ORIGIN_PROOF = Proof(b"ORIGIN", b"origin-signer-1", b"origin-statement")
 READER = H("reader"); CHAL = b"C" * 16
 
-def build_chain(variant, slot_, vis=VIS_FULL, derived=None, query=None):
+def build_chain(variant, slot_, vis=VIS_FULL, derived=None, query=None, binding=None, request_id=b"R7", challenge=None, read_class=1):
     """Public-codec build of a complete current (mode 1) chain."""
-    query = query or CQ; rb = O.encode_result(variant, slot_); crd = query.digest; vd = vis.digest; rd = O.result_digest(crd, vd, rb)
-    env = O.Envelope(rd, b"R7", CHAL, READER, vis.encode(), 1, 1, slot_).encode()
-    pkg = O.Package(env, DELIVERY_PROOF).encode(); sdd = O.delivery_digest(env); obd = BINDING.digest
-    comp = O.Companion(obd, rd, sdd, 1, vd, variant, slot_, derived).encode()
+    binding = binding or BINDING; challenge = challenge or CHAL; query = query or CQ; rb = O.encode_result(variant, slot_); crd = query.digest; vd = vis.digest; rd = O.result_digest(crd, vd, rb)
+    env = O.Envelope(rd, request_id, challenge, READER, vis.encode(), 1, read_class, slot_).encode()
+    pkg = O.Package(env, DELIVERY_PROOF).encode(); sdd = O.delivery_digest(env); obd = binding.digest
+    comp = O.Companion(obd, rd, sdd, read_class, vd, variant, slot_, derived).encode()
     evo = O.EvidenceObject(obd, query.encode(), crd, vis.encode(), rb, rd, pkg, sdd, O.origin_attest(obd, sdd), ORIGIN_PROOF, comp, hashlib.sha256(comp).digest())
-    return dict(rb=rb, rd=rd, env=env, pkg=pkg, sdd=sdd, obd=obd, comp=comp, evo=evo, vis=vis.encode(), slot=slot_, query=query)
+    return dict(rb=rb, rd=rd, env=env, pkg=pkg, sdd=sdd, obd=obd, comp=comp, evo=evo, vis=vis.encode(), slot=slot_, query=query, binding=binding)
 FOUND_DERIVED = O.Derived(1, 2, DERPOL)
 
 def opev(chain, **over):

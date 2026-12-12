@@ -7,7 +7,7 @@ def find_references(root, pkg, own_dir=None):
     offenders = []
     for base, dirs, files in os.walk(root):
         rel = os.path.relpath(base, root)
-        if rel != "." and rel.split(os.sep)[0] in SKIP_TOP or (own_dir and rel.startswith(own_dir)): dirs[:] = []; continue
+        if rel != "." and rel.split(os.sep)[0] in SKIP_TOP or (own_dir and (rel == own_dir or rel.startswith(own_dir.rstrip(os.sep) + os.sep))): dirs[:] = []; continue
         dirs[:] = [d for d in dirs if d not in ("__pycache__",) and (rel != "." or d not in SKIP_TOP)]
         for f in files:
             if f.endswith(".py") and pkg in open(os.path.join(base, f), encoding="utf-8", errors="replace").read(): offenders.append(os.path.normpath(os.path.join(rel, f)))

@@ -4,7 +4,7 @@ Writes ONLY immutable content objects and first-writer pointers. It writes no C/
 Reads validate key/content hashes and refuse missing or corrupt objects (fail closed).
 """
 import re
-from .objects import EntryPreimage, EvidenceObject, OperationBinding, OperationEvidence, sha
+from .objects import EntryPreimage, EvidenceObject, OperationBinding, OperationEvidence, Package, delivery_digest, sha
 from .wire import CodecError
 
 NAMESPACE = "r57-registry-candidate-synthetic/"
@@ -92,6 +92,18 @@ class CandidateEvidenceStore:
         got = self._b.get(key)
         if got is None: raise StoreError("OBJECT_VANISHED", "attempt-evidence")
         return self._pointer_value(got), False
+    def freeze_attempt_pointer_checked(self, build_id, evidence_digest):
+        """The freeze step that must not outrun its S2: the pointer is written ONLY when the operation-evidence object is stored and the S2 evidence stored for its operation binding IS the delivery that evidence names (result and delivery digests, the delivery
+        recomputed from the stored package). An orphan S2 left by an earlier crashed attempt whose delivery differs (a changed challenge gives a different envelope, hence a different delivery digest) is a HELD refusal: nothing is overwritten and the pointer is not
+        advanced. The exact retry (same S2 bytes, same evidence) freezes normally. First-writer-wins is unchanged. This is a candidate store rule over supplied bytes, not an atomic commit (I-ATOM-1 held)."""
+        _build_id(build_id); _hash(evidence_digest, "evidence_digest")
+        try: oe = OperationEvidence.decode(self.get_operation_evidence(evidence_digest.hex()))
+        except CodecError as e: raise StoreError("CORRUPT", e.code)
+        ev = EvidenceObject.decode(self.get_s2_evidence(oe.operation_binding_digest))
+        try: sdd = delivery_digest(Package.decode(ev.delivery_package_bytes).envelope_bytes)
+        except CodecError as e: raise StoreError("CORRUPT", e.code)
+        if not (ev.result_digest == oe.s2_result_digest and ev.s2_delivery_digest == oe.s2_delivery_digest == sdd): raise StoreError("S2_EVIDENCE_NOT_THE_FROZEN_INPUT_HELD", "stored S2 differs from the delivery the evidence names; nothing overwritten, pointer not advanced")
+        return self.freeze_attempt_pointer(build_id, evidence_digest)
     def read_attempt_pointer(self, build_id):
         _build_id(build_id); got = self._b.get(self._k("attempt-evidence", build_id))
         if got is None: return None

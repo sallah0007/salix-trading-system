@@ -51,14 +51,14 @@ class R0AndPredicates(unittest.TestCase):
     def test_a_supplied_read_authorization_boolean_is_never_authority(self):
         r = K.r0((self.OB, self.EV, "R"), self.OB, self.EV, True); self.assertEqual(r[0], "RECORDED_RESULT")              # diagnostic: no consumption API exists on r0
         self.assertEqual(K.r0.__code__.co_argcount, 4)
-    GOOD = dict(originating_evidence_ok=True, generations_ok=True, order_live=True, claim_bound_attempt_admitted=True, no_review_pending=True, frozen_pointer_matches=True, operation_uncommitted=True, heads_exact=True)
+    GOOD = dict(originating_evidence_ok=True, grant_generation_ok=True, config_generation_ok=True, reservation_generation_ok=True, order_live=True, claim_bound_attempt_admitted=True, no_review_pending=True, frozen_pointer_matches=True, operation_uncommitted=True, heads_exact=True)
     def test_p1_p9_all_true_is_only_a_diagnostic(self):
         ok, failed = K.p1_p9(self.GOOD); self.assertTrue(ok); self.assertEqual(failed, [])
     def test_X07_X08_stale_generations_are_named_and_every_predicate_is_independently_required(self):             # X-07, X-08 (diagnostic only; the official effect code and "nothing consumed" are held)
         for k in self.GOOD:
             ok, failed = K.p1_p9(dict(self.GOOD, **{k: False})); self.assertFalse(ok); self.assertEqual(failed, [k])
             ok, failed = K.p1_p9({x: v for x, v in self.GOOD.items() if x != k}); self.assertFalse(ok); self.assertEqual(failed, [k])       # missing = fail closed
-        self.assertFalse(K.p1_p9(dict(self.GOOD, generations_ok=1))[0])                                             # truthy is not True
+        self.assertFalse(K.p1_p9(dict(self.GOOD, grant_generation_ok=1))[0])                                             # truthy is not True
     def test_F03_basis_moved_after_freeze_is_not_exact(self):                                                    # F-03 (P9 diagnostic)
         self.assertFalse(K.exact_heads_equal(vec(B(b"J1", 1, 42, "new")), vec(B41)))
 
@@ -122,7 +122,7 @@ class TraceB(unittest.TestCase):
     def assertFail(self, r, code): self.assertEqual((r.consistency, r.code), ("FAIL", code)); self.assertEqual(r.authority, "HELD")
     def test_success_lists_every_authority_check_as_held_not_authenticated(self):
         r = K.trace_b(**b_inputs(self.c)); self.assertTrue(r.ok); self.assertEqual(r.authority, "HELD"); self.assertEqual(r.label, LABEL)
-        self.assertEqual([h[0] for h in r.held], ["B9_original_mode1_delivery_proof_I-PROOF-1", "B10_origin_proof_I-AUTH-1", "B11_originating_evidence_I-AUTH-1", "visibility_policy_sufficiency_beyond_scope_coverage"]); self.assertTrue(all(h[1] == "HELD" for h in r.held))
+        self.assertEqual([h[0] for h in r.held], ["B9_original_mode1_delivery_proof_I-PROOF-1", "B10_origin_proof_I-AUTH-1", "B11_originating_evidence_I-AUTH-1", "visibility_policy_sufficiency_beyond_scope_coverage", "by_ref_chain_direction_and_by_identity_match_semantics", "companion_derived_block_not_independently_bound"]); self.assertTrue(all(h[1] == "HELD" for h in r.held))        # R57 item 5: FOUND adds two named holds
     def test_A1_every_input_is_explicit_and_absent_means_hold_including_the_originating_evidence(self):
         for k in b_inputs(self.c):
             r = K.trace_b(**b_inputs(self.c, **{k: None})); self.assertEqual(r.consistency, "HOLD", k); self.assertEqual(r.code, "INPUT_ABSENT_HELD:" + k)

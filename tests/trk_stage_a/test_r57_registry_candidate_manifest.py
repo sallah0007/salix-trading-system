@@ -74,17 +74,31 @@ class SweepExpectations(unittest.TestCase):
         import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
         names = set()
         for f in sw.TESTS: names |= {n for _, n in defined_tests(f)}
-        self.assertGreaterEqual(len(sw.M), 74)
+        self.assertGreaterEqual(len(sw.M), 89)
         for name, path, old, new, expected in sw.M:
             self.assertTrue(expected, name); self.assertNotEqual(old, new, name)
-            for e in expected: self.assertTrue(any(e in n for n in names), (name, e))
+            for e in expected: self.assertIn(e, names, (name, e))              # R57 item 5: EXACT test identity (a truncated prefix used to match any longer name)
     def test_the_sweep_classifier_can_fail(self):
         import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
+        A, E = "assertion", "error:TypeError"
         self.assertEqual(sw.classify(["test_a"], 0, [], []), "SURVIVED")
         self.assertEqual(sw.classify(["test_a"], 2, [], []), "INFRA")                      # collection/internal error is not a catch
-        self.assertEqual(sw.classify(["test_a"], 1, ["f.py::C::test_other"], ["ERROR x"]), "INFRA")
-        self.assertEqual(sw.classify(["test_a"], 1, ["f.py::C::test_other"], []), "CAUGHT_OTHER")
-        self.assertEqual(sw.classify(["test_a"], 1, ["f.py::C::test_a_x"], []), "CAUGHT_INTENDED")
+        self.assertEqual(sw.classify(["test_a"], 1, [("test_other", A)], ["ERROR x"]), "INFRA")
+        self.assertEqual(sw.classify(["test_a"], 1, [("test_other", A)], []), "CAUGHT_OTHER")
+        self.assertEqual(sw.classify(["test_a"], 1, [("test_a", A)], []), "CAUGHT_INTENDED")
+    def test_the_sweep_identity_is_exact_not_a_substring(self):
+        import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
+        self.assertEqual(sw.classify(["test_a"], 1, [("test_a_longer_name", "assertion")], []), "CAUGHT_OTHER")      # the old `e in failed_id` rule called this a catch
+        self.assertEqual(sw.classify(["test_a_longer_name"], 1, [("test_a", "assertion")], []), "CAUGHT_OTHER")
+    def test_an_escaped_exception_is_not_an_assertion_catch_unless_the_protection_is_that_no_exception_escapes(self):
+        import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
+        self.assertEqual(sw.classify(["test_a"], 1, [("test_a", "error:TypeError")], [], "some mutation"), "CAUGHT_INTENDED_BY_ERROR")
+        self.assertEqual(sw.classify(["test_a"], 1, [("test_a", "error:TypeError")], [], sw.ERROR_OK[0]), "CAUGHT_INTENDED")
+        self.assertEqual(sw._kind("AssertionError: 1 != 2", ""), "assertion"); self.assertEqual(sw._kind("TypeError: x", ""), "error:TypeError"); self.assertEqual(sw._kind("Failed: DID NOT RAISE <class 'X'>", ""), "assertion")
+        self.assertEqual(sw._kind("", "CodecError: boom"), "error:CodecError")
+    def test_every_error_ok_entry_names_a_real_mutation_and_an_exact_failing_kind_is_justified(self):
+        import importlib; sw = importlib.import_module("tests.trk_stage_a.mutation_sweep_r57_registry_candidate")
+        self.assertTrue(sw.ERROR_OK); self.assertEqual(sorted(set(sw.ERROR_OK) - {m[0] for m in sw.M}), [])
 
 class SpecAndMapWording(unittest.TestCase):
     def test_closure_map_labels_and_pointer(self):
