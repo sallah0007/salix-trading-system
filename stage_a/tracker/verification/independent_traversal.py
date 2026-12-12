@@ -44,6 +44,8 @@ def stored_structure_violations(p):
         if n["op"] == "const" and not (type(n["value"]) is str and _HEX16_PROFILE.fullmatch(n["value"])): v.append("CONST_NOT_BINARY64_HEX:%s" % n["id"])
         if n["op"] == "input" and not (_tok(n["name"]) and type(ins) is list and n["name"] in ins): v.append("UNDECLARED_INPUT:%s" % n["id"])
         if win and not (type(n["n"]) is int and n["n"] >= 1): v.append("WINDOW:%s" % n["id"])
+    if type(ins) is list and ins and all(_tok(i) for i in ins) and ins != sorted(ins): v.append("INPUTS_NOT_CANONICAL_ORDER")          # R57 amendment 2: the stored array orders are the canonical ones (inputs and declarations sorted, nodes by id, fit_refs by generation); `args` order is semantic and is never sorted
+    if type(nodes) is list and all(type(n) is dict and type(n.get("id")) is str for n in nodes) and [n["id"] for n in nodes] != sorted(n["id"] for n in nodes): v.append("NODES_NOT_CANONICAL_ORDER")
     if not _tok(p.get("output")): v.append("OUTPUT_SHAPE")
     fr = p.get("fit_refs")
     if type(fr) is not list: v.append("FIT_REFS_SHAPE")
@@ -55,9 +57,11 @@ def stored_structure_violations(p):
             else: gens.append(f["generation"])
             if not (type(f["ref_hash"]) is str and _HEX64_PROFILE.fullmatch(f["ref_hash"])): v.append("FIT_REF_HASH")
         if len(set(gens)) != len(gens): v.append("DUPLICATE_FIT_GENERATION")
+        elif len(gens) == len(fr) and gens != sorted(gens): v.append("FIT_REFS_NOT_CANONICAL_ORDER")
     for k in ("declared_opcodes", "declared_capabilities"):
         d = p.get(k)
         if not (type(d) is list and all(type(x) is str for x in d) and len(set(d)) == len(d)): v.append("DECLARATION_SHAPE:%s" % k)
+        elif d != sorted(d): v.append("DECLARATION_NOT_CANONICAL_ORDER:%s" % k)
     return v
 
 def type_violations(p):
