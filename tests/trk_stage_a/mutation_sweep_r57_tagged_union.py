@@ -6,6 +6,9 @@ CLASSIFICATION uses the pytest return code and the junit XML (structured), never
   KILLED_EXCEPTION  failures exist but none is assertion-class (e.g. TypeError inside a test): detected, but NOT assertion evidence.
   ERROR             any <error> element (collection/setup), rc not in (0,1), missing/unparseable junit, or a test count that differs from baseline.
   TIMEOUT           the subprocess exceeded the limit.   PATTERN_MISSING  not executed.
+Population semantics: EXECUTED = testcases - skipped. The baseline needs executed > 0 (an all-skipped / no-test baseline is not a baseline); legitimate baseline skips are ALLOWED but their count is recorded, and a mutant whose testcase or skipped count differs from the
+baseline is ERROR (a mutant must not silently skip previously exercised checks). Bytecode: copied caches are NOT used - the temp copy excludes __pycache__/*.pyc and every run points PYTHONPYCACHEPREFIX/-X pycache_prefix at a fresh EMPTY directory (-B only stops WRITES;
+a same-size same-mtime source change would otherwise load a stale .pyc). The caller tree is never modified.
 Overall success (exit 0) requires: baseline passing AND every mutant KILLED_ASSERTION. Usage: python3 tests/trk_stage_a/mutation_sweep_r57_tagged_union.py"""
 import subprocess, shutil, sys, os, tempfile, xml.etree.ElementTree as ET
 from collections import Counter
@@ -13,11 +16,14 @@ from collections import Counter
 ASSERTION, EXCEPTION = "KILLED_ASSERTION", "KILLED_EXCEPTION"
 
 def failure_class(message):
-    """-> ('assertion'|'exception', class-token) from the first line of a junit <failure> message."""
+    """-> ('assertion'|'exception', class-token) from the first line of a junit <failure> message. The class TOKEN (text before the first ':') must be EXACTLY `AssertionError` (or `Failed` with the pytest 'DID NOT RAISE' text); a rewritten
+    assert shows as 'assert ...'. An exception merely NAMED with an AssertionError prefix (AssertionErrorLike, a subclass shown unqualified, ...) is an exception, not assertion evidence. Limit: an AssertionError raised by the code under test is
+    indistinguishable from a test assertion in junit."""
     first = (message or "").split("\n", 1)[0].strip()
-    if first == "assert" or first.startswith("assert ") or first.startswith("AssertionError") or first.startswith("Failed: DID NOT RAISE"):
-        return "assertion", first.split(":", 1)[0] if first.startswith(("AssertionError", "Failed")) else "assert"
-    return "exception", (first.split(":", 1)[0] or "?")[:60]
+    token = first.split(":", 1)[0].strip()
+    if first.startswith("assert ") or token == "AssertionError": return "assertion", ("assert" if first.startswith("assert ") else token)
+    if token == "Failed" and first.startswith("Failed: DID NOT RAISE"): return "assertion", "Failed"
+    return "exception", (token or "?")[:60]
 
 def summarize_junit(path):
     """-> dict(tests, failures, errors, skipped, assertion_failures, exception_failures, classes) or None when absent/unparseable."""
@@ -33,27 +39,36 @@ def summarize_junit(path):
                 else: x += 1
             elif c.tag == "error": errs += 1; classes["<error:" + (c.get("message") or "")[:40].split("\n")[0] + ">"] += 1
             elif c.tag == "skipped": skips += 1
-    return dict(tests=tests, failures=fails, errors=errs, skipped=skips, assertion_failures=a, exception_failures=x, classes=dict(classes))
+    return dict(tests=tests, executed=tests - skips, failures=fails, errors=errs, skipped=skips, assertion_failures=a, exception_failures=x, classes=dict(classes))
 
 def run_pytest(cwd, files, timeout, junit):
-    """-> (returncode|None, timed_out, stdout_tail)"""
+    """-> (returncode|None, timed_out, stdout_tail). Every run gets a fresh EMPTY bytecode cache prefix (read AND write are redirected there), so no copied or stale .pyc can supply code."""
+    cache = tempfile.mkdtemp(prefix="r57_pyc_empty_")
     try:
-        r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "ignore", "--junitxml=" + junit, *files], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))   # -B: a same-size same-second mutant must never run from a stale .pyc
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONPYCACHEPREFIX=cache)
+        r = subprocess.run([sys.executable, "-B", "-X", "pycache_prefix=" + cache, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-W", "ignore", "--junitxml=" + junit, *files], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, False, (r.stdout or "")[-400:]
     except subprocess.TimeoutExpired: return None, True, ""
+    finally: shutil.rmtree(cache, ignore_errors=True)
 
-def classify(rc, timed_out, summ, baseline_tests):
+def classify(rc, timed_out, summ, baseline):
+    """baseline: the baseline junit summary (tests/skipped population). A mutant run whose testcase OR skipped count differs from it is ERROR."""
     if timed_out: return "TIMEOUT"
     if summ is None or rc not in (0, 1): return "ERROR"
-    if summ["errors"] or summ["tests"] != baseline_tests or summ["tests"] == 0: return "ERROR"
+    if summ["errors"] or summ["tests"] != baseline["tests"] or summ["skipped"] != baseline["skipped"]: return "ERROR"
     if rc == 0: return "SURVIVED" if summ["failures"] == 0 else "ERROR"
     if summ["failures"] == 0: return "ERROR"                       # rc 1 without a recorded failure is not a kill
     return ASSERTION if summ["assertion_failures"] >= 1 else EXCEPTION
 
+def copy_tree(root, tmp, dirs=("stage_a", "tests", "tracker_component", "tracker_identity", "population", "tools")):
+    """Copy the sources WITHOUT any bytecode cache (the caller tree's caches are neither read nor changed)."""
+    for d in dirs:
+        if os.path.isdir(os.path.join(root, d)): shutil.copytree(os.path.join(root, d), os.path.join(tmp, d), ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
+
 def run_sweep(work, files, mutants, timeout=600):
     """work: an ALREADY-COPIED tree (mutated in place there, restored in finally). -> (baseline_ok, baseline_summary, results[list of dict])."""
     jb = os.path.join(work, "_baseline.xml"); rc, to, tail = run_pytest(work, files, timeout, jb); bs = summarize_junit(jb)
-    ok = (not to) and rc == 0 and bs is not None and bs["tests"] > 0 and bs["failures"] == 0 and bs["errors"] == 0
+    ok = (not to) and rc == 0 and bs is not None and bs["executed"] > 0 and bs["failures"] == 0 and bs["errors"] == 0
     base = dict(rc=rc, timed_out=to, summary=bs, ok=ok)
     results = []
     if not ok:
@@ -64,7 +79,7 @@ def run_sweep(work, files, mutants, timeout=600):
         open(p, "w").write(src.replace(old, new)); jm = os.path.join(work, "_m%d.xml" % i)
         try: rc, to, tail = run_pytest(work, files, timeout, jm); summ = summarize_junit(jm)
         finally: open(p, "w").write(src)
-        results.append(dict(name=name, status=classify(rc, to, summ, bs["tests"]), rc=rc, summary=summ))
+        results.append(dict(name=name, status=classify(rc, to, summ, bs), rc=rc, summary=summ))
     return True, base, results
 
 def overall_ok(baseline_ok, results): return bool(baseline_ok) and bool(results) and all(r["status"] == ASSERTION for r in results)
@@ -93,11 +108,12 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     tmp = tempfile.mkdtemp(prefix="r57_tag_sweep_"); code = 1
     try:
-        for d in ("stage_a", "tests", "tracker_component", "tracker_identity", "population", "tools"):
-            if os.path.isdir(os.path.join(root, d)): shutil.copytree(os.path.join(root, d), os.path.join(tmp, d))
+        copy_tree(root, tmp)
         bok, base, res = run_sweep(tmp, FILES, M)
-        print("BASELINE_FIRST ok=%s rc=%s summary=%s" % (base["ok"], base["rc"], base["summary"]))
-        for r in res: print("%-18s | %-52s | rc=%s | %s" % (r["status"], r["name"], r.get("rc"), r.get("summary") or {k: v for k, v in r.items() if k not in ("name", "status")}))
+        bs = base["summary"] or {}; print("BASELINE_FIRST ok=%s rc=%s tests=%s executed=%s skipped=%s failures=%s errors=%s" % (base["ok"], base["rc"], bs.get("tests"), bs.get("executed"), bs.get("skipped"), bs.get("failures"), bs.get("errors")))
+        for r in res:
+            sm = r.get("summary") or {}
+            print("%-18s | %-52s | rc=%s | tests=%s executed=%s skipped=%s assertion=%s exception=%s errors=%s | %s" % (r["status"], r["name"], r.get("rc"), sm.get("tests"), sm.get("executed"), sm.get("skipped"), sm.get("assertion_failures"), sm.get("exception_failures"), sm.get("errors"), sm.get("classes") if sm else {k: v for k, v in r.items() if k not in ("name", "status")}))
         print("EXECUTED %d / KILLED_ASSERTION %d" % (sum(1 for r in res if r["status"] not in ("PATTERN_MISSING", "NOT_EXECUTED_BASELINE_NOT_PASSING")), sum(1 for r in res if r["status"] == ASSERTION)))
         code = 0 if overall_ok(bok, res) else 1
     finally: shutil.rmtree(tmp, ignore_errors=True)
