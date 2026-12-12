@@ -7,7 +7,7 @@
   6 `deliver(...)`: Core `gateway_health(... require_ancestry=True)` -> Gateway `resolve_window` (durable store) -> `fw.receiver.receive_verified`.
 Health scope: `gateway_health` is asked for exactly (subject key, feature_version) with an explicit HealthBinding; an UNKNOWN required ancestry stays NOT acceptable (NonDelivery HEALTH_UNACCEPTABLE) until `declare_ancestry_complete` was called with a SUPPLIED source ref; this caller never declares ancestry on its own.
 Nothing here mints a gate, a status mapping (the caller's `status_token` goes through the caller's `status_map`), a principal or a provider claim. Same ClaimService/Core/Gateway objects as the rest of the Tracker, no parallel copies."""
-import copy, json
+import copy, json, types
 from .accepted_binding import bind_accepted
 from dataclasses import dataclass, field
 from typing import Optional
@@ -28,7 +28,7 @@ class L2Applicability:
         if not (isinstance(self.scope_ref, str) and self.scope_ref and isinstance(self.contract_ref, str) and self.contract_ref and type(self.required) is bool): raise Refusal("l2_applicability", code="COMPOSITION_L2_APPLICABILITY_INVALID")
 @dataclass
 class CompositionResult:
-    status: str; steps: list = field(default_factory=list); outcome: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
+    status: str; steps: list = field(default_factory=list); outcome: object = None; untrusted_supplied: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
     def log(self, step, state, detail=""): self.steps.append((step, state, detail)); return self
 class Composition:
     def __init__(self, *, pipeline, journals, store, core, path, gateway_factory, upstream=None, l2_scope_resolver=None):
@@ -45,8 +45,22 @@ class Composition:
         if rep.creation_request_id != getattr(pkg, "request_id", None): return "CREATION_REQUEST_DIFFERS_FROM_PACKAGE"
         if type(rep.checked_at) is not int or type(now) is not int or type(max_age) is not int or rep.checked_at > now or now - rep.checked_at > max_age: return "NOT_CURRENT_OR_UNTIMED"
         return None
+    @staticmethod
+    def _snapshot_outcome(out):
+        """R57 amendment 4 item 1: ONE read of every attribute of a caller-supplied outcome. Everything after this reads only the snapshot, so a property that answers differently the second time (or a mutable field) cannot change what was judged. The snapshot is UNTRUSTED metadata: it is never published from."""
+        S = types.SimpleNamespace; acc = getattr(out, "accepted", None); adm = getattr(out, "admission", None); ver = getattr(out, "verification", None); crt = getattr(out, "certification", None); rpt = getattr(out, "report", None)
+        h = getattr(adm, "hashes", None) if adm is not None else None
+        return S(untrusted=True, stage=getattr(out, "stage", ""), rh=getattr(out, "rh", None),
+                 accepted=None if acc is None else S(kind=getattr(acc, "kind", None), seq=getattr(acc, "seq", None), record_hash=getattr(acc, "record_hash", None)),
+                 admission=None if adm is None else S(feature_key=getattr(adm, "feature_key", None), hashes=(tuple(h) if type(h) is list else h), subject_key=getattr(adm, "subject_key", None)),
+                 verification=None if ver is None else S(result_hash=getattr(ver, "result_hash", None), status=getattr(ver, "status", None)),
+                 certification=None if crt is None else S(cert_hash=getattr(crt, "cert_hash", None), status=getattr(crt, "status", None)),
+                 report=copy.deepcopy(rpt) if type(rpt) is dict else rpt)
     def _supplied_outcome_defect(self, pkg, out):
-        """Returns a refusal code (never raises on a malformed outcome) or None when the outcome is exactly THIS package's own durable acceptance. Reads only."""
+        """Returns (refusal_code, None) or (None, verified_outcome). `out` is a SNAPSHOT (`_snapshot_outcome`). The verified outcome is built ONLY from independent evidence: the durable accepted record, the package-derived admission, the rebuilt safe intake report and the validated verification/certification references. Nothing the caller supplied is carried through as evidence."""
+        why = self._supplied_outcome_defect_inner(pkg, out)
+        return (why, None) if type(why) is str else (None, why)
+    def _supplied_outcome_defect_inner(self, pkg, out):
         from ..composer.expression.manifest import Manifest
         from ..composer.expression.canonical_encoding import encode_manifest
         from ..storage.keys import artifact_key, accepted_materialization_key
@@ -58,14 +72,17 @@ class Composition:
             raw = encode_manifest(Manifest.from_dict(pkg.manifest)); mh = manifest_digest(raw)          # derived from the PACKAGE, not from the outcome
             if pkg.declared_manifest_hash is not None and pkg.declared_manifest_hash != mh: return "PACKAGE_DECLARED_MANIFEST_HASH_DIFFERS"
             vh = getattr(out, "rh", None)
-            if vh is None: vh = getattr(getattr(out, "verification", None), "result_hash", None)
+            vobj = getattr(out, "verification", None); vref = getattr(vobj, "result_hash", None)
+            if vh is None: vh = vref
             if type(vh) is not str: return "OUTCOME_VERIFICATION_REFERENCE_MISSING"
+            if vobj is not None and (vref != vh or getattr(vobj, "status", None) != "PASS"): return "OUTCOME_VERIFICATION_CONTRADICTS_THE_RECORD_OR_IS_NOT_PASS"          # a verification object is relied on only when it IS the recorded receipt and says PASS
             j = self._js.journal(fk.namespace())
             rec, body = bind_accepted(j, feature_key=fk, manifest_hash=mh, attempt_id=pkg.attempt_id, claimed=out.accepted, expect=dict(verification_hash=vh, graph_hash=pkg.declared_graph_hash, program_hash=pkg.declared_program_hash))
             if type(adm.hashes) is not tuple or len(adm.hashes) != 3 or adm.hashes != (body.get("manifest_hash"), body.get("graph_hash"), body.get("program_hash")): return "OUTCOME_ADMISSION_HASHES_DIFFER_FROM_RECORD"
-            cert = getattr(getattr(out, "certification", None), "cert_hash", None)
-            if cert is not None and cert != body.get("certification_hash"): return "OUTCOME_CERTIFICATION_DIFFERS_FROM_RECORD"
+            cobj = getattr(out, "certification", None); cert = getattr(cobj, "cert_hash", None)
+            if cobj is not None and (cert != body.get("certification_hash") or getattr(cobj, "status", None) != "CERTIFIED"): return "OUTCOME_CERTIFICATION_DIFFERS_FROM_RECORD_OR_IS_NOT_CERTIFIED"
             rpt = getattr(out, "report", None)
+            if rpt is not None and type(rpt) is not dict: return "OUTCOME_REPORT_MALFORMED"
             if isinstance(rpt, dict) and rpt.get("FINAL_REPORT_HASH") != body.get("safe_intake_report_hash"): return "OUTCOME_REPORT_DIFFERS_FROM_RECORD"
             claims = getattr(self._p, "_claims", None)
             if claims is None: return "CLAIM_EVIDENCE_UNAVAILABLE"
@@ -95,15 +112,17 @@ class Composition:
             cands.append(FixedClock().now_iso())
             pc = getattr(self._p, "_clock", None)
             if type(pc) is FixedClock: cands.append(pc.now_iso())
-            ok = False
+            rebuilt = None
             for ts in dict.fromkeys(cands):
-                try: ok = build_safe_intake_report(pkg, adm0, clock=FixedClock(ts), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + key)["FINAL_REPORT_HASH"] == body.get("safe_intake_report_hash")
-                except (ValueError, TypeError, KeyError, AttributeError, Refusal): ok = False
-                if ok: break
-            if not ok: return "PACKAGE_REPORT_DIFFERS_FROM_RECORD"
+                try: cand = build_safe_intake_report(pkg, adm0, clock=FixedClock(ts), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + key)
+                except (ValueError, TypeError, KeyError, AttributeError, Refusal): continue
+                if cand["FINAL_REPORT_HASH"] == body.get("safe_intake_report_hash"): rebuilt = cand; break
+            if rebuilt is None: return "PACKAGE_REPORT_DIFFERS_FROM_RECORD"
+            if isinstance(rpt, dict) and rpt != rebuilt: return "OUTCOME_REPORT_NOT_THE_REBUILT_REPORT"          # a supplied report whose hash matches but whose CONTENT (e.g. INTAKE_VERDICT) does not is never carried through
+            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=out.stage if type(out.stage) is str else "",
+                                         verification=None if vobj is None else types.SimpleNamespace(result_hash=vh, status="PASS"), certification=None if cobj is None else types.SimpleNamespace(cert_hash=cert, status="CERTIFIED"), report=rebuilt, rh=vh)
         except Refusal as e: return e.code
         except (AttributeError, TypeError, KeyError, ValueError, IndexError): return "OUTCOME_MALFORMED"
-        return None
     def accept_and_publish(self, pkg, supplied, status_token, *, sequence, now, max_age, stored_inputs=None, l2_applicability=None, research_lineage=None, lineage_expect=None, lifecycle=None, lifecycle_transition=None, registry_gate=None, accept_fn=None, status_emitter=None, emit=None):
         if l2_applicability is not None and type(l2_applicability) is not L2Applicability: raise Refusal("l2_applicability", code="COMPOSITION_L2_APPLICABILITY_INVALID")
         r = CompositionResult("STARTED")
@@ -115,13 +134,18 @@ class Composition:
         elif lineage_expect is not None: r.status = "HELD_ATTEMPT_LINEAGE_INPUT_INCOMPLETE"; return r.log("attempt_lineage", "HELD", "lineage_expect without research_lineage")
         if accept_fn is not None:
             pkg = copy.deepcopy(pkg)                 # R57 amendment 3 item 1: SNAPSHOT before the callback; everything after judges and publishes this snapshot, and the callback gets its own throwaway copy
-            out = accept_fn(copy.deepcopy(pkg))
-        else: out = self._p.run(pkg)
-        r.outcome = out
-        if getattr(getattr(out, "accepted", None), "kind", None) != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(getattr(out, "stage", "")))
-        if accept_fn is not None:        # R57 amendment 2: a caller-supplied outcome is trusted for NOTHING. Both sides of the comparison are derived here: the operation from the PACKAGE (request, attempt, order, manifest), the evidence from this Composition's OWN durable journal, store and claims. Any missing, conflicting or malformed outcome is refused BEFORE any effect (no dependency, Core, status or Gateway write)
-            why = self._supplied_outcome_defect(pkg, out)
+            raw_out = accept_fn(copy.deepcopy(pkg)); r.untrusted_supplied = raw_out
+            try: out = self._snapshot_outcome(raw_out)          # R57 amendment 4 item 1: the supplied outcome is read EXACTLY ONCE
+            except Exception: out = None
+            r.outcome = out
+            if out is None: r.status = "ACCEPTED_RECORD_NOT_BOUND"; return r.log("accept", "REFUSED", "OUTCOME_UNREADABLE")
+            if getattr(out.accepted, "kind", None) != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(out.stage))
+            why, verified = self._supplied_outcome_defect(pkg, out)
             if why is not None: r.status = "ACCEPTED_RECORD_NOT_BOUND"; return r.log("accept", "REFUSED", why)
+            out = r.outcome = verified          # from here on ONLY the independently verified basis (package-derived admission, durable record, rebuilt report) is used: one publication basis throughout
+        else:
+            out = self._p.run(pkg); r.outcome = out
+            if getattr(getattr(out, "accepted", None), "kind", None) != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(getattr(out, "stage", "")))
         fk = out.admission.feature_key; r.feature_key = fk; key = fk.key()
         r.log("accept", "OK", out.accepted.kind)
         j = self._js.journal(fk.namespace())

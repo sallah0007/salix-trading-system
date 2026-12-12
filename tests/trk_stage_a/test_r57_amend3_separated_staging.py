@@ -15,7 +15,7 @@ class Base(unittest.TestCase):
         return Q()
     def rewrite(self, key, fn):
         g = self.rig.store.get(key); self.assertIsNotNone(g, key); self.assertTrue(self.rig.store.put_if_match(key, fn(g[0]), g[1]), key)
-    def jrewrite(self, key, fn): self.rewrite(key, lambda raw: json.dumps(fn(json.loads(raw))).encode())
+    def jrewrite(self, key, fn): self.rewrite(key, lambda raw: SH.canonical_bytes(fn(json.loads(raw))))          # canonical re-encoding: the TAMPER is the value, not the byte layout
     def spent(self, p, fk): return (self.rig.claims.claim("CLAIM:" + p.request_id) or {}).get("state") == "CONSUMED" or len(self.accepted(fk)) > 0
     def snap(self, fk): return ([(x.seq, x.record_hash) for x in self.rig.journals.journal(fk.namespace()).read_from(1)], self.rig.claims._j.head().seq)
 
@@ -52,7 +52,7 @@ class StagedAcceptance(Base):
                 with self.assertRaises(Refusal) as x: SH.accept(W.Job("a-x", "tracker.accept", "idem-a-x", tuple(rs)))
                 self.assertEqual(x.exception.code, code); self.assertEqual(self.snap(fk), before)
     def test_a_bound_input_cannot_be_downgraded_to_the_legacy_form_by_restaging_under_the_manifest_key(self):
-        p, fk, aid, ai, refs = self.job(); before = self.snap(fk); self.assertTrue(self.rig.store.put_if_absent("sep/acceptin/" + ai["manifest_hash"], json.dumps(ai).encode()))
+        p, fk, aid, ai, refs = self.job(); before = self.snap(fk); self.assertTrue(self.rig.store.put_if_absent("sep/acceptin/" + ai["manifest_hash"], SH.canonical_bytes(ai)))
         with self.assertRaises(Refusal) as x: SH.accept(W.Job("a-x", "tracker.accept", "idem-a-x", (("verification", refs[0][1]), ("materialization", refs[1][1]), ("acceptin", ai["manifest_hash"]))))
         self.assertEqual(x.exception.code, "SEP_ACCEPTIN_NOT_BOUND_TO_ITS_KEY"); self.assertEqual(self.snap(fk), before)
 

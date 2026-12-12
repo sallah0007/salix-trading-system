@@ -30,6 +30,8 @@ def _typed_entries(v):
     if len(es) == 0: return None, "EMPTY"
     if not all(type(e) is Basis for e in es): return None, "FOREIGN_ENTRY"
     if not all(type(e.journal_id) is bytes and type(e.head_hash) is bytes and type(e.epoch) is int and type(e.seq) is int for e in es): return None, "MALFORMED_ENTRY_TYPE"
+    if len(es) > 8: return None, "TOO_MANY_ENTRIES"          # wire bound: BasisVector carries 1..8 entries
+    if not all(1 <= len(e.journal_id) <= 64 and len(e.head_hash) == 32 and 0 <= e.epoch < 2 ** 64 and 0 <= e.seq < 2 ** 64 for e in es): return None, "ENTRY_OUT_OF_WIRE_BOUNDS"          # the helper paths enforce the same bounds the codec does: an entry that could not be encoded is not a vector
     return es, None
 
 def _relation_pair(act, req):
@@ -229,6 +231,12 @@ def _query_shape_defect(q):
     if type(rs) not in (tuple, list) or not all(type(x) is Scope for x in rs): return "required_scopes"
     sel = getattr(q, "selector", None)
     if type(sel) not in (tuple, list): return "selector"
+    sk = getattr(q, "selector_kind", None)
+    if type(sk) is not int: return "selector_kind"          # an out-of-range INTEGER kind keeps its established codec refusal (MALFORMED_TAG)
+    sel = tuple(sel)          # one immutable snapshot; arity and nested types per kind BEFORE any field is encoded
+    if sk == 1 and not (len(sel) == 1 and type(sel[0]) is bytes): return "selector"
+    if sk == 2 and not (len(sel) == 3 and type(sel[0]) is bytes and type(sel[1]) is bytes and (sel[2] is None or type(sel[2]) is Scope)): return "selector"
+    if sk == 3 and not (len(sel) == 3 and type(sel[0]) is bytes and type(sel[1]) is bytes and type(sel[2]) is PolicyRef): return "selector"
     if type(getattr(q, "search_policy", None)) is not PolicyRef: return "search_policy"
     return None
 

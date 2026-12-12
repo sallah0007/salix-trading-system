@@ -31,6 +31,13 @@ def _load(raw, code):
         if type(raw) is not bytes: raise ValueError("not bytes")
         return parse(raw)
     except (ValueError, TypeError, RecursionError): raise Refusal("retained evidence", code=code)
+def _load_canonical(raw, code):
+    """`_load`, then the stored bytes must be EXACTLY what the canonical writer produces for the parsed value (`canonical_bytes`): a trailing LF, re-spacing, re-ordering or any other re-encoding of the same value is a different byte string and is refused before it is relied on."""
+    v = _load(raw, code)
+    try: ok = canonical_bytes(v) == raw
+    except (ValueError, TypeError, RecursionError): ok = False
+    if not ok: raise Refusal("retained evidence", code="SEP_EVIDENCE_NOT_CANONICAL_BYTES")
+    return v
 def _hex_ref(raw, code):
     """A retained pointer is exactly 64 lowercase hex characters of ASCII; anything else (0xff, a short or foreign string) is a typed refusal."""
     try: v = raw.decode("ascii")
@@ -70,9 +77,9 @@ def materialize(job):
     if rec["manifest_hash"] != mh: raise Refusal(mh, code="SEP_MATERIALIZED_MANIFEST_DIFFERS")
     _put_once(store, K("materialization", rec["materialization_hash"]), canonical_bytes(rec)); _put_once(store, K("mat-by-manifest", mh), rec["materialization_hash"].encode()); _crash_after_effect(job)
 def verify(job):
-    store = _store(); matH = _ref(job, "materialization"); mh = _ref(job, "declared"); rec = json.loads(_get(store, K("materialization", matH), "SEP_MATERIALIZATION_ABSENT"))
+    store = _store(); matH = _ref(job, "materialization"); mh = _ref(job, "declared"); rec = _load_canonical(_get(store, K("materialization", matH), "SEP_MATERIALIZATION_ABSENT"), "SEP_MATERIALIZATION_MALFORMED")
     if rec.get("materialization_hash") != matH or rec.get("manifest_hash") != mh: raise Refusal(matH, code="SEP_MATERIALIZATION_REF_MISMATCH")
-    declared = json.loads(_get(store, K("declared", mh), "SEP_DECLARED_ABSENT"))
+    declared = _load_canonical(_get(store, K("declared", mh), "SEP_DECLARED_ABSENT"), "SEP_DECLARED_MALFORMED")
     ver = verify_materialization(store_get=lambda k: (lambda g: None if g is None else g[0])(store.get(k)), record=rec, declared={k: declared[k] for k in ("manifest_hash", "graph_hash", "program_hash")}, expect_scope_key=declared["scope_key"])
     if ver.status != "PASS": raise Refusal(",".join(ver.reasons), code="SEP_VERIFICATION_NOT_PASS")
     _put_once(store, K("verification", ver.result_hash), canonical_bytes(_receipt(ver, matH))); _put_once(store, K("ver-by-mat", matH), ver.result_hash.encode()); _crash_after_effect(job)
@@ -106,6 +113,8 @@ def _check_bindings(store, rh, matH, mh, rec, ver):
     sub = dict(res.subject)
     if res.status != PASS or res.scope != SCOPE_MATERIALIZATION or split_levels(res) != ("PASS", "PASS") or not all(ok for _, ok in res.checks): raise why("SEP_ACCEPT_RECEIPT_NOT_A_COMPLETE_PASS")
     if sub.get("materialization_hash") != matH or sub.get("graph_hash") != rec.get("graph_hash") or sub.get("program_hash") != rec.get("program_hash") or sub.get("record_manifest_hash") != mh: raise why("SEP_ACCEPT_RECEIPT_SUBJECT_DIFFERS_FROM_RECORD")
+    mlink = store.get(K("mat-by-manifest", mh))          # BOTH producer links are checked here, by the child before it spends and by the caller on readback
+    if mlink is None or _hex_ref(mlink[0], "SEP_ACCEPT_MATERIALIZATION_NOT_LINKED_BY_MATERIALIZER_HANDLER") != matH: raise why("SEP_ACCEPT_MATERIALIZATION_NOT_LINKED_BY_MATERIALIZER_HANDLER")
     link = store.get(K("ver-by-mat", matH))
     if link is None or _hex_ref(link[0], "SEP_ACCEPT_RECEIPT_NOT_LINKED_BY_VERIFIER_HANDLER") != rh: raise why("SEP_ACCEPT_RECEIPT_NOT_LINKED_BY_VERIFIER_HANDLER")
 def accept(job):
@@ -117,8 +126,8 @@ def accept(job):
     from ..clocks import FixedClock
     from ..observability import EventSink
     store = _store(); rh, matH, aid = _ref(job, "verification"), _ref(job, "materialization"), _ref(job, "acceptin")
-    rec = _load(_get(store, K("materialization", matH), "SEP_MATERIALIZATION_ABSENT"), "SEP_MATERIALIZATION_MALFORMED"); ver = _load(_get(store, K("verification", rh), "SEP_VERIFICATION_ABSENT"), "SEP_VERIFICATION_MALFORMED")
-    ai_raw = _get(store, K("acceptin", aid), "SEP_ACCEPTIN_ABSENT"); ai = _load(ai_raw, "SEP_ACCEPTIN_MALFORMED"); a = _load(_get(store, "sep/anchor", "SEP_ANCHOR_ABSENT"), "SEP_ANCHOR_MALFORMED")
+    rec = _load_canonical(_get(store, K("materialization", matH), "SEP_MATERIALIZATION_ABSENT"), "SEP_MATERIALIZATION_MALFORMED"); ver = _load_canonical(_get(store, K("verification", rh), "SEP_VERIFICATION_ABSENT"), "SEP_VERIFICATION_MALFORMED")
+    ai_raw = _get(store, K("acceptin", aid), "SEP_ACCEPTIN_ABSENT"); ai = _load_canonical(ai_raw, "SEP_ACCEPTIN_MALFORMED"); a = _load_canonical(_get(store, "sep/anchor", "SEP_ANCHOR_ABSENT"), "SEP_ANCHOR_MALFORMED")
     if not isinstance(ai, dict) or not isinstance(a, dict): raise Refusal(aid, code="SEP_ACCEPTIN_MALFORMED")
     dig = _opt_ref(job, "acceptdigest")
     if "operation" in ai or dig is not None:

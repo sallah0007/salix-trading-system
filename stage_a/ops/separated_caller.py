@@ -36,7 +36,7 @@ class SeparatedAcceptor:
             if g is None: raise Refusal(key, code=code)
             return g[0]
         try:
-            raw = need("sep/materialization/" + matH, "SEP_CALLER_MATERIALIZATION_EVIDENCE_ABSENT"); rec = H._load(raw, "SEP_CALLER_EVIDENCE_MALFORMED"); ver = H._load(need("sep/verification/" + rh, "SEP_CALLER_VERIFICATION_EVIDENCE_ABSENT"), "SEP_CALLER_EVIDENCE_MALFORMED")
+            raw = need("sep/materialization/" + matH, "SEP_CALLER_MATERIALIZATION_EVIDENCE_ABSENT"); rec = H._load_canonical(raw, "SEP_CALLER_EVIDENCE_MALFORMED"); ver = H._load_canonical(need("sep/verification/" + rh, "SEP_CALLER_VERIFICATION_EVIDENCE_ABSENT"), "SEP_CALLER_EVIDENCE_MALFORMED")
             if need(accepted_materialization_key(matH), "SEP_CALLER_ACCEPTED_MATERIALIZATION_ABSENT") != raw: raise Refusal(matH, code="SEP_CALLER_ACCEPTED_MATERIALIZATION_DIFFERS")
             H._check_bindings(self._st, rh, matH, mh, rec, ver)
         except Refusal: raise

@@ -391,6 +391,8 @@ class TrackerPipeline:
             c = self._claims.claim(claim_id)
             if c is None:
                 raise Refusal(claim_id, code="NO_CLAIM_AT_ACCEPTANCE")
+            _g0 = self._store.get(accepted_materialization_key(rec["materialization_hash"]))
+            if _g0 is not None and _g0[0] != canonical_bytes(rec): raise IntegrityFailure("accepted materialization key holds different bytes; refused BEFORE any claim is spent (R57 amendment 4: an observable pre-existing conflict is not discovered after the one-shot spend)")
             if c["state"] == "BOUND":
                 self._claims.consume(claim_id, fk.key())
             witness = self._claims.consumed_record(claim_id)

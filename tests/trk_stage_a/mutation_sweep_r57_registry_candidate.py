@@ -13,7 +13,7 @@ Run:  python tests/trk_stage_a/mutation_sweep_r57_registry_candidate.py         
 import hashlib, os, re, shutil, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PKG = os.path.join(ROOT, "stage_a", "tracker", "registry_candidate_synthetic")
-TESTS = ["test_r57_registry_candidate_%s.py" % n for n in ("golden", "codec", "checkers", "store", "isolation", "manifest", "legacy_controls", "batch1_repairs", "amend2", "amend3")]
+TESTS = ["test_r57_registry_candidate_%s.py" % n for n in ("golden", "codec", "checkers", "store", "isolation", "manifest", "legacy_controls", "batch1_repairs", "amend2", "amend3", "amend4")]
 def blob(p): return hashlib.sha1(open(p, "rb").read()).hexdigest()
 CH, OB, WI, ST, IF = (os.path.join(PKG, n) for n in ("checkers.py", "objects.py", "wire.py", "store.py", "interfaces.py"))
 SC = os.path.join(ROOT, "tests", "trk_stage_a", "r57_candidate_scan.py")
@@ -123,6 +123,10 @@ M = [
  ('relations: no requirement no longer satisfied', CH, '    if q is None: return True, None\n', '    if q is None: return False, None\n', ['test_none_none_and_the_legitimate_controls']),
  ('trace A: own query shape validation dropped', CH, '    q_why = _query_shape_defect(own_query)\n    if q_why: return _fail("MALFORMED:MALFORMED_TYPE:own_query." + q_why, h)\n', '', ['test_a_stateful_min_basis_never_passes_and_never_raises', 'test_invalid_query_forms_are_typed_fails_not_escaped_errors']),
  ('trace A: min_basis must be an exact BasisVector dropped', CH, 'type(v) is not BasisVector or _typed_entries(v)[1] is not None', '_typed_entries(v)[1] is not None', ['test_invalid_query_forms_are_typed_fails_not_escaped_errors']),
+ ('relations: the wire-bounds check on entries is dropped', CH, '    if not all(1 <= len(e.journal_id) <= 64 and len(e.head_hash) == 32 and 0 <= e.epoch < 2 ** 64 and 0 <= e.seq < 2 ** 64 for e in es): return None, "ENTRY_OUT_OF_WIRE_BOUNDS"', '    pass', ['test_each_out_of_bounds_entry_is_refused_by_exact_heads_compare_and_by_the_helpers']),
+ ('relations: the 8-entry bound is dropped', CH, '    if len(es) > 8: return None, "TOO_MANY_ENTRIES"', '    pass', ['test_more_than_eight_entries_is_not_a_vector']),
+ ('trace A: selector arity/type validation per kind dropped', CH, '    if sk == 2 and not (len(sel) == 3 and type(sel[0]) is bytes and type(sel[1]) is bytes and (sel[2] is None or type(sel[2]) is Scope)): return "selector"', '    pass', ['test_malformed_selectors_for_every_kind_are_typed_fails_and_the_valid_ones_are_not_malformed', 'test_the_two_reported_escapes_are_gone']),
+ ('trace A: selector kind 1 arity validation dropped', CH, '    if sk == 1 and not (len(sel) == 1 and type(sel[0]) is bytes): return "selector"', '    pass', ['test_malformed_selectors_for_every_kind_are_typed_fails_and_the_valid_ones_are_not_malformed', 'test_the_two_reported_escapes_are_gone']),
 ]
 
 def git(*a): return subprocess.run(["git", *a], capture_output=True, text=True, cwd=ROOT).stdout.strip()
@@ -144,21 +148,33 @@ def _kind(message, text):
     token = first.split(":", 1)[0].strip()
     if first.startswith("assert ") or token in ("AssertionError", "assert") or first.startswith("Failed: DID NOT RAISE"): return "assertion"
     return "error:" + (token or "unknown")
-_NAME = re.compile(r"^(\w+)(?:\[[^\]]*\])?(?: \[.*\])?(?: \(.*\))?$")
+_NAME = re.compile(r"(\w+)(?:\[([^\]]*)\])?((?: \[[^\n]*\])?(?: \([^\n]*\))?)")          # FULL match only (never `$`, which also accepts a trailing newline); group 2 is the pytest PARAMETER id, group 3 the subtest/suffix part
+_CLS = re.compile(r"tests\.trk_stage_a\.(\w+?)(?:\.([A-Z]\w*))?")
 _MODULES = None
+def _identity_param(classname, name):
+    """(identity, parameter id or "") or None. Fullmatch on BOTH fields: a trailing newline or any other surplus is not an authentic identity."""
+    mods = _MODULES if _MODULES is not None else {t[:-3] for t in TESTS}
+    m = _CLS.fullmatch(classname) if type(classname) is str else None; n = _NAME.fullmatch(name) if type(name) is str else None
+    if not m or not n or m.group(1) not in mods: return None
+    return "%s.py::%s%s" % (m.group(1), (m.group(2) + "::") if m.group(2) else "", n.group(1)), (n.group(2) or "")
 def _identity(classname, name):
     """file::Class::name from a junit `classname` and a test `name`, or None when the pair is NOT an authentic identity. The classname must be EXACTLY `tests.trk_stage_a.<one of TESTS' modules>[.<Class>]` (a lookalike such as `alien.test_x.C` is not the same test), and the name must be a plain test name optionally followed by a real parameter `[...]` or subtest `[...]`/`(...)` form; any other suffix ('test_a other') is not that test."""
-    mods = _MODULES if _MODULES is not None else {t[:-3] for t in TESTS}
-    m = re.match(r"^tests\.trk_stage_a\.(\w+?)(?:\.([A-Z]\w*))?$", classname or ""); n = _NAME.match(name or "")
-    if not m or not n or m.group(1) not in mods: return None
-    return "%s.py::%s%s" % (m.group(1), (m.group(2) + "::") if m.group(2) else "", n.group(1))
+    r = _identity_param(classname, name); return None if r is None else r[0]
 def parse_junit(tree, known=None):
+    """(outcomes, errors); see `parse_junit_full`, which also returns the executed (identity, parameter) pairs."""
+    o, e, _x = parse_junit_full(tree, known); return o, e
+def parse_junit_full(tree, known=None):
     """(outcomes, errors) from a parsed junit tree. Fail closed: an unauthentic identity, an identity the collection did not report (when `known` is given), a testcase whose children contradict each other (skipped AND failure/error, or both a failure and a setup error), and two testcase entries with different outcomes for one identity are each an ERROR; none is ever credited as a catch."""
-    outcomes, errors = {}, []
+    outcomes, errors, executed, seen = {}, [], set(), set()
     for tc in tree.getroot().iter("testcase"):
-        ident = _identity(tc.get("classname"), tc.get("name"))
-        if ident is None: errors.append("ERROR unauthentic test identity %r %r" % (tc.get("classname"), tc.get("name"))); continue
+        ip = _identity_param(tc.get("classname"), tc.get("name"))
+        if ip is None: errors.append("ERROR unauthentic test identity %r %r" % (tc.get("classname"), tc.get("name"))); continue
+        ident, param = ip
         if known is not None and ident not in known: errors.append("ERROR identity not in the collection " + ident); continue
+        if isinstance(known, dict) and param not in known[ident]: errors.append("ERROR parameter not in the collection %s[%s]" % (ident, param)); continue          # an invented parameter id is not a collected test
+        raw = (tc.get("classname"), tc.get("name"))
+        if raw in seen: errors.append("ERROR duplicate testcase entry (ambiguous) " + ident); continue          # even an IDENTICAL repeated entry: one report line per executed test
+        seen.add(raw); executed.add((ident, param))
         kinds = []
         for ch in tc:
             if ch.tag == "failure": kinds.append(_kind(ch.get("message"), ch.text))
@@ -170,35 +186,51 @@ def parse_junit(tree, known=None):
         if kind == "error:setup": errors.append("ERROR " + ident)
         if ident in outcomes and outcomes[ident] != kind: errors.append("ERROR duplicate identity with different outcomes " + ident)
         outcomes[ident] = kind
-    return outcomes, errors
+    return outcomes, errors, executed
+def coverage_defect(run):
+    """None, or why this run did not execute EVERYTHING that was collected (identity AND parameter id). Applied to the baseline, every mutation run and the final run: a run that silently omits another collected test is not evidence."""
+    if _KNOWN is None: return None
+    ex = getattr(run, "executed", None)
+    if isinstance(_KNOWN, dict) and ex is not None:
+        absent = sorted((i, p) for i, ps in _KNOWN.items() for p in ps if (i, p) not in ex)
+    else: absent = sorted(i for i in _KNOWN if i not in run.outcomes)
+    return ("collected tests absent from the run: %s (+%d)" % (absent[0], len(absent) - 1)) if absent else None
 class Run:
     """One pytest run as EVIDENCE: rc, per-identity outcome ('pass' | 'skipped' | 'assertion' | 'error:<Type>'), the collection/setup errors, and whether a junit report was produced."""
-    def __init__(self, rc, outcomes, errors, summary, have_report): self.rc, self.outcomes, self.errors, self.summary, self.have_report = rc, outcomes, errors, summary, have_report
+    def __init__(self, rc, outcomes, errors, summary, have_report, executed=None): self.rc, self.outcomes, self.errors, self.summary, self.have_report, self.executed = rc, outcomes, errors, summary, have_report, executed
 _KNOWN = None          # the exact collected identities, set by `main` before the first run (None only in a unit double)
 def pytest():
     import xml.etree.ElementTree as ET
     fd, xml = tempfile.mkstemp(suffix=".xml"); os.close(fd)
     try:
         r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=no", "-rfE", "--junitxml=" + xml] + [os.path.join(ROOT, "tests", "trk_stage_a", t) for t in TESTS], capture_output=True, text=True, cwd=ROOT, timeout=900)
-        errors = [l for l in r.stdout.splitlines() if l.startswith("ERROR ")]; outcomes = {}
+        errors = [l for l in r.stdout.splitlines() if l.startswith("ERROR ")]; outcomes = {}; executed = None
         try: tree = ET.parse(xml)
         except Exception: tree = None
         if tree is not None:
-            outcomes, perr = parse_junit(tree, _KNOWN); errors += perr
+            outcomes, perr, executed = parse_junit_full(tree, _KNOWN); errors += perr
         elif r.returncode not in (0,): errors.append("ERROR no junit report")
         summary = [l for l in r.stdout.splitlines() if re.search(r"\d+ (passed|failed)", l)]
-        return Run(r.returncode, outcomes, errors, summary[-1] if summary else r.stdout[-300:] + r.stderr[-300:], tree is not None)
+        return Run(r.returncode, outcomes, errors, summary[-1] if summary else r.stdout[-300:] + r.stderr[-300:], tree is not None, executed)
     finally:
         try: os.unlink(xml)
         except OSError: pass
+class CollectionFailed(Exception): pass
 def known_tests():
-    """EXACT identities (file::Class::name) of every collected test in the candidate files."""
+    """{identity (file::Class::name): frozenset of collected PARAMETER ids ("" for an unparameterized test)} of every collected test in the candidate files. A failing collection command, a collection error line or an empty collection raises CollectionFailed: it is a table defect, never an empty-but-valid set."""
     r = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--collect-only"] + [os.path.join(ROOT, "tests", "trk_stage_a", t) for t in TESTS], capture_output=True, text=True, cwd=ROOT, timeout=300)
-    out = set()
-    for l in r.stdout.splitlines():
+    return _parse_collection(r.returncode, r.stdout)
+def _parse_collection(rc, stdout):
+    if rc != 0: raise CollectionFailed("collection rc=%s" % rc)
+    out = {}
+    for l in stdout.splitlines():
+        if l.startswith("ERROR"): raise CollectionFailed("collection error line: " + l[:120])
         if "::" not in l: continue
-        f, *rest = l.strip().split("::"); out.add("%s::%s" % (os.path.basename(f), "::".join(x.split("[")[0] for x in rest)))
-    return out
+        f, *rest = l.strip().split("::"); last = rest[-1]; param = ""
+        if "[" in last and last.endswith("]"): last, param = last[:last.index("[")], last[last.index("[") + 1:-1]
+        ident = "%s::%s" % (os.path.basename(f), "::".join([x.split("[")[0] for x in rest[:-1]] + [last])); out.setdefault(ident, set()).add(param)
+    if not out: raise CollectionFailed("empty collection")
+    return {k: frozenset(v) for k, v in out.items()}
 def resolve(intended, collected):
     """Maps each bare intended function name to ALL collected identities with that name (the store tests run under two backends); an unmatched name is a table defect. Returns (ids, unknown)."""
     ids, unknown = [], []
@@ -210,6 +242,8 @@ def resolve(intended, collected):
 def classify(intended_ids, run, name=""):
     """Returns (class, detail). Fail closed: no junit report, an intended identity absent from the report (substituted/not run) or skipped is INFRA, not a catch."""
     if run.rc not in (0, 1) or run.errors or not run.have_report: return "INFRA", "rc=%s %s" % (run.rc, "; ".join(run.errors[:2]) or ("NO_REPORT" if not run.have_report else ""))      # absent/malformed evidence is INFRA FIRST, never SURVIVED
+    cov = coverage_defect(run)
+    if cov: return "INFRA", "COVERAGE " + cov          # R57 amendment 4: every phase, not only baseline/final, must have executed everything collected
     missing = [i for i in intended_ids if i not in run.outcomes]
     if missing: return "INFRA", "EVIDENCE_MISSING " + missing[0]
     skipped = [i for i in intended_ids if run.outcomes[i] == "skipped"]
@@ -226,14 +260,17 @@ def clean_run_defect(intended_ids, run):
     if run.rc != 0 or not run.have_report or run.errors: return "rc=%s have_report=%s errors=%s" % (run.rc, run.have_report, "; ".join(run.errors[:2]))
     bad = [(i, run.outcomes.get(i, "MISSING")) for i in intended_ids if run.outcomes.get(i) != "pass"]
     if bad: return "intended identity not passed: %s=%s" % bad[0]
-    if _KNOWN is not None:
-        absent = sorted(_KNOWN - set(run.outcomes))
-        if absent: return "collected tests absent from the run: %s (+%d)" % (absent[0], len(absent) - 1)
+    cov = coverage_defect(run)
+    if cov: return cov
     other = [i for i, k in run.outcomes.items() if k not in ("pass", "skipped")]
     if other: return "failing test in a clean run: " + other[0]
     return None
 CAUGHT = ("CAUGHT_INTENDED", "CAUGHT_INTENDED_BY_DECLARED_ERROR")
 def main():
+    global _KNOWN
+    try: return _main()
+    finally: _KNOWN = None          # the collected-identity set belongs to ONE sweep; it never leaks into a later caller or unit double
+def _main():
     allow_dirty = "--allow-dirty" in sys.argv; only = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--only=")]          # --only=<substring> (repeatable) restricts the MUTATIONS run (a trial aid; the exact-head run uses none)
     paths = ["stage_a/tracker/registry_candidate_synthetic", "tests/trk_stage_a", "tools/r57_registry_golden.py"]
     dirty = git("status", "--porcelain", "--", *paths)
@@ -242,7 +279,9 @@ def main():
     if dirty and not allow_dirty: print(dirty); print("refusing: uncommitted changes (use --allow-dirty for a pre-commit trial)"); return 2
     originals = {os.path.basename(p): blob(p) for p in (CH, OB, WI, ST, IF)}
     global _KNOWN
-    kt = known_tests(); _KNOWN = frozenset(kt); resolved = {}; unknown = []
+    try: kt = known_tests()
+    except (CollectionFailed, subprocess.TimeoutExpired) as e: print("SWEEP TABLE DEFECT: the collection command failed (%s); no identity set, no result" % e); return 5
+    _KNOWN = kt; resolved = {}; unknown = []
     rows_to_run = [m for m in M if not only or any(o in m[0] for o in only)]
     for row in M:
         ids, unk = resolve(row[4], kt); resolved[row[0]] = ids; unknown += unk
