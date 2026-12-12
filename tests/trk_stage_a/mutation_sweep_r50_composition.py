@@ -2,7 +2,9 @@
 import os, pathlib, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT)); T = "tests/trk_stage_a/test_r50_composition_emitter.py"; F = "stage_a/tracker/composition.py"
 def _nth(o, n):          # R57 amendment 8: BOTH `fs.recover()` sites are targeted explicitly (0 = publish_accepted_row, 1 = recover_publication)
-    parts = o.split('fs.recover()'); assert len(parts) == 3, len(parts)
+    from tests.trk_stage_a.sweep_harness import source_calls          # R57 amendment 9: an AST check of the two NAMED methods, not a source-string count
+    assert source_calls(F, 'Composition.publish_accepted_row', 'fs.recover') == 1 and source_calls(F, 'Composition.recover_publication', 'fs.recover') == 1
+    parts = o.split('fs.recover()'); assert len(parts) == 3, len(parts)          # (the split still locates the two sites; the AST check above is the guard that exactly those methods hold them)
     return parts[0] + ('pass' if n == 0 else 'fs.recover()') + parts[1] + ('fs.recover()' if n == 0 else 'pass') + parts[2]
 M = [('getattr(status_emitter, "_path", None) is not self._path or ', ''), (' or status_token is not None', ''), (' or not isinstance(emit, dict):', ' or False:'),
      ('r.status_event, r.audit = em["status_event"], em["audit"];', 'pass;'), ('em = status_emitter.emit(fk, supplied, sequence=sequence, **emit)', 'em = {"status_event": None, "audit": None, "replay": False}; self._path.commit(fk, supplied, "SIM_CUR", sequence=sequence)'),
@@ -21,7 +23,7 @@ M = [('getattr(status_emitter, "_path", None) is not self._path or ', ''), (' or
      # R57 amendment 7: merged registration, one token / one final record, reaffirm only after a VERIFIED observation, one recovery per key
      ('if isinstance(prev, RM.RowBinding): b = dataclasses.replace(prev, segments=sb)', 'if False: b = dataclasses.replace(prev, segments=sb)'),
      ('now=now, max_age=max_age, record=False, token=token)', 'now=now, max_age=max_age, record=True, token=token)'),
-     ('now=now, max_age=max_age, token=token, mark=False, **stored_inputs)', 'now=now, max_age=max_age, mark=False, **stored_inputs)'),
+     ('now=now, max_age=max_age, token=token, **stored_inputs)', 'now=now, max_age=max_age, token=token, mark=False, **stored_inputs)'),
      ('if key in self._recovering: raise Refusal(key, code="COMPOSITION_RECOVERY_IN_PROGRESS")', 'if False: raise Refusal(key, code="COMPOSITION_RECOVERY_IN_PROGRESS")'),
      ('                    try: restored = self._core.reaffirm_health(key, token, covers=("SEGMENTS",))', '                    try: restored = self._core.reaffirm_health(key, 1, covers=("SEGMENTS",))'),
      ('token = SV._block_during_evaluation(self._core, key, "RECOVERY_OBSERVATION")          # R57 amendment 7: the durable request comes BEFORE', 'token = 1          # R57 amendment 7: the durable request comes BEFORE'),

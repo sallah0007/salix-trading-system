@@ -114,7 +114,7 @@ class RowAndSegmentCoverage(unittest.TestCase):
     def test_the_inverse_a_failed_segment_then_a_cold_rows_only_registration_cannot_complete(self):
         h = self.h; segs, S0 = h._both_routes(); self.assertEqual([x[2] for x in h.maint(13)], ["VERIFIED"]); h.delivered("B", "w0", 0, 14)
         segs["SRC/close"] = S0[:-1] + [-1]; self.assertEqual([x[2] for x in h.maint(15)], ["RECORDED_NOT_PASS"]); h.denied("B", "w1", 0, 16)
-        c2, co2 = self.reopen(); fk = h.o["B"][0]; r = co2.recover_publication(fk); h.res["B"] = r; b = h.reg(); self.assertIsNone(b.segments)          # cold, no inputs, rows only
+        c2, co2 = self.reopen(); fk = h.o["B"][0]; r = co2.recover_publication(fk); h.res["B"] = r; b = h.reg(rows_only=True); self.assertIsNone(b.segments)          # cold, no inputs, rows only (explicitly: the default fixture registers both routes)
         h.maint(17); h.denied("B", "w2", 0, 18)
         segs["SRC/close"] = list(S0); r2 = co2.recover_publication(fk, stored_inputs=self.segs_inputs(segs)); h.res["B"] = r2; co2.register_stored_maintenance(r2); h.reg(); self.assertEqual([x[2] for x in h.maint(19)], ["VERIFIED"]); h.delivered("B", "w3", 0, 20)
     def test_a_fresh_segment_only_recovery_during_a_paused_FAILING_row_cannot_reaffirm_the_prior_combined_PASS(self):
@@ -196,9 +196,9 @@ class StoreOnlyScope(Base, unittest.TestCase):
         try: self.assertEqual(SV.verify_all_stored_segments(fetch=self.fetcher(self.segs()), **self.kw())["overall"], "FAIL")
         finally: store.list_prefix = real
 
-class AcceptTimeIsNotARequirementMark(Base, unittest.TestCase):
-    def test_the_accept_time_stored_record_marks_nothing_but_the_first_maintenance_writer_marks_segments_and_the_supplied_segment_writer_claims_only_segments(self):
-        self.assertEqual(self.c.required_coverage(self.fkB.key()), frozenset())          # published with stored inputs at setUp
+class AcceptTimeMarksThePersistedBasis(Base, unittest.TestCase):
+    def test_the_accept_time_stored_record_marks_SEGMENTS_and_the_supplied_segment_writer_claims_only_segments(self):
+        self.assertEqual(self.c.required_coverage(self.fkB.key()), frozenset({"SEGMENTS"}))          # R57 amendment 9: the accepted/persisted basis already requires its segments (amendment 8 left this unmarked: the named limit is closed)
         self.assertTrue(self.c.known_scope_keys(self.fkB.key()))          # but the Core already holds the keys it observed
         SV.record_stored_value_maintenance(self.c, bindings=self.good_binding(), fetch=self.fetcher(self.segs()), now=14, max_age=50, **self.kw()); self.assertEqual(self.c.required_coverage(self.fkB.key()), frozenset({"SEGMENTS"}))
         self.c.require_coverage(self.fkB.key(), "ROWS")

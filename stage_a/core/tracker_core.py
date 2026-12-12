@@ -533,7 +533,7 @@ class TrackerCore:
     def reverify_pass(self, pass_id: str):
         p = self._replay()["passes"].get(pass_id); return None if p is None else dict(p)
     def request_reverification(self, subject: str, trigger: str):
-        if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED", "RECOVERY_OBSERVATION"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
+        if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED", "RECOVERY_OBSERVATION", "ROW_PUBLISHED"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
         return self._commit(lambda st: (st.seq + 1, ("REVERIFY_REQUESTED", {"key": subject, "trigger": trigger})))          # R57 amendment 7: returns the seq of THIS request = the evaluation TOKEN a conditional completion must present
 
     def due_for_reverification(self, subjects, now: int, versions: dict = None) -> list:

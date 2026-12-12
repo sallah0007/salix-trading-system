@@ -188,7 +188,7 @@ class Composition:
                 if e.code == "STORED_VALUES_CLASS_MISMATCH": raise
                 absent("STORED_VALUES_NOT_PERSISTABLE:" + e.code); stored_inputs = None                           # source unusable/unavailable at write time => UNAVAILABLE in the Core, never the prototype PASS
             if stored_inputs is not None:
-                try: sv = SV.record_stored_value_maintenance(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, token=token, mark=False, **stored_inputs)
+                try: sv = SV.record_stored_value_maintenance(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, token=token, **stored_inputs)
                 except Refusal as e:
                     if e.code != "VERIFICATION_SUPERSEDED": raise
                     sv = {"overall": "UNAVAILABLE", "reason": "VERIFICATION_SUPERSEDED", "l1": RV.split_levels(res)[0], "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": None}          # a newer evaluation owns the subject: this one records nothing and is never a PASS
@@ -293,6 +293,7 @@ class Composition:
         if not proj.authoritative: raise Refusal(fk.key(), code="COMPOSITION_ROW_PROJECTION_NOT_AUTHORITATIVE")
         gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
+        if "ROWS" in self._core.required_coverage(fk.key()): self._core.request_reverification(fk.key(), "ROW_PUBLISHED")          # R57 amendment 9: a verdict that was earned for the earlier row population is never proof for the expanded one: the subject is UNKNOWN (and any evaluation in flight is superseded) until a maintenance pass covers the new row
         self.gateway = gw; result.projection = proj; result.published_rows = self._path.feed(gw); result.log("row_published", "OK", "row=%s rows=%d" % (row_hash[:12], result.published_rows)); return rec
 
     def recover_publication(self, feature_key, *, stored_inputs=None):

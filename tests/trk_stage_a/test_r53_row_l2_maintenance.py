@@ -22,6 +22,11 @@ class RowL2(Maint):
     def setUp(self):
         super().setUp(); self.src = dict(SRC0); self.publish("A", 0); self.publish("A", 1); self.publish("B", 0); self.publish("B", 1)         # row 2 of each feature is stored but NOT accepted (PENDING)
         self.res = {t: self.o[t][1].recover_publication(self.o[t][0]) for t in "AB"}
+    def seg_inputs(self):
+        """R57 amendment 9: the OWNING stored-segment inputs of the acceptance (the same series/hash the feature was accepted and persisted with), so a mixed fixture really verifies BOTH routes."""
+        from .test_r37_stored_values import SER, H as SH
+        if not hasattr(self, "segs"): self.segs = {"SRC/close": list(SER)}
+        return dict(bindings={"close": {"ref": "SRC/close", "hash": SH(SER)}}, fetch=lambda ref: self.segs.get(ref), series_hash=SH)
     def deliver(self, tag, n, step, now):
         fk, co, r0, b, e = self.o[tag]; e = dc.replace(e, expected_projection=self.chain[tag][0][0].published_projection_name); k = dict(binding=b, now=now, ref=R("hl-" + n), resolved_at=now - 1, tables=GTAB); res = self.res[tag]
         fw = co.deliver("fw-" + n, FI("FW", "M-" + n, "XAUUSD", "W" + n), e, I, I, step, 60, res, **k) if False else None
@@ -31,7 +36,15 @@ class RowL2(Maint):
         return fw, ml
     def maint(self, now, tag="B"):
         return self.o[tag][1].run_maintenance([(self.o[tag][0].key(), "SCHEDULED")], now=now, max_age=50, max_items=4)
-    def reg(self, p=None, tag="B"): return self.o[tag][1].register_row_maintenance(self.res[tag], self.prof(self.src) if p is None else p)
+    def reg(self, p=None, tag="B", rows_only=False):
+        fk, co = self.o[tag][0], self.o[tag][1]
+        if not rows_only and hasattr(self, "seg_inputs"):          # R57 amendment 9: by default BOTH routes are registered with the OWNING stored-segment inputs
+            prev = co._sv.get(fk.key()); has_seg = (getattr(prev, "segments", None) is not None) or prev.__class__.__name__ == "StoredBinding"
+            if not has_seg:
+                basis = co._pub.get(fk.key())
+                if basis is None or basis[0] is not self.res[tag]: self.res[tag] = co.recover_publication(fk, stored_inputs=self.seg_inputs())
+                co.register_stored_maintenance(self.res[tag])
+        return co.register_row_maintenance(self.res[tag], self.prof(self.src) if p is None else p)
     def denied(self, tag, n, step, now):
         fw, ml = self.deliver(tag, n, step, now); self.assertFalse(isinstance(fw, G.Binding)); self.assertFalse(ml.included); return fw, ml
     def delivered(self, tag, n, step, now):
@@ -99,6 +112,7 @@ class RowL2(Maint):
             def journal(s, ns): return J(s.js.journal(ns)) if ns.startswith("rowtx/") else s.js.journal(ns)
         b = self.reg(); b = RM.RowBinding(JS(b.journals), b.rows, b.store, b.feature_key, b.profile); r = RM.verify_stored_rows(b); self.assertEqual((r["overall"], r["reason"]), ("UNAVAILABLE", "ROW_ACCEPTED_JOURNAL_BASIS_NOT_COHERENT_HELD"))
     def test_an_unbound_or_incomplete_profile_is_HELD_UNAVAILABLE_not_PASS_and_zero_accepted_rows_is_not_a_completed_search(self):
+        self.reg()          # R57 amendment 9: the stored-segment route is registered with the owning inputs first (a rows-only binding for a subject with known stored segments is refused, not recorded)
         for p in (None, {}, dict(self.prof(self.src), resolve_inputs=None)):
             b = self.o["B"][1].register_row_maintenance(self.res["B"], p); r = RM.verify_stored_rows(b); self.assertEqual((r["overall"], r["reason"], r["l2"]), ("UNAVAILABLE", "ROW_PROFILE_HELD", "UNAVAILABLE"))
         self.assertEqual([x[2] for x in self.maint(13)], ["RECORDED_NOT_PASS"]); self.denied("B", "h0", 0, 14)

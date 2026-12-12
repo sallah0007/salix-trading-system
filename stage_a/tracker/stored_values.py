@@ -188,6 +188,9 @@ def run_stored_value_pass(core, bindings: dict, subjects, events=(), *, now: int
         b = bindings.get(sub)
         if n >= max_items: out.append((sub, work[sub], "SKIPPED_BOUND_EXCEEDED", "")); continue
         if not isinstance(b, (StoredBinding, RowBinding)) or b.feature_key.key() != sub: out.append((sub, work[sub], "UNBOUND", "")); continue
+        from .row_maintenance import binding_defect
+        why = binding_defect(b, sub)
+        if why is not None: out.append((sub, work[sub], "REFUSED", why)); continue          # R57 amendment 9: a nested binding for another subject/version/store/journal is refused BEFORE any request, read or Core effect
         try:
             tok = core.request_reverification(sub, work[sub]); r = (record_row_maintenance(core, b, now=now, max_age=max_age, token=tok) if isinstance(b, RowBinding) else record_stored_value_maintenance_all(core, journal=b.journal, store=b.store, feature_key=b.feature_key, fetch=b.fetch, series_hash=b.series_hash, now=now, max_age=max_age, token=tok)); out.append((sub, work[sub], "VERIFIED" if r["l2"] == "PASS" else "RECORDED_NOT_PASS", r["overall"]))
         except Refusal as e: out.append((sub, work[sub], "REFUSED", e.code))
