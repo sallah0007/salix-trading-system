@@ -83,6 +83,22 @@ class PrototypeWindow(Base, unittest.TestCase):
         b2, k2 = self.seg2(); self.zero_last(k2); c2, co = self.reopen()
         res, state = RV.reverify_accepted(c2, journal=self.jr(), store=self.rig.store, feature_key=self.fkB, now=14, max_age=50); self.assertEqual(res.status, "PASS")          # the prototype recomputation itself passes ...
         self.assertNotEqual(self.health(c2, 15), "HEALTHY"); c3, co3 = self.reopen(writer="ws"); r3 = co3.recover_publication(self.fkB); self.assertNotEqual(self.health(c3, 15), "HEALTHY"); self.blocked(co3, r3, c3, "dr", 15)          # ... and is not health for a subject with a required stored scope
+    def test_an_admitted_not_required_scope_publishes_through_ONE_final_record_and_stays_healthy(self):
+        from stage_a.tracker import l2_scope as L2S
+        from . import test_r38_composition as R38
+        h = R38.Scope("test_a_bare_not_required_flag_with_foreign_or_unresolved_or_candidate_stale_revoked_scope_never_delivers_but_an_exact_admitted_scope_is_separate")
+        mk = lambda **o: (lambda sc, c, k, v: L2S.ResolvedL2Scope(**dict(dict(scope_ref=sc, contract_ref=c, feature_key=k, feature_version=v, required=False, admitted=True, current=True, revoked=False), **o)))
+        r, d = h._run(mk(), CO.L2Applicability("FOREIGN-SCOPE", "arbitrary-unresolved-contract", False))
+        self.assertEqual((r.status, d), ("PUBLISHED_SIMULATION", "DELIVERED"), r.steps)          # the prototype result IS the evidence here, recorded once, by the latest evaluation (no second, refused record)
+    def test_a_newer_evaluation_that_lands_inside_accept_and_publish_supersedes_it_instead_of_being_overwritten(self):
+        from .test_r37_sim_publication_path import supplied
+        from stage_a.core.tracker_core import TrackerCore
+        c2, co = self.reopen(); c3 = TrackerCore(self.c._j, simulation=True); segs = self.segs(); fired = []
+        def f(ref):
+            if not fired: fired.append(1); SV.record_stored_value_maintenance_all(c3, fetch=lambda r: None, now=14, max_age=50, **self.kw())          # another Core's newer evaluation, committed while this one is reading its source
+            return segs.get(ref)
+        res = co.accept_and_publish(self.pkgB(), supplied(feature_id=FB), "SIM_CUR", sequence=2, now=14, max_age=50, stored_inputs=dict(bindings=self.good_binding(), fetch=f, series_hash=H))
+        self.assertEqual((res.stored_values["reason"], res.stored_values["l2"]), ("VERIFICATION_SUPERSEDED", "UNAVAILABLE")); self.assertNotEqual(res.status, "PUBLISHED_SIMULATION"); self.assertNotEqual(self.health(c2, 15), "HEALTHY")
     def test_a_subject_without_any_stored_scope_keeps_the_direct_prototype_path(self):
         from .test_r38_composition import comp
         from .test_r37_sim_publication_path import supplied
@@ -144,6 +160,14 @@ class CrossInstanceRecovery(Base, unittest.TestCase):
                 self.assertTrue(seen[0].recovery_health_reaffirmed)
                 self.assertEqual(self.health(c2, 14) == "HEALTHY", outer_ok, "... but the OUTER observation still decides last: a failed outer observation requests reverification again")
                 if not outer_ok: self.blocked(co, r, c2, "no", 14)
+    def test_a_late_non_promoting_record_of_an_OLDER_evaluation_neither_blocks_nor_replaces_the_restored_evidence(self):
+        from stage_a.core.tracker_core import TrackerCore
+        self.setUp(); c2, co = self.reopen(); other = TrackerCore(self.c._j, simulation=True); t_old = SV._block_during_evaluation(other, self.fkB.key()); good = lambda ref: list(self.base_series); fired = []
+        def f(ref):
+            if not fired: fired.append(1); SV.record_stored_value_maintenance_all(other, fetch=lambda r: None, now=14, max_age=50, token=t_old, **self.kw())          # the OLDER evaluation finishes late with a non-promoting result (UNAVAILABLE)
+            return good(ref)
+        r = co.recover_publication(self.fkB, stored_inputs=dict(fetch=f, series_hash=H))
+        self.assertTrue(r.recovery_health_reaffirmed, "the late record of an older evaluation says nothing about this observation"); self.assertEqual(self.health(c2, 14), "HEALTHY"); self.assertEqual(self.health(c2, 14), self.health(other, 14))
     def test_two_overlapping_Compositions_only_the_latest_observation_can_restore_health(self):
         self.setUp(); a_in, a_rel, b_in, b_rel = (threading.Event() for _ in range(4)); res = {}
         c_a, co_a = self.reopen(writer="wa"); c_b, co_b = self.reopen(writer="wb")
@@ -205,6 +229,18 @@ class ScopeRetention(Base, unittest.TestCase):
             self.assertEqual(m["l2"], "FAIL"); self.assertIn(k2, m["unverified_keys"])
             later = SV.record_stored_value_maintenance_all(c2, fetch=self.fetcher(self.segs()), now=16, max_age=50, **self.kw()); self.assertNotEqual(later["l2"], "PASS"); self.assertNotEqual(self.health(c2, 17), "HEALTHY")          # the requested segment is part of the known scope now
         finally: undo()
+    def test_a_requested_segment_whose_stored_bindings_differ_from_the_supplied_ones_is_a_FAIL_with_its_own_reason(self):
+        b2, k2 = self.seg2(); self.corrupt(k2, lambda rec: rec["bindings"]["close"].__setitem__("hash", "0" * 64))
+        v = SV.verify_all_stored_segments(requested=b2, fetch=self.fetcher(self.segs()), **self.kw()); self.assertEqual((v["overall"], v["by_key"][k2]["reason"]), ("FAIL", "STORED_INPUT_BINDINGS_DIFFER_FROM_SUPPLIED"))
+    def test_a_ledger_that_cannot_be_READ_is_unknown_scope_not_empty_scope(self):
+        orig = self.rig.store.get
+        def get(k):
+            if SV.LEDGER_PREFIX in k: raise OSError("ledger store down")
+            return orig(k)
+        self.rig.store.get = get
+        try: v = SV.verify_all_stored_segments(fetch=self.fetcher(self.segs()), **self.kw())
+        finally: self.rig.store.get = orig
+        self.assertEqual((v["overall"], v["reason"]), ("UNAVAILABLE", "STORED_VALUES_LEDGER_MALFORMED"))
     def test_a_single_recording_reads_the_requested_key_once_first_bad_then_good_and_first_good_then_bad(self):
         b2, k2 = self.seg2(); good = self.rig.store.get(k2)[0]; rec = json.loads(good); rec["values"][-1] = ZERO; bad = canonical_bytes(rec)
         for name, first, later, want in (("bad then good", bad, good, "FAIL"), ("good then bad", good, bad, "PASS")):
