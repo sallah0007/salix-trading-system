@@ -7,7 +7,7 @@
   6 `deliver(...)`: Core `gateway_health(... require_ancestry=True)` -> Gateway `resolve_window` (durable store) -> `fw.receiver.receive_verified`.
 Health scope: `gateway_health` is asked for exactly (subject key, feature_version) with an explicit HealthBinding; an UNKNOWN required ancestry stays NOT acceptable (NonDelivery HEALTH_UNACCEPTABLE) until `declare_ancestry_complete` was called with a SUPPLIED source ref; this caller never declares ancestry on its own.
 Nothing here mints a gate, a status mapping (the caller's `status_token` goes through the caller's `status_map`), a principal or a provider claim. Same ClaimService/Core/Gateway objects as the rest of the Tracker, no parallel copies."""
-import copy, json, types
+import copy, dataclasses, json, types
 from .accepted_binding import bind_accepted
 from dataclasses import dataclass, field
 from typing import Optional
@@ -28,12 +28,22 @@ class L2Applicability:
         if not (isinstance(self.scope_ref, str) and self.scope_ref and isinstance(self.contract_ref, str) and self.contract_ref and type(self.required) is bool): raise Refusal("l2_applicability", code="COMPOSITION_L2_APPLICABILITY_INVALID")
 @dataclass
 class CompositionResult:
-    status: str; steps: list = field(default_factory=list); outcome: object = None; untrusted_supplied: object = None; recovery_verification: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
+    status: str; steps: list = field(default_factory=list); outcome: object = None; untrusted_supplied: object = None; recovery_verification: object = None; recovery_health_reaffirmed: object = None; feature_key: object = None; reverification: object = None; stored_values: Optional[dict] = None; published_rows: int = 0; projection: object = None; l2_scope: Optional[dict] = None; status_event: Optional[dict] = None; audit: Optional[dict] = None
     def log(self, step, state, detail=""): self.steps.append((step, state, detail)); return self
-def _derived_stage(store, pkg, mh):
-    """The trusted stage label is DERIVED from durable evidence, never read from (or compared with) the supplied outcome: SEPARATED_ACCEPTED when the separated flow's own staged acceptance input for THIS operation exists, otherwise CANONICAL_ACCEPTANCE (the in-process pipeline's own name)."""
-    from ..ops.separated_handlers import operation_id
-    return "SEPARATED_ACCEPTED" if store.get("sep/acceptin/" + operation_id(pkg.request_id, pkg.attempt_id, mh)) is not None else "CANONICAL_ACCEPTANCE"
+import threading
+_RECOVERY_LOCK = threading.Lock()
+def _derived_stage(store, pkg, mh, adm=None, cert_hash=None, report_hash=None):
+    """The trusted stage label is DERIVED from durable evidence, never read from (or compared with) the supplied outcome. CANONICAL_ACCEPTANCE when the separated flow left no staged acceptance input for THIS operation. SEPARATED_ACCEPTED only when that staged input is the separated flow's exact canonical shape AND is bound field by field to THIS package, admission, certification and rebuilt report (R57 amendment 7 item 5: merely seeding the key with `{}` or arbitrary bytes proves nothing); any other bytes under the key leave the neutral ACCEPTED_STAGE_PROVENANCE_UNPROVEN. The label is a provenance check, not authentication: it carries no authority."""
+    from ..ops.separated_handlers import operation_id, ACCEPTIN_FIELDS
+    from .reverification import strict_load
+    opid = operation_id(pkg.request_id, pkg.attempt_id, mh); g = store.get("sep/acceptin/" + opid)
+    if g is None: return "CANONICAL_ACCEPTANCE"
+    ai = strict_load(g[0]); fk = getattr(adm, "feature_key", None)
+    if (type(ai) is dict and set(ai) == ACCEPTIN_FIELDS and all(type(v) is str and v for v in ai.values()) and fk is not None
+            and ai["operation"] == opid and (ai["request_id"], ai["attempt_id"], ai["manifest_hash"]) == (pkg.request_id, pkg.attempt_id, mh)
+            and (ai["instrument"], ai["timeframe"], ai["feature_id"], ai["feature_version"]) == (fk.scope.instrument, fk.scope.timeframe, fk.feature_id, fk.feature_version)
+            and cert_hash is not None and ai["cert_hash"] == cert_hash and report_hash is not None and ai["report_hash"] == report_hash): return "SEPARATED_ACCEPTED"
+    return "ACCEPTED_STAGE_PROVENANCE_UNPROVEN"
 class Composition:
     def __init__(self, *, pipeline, journals, store, core, path, gateway_factory, upstream=None, l2_scope_resolver=None):
         """path: SimulationPublicationPath over the SAME feature journal namespace; gateway_factory(projection) -> SimulatedGateway (the caller chooses watermark/final_store/health_source; this module does not)."""
@@ -123,7 +133,7 @@ class Composition:
                 if cand["FINAL_REPORT_HASH"] == body.get("safe_intake_report_hash"): rebuilt = cand; break
             if rebuilt is None: return "PACKAGE_REPORT_DIFFERS_FROM_RECORD"
             if isinstance(rpt, dict) and rpt != rebuilt: return "OUTCOME_REPORT_NOT_THE_REBUILT_REPORT"          # a supplied report whose hash matches but whose CONTENT (e.g. INTAKE_VERDICT) does not is never carried through
-            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=_derived_stage(self._st, pkg, mh),          # a label THIS code derives; the caller-supplied stage string is untrusted metadata and is never carried under untrusted=False
+            return types.SimpleNamespace(untrusted=False, source="DERIVED_FROM_PACKAGE_AND_DURABLE_EVIDENCE", accepted=rec, admission=adm0, stage=_derived_stage(self._st, pkg, mh, adm0, body.get("certification_hash"), rebuilt["FINAL_REPORT_HASH"]),          # a label THIS code derives; the caller-supplied stage string is untrusted metadata and is never carried under untrusted=False
                                          
                                          verification=None if vobj is None else types.SimpleNamespace(result_hash=vh, status="PASS"), certification=None if cobj is None else types.SimpleNamespace(cert_hash=cert, status="CERTIFIED"), report=rebuilt, rh=vh)
         except Refusal as e: return e.code
@@ -163,23 +173,33 @@ class Composition:
             if rec_att != pkg.attempt_id: r.status = "ATTEMPT_RECORD_MISMATCH"; return r.log("attempt_lineage", "REFUSED", "the accepted record's recorded attempt id differs from the package's")      # not published
         for up in self._up.get(key, ()): self._core.declare_dependency(key, up)
         r.log("dependencies", "OK", ",".join(self._up.get(key, ())))
-        res, state = RV.reverify_accepted(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age); r.reverification = res; r.log("reverify_l1_l2_recomputation", res.status, state)
+        token = SV._block_during_evaluation(self._core, key)          # R57 amendment 7: ONE durable evaluation token BEFORE the first read; the prototype recomputation below is NOT recorded on its own (no interim promotable Health record can exist or replay), and only the final stored-value / absent / admitted-scope record, conditional on this token, can promote
+        res, state = RV.reverify_accepted(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, record=False, token=token); r.reverification = res; r.log("reverify_l1_l2_recomputation", res.status, state)
         l2_ok = [True]
         def absent(why):          # R39: a REQUIRED (or unbound=HELD) stored-value comparison that is absent is UNAVAILABLE - the prototype recomputation above is NOT a stored-value PASS and must not mask it
             SV._require_same_class(self._core, j, self._st); l1 = RV.split_levels(res)[0]
             digest = domain_hash("SALIX_STORED_VALUE_L2_ABSENT_V1", canonical_bytes({"overall": "UNAVAILABLE", "reason": why, "l1": l1, "l2": "UNAVAILABLE"}))
-            self._core.record_verification(key, fk.feature_version, "REQUIRED", "UNAVAILABLE", l1, now, max_age, SV.VERIFIER_ID, digest)
+            self._core.record_verification(key, fk.feature_version, "REQUIRED", "UNAVAILABLE", l1, now, max_age, SV.VERIFIER_ID, digest, token=token)
             r.stored_values = {"overall": "UNAVAILABLE", "reason": why, "l1": l1, "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": digest}; r.l2_scope = {"scope_ref": getattr(l2_applicability, "scope_ref", None), "contract_ref": getattr(l2_applicability, "contract_ref", None), "required": True if l2_applicability is not None else None}; r.log("stored_values_l2", "UNAVAILABLE", why); l2_ok[0] = False
         if stored_inputs is not None:
-            SV._block_during_evaluation(self._core, key)          # R57 amendment 6 item 2: BEFORE any source callback (persist reads the source too) the earlier health is superseded by a durable request; only the result recorded afterwards can restore it
             try: SV.persist_stored_values(journal=j, store=self._st, feature_key=fk, **stored_inputs)
             except Refusal as e:
                 if e.code == "STORED_VALUES_CLASS_MISMATCH": raise
                 absent("STORED_VALUES_NOT_PERSISTABLE:" + e.code); stored_inputs = None                           # source unusable/unavailable at write time => UNAVAILABLE in the Core, never the prototype PASS
-            if stored_inputs is not None: sv = SV.record_stored_value_maintenance(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, **stored_inputs); r.stored_values = sv; r.log("stored_values_l2", sv["overall"], sv["reason"]); l2_ok[0] = sv["l2"] == "PASS"
+            if stored_inputs is not None:
+                try: sv = SV.record_stored_value_maintenance(self._core, journal=j, store=self._st, feature_key=fk, now=now, max_age=max_age, token=token, **stored_inputs)
+                except Refusal as e:
+                    if e.code != "VERIFICATION_SUPERSEDED": raise
+                    sv = {"overall": "UNAVAILABLE", "reason": "VERIFICATION_SUPERSEDED", "l1": RV.split_levels(res)[0], "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": None}          # a newer evaluation owns the subject: this one records nothing and is never a PASS
+                r.stored_values = sv; r.log("stored_values_l2", sv["overall"], sv["reason"]); l2_ok[0] = sv["l2"] == "PASS"
         elif l2_applicability is not None and not l2_applicability.required:   # R40: a flag is not a governed definition: the supplied scope must RESOLVE (exact feature/version/contract, admitted, current, unrevoked) or the L2 is UNAVAILABLE
             sstate, swhy = L2S.judge_l2_scope(self._l2r, l2_applicability.scope_ref, l2_applicability.contract_ref, key, fk.feature_version)
             if sstate == "NOT_REQUIRED_ADMITTED": r.l2_scope = {"scope_ref": l2_applicability.scope_ref, "contract_ref": l2_applicability.contract_ref, "required": False, "resolved": True}; r.log("stored_values_l2", "NOT_REQUIRED_PER_RESOLVED_ADMITTED_SCOPE", l2_applicability.scope_ref)
+            if sstate == "NOT_REQUIRED_ADMITTED":
+                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token)          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
+                except Refusal as e:
+                    if e.code != "VERIFICATION_SUPERSEDED": raise
+                    l2_ok[0] = False; r.log("stored_values_l2", "UNAVAILABLE", "VERIFICATION_SUPERSEDED")
             else: absent(swhy if sstate == "UNAVAILABLE" else "STORED_VALUES_REQUIRED_BUT_NOT_SUPPLIED")
         else: absent("STORED_VALUES_REQUIRED_BUT_NOT_SUPPLIED" if l2_applicability is not None else "L2_APPLICABILITY_UNBOUND_HELD")
         if registry_gate is not None:                                        # R40: the integrated Registry-377 checker; anything but CHECKS_PASS_FACTS_ONLY holds publication (acceptance is not undone; nothing is guessed)
@@ -212,7 +232,11 @@ class Composition:
         _r, _st, fetch, sh = basis
         if stored_inputs is not None and not (isinstance(stored_inputs, dict) and stored_inputs.get("fetch") is fetch and stored_inputs.get("series_hash") is sh): raise Refusal(fk.key(), code="COMPOSITION_MAINTENANCE_INPUT_NOT_THE_ACCEPTANCE_INPUT")
         j = self._js.journal(fk.namespace()); SV._require_same_class(self._core, j, self._st)
-        b = SV.StoredBinding(j, self._st, fk, fetch, sh); self._sv[fk.key()] = b; return b
+        from . import row_maintenance as RM
+        sb = SV.StoredBinding(j, self._st, fk, fetch, sh); prev = self._sv.get(fk.key())
+        if isinstance(prev, RM.RowBinding): b = dataclasses.replace(prev, segments=sb)          # R57 amendment 7: registration ORDER and repeats never drop a required part: the row route keeps its rows and gains the segments
+        else: b = sb
+        self._sv[fk.key()] = b; return b
     def register_row_maintenance(self, result, profile):
         """R53 generic per-ROW L2 over THIS feature's stored rows (`row_maintenance`): a `RowBinding` is registered only for a result this Composition published; it reuses the committed row store, the ROW_ACCEPTED journals and a SUPPLIED independent-verifier profile (absent/incomplete => the maintenance result is UNAVAILABLE/NOT_HEALTHY, never PASS). When the feature also has a feature-version StoredBinding the two are combined WORST-OF in one Core record. No cadence/calendar; the profile instance is not appointed here."""
         from . import row_maintenance as RM
@@ -280,14 +304,21 @@ class Composition:
         r = CompositionResult("RECOVERED_PUBLISHED_SIMULATION", feature_key=feature_key); v = None
         if stored_inputs is not None:          # R57 amendment 6 item 2: supplied evidence is either absent (None: nothing is observed) or COMPLETE; an incomplete/malformed supplied dict is refused, never silently treated as absent
             if not (type(stored_inputs) is dict and callable(stored_inputs.get("fetch")) and callable(stored_inputs.get("series_hash"))): raise Refusal(key, code="COMPOSITION_RECOVERY_STORED_INPUTS_MALFORMED")
-            self._recovering = getattr(self, "_recovering", set()); self._recovering.add(key)
+            with _RECOVERY_LOCK:
+                self._recovering = getattr(self, "_recovering", set())
+                if key in self._recovering: raise Refusal(key, code="COMPOSITION_RECOVERY_IN_PROGRESS")          # R57 amendment 7: ONE recovery per key per instance at a time (a nested or overlapping second one is refused, never interleaved)
+                self._recovering.add(key)
             try:
+                token = SV._block_during_evaluation(self._core, key)          # R57 amendment 7: the durable request comes BEFORE any source callback, so ANY other Composition / Core instance on the same journal (and a crash or restart here) sees the subject UNKNOWN for the whole verification: no instance binds new FW or ML work through an earlier result while a recovery is observing. No time is recorded or invented: a verified observation only re-asserts the earlier Health evidence unchanged (`reaffirm_health`)
                 try: v = SV.verify_all_stored_segments(journal=j, store=self._st, feature_key=feature_key, fetch=stored_inputs["fetch"], series_hash=stored_inputs["series_hash"])          # BEFORE anything is published: a re-entrant source callback has no result to consume through
                 except Exception as e: v = {"overall": "UNAVAILABLE", "reason": "RECOVERY_VERIFICATION_RAISED:" + type(e).__name__, "segments": {}, "unverified_keys": [], "materialization_hash": None}
                 r.recovery_verification = v
-                if v.get("materialization_hash"): SV.note_unverified(self._st, v["materialization_hash"], v.get("unverified_keys", []))
-                if not v["overall"].startswith("VERIFIED"):
-                    # R57 amendment 5 item 2 / 6: a REQUIRED L2 observed FAILED or UNAVAILABLE blocks new dependent work through the EXISTING durable Core reverification request (health UNKNOWN for FW and ML, across restarts, until a valid verification is recorded). No time, policy or Core evidence is invented; previous final outcomes are untouched.
+                if v["overall"].startswith("VERIFIED"):
+                    try: restored = self._core.reaffirm_health(key, token)
+                    except Exception: restored = False
+                    r.recovery_health_reaffirmed = restored
+                else:
+                    # a REQUIRED L2 observed FAILED or UNAVAILABLE keeps new dependent work blocked through the EXISTING durable Core reverification request (health UNKNOWN for FW and ML, across restarts, until a valid verification is recorded). No time, policy or health value is invented here.
                     self._core.request_reverification(key, "STALE" if v["overall"] == "FAIL" else "ABSENT")
             finally: self._recovering.discard(key)
         proj = self._path.status_projection(); gw = self._gf(proj); fs = getattr(gw, "final_store", None)
