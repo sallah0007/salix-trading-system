@@ -9,7 +9,7 @@ M = [
  (IH, '_D_MATERIALIZATION = "SALIX_MATERIALIZATION_V1"', '_D_MATERIALIZATION = "SALIX_MATERIALIZATION_V2"'),
  (RV, '    if got != want: raise Refusal', '    if False: raise Refusal'),
  (RV, 'want = SIMULATION if core.simulation else QUALIFIED', 'want = got'),
- (RV, 'evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token)\n    return True', 'evidence_class=COMPOSED_RECOMPUTATION, result=None, token=token)\n    return True'),          # R57 amendment 8: reverify_manifest and reverify_pinned share ONE prototype writer (_record_prototype), so their two earlier mutants are this one
+ (RV, 'evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token, **({} if ex is None', 'evidence_class=COMPOSED_RECOMPUTATION, result=None, token=token, **({} if ex is None'),          # R57 amendment 8: reverify_manifest and reverify_pinned share ONE prototype writer (_record_prototype), so their two earlier mutants are this one
  (TC, 'if result is None: raise Refusal("composed evidence needs the verifier result"', 'if False: raise Refusal("composed evidence needs the verifier result"'),
  (TC, 'if not result_is_self_consistent(result): raise', 'if False: raise'),
  (TC, 'result.scope != SCOPE_MATERIALIZATION or ', ''),
