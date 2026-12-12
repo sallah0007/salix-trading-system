@@ -2,7 +2,7 @@
 It stages only what the handlers read (manifest artifact, declared hashes, acceptance input, anchor) into the shared SIMULATION store; it reserves the claim authority via the real `reserve_authority`. It never runs the materializer/verifier/acceptor in this process, and any job that is not DONE within the bounded drain yields NOT ACCEPTED (no partial credit). Composition's NORMAL path is unchanged: it still runs all libraries in one process; this caller is the separated rehearsal path (SIMULATION only; no principal, deployment or provider)."""
 import json, types
 from ..errors import Refusal
-from ..storage.byte_primitives import canonical_bytes
+from ..storage.byte_primitives import canonical_bytes, domain_hash
 from ..storage.keys import artifact_key, accepted_materialization_key
 from ..composer.expression.canonical_encoding import encode_manifest
 from ..tracker.verification.independent_hashing import manifest_digest
@@ -20,6 +20,11 @@ class SeparatedAcceptor:
         if not self._st.put_if_absent(key, d):
             g = self._st.get(key)
             if g is None or g[0] != d: raise Refusal(key, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
+    def _active(self, adm, pkg):
+        """Read-time recheck of THIS operation's authority (not atomic: the release-between-recheck-and-effect window is HELD; staging is operation-bound so a loss there poisons nobody)."""
+        c = self._cl.claim("CLAIM:" + pkg.request_id)
+        if c is not None and c.get("state") == "CONSUMED": return True          # already spent by THIS request: the durable acceptance and evidence checks decide, no new authority is exercised
+        return self._cl.authorizes(adm.subject_key, pkg.request_id) is True
     def _ptr(self, kind, h):
         g = self._st.get("sep/%s/%s" % (kind, h)); return None if g is None else g[0].decode()
     def _evidence(self, matH, rh, mh):
@@ -44,18 +49,21 @@ class SeparatedAcceptor:
         if claim.get("state") not in ("BOUND", "CONSUMED"):         # R57 item 2: claims.reserve returns the EXISTING row for a replayed request even when it was RELEASED/ABANDONED; a stale request must be refused BEFORE it stages anything keyed by manifest (it would block a valid same-manifest request)
             return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_CLAIM_NOT_ACTIVE:" + str(claim.get("state")))
         raw = encode_manifest(adm.manifest); mh = manifest_digest(raw); fk = adm.feature_key
-        if not self._st.put_if_absent(artifact_key(mh), raw) and (self._st.get(artifact_key(mh)) or (None,))[0] != raw: raise Refusal(mh, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
+        opid = domain_hash("SALIX_SEP_OPERATION_V1", canonical_bytes({"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "manifest_hash": mh}))         # operation-bound staging/job identity: two requests over the SAME manifest never share a staged acceptance input or an accept job
         cert = certify(adm.manifest, probe_for(raw)); rep = build_safe_intake_report(pkg, adm, clock=FixedClock(), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + fk.key())
+        if not self._active(adm, pkg): return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_AUTHORITY_LOST_BEFORE_STAGING")          # lost authority is refused BEFORE anything is staged
+        if not self._st.put_if_absent(artifact_key(mh), raw) and (self._st.get(artifact_key(mh)) or (None,))[0] != raw: raise Refusal(mh, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
         self._put("sep/declared/" + mh, {"manifest_hash": mh, "graph_hash": pkg.declared_graph_hash, "program_hash": pkg.declared_program_hash, "scope_key": fk.key()})
-        self._put("sep/acceptin/" + mh, {"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "instrument": fk.scope.instrument, "timeframe": fk.scope.timeframe, "feature_id": fk.feature_id, "feature_version": fk.feature_version, "cert_hash": cert.cert_hash, "report_hash": rep["FINAL_REPORT_HASH"]})
+        self._put("sep/acceptin/" + opid, {"manifest_hash": mh, "operation": opid, "request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "instrument": fk.scope.instrument, "timeframe": fk.scope.timeframe, "feature_id": fk.feature_id, "feature_version": fk.feature_version, "cert_hash": cert.cert_hash, "report_hash": rep["FINAL_REPORT_HASH"]})
         self._put("sep/anchor", {"issuers": sorted(self._an.issuer_ids), "binding": self._an.source_binding_hash})
-        tag = mh[:12]
+        tag = mh[:12]; otag = opid[:12]
         def bound(matH_, rh_):
             """The accepted record and ALL retained evidence for this operation, derived NOW (the consumption witness is read AFTER acceptance, never before it; a required None is a refusal, never a skipped check)."""
-            wit = self._cl.consumed_record("CLAIM:" + pkg.request_id)
-            if wit is None: raise Refusal(pkg.request_id, code="SEP_CALLER_CLAIM_WITNESS_ABSENT")
             r_, b_ = bind_accepted(self._js.journal(fk.namespace()), feature_key=fk, manifest_hash=mh, attempt_id=pkg.attempt_id,
-                                   expect=dict(verification_hash=rh_, materialization_hash=matH_, certification_hash=cert.cert_hash, safe_intake_report_hash=rep["FINAL_REPORT_HASH"], claim_witness="claims#%d:%s" % (wit.seq, wit.record_hash)))
+                                   expect=dict(verification_hash=rh_, materialization_hash=matH_, certification_hash=cert.cert_hash, safe_intake_report_hash=rep["FINAL_REPORT_HASH"]))      # no record yet => ACCEPTED_RECORD_MISSING (the caller then runs its own jobs)
+            wit = self._cl.consumed_record("CLAIM:" + pkg.request_id)          # read AFTER the acceptance exists; once a record is bound a missing/foreign witness is a refusal, never a skipped check
+            if wit is None: raise Refusal(pkg.request_id, code="SEP_CALLER_CLAIM_WITNESS_ABSENT")
+            if b_.get("claim_witness") != "claims#%d:%s" % (wit.seq, wit.record_hash): raise Refusal("claim_witness", code="ACCEPTED_RECORD_BINDING_MISMATCH")
             if wit.body().get("identity_ref") != fk.key(): raise Refusal(fk.key(), code="SEP_CALLER_WITNESS_NOT_FOR_THIS_FEATURE")
             self._evidence(matH_, rh_, mh)
             return r_, b_
@@ -76,7 +84,8 @@ class SeparatedAcceptor:
         if rh is None:
             st = run_own(W.Job("v-" + tag, "tracker.verify", "idem-v-" + tag, (("materialization", matH), ("declared", mh)))); rh = self._ptr("ver-by-mat", matH)
             if rh is None: return refuse("SEP_CALLER_JOB_NOT_DONE:v-%s=%s" % (tag, st))
-        st = run_own(W.Job("a-" + tag, "tracker.accept", "idem-a-" + tag, (("verification", rh), ("materialization", matH), ("acceptin", mh))))
+        if not self._active(adm, pkg): return refuse("SEP_CALLER_AUTHORITY_LOST_BEFORE_ACCEPT_JOB")          # recheck before the one-shot job is submitted (not atomic: a release after this read is HELD)
+        st = run_own(W.Job("a-" + otag, "tracker.accept", "idem-a-" + otag, (("verification", rh), ("materialization", matH), ("acceptin", opid))))
         try: rec, _ = bound(matH, rh)
         except Refusal as e: return refuse("SEP_CALLER_ACCEPTED_RECORD_NOT_BOUND:%s:a-%s=%s" % (e.code, tag, st))
         return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)

@@ -80,10 +80,12 @@ def accept(job):
     from ..tracker.pipeline import TrackerPipeline
     from ..clocks import FixedClock
     from ..observability import EventSink
-    store = _store(); rh, matH, mh = _ref(job, "verification"), _ref(job, "materialization"), _ref(job, "acceptin")
+    store = _store(); rh, matH, aid = _ref(job, "verification"), _ref(job, "materialization"), _ref(job, "acceptin")
     rec = json.loads(_get(store, K("materialization", matH), "SEP_MATERIALIZATION_ABSENT")); ver = json.loads(_get(store, K("verification", rh), "SEP_VERIFICATION_ABSENT"))
+    ai = json.loads(_get(store, K("acceptin", aid), "SEP_ACCEPTIN_ABSENT")); a = json.loads(_get(store, "sep/anchor", "SEP_ANCHOR_ABSENT"))
+    mh = ai["manifest_hash"] if "manifest_hash" in ai else aid          # R57 amendment 2: an acceptance input is keyed by its OPERATION (the caller's operation-bound id) and names its manifest; a legacy input keyed by the manifest hash carries no field and its key IS the manifest hash (handler-level tests only)
+    if not (isinstance(mh, str) and (aid == mh or ai.get("operation") == aid)): raise Refusal(aid, code="SEP_ACCEPTIN_NOT_BOUND_TO_ITS_KEY")
     _check_bindings(store, rh, matH, mh, rec, ver)
-    ai = json.loads(_get(store, K("acceptin", mh), "SEP_ACCEPTIN_ABSENT")); a = json.loads(_get(store, "sep/anchor", "SEP_ANCHOR_ABSENT"))
     fk = FeatureKey(Scope(ai["instrument"], ai["timeframe"]), ai["feature_id"], ai["feature_version"])
     if fk.key() != rec["feature_key"]: raise Refusal(fk.key(), code="SEP_ACCEPT_FEATURE_DIFFERS_FROM_MATERIALIZATION")
     cj = ObjectStoreJournal(store, "claims", "claims-writer"); cj.acquire_epoch()

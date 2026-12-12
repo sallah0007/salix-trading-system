@@ -35,7 +35,7 @@ class NoCoupling(unittest.TestCase):
     def test_runtime_blobs_are_unchanged(self):
         self.assertEqual(blob("stage_a/tracker/pipeline.py"), "d6dae17e5183fa74b2399d956a40038208120623")        # DELIBERATE R57 item-1+2 change (was bc22ef4d at f15e6f54): exact replay returns the real journal record; fresh authority check before the baseline mutation
         self.assertEqual(blob("stage_a/tracker/composition.py"), "2be53dd4c3d458666f2253dcb38617a9f2417f3f")        # DELIBERATE R57 amendment-2 item-1 change (was 995176a9; before that 20c6757b): accept_fn outcome bound before any effect
-        self.assertEqual(blob("stage_a/ops/separated_handlers.py"), "b13054221f4972715a0f1c86feb582943df0d8f1")
+        self.assertEqual(blob("stage_a/ops/separated_handlers.py"), "d641489b9a7e7971341b945490830a957a44e4cb")        # DELIBERATE R57 amendment-2 item-3 change (was b1305422): the acceptance input is keyed by its operation and must name its own key
     def test_package_imports_nothing_from_the_runtime_or_journals(self):
         allowed = {"hashlib", "re", "dataclasses", "typing"}; pkgdir = os.path.join(ROOT, "stage_a", "tracker", PKG)
         for f in os.listdir(pkgdir):
