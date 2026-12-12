@@ -87,15 +87,15 @@ class ColdRecovery(unittest.TestCase):
     def test_observed_failed_or_unavailable_required_evidence_blocks_new_FW_and_ML_immediately_and_across_repeated_restart(self):
         for name, mk, hider in self._blocked_cases():
             with self.subTest(case=name):
-                self.tearDown() if hasattr(self, "tearDown") and False else None; self.setUp(); undo = hider(self.rig) if hider else None
+                self.setUp(); undo = hider(self.rig) if hider else None
                 try:
                     c2, co = self.reopen(); r = co.recover_publication(self.fkB, stored_inputs=mk()); self.assertFalse(r.recovery_verification["overall"].startswith("VERIFIED"), name)
-                    self.assertEqual(self.fw(co, r, self.bB, self.eB, "w1"), "NON_DELIVERY", name); self.assertIs(self.ml(co, r, self.bB, self.eB, "m1", FB), False if False else self.ml(co, r, self.bB, self.eB, "m1b", FB)) if False else None
-                    self.assertFalse(self.ml(co, r, self.bB, self.eB, "m2", FB) is True, name)
+                    self.assertEqual(self.fw(co, r, self.bB, self.eB, "w1"), "NON_DELIVERY", name)
+                    self.assertIs(self.ml(co, r, self.bB, self.eB, "m2", FB), False, name)          # an explicit exclusion, not a delivery
                 finally:
                     if undo: undo()
                 for n in (2, 3):          # repeated restarts: even a recovery with NO supplied inputs cannot make the feature healthy again
-                    c3, co3 = self.reopen(writer="w%d" % (n + 1)); r3 = co3.recover_publication(self.fkB); self.assertEqual(self.fw(co3, r3, self.bB, self.eB, "wr%d" % n), "NON_DELIVERY", (name, n)); self.assertFalse(self.ml(co3, r3, self.bB, self.eB, "mr%d" % n, FB) is True, (name, n))
+                    c3, co3 = self.reopen(writer="w%d" % (n + 1)); r3 = co3.recover_publication(self.fkB); self.assertEqual(self.fw(co3, r3, self.bB, self.eB, "wr%d" % n), "NON_DELIVERY", (name, n)); self.assertIs(self.ml(co3, r3, self.bB, self.eB, "mr%d" % n, FB), False, (name, n))
     def test_valid_recovery_under_the_existing_rules_unblocks_and_unaffected_features_and_previous_outcomes_are_untouched(self):
         c2, co = self.reopen(); r = co.recover_publication(self.fkB, stored_inputs=self.si([x + 1 for x in self.base_series])); self.assertEqual(self.fw(co, r, self.bB, self.eB, "w1"), "NON_DELIVERY")
         rec = SV.record_stored_value_maintenance_all(c2, journal=self.rig.journals.journal(self.fkB.namespace()), store=self.rig.store, feature_key=self.fkB, fetch=lambda ref: self.base_series, series_hash=H, now=15, max_age=50); self.assertEqual(rec["l2"], "PASS")
@@ -136,7 +136,7 @@ class StrictReaders(unittest.TestCase):
             with self.subTest(mut=name):
                 rig, pkg, fk, c, co, path, r = self.accepted(); k = stored_keys(rig)[0]; self.put(rig, k, fn); j = rig.journals.journal(fk.namespace())
                 v1 = SV.verify_stored_values(journal=j, store=rig.store, feature_key=fk, bindings=BIND(), fetch=lambda ref: list(SER), series_hash=H); v2 = SV.verify_all_stored_segments(journal=j, store=rig.store, feature_key=fk, fetch=lambda ref: list(SER), series_hash=H)
-                for v in (v1, v2): self.assertEqual(v["overall"], "FAIL" if v is v2 or True else None, name); self.assertNotEqual(v["l2"], "PASS")
+                for v in (v1, v2): self.assertEqual(v["overall"], "FAIL", name); self.assertNotEqual(v["l2"], "PASS")
                 m = SV.record_stored_value_maintenance_all(c, journal=j, store=rig.store, feature_key=fk, fetch=lambda ref: list(SER), series_hash=H, now=13, max_age=50); self.assertEqual(m["l2"], "FAIL"); self.assertEqual(c.recording_health(fk.key(), fk.feature_version, 14).local_state, "NOT_HEALTHY")
     def test_strict_load_is_exact(self):
         good = canonical_bytes({"a": 1, "b": ["x"]}); self.assertEqual(strict_load(good), {"a": 1, "b": ["x"]})
