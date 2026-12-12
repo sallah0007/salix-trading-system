@@ -125,6 +125,7 @@ M = [
  ('trace A: min_basis must be an exact BasisVector dropped', CH, 'type(v) is not BasisVector or _typed_entries(v)[1] is not None', '_typed_entries(v)[1] is not None', ['test_invalid_query_forms_are_typed_fails_not_escaped_errors']),
  ('relations: the wire-bounds check on entries is dropped', CH, '    if not all(1 <= len(e.journal_id) <= 64 and len(e.head_hash) == 32 and 0 <= e.epoch < 2 ** 64 and 0 <= e.seq < 2 ** 64 for e in es): return None, "ENTRY_OUT_OF_WIRE_BOUNDS"', '    pass', ['test_each_out_of_bounds_entry_is_refused_by_exact_heads_compare_and_by_the_helpers']),
  ('relations: the 8-entry bound is dropped', CH, '    if len(es) > 8: return None, "TOO_MANY_ENTRIES"', '    pass', ['test_more_than_eight_entries_is_not_a_vector']),
+ ('relations: the token64 journal-id profile is dropped', CH, '        for e in es: token64(e.journal_id)', '        for e in es: pass', ['test_journal_ids_follow_the_existing_token64_profile_in_the_helpers_as_in_exact_heads_compare']),
  ('trace A: selector arity/type validation per kind dropped', CH, '    if sk == 2 and not (len(sel) == 3 and type(sel[0]) is bytes and type(sel[1]) is bytes and (sel[2] is None or type(sel[2]) is Scope)): return "selector"', '    pass', ['test_malformed_selectors_for_every_kind_are_typed_fails_and_the_valid_ones_are_not_malformed', 'test_the_two_reported_escapes_are_gone']),
  ('trace A: selector kind 1 arity validation dropped', CH, '    if sk == 1 and not (len(sel) == 1 and type(sel[0]) is bytes): return "selector"', '    pass', ['test_malformed_selectors_for_every_kind_are_typed_fails_and_the_valid_ones_are_not_malformed', 'test_the_two_reported_escapes_are_gone']),
 ]
@@ -175,7 +176,7 @@ def parse_junit_full(tree, known=None):
         if isinstance(known, dict) and param not in known[ident]: errors.append("ERROR parameter not in the collection %s[%s]" % (ident, param)); continue          # an invented parameter id is not a collected test
         raw = (tc.get("classname"), tc.get("name"))
         if raw in seen: errors.append("ERROR duplicate testcase entry (ambiguous) " + ident); continue          # even an IDENTICAL repeated entry: one report line per executed test
-        seen.add(raw); executed.add((ident, param))
+        seen.add(raw)
         kinds = []
         for ch in tc:
             if ch.tag == "failure": kinds.append(_kind(ch.get("message"), ch.text))
@@ -185,6 +186,7 @@ def parse_junit_full(tree, known=None):
         if "error:setup" in kinds and len(set(kinds)) > 1: errors.append("ERROR ambiguous outcome (setup error together with a failure) " + ident); continue
         errs = [k for k in kinds if k.startswith("error:")]; kind = errs[0] if errs else (kinds[0] if kinds else "pass")      # one escaped exception anywhere in a test makes it an ERROR kind; otherwise every child is an assertion
         if kind == "error:setup": errors.append("ERROR " + ident)
+        if kind != "skipped": executed.add((ident, param))          # a SKIPPED test did not execute: it is not part of the execution population (R57 amendment 5 item 5)
         if ident in outcomes and outcomes[ident] != kind: errors.append("ERROR duplicate identity with different outcomes " + ident)
         outcomes[ident] = kind
     return outcomes, errors, executed
@@ -194,7 +196,7 @@ def coverage_defect(run):
     ex = getattr(run, "executed", None)
     if isinstance(_KNOWN, dict) and ex is not None:
         absent = sorted((i, p) for i, ps in _KNOWN.items() for p in ps if (i, p) not in ex)
-    else: absent = sorted(i for i in _KNOWN if i not in run.outcomes)
+    else: absent = sorted(i for i in _KNOWN if run.outcomes.get(i, "skipped") == "skipped")          # missing OR skipped: not executed
     return ("collected tests absent from the run: %s (+%d)" % (absent[0], len(absent) - 1)) if absent else None
 class Run:
     """One pytest run as EVIDENCE: rc, per-identity outcome ('pass' | 'skipped' | 'assertion' | 'error:<Type>'), the collection/setup errors, and whether a junit report was produced."""

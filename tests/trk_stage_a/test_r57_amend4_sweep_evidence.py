@@ -55,6 +55,20 @@ class Coverage(unittest.TestCase):
         S = sw()
         with mock.patch.object(S, "_KNOWN", None): self.assertIsNone(S.coverage_defect(S.Run(1, {}, [], "", True, set())))
 
+class ExecutionPopulation(unittest.TestCase):
+    S = ("skipped", "skipped by a controlled mutation")
+    def test_a_controlled_skip_of_a_different_collected_method_is_not_executed_and_cannot_credit_a_catch(self):
+        S = sw(); other = OTHER.split("::")[-1]
+        with mock.patch.object(S, "_KNOWN", KNOWN):
+            t = tree((CLS, NAME, [F]), (CLS, other, [("skipped", "x")])); o, e, x = S.parse_junit_full(t, KNOWN); run = S.Run(1, o, e, "", True, x)
+            self.assertEqual(o[OTHER], "skipped"); self.assertNotIn((OTHER, ""), x); c, d = S.classify([ID], run, "x"); self.assertEqual(c, "INFRA"); self.assertIn("COVERAGE", d)
+            self.assertIn("absent", S.clean_run_defect([ID], S.Run(0, {ID: "pass", OTHER: "skipped"}, [], "", True, {(ID, "")})))
+    def test_the_set_form_of_the_collection_has_the_same_rule_and_a_full_run_is_still_credited(self):
+        S = sw()
+        with mock.patch.object(S, "_KNOWN", {ID, OTHER}):
+            self.assertIsNotNone(S.coverage_defect(S.Run(1, {ID: "assertion", OTHER: "skipped"}, [], "", True))); self.assertIsNone(S.coverage_defect(S.Run(1, {ID: "assertion", OTHER: "pass"}, [], "", True)))
+        with mock.patch.object(S, "_KNOWN", KNOWN):
+            o, e, x = S.parse_junit_full(tree((CLS, NAME, [F, F]), (CLS, OTHER.split("::")[-1], [])), KNOWN); self.assertEqual(S.classify([ID], S.Run(1, o, e, "", True, x), "x")[0], "CAUGHT_INTENDED")          # real subtest representation (several failures under one testcase) is still executed
 class Collection(unittest.TestCase):
     def test_a_failing_or_empty_collection_command_is_a_table_defect(self):
         S = sw()

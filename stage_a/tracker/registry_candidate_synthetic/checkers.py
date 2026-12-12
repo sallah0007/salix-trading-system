@@ -9,7 +9,7 @@ from typing import Tuple
 from . import LABEL
 from .objects import (Companion, ContentRequest, Envelope, EvidenceObject, OperationBinding, OperationEvidence, Package, Visibility, decode_origin_attest,
                       decode_result, delivery_digest, origin_attest, result_digest, sha, Found, Stale)
-from .wire import Basis, BasisVector, CodecError, PolicyRef, Scope
+from .wire import Basis, BasisVector, CodecError, PolicyRef, Scope, token64
 
 HELD = "HELD"
 INPUT_ABSENT_HELD = "INPUT_ABSENT_HELD"
@@ -31,7 +31,10 @@ def _typed_entries(v):
     if not all(type(e) is Basis for e in es): return None, "FOREIGN_ENTRY"
     if not all(type(e.journal_id) is bytes and type(e.head_hash) is bytes and type(e.epoch) is int and type(e.seq) is int for e in es): return None, "MALFORMED_ENTRY_TYPE"
     if len(es) > 8: return None, "TOO_MANY_ENTRIES"          # wire bound: BasisVector carries 1..8 entries
-    if not all(1 <= len(e.journal_id) <= 64 and len(e.head_hash) == 32 and 0 <= e.epoch < 2 ** 64 and 0 <= e.seq < 2 ** 64 for e in es): return None, "ENTRY_OUT_OF_WIRE_BOUNDS"          # the helper paths enforce the same bounds the codec does: an entry that could not be encoded is not a vector
+    if not all(len(e.head_hash) == 32 and 0 <= e.epoch < 2 ** 64 and 0 <= e.seq < 2 ** 64 for e in es): return None, "ENTRY_OUT_OF_WIRE_BOUNDS"
+    try:
+        for e in es: token64(e.journal_id)          # the EXISTING wire profile (character set and 1..64), not a length test: b"J1\n", b"bad/journal" and NUL are not journal ids
+    except CodecError: return None, "ENTRY_OUT_OF_WIRE_BOUNDS"          # the helper paths enforce the same bounds the codec does: an entry that could not be encoded is not a vector
     return es, None
 
 def _relation_pair(act, req):

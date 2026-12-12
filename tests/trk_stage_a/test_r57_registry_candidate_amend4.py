@@ -45,4 +45,12 @@ class Bounds(unittest.TestCase):
         self.assertEqual(K.satisfies_checked(None, None), (True, None))
     def test_more_than_eight_entries_is_not_a_vector(self):
         many = [Basis(b"J%d" % i, 1, 1, b"h" * 32) for i in range(9)]; ok, why = K.satisfies_checked(many, [many[0]]); self.assertEqual((ok, why is not None), (False, True))
+class JournalProfile(unittest.TestCase):
+    def test_journal_ids_follow_the_existing_token64_profile_in_the_helpers_as_in_exact_heads_compare(self):
+        for name, jid in (("trailing LF", b"J1\n"), ("slash", b"bad/journal"), ("NUL", b"J\x001"), ("space", b"a b"), ("high byte", b"J\xff")):
+            with self.subTest(case=name):
+                bad = Basis(jid, 1, 41, B41.head_hash); ok, why = K.exact_heads_compare([bad], [B41]); self.assertEqual((ok, why is not None), (False, True))
+                for act, req in (([bad], [bad]), ([B41], [bad]), ([bad], [B41])): ok, why = K.satisfies_checked(act, req); self.assertEqual((ok, why is not None), (False, True), name)
+                v, why = K.fork_scan_checked([bad]); self.assertEqual((v, why is not None), (None, True), name)
+        self.assertEqual(K.satisfies_checked([B41], [B41]), (True, None)); self.assertEqual(K.fork_scan_checked([B41, B50]), (None, None))
 if __name__ == "__main__": unittest.main()
