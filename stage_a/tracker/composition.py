@@ -7,7 +7,7 @@
   6 `deliver(...)`: Core `gateway_health(... require_ancestry=True)` -> Gateway `resolve_window` (durable store) -> `fw.receiver.receive_verified`.
 Health scope: `gateway_health` is asked for exactly (subject key, feature_version) with an explicit HealthBinding; an UNKNOWN required ancestry stays NOT acceptable (NonDelivery HEALTH_UNACCEPTABLE) until `declare_ancestry_complete` was called with a SUPPLIED source ref; this caller never declares ancestry on its own.
 Nothing here mints a gate, a status mapping (the caller's `status_token` goes through the caller's `status_map`), a principal or a provider claim. Same ClaimService/Core/Gateway objects as the rest of the Tracker, no parallel copies."""
-import json
+import copy, json
 from .accepted_binding import bind_accepted
 from dataclasses import dataclass, field
 from typing import Optional
@@ -82,6 +82,25 @@ class Composition:
             if mg is None: return "MATERIALIZATION_EVIDENCE_ABSENT"
             mrec = parse(mg[0])
             if not isinstance(mrec, dict) or enc_bytes(mrec) != mg[0] or mrec.get("materialization_hash") != body["materialization_hash"] or materialization_digest(mrec, enc_bytes) != body["materialization_hash"] or mrec.get("manifest_hash") != mh: return "MATERIALIZATION_EVIDENCE_MISMATCH"
+            # R57 amendment 3 item 1: the PACKAGE itself, not only the outcome, is judged by the existing admission rules, and bound to the durable record through the safe intake report it would have produced.
+            adm_fn = getattr(self._p, "admission_defect", None)
+            if adm_fn is None: return "PACKAGE_ADMISSION_UNAVAILABLE"
+            why0, adm0 = adm_fn(pkg)
+            if why0 is not None: return why0
+            if adm0.feature_key.key() != key or adm0.subject_key != adm.subject_key or adm0.hashes != adm.hashes: return "OUTCOME_ADMISSION_DIFFERS_FROM_PACKAGE_ADMISSION"
+            from ..clocks import FixedClock
+            from .quant_intake_adapter import build_safe_intake_report
+            cands = []
+            if isinstance(rpt, dict) and type(rpt.get("SAFE_INTAKE_TS")) is str: cands.append(rpt["SAFE_INTAKE_TS"])          # the timestamp is part of the hashed report: a substituted value cannot reproduce the record's hash
+            cands.append(FixedClock().now_iso())
+            pc = getattr(self._p, "_clock", None)
+            if type(pc) is FixedClock: cands.append(pc.now_iso())
+            ok = False
+            for ts in dict.fromkeys(cands):
+                try: ok = build_safe_intake_report(pkg, adm0, clock=FixedClock(ts), verdict="ACCEPT_FOR_REGISTRY", identity_decision="NEW_CANONICAL_FEATURE", registry_ref="PROPOSED:" + key)["FINAL_REPORT_HASH"] == body.get("safe_intake_report_hash")
+                except (ValueError, TypeError, KeyError, AttributeError, Refusal): ok = False
+                if ok: break
+            if not ok: return "PACKAGE_REPORT_DIFFERS_FROM_RECORD"
         except Refusal as e: return e.code
         except (AttributeError, TypeError, KeyError, ValueError, IndexError): return "OUTCOME_MALFORMED"
         return None
@@ -94,7 +113,11 @@ class Composition:
             if att is None: r.status = "ATTEMPT_UNRESOLVED"; return r.log("attempt_lineage", "REFUSED", "the package's own attempt id is not held by the research ledger")
             if not all(type(v) is str for v in (att["family"], att["battery"], att["input_hash"])) or (att["family"], att["battery"], att["input_hash"]) != lineage_expect: r.status = "ATTEMPT_LINEAGE_MISMATCH"; return r.log("attempt_lineage", "REFUSED", "family/battery/input lineage differs from the expectation")
         elif lineage_expect is not None: r.status = "HELD_ATTEMPT_LINEAGE_INPUT_INCOMPLETE"; return r.log("attempt_lineage", "HELD", "lineage_expect without research_lineage")
-        out = self._p.run(pkg) if accept_fn is None else accept_fn(pkg); r.outcome = out
+        if accept_fn is not None:
+            pkg = copy.deepcopy(pkg)                 # R57 amendment 3 item 1: SNAPSHOT before the callback; everything after judges and publishes this snapshot, and the callback gets its own throwaway copy
+            out = accept_fn(copy.deepcopy(pkg))
+        else: out = self._p.run(pkg)
+        r.outcome = out
         if getattr(getattr(out, "accepted", None), "kind", None) != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(getattr(out, "stage", "")))
         if accept_fn is not None:        # R57 amendment 2: a caller-supplied outcome is trusted for NOTHING. Both sides of the comparison are derived here: the operation from the PACKAGE (request, attempt, order, manifest), the evidence from this Composition's OWN durable journal, store and claims. Any missing, conflicting or malformed outcome is refused BEFORE any effect (no dependency, Core, status or Gateway write)
             why = self._supplied_outcome_defect(pkg, out)

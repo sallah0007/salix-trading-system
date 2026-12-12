@@ -167,10 +167,24 @@ class TrackerPipeline:
             return c
         read.state = state
         return read
-    def run(self, pkg: BuildPackage) -> Outcome:
-        self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
+    def _admission_of(self, pkg):
+        """The ONE admission read used by `run` and by a caller that must judge a package WITHOUT running it (Composition's supplied-outcome path): the existing `admit` over this pipeline's own sources and the order-local readback. Reads only; returns (admission, order-contract reader)."""
         _rd = self._order_contract_reader(pkg)
         adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd)
+        return adm, _rd
+    def admission_defect(self, pkg):
+        """R57 amendment 3 item 1: a read-only verdict on whether THIS package, on its own, passes the existing admission rules `run` applies before any effect: a quant classification, no admission failure, the verified order present, and no unresolved mandatory verification (held cases stay held). Returns (None, admission) or (code, admission). Nothing is reserved, certified, materialized, accepted or written."""
+        adm, rd = self._admission_of(pkg)
+        if adm.classification == NO_QUANT_FEATURE: return "PACKAGE_IS_NOT_A_QUANT_BUILD", adm
+        if not adm.admissible: return "PACKAGE_NOT_ADMISSIBLE:" + ",".join("%s=%s" % (a, b) for a, b in adm.failed[:3]), adm
+        if rd.state["no_order"]: return "PACKAGE_ORDER_NOT_VERIFIED:NO_ORDER", adm
+        duty_ev = None if self._duty_source is None else self._duty_source(pkg, adm)
+        held = unresolved_mandatory(adm, duty_ev, simulation=self._simulation, baseline_connected=self._baseline is not None)
+        if held: return "PACKAGE_MANDATORY_VERIFICATION_HELD:" + ",".join(str(h) for h in held[:3]), adm
+        return None, adm
+    def run(self, pkg: BuildPackage) -> Outcome:
+        self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
+        adm, _rd = self._admission_of(pkg)
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
             if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
