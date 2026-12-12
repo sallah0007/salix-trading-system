@@ -1,9 +1,9 @@
 """R41: a bounded ACTUAL caller that drives the separated materializer -> verifier -> acceptor child processes (`separated_handlers`) over reference-only jobs and returns an `Outcome`-shaped result for `Composition.accept_and_publish(accept_fn=...)`, so the committed SIM status projection, Core, Gateway and consumer path run over the acceptance the CHILD processes wrote to the SAME accepted journal / ClaimService store.
 It stages only what the handlers read (manifest artifact, declared hashes, acceptance input, anchor) into the shared SIMULATION store; it reserves the claim authority via the real `reserve_authority`. It never runs the materializer/verifier/acceptor in this process, and any job that is not DONE within the bounded drain yields NOT ACCEPTED (no partial credit). Composition's NORMAL path is unchanged: it still runs all libraries in one process; this caller is the separated rehearsal path (SIMULATION only; no principal, deployment or provider)."""
-import types
+import json, types
 from ..errors import Refusal
 from ..storage.byte_primitives import canonical_bytes
-from ..storage.keys import artifact_key
+from ..storage.keys import artifact_key, accepted_materialization_key
 from ..composer.expression.canonical_encoding import encode_manifest
 from ..tracker.verification.independent_hashing import manifest_digest
 from ..tracker.verification.stateful_verifier import probe_for
@@ -22,6 +22,19 @@ class SeparatedAcceptor:
             if g is None or g[0] != d: raise Refusal(key, code="SEP_CALLER_STAGED_INPUT_CONFLICT")
     def _ptr(self, kind, h):
         g = self._st.get("sep/%s/%s" % (kind, h)); return None if g is None else g[0].decode()
+    def _evidence(self, matH, rh, mh):
+        """Re-derives (hash arithmetic over the retained bytes; nothing is rerun) that the pointers this caller followed lead to the exact content-addressed materialization record, the accepted-materialization copy, the verification receipt and the verifier handler's link. A pointer is a hint, never evidence."""
+        from . import separated_handlers as H
+        def need(key, code):
+            g = self._st.get(key)
+            if g is None: raise Refusal(key, code=code)
+            return g[0]
+        try:
+            raw = need("sep/materialization/" + matH, "SEP_CALLER_MATERIALIZATION_EVIDENCE_ABSENT"); rec = json.loads(raw); ver = json.loads(need("sep/verification/" + rh, "SEP_CALLER_VERIFICATION_EVIDENCE_ABSENT"))
+            if need(accepted_materialization_key(matH), "SEP_CALLER_ACCEPTED_MATERIALIZATION_ABSENT") != raw: raise Refusal(matH, code="SEP_CALLER_ACCEPTED_MATERIALIZATION_DIFFERS")
+            H._check_bindings(self._st, rh, matH, mh, rec, ver)
+        except Refusal: raise
+        except (ValueError, TypeError, KeyError, AttributeError): raise Refusal(matH, code="SEP_CALLER_EVIDENCE_MALFORMED")
     def __call__(self, pkg):
         adm = self._admit(pkg)
         if not adm.admissible: return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_NOT_ADMISSIBLE")
@@ -36,10 +49,16 @@ class SeparatedAcceptor:
         self._put("sep/declared/" + mh, {"manifest_hash": mh, "graph_hash": pkg.declared_graph_hash, "program_hash": pkg.declared_program_hash, "scope_key": fk.key()})
         self._put("sep/acceptin/" + mh, {"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "instrument": fk.scope.instrument, "timeframe": fk.scope.timeframe, "feature_id": fk.feature_id, "feature_version": fk.feature_version, "cert_hash": cert.cert_hash, "report_hash": rep["FINAL_REPORT_HASH"]})
         self._put("sep/anchor", {"issuers": sorted(self._an.issuer_ids), "binding": self._an.source_binding_hash})
-        tag = mh[:12]; wit = self._cl.consumed_record("CLAIM:" + pkg.request_id)
-        def bound(rh_):
-            return bind_accepted(self._js.journal(fk.namespace()), feature_key=fk, manifest_hash=mh, attempt_id=pkg.attempt_id,
-                                 expect=dict(verification_hash=rh_, certification_hash=cert.cert_hash, safe_intake_report_hash=rep["FINAL_REPORT_HASH"], claim_witness=None if wit is None else "claims#%d:%s" % (wit.seq, wit.record_hash)))
+        tag = mh[:12]
+        def bound(matH_, rh_):
+            """The accepted record and ALL retained evidence for this operation, derived NOW (the consumption witness is read AFTER acceptance, never before it; a required None is a refusal, never a skipped check)."""
+            wit = self._cl.consumed_record("CLAIM:" + pkg.request_id)
+            if wit is None: raise Refusal(pkg.request_id, code="SEP_CALLER_CLAIM_WITNESS_ABSENT")
+            r_, b_ = bind_accepted(self._js.journal(fk.namespace()), feature_key=fk, manifest_hash=mh, attempt_id=pkg.attempt_id,
+                                   expect=dict(verification_hash=rh_, materialization_hash=matH_, certification_hash=cert.cert_hash, safe_intake_report_hash=rep["FINAL_REPORT_HASH"], claim_witness="claims#%d:%s" % (wit.seq, wit.record_hash)))
+            if wit.body().get("identity_ref") != fk.key(): raise Refusal(fk.key(), code="SEP_CALLER_WITNESS_NOT_FOR_THIS_FEATURE")
+            self._evidence(matH_, rh_, mh)
+            return r_, b_
         def refuse(stage): return types.SimpleNamespace(accepted=None, admission=adm, stage=stage)
         def run_own(job):
             """Submit THIS operation's own job and require ITS result by idempotency key; other jobs' results (extra, unrelated, dead) never count for or against it."""
@@ -47,7 +66,7 @@ class SeparatedAcceptor:
         # Durable evidence first: an acceptance already bound to THIS operation is the outcome (warm/cold retry), with no job result required and no new effect.
         matH = self._ptr("mat-by-manifest", mh); rh = None if matH is None else self._ptr("ver-by-mat", matH)
         if rh is not None:
-            try: rec, _ = bound(rh); return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)
+            try: rec, _ = bound(matH, rh); return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)
             except Refusal as e:
                 if e.code != "ACCEPTED_RECORD_MISSING": return refuse("SEP_CALLER_ACCEPTED_RECORD_NOT_BOUND:" + e.code)
         if matH is None:
@@ -58,6 +77,6 @@ class SeparatedAcceptor:
             st = run_own(W.Job("v-" + tag, "tracker.verify", "idem-v-" + tag, (("materialization", matH), ("declared", mh)))); rh = self._ptr("ver-by-mat", matH)
             if rh is None: return refuse("SEP_CALLER_JOB_NOT_DONE:v-%s=%s" % (tag, st))
         st = run_own(W.Job("a-" + tag, "tracker.accept", "idem-a-" + tag, (("verification", rh), ("materialization", matH), ("acceptin", mh))))
-        try: rec, _ = bound(rh)
+        try: rec, _ = bound(matH, rh)
         except Refusal as e: return refuse("SEP_CALLER_ACCEPTED_RECORD_NOT_BOUND:%s:a-%s=%s" % (e.code, tag, st))
         return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)
