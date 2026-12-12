@@ -10,6 +10,7 @@ from ..tracker.verification.stateful_verifier import probe_for
 from ..tracker.quant_certification import certify
 from ..tracker.quant_intake_adapter import reserve_authority, build_safe_intake_report
 from ..clocks import FixedClock
+from ..tracker.accepted_binding import bind_accepted
 from . import workers as W
 class SeparatedAcceptor:
     def __init__(self, supervisor, queue, store, journals, claims, anchor, admit_fn, *, reacquire_claims=None, max_drain=20):
@@ -32,14 +33,28 @@ class SeparatedAcceptor:
         self._put("sep/declared/" + mh, {"manifest_hash": mh, "graph_hash": pkg.declared_graph_hash, "program_hash": pkg.declared_program_hash, "scope_key": fk.key()})
         self._put("sep/acceptin/" + mh, {"request_id": pkg.request_id, "attempt_id": pkg.attempt_id, "instrument": fk.scope.instrument, "timeframe": fk.scope.timeframe, "feature_id": fk.feature_id, "feature_version": fk.feature_version, "cert_hash": cert.cert_hash, "report_hash": rep["FINAL_REPORT_HASH"]})
         self._put("sep/anchor", {"issuers": sorted(self._an.issuer_ids), "binding": self._an.source_binding_hash})
-        tag = mh[:12]
-        self._q.submit(W.Job("m-" + tag, "tracker.materialize", "idem-m-" + tag, (("manifest", mh),)))
-        done = list(self._s.run_until_idle(self._max)); matH = self._ptr("mat-by-manifest", mh); rh = None if matH is None else self._ptr("ver-by-mat", matH)
-        if matH is not None:
-            self._q.submit(W.Job("v-" + tag, "tracker.verify", "idem-v-" + tag, (("materialization", matH), ("declared", mh)))); done += self._s.run_until_idle(self._max); rh = self._ptr("ver-by-mat", matH)
+        tag = mh[:12]; wit = self._cl.consumed_record("CLAIM:" + pkg.request_id)
+        def bound(rh_):
+            return bind_accepted(self._js.journal(fk.namespace()), feature_key=fk, manifest_hash=mh, attempt_id=pkg.attempt_id,
+                                 expect=dict(verification_hash=rh_, certification_hash=cert.cert_hash, safe_intake_report_hash=rep["FINAL_REPORT_HASH"], claim_witness=None if wit is None else "claims#%d:%s" % (wit.seq, wit.record_hash)))
+        def refuse(stage): return types.SimpleNamespace(accepted=None, admission=adm, stage=stage)
+        def run_own(job):
+            """Submit THIS operation's own job and require ITS result by idempotency key; other jobs' results (extra, unrelated, dead) never count for or against it."""
+            self._q.submit(job); res = dict(self._s.run_until_idle(self._max)); return res.get(job.idempotency_key)
+        # Durable evidence first: an acceptance already bound to THIS operation is the outcome (warm/cold retry), with no job result required and no new effect.
+        matH = self._ptr("mat-by-manifest", mh); rh = None if matH is None else self._ptr("ver-by-mat", matH)
         if rh is not None:
-            self._q.submit(W.Job("a-" + tag, "tracker.accept", "idem-a-" + tag, (("verification", rh), ("materialization", matH), ("acceptin", mh)))); done += self._s.run_until_idle(self._max)
-        if not (len(done) == 3 and all(r[1] == "DONE" for r in done)): return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_JOB_NOT_DONE:" + ",".join("%s=%s" % r for r in done))
-        recs = [r for r in self._js.journal(fk.namespace()).read_from(1) if r.kind == "CANONICAL_ACCEPTED"]
-        if not recs: return types.SimpleNamespace(accepted=None, admission=adm, stage="SEP_CALLER_NO_ACCEPTED_RECORD")
-        return types.SimpleNamespace(accepted=recs[-1], admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)
+            try: rec, _ = bound(rh); return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)
+            except Refusal as e:
+                if e.code != "ACCEPTED_RECORD_MISSING": return refuse("SEP_CALLER_ACCEPTED_RECORD_NOT_BOUND:" + e.code)
+        if matH is None:
+            st = run_own(W.Job("m-" + tag, "tracker.materialize", "idem-m-" + tag, (("manifest", mh),))); matH = self._ptr("mat-by-manifest", mh)
+            if matH is None: return refuse("SEP_CALLER_JOB_NOT_DONE:m-%s=%s" % (tag, st))
+        rh = self._ptr("ver-by-mat", matH)
+        if rh is None:
+            st = run_own(W.Job("v-" + tag, "tracker.verify", "idem-v-" + tag, (("materialization", matH), ("declared", mh)))); rh = self._ptr("ver-by-mat", matH)
+            if rh is None: return refuse("SEP_CALLER_JOB_NOT_DONE:v-%s=%s" % (tag, st))
+        st = run_own(W.Job("a-" + tag, "tracker.accept", "idem-a-" + tag, (("verification", rh), ("materialization", matH), ("acceptin", mh))))
+        try: rec, _ = bound(rh)
+        except Refusal as e: return refuse("SEP_CALLER_ACCEPTED_RECORD_NOT_BOUND:%s:a-%s=%s" % (e.code, tag, st))
+        return types.SimpleNamespace(accepted=rec, admission=adm, stage="SEPARATED_ACCEPTED", matH=matH, rh=rh)

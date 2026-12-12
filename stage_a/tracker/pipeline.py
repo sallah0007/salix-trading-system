@@ -339,6 +339,15 @@ class TrackerPipeline:
         return ([] if res.accepted else list(res.errors)), ()
 
     # --------------------------------------------------------------- acceptance
+    @staticmethod
+    def _exact_accepted_record(j, st, basis):
+        """The journal's own record for the replayed acceptance, found by position and checked against the replayed state (kind, seq, hash). Anything else is an integrity failure; nothing is synthesised."""
+        for r in j.read_from(1):
+            if r.seq == st.accepted_seq:
+                if r.seq > basis.seq or r.kind != T.CANONICAL_ACCEPTED or r.record_hash != st.accepted_hash:
+                    raise IntegrityFailure("replayed acceptance %d does not match the journal record" % st.accepted_seq)
+                return r
+        raise IntegrityFailure("replayed acceptance %d not found in the journal" % st.accepted_seq)
     def _accept(self, pkg, adm, cert, rec, ver, report):
         fk = adm.feature_key
         ns, version = fk.namespace(), fk.feature_version
@@ -357,7 +366,7 @@ class TrackerPipeline:
                 # R57: equal manifest alone is NOT an exact replay (two subjects can share a manifest). The existing result is returned ONLY when it is THIS operation's own recorded acceptance;
                 # otherwise it is refused (fail closed) and nothing is attached to, spent for, or released from the other operation.
                 self._require_exact_replay(pkg, adm, cert, rec, ver, report, fk, claim_id, st.accepted_body)
-                return _RecordView(st.accepted_seq, st.accepted_hash)       # exact replay of this operation's own acceptance: zero extra spend, zero extra append
+                return self._exact_accepted_record(j, st, basis)       # exact replay of this operation's own acceptance: zero extra spend, zero extra append; returns the REAL verified journal record (never a synthetic view)
             c = self._claims.claim(claim_id)
             if c is None:
                 raise Refusal(claim_id, code="NO_CLAIM_AT_ACCEPTANCE")

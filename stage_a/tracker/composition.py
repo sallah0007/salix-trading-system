@@ -8,6 +8,7 @@
 Health scope: `gateway_health` is asked for exactly (subject key, feature_version) with an explicit HealthBinding; an UNKNOWN required ancestry stays NOT acceptable (NonDelivery HEALTH_UNACCEPTABLE) until `declare_ancestry_complete` was called with a SUPPLIED source ref; this caller never declares ancestry on its own.
 Nothing here mints a gate, a status mapping (the caller's `status_token` goes through the caller's `status_map`), a principal or a provider claim. Same ClaimService/Core/Gateway objects as the rest of the Tracker, no parallel copies."""
 import json
+from .accepted_binding import bind_accepted
 from dataclasses import dataclass, field
 from typing import Optional
 from ..errors import Refusal
@@ -55,7 +56,13 @@ class Composition:
         elif lineage_expect is not None: r.status = "HELD_ATTEMPT_LINEAGE_INPUT_INCOMPLETE"; return r.log("attempt_lineage", "HELD", "lineage_expect without research_lineage")
         out = self._p.run(pkg) if accept_fn is None else accept_fn(pkg); r.outcome = out
         if getattr(out, "accepted", None) is None or out.accepted.kind != "CANONICAL_ACCEPTED": r.status = "NOT_ACCEPTED"; return r.log("accept", "REFUSED", str(getattr(out, "stage", "")))
-        fk = out.admission.feature_key; r.feature_key = fk; key = fk.key(); r.log("accept", "OK", out.accepted.kind)
+        fk = out.admission.feature_key; r.feature_key = fk; key = fk.key()
+        if accept_fn is not None:        # R57: a caller-supplied outcome is not trusted by position: it must be THE unique accepted record bound to this package's key, version, manifest, attempt (and the outcome's own verification reference) BEFORE any effect
+            try:
+                hs = out.admission.hashes
+                bind_accepted(self._js.journal(fk.namespace()), feature_key=fk, manifest_hash=None if hs is None else hs[0], attempt_id=getattr(pkg, "attempt_id", None), claimed=out.accepted, expect=dict(verification_hash=getattr(out, "rh", None)))
+            except Refusal as e: r.status = "ACCEPTED_RECORD_NOT_BOUND"; return r.log("accept", "REFUSED", e.code)
+        r.log("accept", "OK", out.accepted.kind)
         j = self._js.journal(fk.namespace())
         if research_lineage is not None:
             try: rec_att = dict(read_accepted_manifest(j, self._st, fk).recorded_lineage).get("attempt_id")
