@@ -15,6 +15,62 @@ _OPS = {
     "lag": (1, True, "WINDOW_LAG"), "rolling_sum": (1, True, "WINDOW_ROLLING"), "rolling_mean": (1, True, "WINDOW_ROLLING"),
 }
 
+# ---- STORED-STRUCTURE profile (re-declared from the written manifest definition; NOT imported from the composer, and no new grammar or policy: the same token, hex, field-set and type rules the producer's schema states).
+import re
+_TOKEN_PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}")        # matched with fullmatch only: no trimming, no trailing LF
+_HEX16_PROFILE = re.compile(r"[0-9a-f]{16}"); _HEX64_PROFILE = re.compile(r"[0-9a-f]{64}")
+_BOOL_RESULT = frozenset({"lt", "le", "gt", "ge", "eq_canonical"})
+def _tok(x): return type(x) is str and _TOKEN_PROFILE.fullmatch(x) is not None
+
+def stored_structure_violations(p):
+    """Typed, non-raising validation of the STORED parsed manifest BEFORE any traversal. Returns violation codes (empty = every field has its stored shape). Never raises on malformed input: a missing, null or wrongly typed field is a code, not an exception."""
+    v = []
+    if type(p) is not dict: return ["MANIFEST_NOT_OBJECT"]
+    if p.get("schema") != "SALIX_EXPR_MANIFEST_V1": v.append("MANIFEST_SCHEMA_ID")
+    for k in ("feature_id", "feature_version", "instrument", "timeframe"):
+        if not _tok(p.get(k)): v.append("BAD_IDENTIFIER_TOKEN:%s" % k)
+    ins = p.get("inputs")
+    if type(ins) is not list or not ins or not all(_tok(i) for i in ins) or len(set(ins)) != len(ins): v.append("INPUTS_SHAPE")
+    nodes = p.get("nodes")
+    if type(nodes) is not list or not nodes: v.append("NODE_COUNT"); nodes = []
+    ids = set()
+    for n in nodes:
+        if type(n) is not dict or not _tok(n.get("id")) or type(n.get("op")) is not str or n["op"] not in _OPS: v.append("NODE_SHAPE"); continue
+        if n["id"] in ids: v.append("DUPLICATE_NODE_ID")
+        ids.add(n["id"]); arity, win, _ = _OPS[n["op"]]
+        allowed = {"id", "op"} | ({"args"} if arity else set()) | ({"value"} if n["op"] == "const" else set()) | ({"name"} if n["op"] == "input" else set()) | ({"n"} if win else set())
+        if set(n) != allowed: v.append("NODE_FIELD_SET:%s" % n["id"]); continue
+        if arity and not (type(n["args"]) is list and len(n["args"]) == arity and all(_tok(a) for a in n["args"])): v.append("ARGS_SHAPE:%s" % n["id"])
+        if n["op"] == "const" and not (type(n["value"]) is str and _HEX16_PROFILE.fullmatch(n["value"])): v.append("CONST_NOT_BINARY64_HEX:%s" % n["id"])
+        if n["op"] == "input" and not (_tok(n["name"]) and type(ins) is list and n["name"] in ins): v.append("UNDECLARED_INPUT:%s" % n["id"])
+        if win and not (type(n["n"]) is int and n["n"] >= 1): v.append("WINDOW:%s" % n["id"])
+    if not _tok(p.get("output")): v.append("OUTPUT_SHAPE")
+    fr = p.get("fit_refs")
+    if type(fr) is not list: v.append("FIT_REFS_SHAPE")
+    else:
+        gens = []
+        for f in fr:
+            if type(f) is not dict or set(f) != {"generation", "ref_hash"}: v.append("FIT_REF_FIELD_SET"); continue
+            if not (type(f["generation"]) is int and f["generation"] >= 1): v.append("FIT_REF_GENERATION")
+            else: gens.append(f["generation"])
+            if not (type(f["ref_hash"]) is str and _HEX64_PROFILE.fullmatch(f["ref_hash"])): v.append("FIT_REF_HASH")
+        if len(set(gens)) != len(gens): v.append("DUPLICATE_FIT_GENERATION")
+    for k in ("declared_opcodes", "declared_capabilities"):
+        d = p.get(k)
+        if not (type(d) is list and all(type(x) is str for x in d) and len(set(d)) == len(d)): v.append("DECLARATION_SHAPE:%s" % k)
+    return v
+
+def type_violations(p):
+    """The stored typing rule (comparisons yield BOOL; select needs BOOL,F64,F64; every other op needs F64; the output must be F64). Call ONLY on a structurally sound, acyclic manifest."""
+    by = {n["id"]: n for n in p["nodes"]}; memo = {}
+    for nid in _kahn(p)[0]:
+        n = by[nid]; want = ["F64"] * len(n.get("args", []))
+        if n["op"] == "select": want[0] = "BOOL"
+        for a, w in zip(n.get("args", []), want):
+            if memo[a] != w: return ["TYPE_MISMATCH:%s" % nid]
+        memo[nid] = "BOOL" if n["op"] in _BOOL_RESULT else "F64"
+    return [] if memo.get(p["output"]) == "F64" else ["OUTPUT_NOT_F64"]
+
 def structure_violations(p):
     """Returns a list of violation codes (empty = structurally sound). Kahn ordering + reverse reachability."""
     v = []

@@ -2,7 +2,7 @@
 Imports only stdlib and this verifier's own independent modules. A static test asserts that."""
 from .independent_encoding import enc_bytes, parse
 from .independent_hashing import manifest_digest, graph_digest, program_digest, materialization_digest
-from .independent_traversal import (structure_violations, extracted_ops, extracted_caps, reference_evaluate,
+from .independent_traversal import (stored_structure_violations, type_violations, structure_violations, extracted_ops, extracted_caps, reference_evaluate,
                                     RefEvalError, bits, make_probe)
 from .verification_result import _issue_result, PASS, FAIL, INSUFFICIENT_EVIDENCE, SCOPE_MATERIALIZATION
 
@@ -52,6 +52,10 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
            "fit_refs", "declared_opcodes", "declared_capabilities"}
     if not chk("manifest_field_set", isinstance(p, dict) and set(p) == top):
         return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
+    stored = stored_structure_violations(p)                                  # typed refusal BEFORE any traversal or digest walk: a malformed stored structure is a FAIL with codes, never an exception and never a PASS
+    if stored:                                                               # recorded ONLY on failure: the PASS check profile (PASS_PROFILE) and every valid result are unchanged
+        chk("stored_structure_valid", False, ",".join(stored[:8]))
+        return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
     chk("artifact_is_canonical_bytes", enc_bytes(p) == raw)
     chk("manifest_hash_recomputed", manifest_digest(raw) == record["manifest_hash"])
     chk("graph_hash_recomputed", graph_digest(p, enc_bytes) == record["graph_hash"])
@@ -67,6 +71,10 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
     sv = structure_violations(p)
     chk("structure_sound", not sv, ",".join(sv))
     if sv:
+        return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
+    tv = type_violations(p)
+    if tv:
+        chk("stored_types_sound", False, ",".join(tv))
         return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
     chk("opcode_declaration_equals_extracted", p["declared_opcodes"] == extracted_ops(p))
     chk("capability_declaration_equals_extracted", p["declared_capabilities"] == extracted_caps(p))

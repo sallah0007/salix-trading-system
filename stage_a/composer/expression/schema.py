@@ -8,8 +8,8 @@ from .opcodes import OPCODES, EMULATED, NOT_ADMITTED_PROFILE_ONLY
 SCHEMA_ID = "SALIX_EXPR_MANIFEST_V1"
 TOP_KEYS = {"schema", "feature_id", "feature_version", "instrument", "timeframe", "inputs", "nodes", "output",
             "fit_refs", "declared_opcodes", "declared_capabilities"}
-_HEX16 = re.compile(r"^[0-9a-f]{16}$")
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_HEX16 = re.compile(r"[0-9a-f]{16}")
+_HEX64 = re.compile(r"[0-9a-f]{64}")      # fullmatch only (a `$` anchor accepts one trailing LF)
 # No numeric ceilings live here (R12): the source forbids silent infrastructure defaults. Governed ceilings are validated by ceilings.py at intake.
 
 def _req(cond, code, detail=""):
@@ -79,7 +79,7 @@ def validate_manifest(m) -> dict:
             for a in n["args"]:
                 check_token(a, "arg")
         if op == "const":
-            _req(isinstance(n["value"], str) and _HEX16.match(n["value"]), "CONST_NOT_BINARY64_HEX", nid)
+            _req(isinstance(n["value"], str) and _HEX16.fullmatch(n["value"]), "CONST_NOT_BINARY64_HEX", nid)
         if op == "input":
             _req(n["name"] in inputs, "UNDECLARED_INPUT", "%s uses %s" % (nid, n["name"]))
             used_inputs.add(n["name"])
@@ -117,7 +117,7 @@ def validate_manifest(m) -> dict:
     for f in fr:
         _req(isinstance(f, dict) and set(f) == {"generation", "ref_hash"}, "FIT_REF_FIELD_SET")
         _req(isinstance(f["generation"], int) and not isinstance(f["generation"], bool) and f["generation"] >= 1, "FIT_REF_GENERATION")
-        _req(isinstance(f["ref_hash"], str) and _HEX64.match(f["ref_hash"]), "FIT_REF_HASH")
+        _req(isinstance(f["ref_hash"], str) and _HEX64.fullmatch(f["ref_hash"]), "FIT_REF_HASH")
         _req(f["generation"] not in gens, "DUPLICATE_FIT_GENERATION")
         gens.add(f["generation"])
     for k in ("declared_opcodes", "declared_capabilities"):

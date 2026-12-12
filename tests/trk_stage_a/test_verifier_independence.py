@@ -17,7 +17,7 @@ def _read(path):
         return fh.read()
 
 VDIR = os.path.join(os.path.dirname(real.__file__))
-STDLIB_OK = {"json", "hashlib", "math", "struct", "functools", "operator", "dataclasses", "typing"}
+STDLIB_OK = {"json", "re", "hashlib", "math", "struct", "functools", "operator", "dataclasses", "typing"}
 
 class StaticIndependence(unittest.TestCase):
     def test_verifier_imports_nothing_from_producer_side(self):
