@@ -43,7 +43,14 @@ def from_manifest(manifest, feature_key):
     """The structured requirement the admitted manifest holds for `feature_key` = (feature_id, version). Returns None when the manifest holds NO structured requirement at all (a legacy manifest: no basis is claimed); a held basis when it holds structured requirements but none (or more than one) for this dependency."""
     reqs = [r for r in getattr(manifest, "vintage_requirements", ()) if type(r) is VintageRequirement]
     if not reqs: return None
-    mine = [r for r in reqs if (r.feature_id, r.feature_version) == tuple(feature_key)]
+    # The feature key is typed (str, int) on the request. Python tuple
+    # equality alone would also accept True or 1.0 for version 1.
+    if not (type(feature_key) is tuple and len(feature_key) == 2
+            and type(feature_key[0]) is str and type(feature_key[1]) is int):
+        return RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_UNREADABLE", origin="MANIFEST_VINTAGE_REQUIREMENT")
+    if any(type(r.feature_id) is not str or type(r.feature_version) is not int for r in reqs):
+        return RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_UNREADABLE", origin="MANIFEST_VINTAGE_REQUIREMENT")
+    mine = [r for r in reqs if (r.feature_id, r.feature_version) == feature_key]
     if not mine: return RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_MISSING_FOR_DEPENDENCY", origin="MANIFEST_VINTAGE_REQUIREMENT")
     if len(mine) > 1: return RequestBasis(held="MANIFEST_VINTAGE_REQUIREMENT_AMBIGUOUS", origin="MANIFEST_VINTAGE_REQUIREMENT")
     r = mine[0]
