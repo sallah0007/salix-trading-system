@@ -105,7 +105,15 @@ class Controls(unittest.TestCase):
         self.assertIn("SURPLUS_WITHOUT_SUBTEST_SUPPORT_OR_SOURCE", str(c.exception))
 class Committed(unittest.TestCase):
     def setUp(self): self.rc = json.load(open(ROOT / "tools" / "r57_row_receipts_13dec.json")); self.raw = ROOT / "tools" / "evidence" / "r57_row_receipts_13dec.junit.xml"; self.col = ROOT / "tools" / "evidence" / "r57_row_receipts_13dec.collect.txt"
-    def test_the_committed_receipt_is_exactly_what_the_committed_raw_report_says(self): self.assertEqual(RR.verify(self.rc, self.raw, self.col, ROOT), [])      # raw JUnit + raw collection + command + tested commit
+    def test_the_committed_receipt_is_exactly_what_the_committed_raw_report_says(self):
+        import subprocess
+        have = subprocess.run(["git", "cat-file", "-e", self.rc["runtime_head"] + "^{commit}"], cwd=ROOT, capture_output=True).returncode == 0
+        full = RR.verify(self.rc, self.raw, self.col, ROOT)      # raw JUnit + raw collection + command + tested commit
+        if have: self.assertEqual(full, [])
+        else:      # a SHALLOW checkout (the hosted job fetches depth 1) cannot hold the tested commit: the ONLY allowed difference is the typed, named limit, and everything not needing the commit must still re-derive exactly
+            self.assertEqual(subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, capture_output=True, text=True).stdout.strip(), "true")
+            self.assertEqual(len(full), 1); self.assertTrue(full[0].startswith("RUNTIME_HEAD_NOT_VERIFIABLE:"), full)
+            self.assertEqual(RR.verify(self.rc, self.raw, self.col, ROOT, git=False), [])
     def test_the_committed_receipt_is_current_for_this_checkout_and_records_its_command_and_environment(self):
         self.assertEqual(RR.staleness(self.rc, ROOT), []); self.assertTrue(all(self.rc.get(k) for k in ("command", "argv", "python", "pytest", "platform", "runtime_head", "date", "junit_sha256", "collect_sha256", "code_digest")))
     def test_no_collected_file_is_zero_passed_and_the_only_skip_is_the_named_one(self):
