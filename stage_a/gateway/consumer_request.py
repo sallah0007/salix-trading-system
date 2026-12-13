@@ -3,6 +3,8 @@ Field NAMES come from the source list; every vocabulary the source does NOT give
 NOT invented: wire format, hash layout (the package hash is recomputed through a SUPPLIED hasher port and compared; no port = HELD), a Gateway.serve integration (the real serve route does not yet carry these objects: named seam).
 A pass is a candidate engineering check, never an acceptance or gate clearance."""
 from dataclasses import dataclass
+from threading import RLock
+from .exact_content import exact_equal
 from ..errors import Refusal
 REQ_CLASSES = ("REQUIRED", "PREFERRED", "OPTIONAL", "EXPERIMENTAL")           # source-given four classes
 FIELDS = ("consumer", "build", "policy", "purpose", "run", "attempt", "instrument", "timeframes", "horizon", "asof_interval", "features", "vintage_requirements", "event_context_request", "source_provider_constraints", "missingness_behavior", "cross_instrument_permission", "label_access_class", "raw_semantic_requirements")
@@ -155,18 +157,22 @@ class ManifestRegistry:
     def __init__(self, *, label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require=False, raw_semantic_kinds=None):
         if not (callable(feature_key_of) and callable(instrument_of) and callable(timeframe_of)) or type(require) is not bool: raise Refusal("ports", code="CONSUMER_REQUEST_REGISTRY_PORTS_NOT_SUPPLIED_HELD")
         self._la, self._mb, self._fk, self._ic, self._tc, self._req, self._m, self._parent = label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require, {}, {}
+        self._roles = RLock()
         self._rsk = raw_semantic_kinds                               # OPTIONAL SUPPLIED p320 raw/semantic kind vocabulary (needed only to register a manifest that carries raw_semantic_requirements)
     def register(self, request_id, manifest):
         if not _s(request_id) or not isinstance(manifest, ConsumerRequestManifest): raise Refusal("register", code="CONSUMER_REQUEST_REGISTRATION_MALFORMED")
         manifest.validate(label_access_classes=self._la, missingness_behaviors=self._mb, raw_semantic_kinds=self._rsk)
-        old = self._m.get(request_id)
-        if old is not None and old != manifest: raise Refusal(request_id, code="CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST")
-        self._m[request_id] = manifest
+        with self._roles:
+            if request_id in self._parent: raise Refusal(request_id, code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
+            old = self._m.get(request_id)
+            if old is not None and not exact_equal(old, manifest): raise Refusal(request_id, code="CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST")
+            self._m[request_id] = manifest
     def bind_sub(self, sub_id, request_id):
         """One consumer request resolves several features through several Gateway request ids (one stored outcome per id): a sub id is bound ONCE to the issued parent request and is then checked against the parent's manifest."""
-        if not (_s(sub_id) and request_id in self._m) or sub_id in self._m: raise Refusal(repr(sub_id), code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
-        if self._parent.get(sub_id, request_id) != request_id: raise Refusal(sub_id, code="CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT")
-        self._parent[sub_id] = request_id
+        with self._roles:
+            if not (_s(sub_id) and request_id in self._m) or sub_id in self._m: raise Refusal(repr(sub_id), code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
+            if self._parent.get(sub_id, request_id) != request_id: raise Refusal(sub_id, code="CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT")
+            self._parent[sub_id] = request_id
     def check(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument=None):
         m = self._m.get(self._parent.get(request_id, request_id))
         if m is None:

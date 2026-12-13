@@ -94,7 +94,7 @@ class FeatureViewStore:
         m = self._m.get(mid)
         if self._d is not None and _s(mid):                                                                 # with a durable record the cache is never trusted: re-read, re-decode, re-encode every time
             d = self._load(mid)
-            if m is not None and d != m: raise Refusal(mid, code="FEATURE_VIEW_DURABLE_DRIFT_FROM_CACHE")
+            if m is not None and not exact_equal(d, m): raise Refusal(mid, code="FEATURE_VIEW_DURABLE_DRIFT_FROM_CACHE")
             if d is not None: self._m[mid] = d
             m = d if d is not None else m
         return m
@@ -120,7 +120,7 @@ def evaluate(m, *, accepted_hash=None, row_availability=None, row_scope=None, ro
     def put(p, status, detail=""): r[p] = (dict(DUTIES)[p], status, detail)
     # p337
     if store is None: put("p337", HELD, "no FeatureViewStore supplied")
-    else: put("p337", PASS if store.get(m.manifest_id) == m else FAIL, "registered write-once manifest equals this one")
+    else: put("p337", PASS if exact_equal(store.get(m.manifest_id), m) else FAIL, "registered write-once manifest equals this one")
     # p338
     ok = bool(m.features) and all(isinstance(f, tuple) and len(f) == 3 and all(_s(x) for x in f) for f in m.features)
     if not ok: put("p338", FAIL, "malformed or empty feature list")
