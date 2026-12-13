@@ -193,7 +193,7 @@ class ManifestRegistry:
             return None
         if consumer_id != m.consumer: raise Refusal(repr(consumer_id), code="CONSUMER_REQUEST_FOREIGN_CONSUMER")
         key = self._fk(entry)
-        if not (isinstance(key, tuple) and len(key) == 2): raise Refusal("key", code="CONSUMER_REQUEST_FEATURE_KEY_INVALID")
+        if not (type(key) is tuple and len(key) == 2 and _s(key[0]) and type(key[1]) is int): raise Refusal("key", code="CONSUMER_REQUEST_FEATURE_KEY_INVALID")
         cls = {e[:2]: e[2] for e in m.features}.get(key)
         if cls is None: raise Refusal(repr(key), code="CONSUMER_REQUEST_FEATURE_NOT_IN_MANIFEST")
         if cls not in ("REQUIRED", "OPTIONAL"): raise Refusal(cls, code="CONSUMER_REQUEST_CLASS_MAPPING_UNDEFINED_HELD")

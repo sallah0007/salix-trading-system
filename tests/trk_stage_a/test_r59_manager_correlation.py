@@ -5,6 +5,7 @@ import json
 from threading import Barrier
 import unittest
 
+from stage_a.gateway import request_basis as basis
 from stage_a.gateway.durable_final_store import DurableFinalResolutionStore
 from stage_a.ml import tracker_ml_contract as ml
 from stage_a.storage.object_store import InMemoryObjectStore
@@ -29,6 +30,37 @@ def window(raw, parent="parent", run="r", constraints=()):
     identity = route.FI("FW", "M1", "XAUUSD", "W1")
     outcome = gateway.resolve_window("rq1", identity, base._entry(), base.I, base.I, 3, 10, base._health())
     return route.issuer(gateway, registry, durable=raw), outcome, identity
+
+
+class FeatureKeys(unittest.TestCase):
+    def test_structured_vintage_and_supplied_key_require_an_integer_version(self):
+        req = basis.VintageRequirement(route.K[0], 1, basis.ORIGINAL)
+        good = route.manifest(vintage_requirements=(req,))
+        self.assertIsNone(basis.from_manifest(good, route.K).held)
+        for version in (True, 1.0):
+            with self.subTest(version=version):
+                bad = replace(req, feature_version=version)
+                for requirements in ((bad,), (req, bad)):
+                    other = replace(good, vintage_requirements=requirements)
+                    self.assertIsNotNone(basis.from_manifest(other, route.K).held)
+                self.assertIsNotNone(basis.from_manifest(good, (route.K[0], version)).held)
+
+    def test_no_window_attachment_for_malformed_feature_key(self):
+        base = route.TB
+        for consumer in ("FW", "ML"):
+            for version in (True, 1.0):
+                with self.subTest(consumer=consumer, version=version):
+                    reg = route.registry(require=True)
+                    reg.register("q", route.manifest(consumer=consumer))
+                    reg._fk = lambda entry: (route.K[0], version)
+                    gateway = base._gw()
+                    gateway.final_store = route.FinalResolutionStore()
+                    gateway.request_manifests = reg
+                    identity = route.FI(consumer, "M1", "XAUUSD", "W1")
+                    result = route.code(gateway.resolve_window, "q", identity, base._entry(),
+                                        base.I, base.I, 3, 10, base._health())
+                    self.assertEqual(result, "CONSUMER_REQUEST_FEATURE_KEY_INVALID")
+                    self.assertIsNone(gateway.final_store.identity_of(consumer, "q"))
 
 
 class Ownership(unittest.TestCase):
