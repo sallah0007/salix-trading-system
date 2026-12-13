@@ -128,6 +128,10 @@ class ReplacedProof(_N.Fx):
         self.assertNotEqual(self.healthy(71), "HEALTHY")
     def test_control_the_genuine_fresh_adjudication_of_this_evaluation_renews_and_a_revoked_one_does_not(self):
         self.f.mode[0] = _N._R.mk(); out = self.f.renew(self.f.resolver); self.assertEqual([i.outcome for i in out], ["VERIFIED"]); self.assertEqual(self.f.deliver("g", 71, 80), "DELIVERED")
+class SecondPathLayered(SecondPath):
+    """R57 amendment 13 layered control: the publication-hook, recovery and registration layers WITHOUT the later durable comparison at use."""
+    def setUp(self): super().setUp(); self.h.o["B"][1]._use_sync = lambda fk: None
+    def reopen(self): c2, co2 = super().reopen(); co2._use_sync = lambda fk: None; return c2, co2
 def _strip(cls, base):
     """The fixture bases carry their own tests; they are collected where they are defined, never a second time here."""
     for n in dir(base):
