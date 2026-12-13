@@ -21,7 +21,7 @@ M = [
     (RI, 'not exact_equal(done[0].query_asof, query_asof)', 'done[0].query_asof != query_asof'),
     (RI, 'or not exact_equal(_decl_enc(mixed_declaration), self._mixed.get(request_id)): raise', 'or _decl_enc(mixed_declaration) != self._mixed.get(request_id): raise'),
     (RI, 'if not exact_equal(enc["lineage"], want): raise', 'if enc["lineage"] != want: raise'),
-    (OD, 'if old is not None and not exact_equal(old, rec): raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_IMMUTABLE")', 'if old is not None and old != rec: raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_IMMUTABLE")'),
+    # R60: the `exact_equal(old, rec)` mutant of `register_consumer_binding` was REMOVED from this list as an EQUIVALENT mutant: the record's fields are now exact `str` at ingress (CONSUMER_BINDING_RECORD_MALFORMED, killed by the R60 sweep), so plain `!=` on exact strings is the same compare.
     (TM, '\n        if old is not None and not exact_equal(old, m): raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")', '\n        if old is not None and old != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")'),
 ]
 def main(): return SH.sweep(M, T, label="r59-replay-and-exact")
