@@ -19,10 +19,10 @@ def cc(f, *a, **k):
     try: f(*a, **k)
     except Refusal as e: return e.code
     return None
-def rig(require=True, durable=None):
+def rig(require=True, durable=None, issue=True):
     g = TB._gw(); g.final_store = FinalResolutionStore(); reg = registry(require); g.request_manifests = reg; reg.register("P1", manifest()); reg.bind_sub("C1", "P1")
     w = FI("FW", "M1", "XAUUSD", "W1"); b = g.resolve_window("C1", w, TB._entry(), TB.I, TB.I, 3, 10, TB._health()); assert isinstance(b, G.Binding)
-    iss = issuer(g, reg, durable=durable); p = iss.issue("P1", {K: "C1"}, query_asof=15); return g, reg, w, b, iss, p
+    iss = issuer(g, reg, durable=durable); p = iss.issue("P1", {K: "C1"}, query_asof=15) if issue else None; return g, reg, w, b, iss, p
 def keys(store): return sorted(store.list_prefix("issue/package/"))
 
 # ============================ finding 1: direct id versus sub-request id, both orders ============================
@@ -153,8 +153,8 @@ class _FBytes(bytes):
     def __ne__(self, o): return False
     __hash__ = bytes.__hash__
 def test_request_basis_shape_requires_exact_str_mode_and_origin():
-    for f in ("mode", "causal_origin"):
-        assert RB.check_shape(RB.RequestBasis(**{f: _FStr("zzz")})).held in ("REQUEST_BASIS_MODE_UNKNOWN", "REQUEST_BASIS_CAUSAL_ORIGIN_UNKNOWN")      # a forged-equality value is not a known mode / origin
+    assert RB.check_shape(RB.RequestBasis(mode=_FStr("zzz"))).held == "REQUEST_BASIS_MODE_UNKNOWN"      # a forged-equality value is not a known mode ...
+    assert RB.check_shape(RB.RequestBasis(mode=RB.ORIGINAL, causal_origin=_FStr("zzz"))).held == "REQUEST_BASIS_CAUSAL_ORIGIN_UNKNOWN"      # ... nor a known origin (the mode is genuine here, so only the origin check can refuse)
     ok = RB.RequestBasis(mode=RB.ORIGINAL); assert RB.check_shape(ok) is ok      # the genuine basis is unchanged
 def test_a_governed_registry_entry_whose_reference_fields_are_not_exact_never_matches():
     ref = Ref(RP.RESOLVER_POLICY_REF_TYPE, b"id", b"v1", b"\x01" * 32)
@@ -173,3 +173,9 @@ def test_a_directly_issued_id_that_a_durable_record_also_owns_as_a_sub_request_i
     assert isinstance(g.resolve_window("D1", w, TB._entry(), TB.I, TB.I, 3, 10, TB._health()), G.Binding); iss = issuer(g, reg, durable=store); p = iss.issue("D1", {K: "D1"}, query_asof=15); assert iss.readback("D1", "FW", p, CTX) is p
     rec = RI._dec(store.get("issue/package/D1")[0], "D1"); rec.pop("check"); rec["request_id"] = "X9"; rec["sub_ids"] = [[a, b, "D1"] for a, b, _ in rec["sub_ids"]]; rec["check"] = iss._h(rec); store.put_if_absent("issue/package/X9", RI._enc(rec))      # a historical record of ANOTHER parent that names D1 as its sub-request
     assert cc(iss.readback, "D1", "FW", p, CTX) == "CONSUMER_RESPONSE_REQUEST_ID_BOTH_DIRECT_AND_SUB_REQUEST"
+
+@pytest.mark.parametrize("durable", [False, True])
+def test_the_genuine_parent_is_issued_reissued_and_read_back_without_any_refusal(durable):
+    g, reg, w, b, iss, _ = rig(True, InMemoryObjectStore() if durable else None, issue=False)
+    assert cc(iss.issue, "P1", {K: "C1"}, query_asof=15) is None and cc(iss.issue, "P1", {K: "C1"}, query_asof=15) is None      # the first issue and the exact same-parent reuse are not refused by the ownership rule
+    p = iss.issue("P1", {K: "C1"}, query_asof=15); assert cc(iss.readback, "C1", "FW", p, CTX) is None and cc(iss.readback, "P1", "FW", p, CTX) is None
