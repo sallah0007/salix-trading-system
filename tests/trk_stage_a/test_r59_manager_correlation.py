@@ -5,7 +5,6 @@ import json
 from threading import Barrier
 import unittest
 
-from stage_a.errors import Refusal
 from stage_a.gateway.durable_final_store import DurableFinalResolutionStore
 from stage_a.ml import tracker_ml_contract as ml
 from stage_a.storage.object_store import InMemoryObjectStore
