@@ -3,8 +3,7 @@ as such; (2) the screen's reach equals the independent import-graph helper used 
 production-binding fact the screen depends on (non-test code constructs TrackerPipeline once, in simulation, and never Composition). SYNTHETIC; a static screen is evidence about call sites, never about invocation."""
 import ast, csv, importlib.util, json, pathlib, re, subprocess, sys, unittest, collections
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("cm13", str(ROOT / "tools" / "r57_closure_map.py")); CM = importlib.util.module_from_spec(spec); sys.argv = ["x"]; spec.loader.exec_module(CM)
-import os; os.chdir(ROOT)
+spec = importlib.util.spec_from_file_location("cm13", str(ROOT / "tools" / "r57_closure_map.py")); CM = importlib.util.module_from_spec(spec); spec.loader.exec_module(CM)      # R58: no argv or cwd side effect: the tool anchors every path at its own repository root
 FILES = subprocess.run(["git", "ls-files"], capture_output=True, text=True, cwd=ROOT).stdout.split("\n")
 REACHED, MOD_OF, KIND = CM.screen(FILES)
 CSV = ROOT / "docs/closeout/TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.csv"
@@ -50,23 +49,74 @@ class Semantics(unittest.TestCase):
         reg = (ROOT / "docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md").read_text()
         for col in ("graph_reach_13dec", "caller_class_13dec"):
             for val, n in collections.Counter(r[col] for r in ROWS.values()).items(): self.assertIn("%s %d" % (val, n), reg, (col, val, n))
-    def test_receipts_have_no_recorded_failure_and_every_collected_pointer_is_covered(self):
+    def test_receipts_have_no_recorded_failure_and_every_collected_pointer_has_at_least_one_passed_test(self):
         rc = json.load(open(ROOT / "tools/r57_row_receipts_13dec.json"))
         self.assertEqual(sum(v["failed"] for v in rc["files"].values()), 0)
         for r in ROWS.values():
             for t in [x for x in r["test_files_at_head"].split(";") if x]:
                 if "mutation_sweep" in t or t.endswith("sweep_harness.py") or not t.endswith(".py"): self.assertIn("NOT_A_COLLECTED_TEST_FILE", r["test_receipt_13dec"], t)
-                else: self.assertIn(t, rc["files"], t)
+                else:
+                    self.assertIn(t, rc["files"], t); self.assertGreaterEqual(rc["files"][t]["passed"], 1, "a zero-passed file is not evidence: " + t)       # presence alone is not a receipt
+    def test_the_symbol_trace_csv_is_the_generator_output_and_ties_every_owning_path_to_its_rows(self):
+        import tools.r57_symbol_trace  # noqa: F401  (import must work without any cwd or argv assumption)
+        sym = list(csv.DictReader(open(ROOT / "docs/closeout/TRK-STAGE-A-R57-SYMBOL-TRACE.csv"))); paths = {x for r in ROWS.values() for x in r["code_paths_at_head"].split(";") if x and x.startswith(("stage_a/", "tracker_component/"))}
+        self.assertTrue({s["owning_path"] for s in sym} <= paths and {s["owning_path"] for s in sym}); self.assertTrue(all(s["rows"] for s in sym))
+        for r in ROWS.values(): self.assertTrue(r["symbol_trace_13dec"] and r["named_symbols_13dec"], r["row"])
+    def test_a_module_that_is_merely_referenced_is_not_labelled_disconnected_and_firm_negatives_come_from_named_symbols(self):
+        self.assertNotIn("DISCONNECTED", {r["caller_class_13dec"] for r in ROWS.values() if r["inspection_basis_13dec"] != "HAND_INSPECTED_13DEC"})
+        for k in ("B01", "B22"):                                      # core.admit_observation / accept_finding: no call of either name in any non-test file
+            self.assertEqual(ROWS[k]["caller_class_13dec"], "NAMED_SYMBOLS_NO_NON_TEST_CALLER", k); self.assertIn("0 non-test caller file(s)", ROWS[k]["named_symbols_13dec"])
+        self.assertEqual(ROWS["B01"]["inspection_basis_13dec"], "AST_SCREEN_PLUS_SYMBOL_TRACE_13DEC")
+    def test_no_row_says_untyped_and_the_A07_2_wiring_is_typed(self):
+        for k, r in ROWS.items(): self.assertNotIn("untyped", r["remaining_work_13dec"].lower(), k); self.assertNotIn("MIXED_OR_UNTYPED", r["remaining_work_13dec"], k)
+        self.assertIn("proposal-only candidate tool", ROWS["A07-2"]["remaining_work_13dec"])
+    def test_TR13_names_the_desk_registration_correlation_and_H3_paths(self):
+        cp, tf = ROWS["TR-13"]["code_paths_at_head"], ROWS["TR-13"]["test_files_at_head"]
+        for p in ("stage_a/fw/outcome_desk.py", "stage_a/gateway/h1_record.py", "stage_a/gateway/outcome_series.py", "stage_a/gateway/binding_registry.py", "stage_a/gateway/exact_content.py"): self.assertIn(p, cp)
+        for t in ("test_r58_exact_content_pins.py", "test_r28_h3.py", "test_r55_h1_binding_immutable.py"): self.assertIn(t, tf)
+        self.assertEqual(ROWS["TR-13"]["caller_class_13dec"], "INJECTED_UNBOUND")
 
 class ProductionBinding(unittest.TestCase):
-    def test_non_test_code_constructs_the_pipeline_once_in_simulation_and_never_the_composition(self):
-        found = {"TrackerPipeline": [], "Composition": []}
-        for f in FILES:
+    """Pins ONLY what PRODUCTION_BINDING asserts, by AST over every tracked non-test .py file (stage_a, tracker_component, tools, anything outside tests/), resolving import aliases and module attributes:
+    (1) `Composition` is never constructed; (2) `TrackerPipeline` is constructed exactly once, with EXACTLY the keywords store/claims/journals/clock/events/simulation=True (so no optional port, in particular no classification_source, is ever bound);
+    (3) the instance is used only through `_accept` (`run`, `accept_and_publish` and every other method are never called on it); (4) no non-test code reaches either class by getattr/importlib/__import__ string dispatch."""
+    CLASSES = {"TrackerPipeline": "stage_a.tracker.pipeline", "Composition": "stage_a.tracker.composition"}
+    @classmethod
+    def sites(cls, files=None, read=lambda f: open(ROOT / f).read()):
+        out = {k: [] for k in cls.CLASSES}; dyn = []
+        for f in (FILES if files is None else files):
             if not f.endswith(".py") or f.startswith("tests/"): continue
-            for n in ast.walk(ast.parse(open(ROOT / f).read())):
+            t = ast.parse(read(f)); names, mods = {}, {}
+            for n in ast.walk(t):
+                if isinstance(n, ast.ImportFrom) and n.module is not None:
+                    for a in n.names:
+                        if a.name in cls.CLASSES: names[a.asname or a.name] = a.name
+                        if a.name in ("composition", "pipeline"): mods[a.asname or a.name] = a.name
+                elif isinstance(n, ast.Import):
+                    for a in n.names:
+                        if a.name.endswith((".composition", ".pipeline")): mods[a.asname or a.name.split(".")[0]] = a.name.rsplit(".", 1)[1]
+            for n in ast.walk(t):
                 if isinstance(n, ast.Call):
-                    nm = n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")
-                    if nm in found and not f.endswith(("tracker/pipeline.py", "tracker/composition.py")): found[nm].append((f, any(k.arg == "simulation" and getattr(k.value, "value", None) is True for k in n.keywords)))
-        self.assertEqual(found["Composition"], [])
-        self.assertEqual(found["TrackerPipeline"], [("stage_a/ops/separated_handlers.py", True)])
+                    fn = n.func; hit = None
+                    if isinstance(fn, ast.Name) and (fn.id in names): hit = names[fn.id]
+                    elif isinstance(fn, ast.Name) and fn.id in cls.CLASSES: hit = fn.id
+                    elif isinstance(fn, ast.Attribute) and fn.attr in cls.CLASSES: hit = fn.attr
+                    if hit and not f.endswith(("tracker/pipeline.py", "tracker/composition.py")): out[hit].append((f, sorted(k.arg or "**" for k in n.keywords), len(n.args), next((getattr(k.value, "value", None) for k in n.keywords if k.arg == "simulation"), None)))
+                    if isinstance(fn, ast.Name) and fn.id in ("getattr", "__import__", "import_module") or isinstance(fn, ast.Attribute) and fn.attr == "import_module":
+                        if any(isinstance(a, ast.Constant) and isinstance(a.value, str) and any(x in a.value for x in ("TrackerPipeline", "Composition", "tracker.pipeline", "tracker.composition")) for a in n.args): dyn.append(f)
+        return out, dyn
+    def test_composition_is_never_constructed_and_the_pipeline_once_with_exactly_the_stated_keywords(self):
+        out, dyn = self.sites()
+        self.assertEqual(out["Composition"], []); self.assertEqual(dyn, [])
+        self.assertEqual(out["TrackerPipeline"], [("stage_a/ops/separated_handlers.py", ["claims", "clock", "events", "journals", "simulation", "store"], 0, True)])
+    def test_the_constructed_pipeline_is_only_driven_through_accept(self):
+        t = ast.parse(open(ROOT / "stage_a/ops/separated_handlers.py").read()); fn = next(n for n in ast.walk(t) if isinstance(n, ast.FunctionDef) and any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "TrackerPipeline" for c in ast.walk(n)))
+        var = next(a.targets[0].id for a in ast.walk(fn) if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and getattr(a.value.func, "id", "") == "TrackerPipeline")
+        used = {c.func.attr for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and isinstance(c.func.value, ast.Name) and c.func.value.id == var}
+        self.assertEqual(used, {"_accept"})
+    def test_the_detector_can_fail_aliased_attribute_extra_keyword_and_dynamic_constructions_are_seen(self):
+        src = {"stage_a/x.py": "from ..tracker.composition import Composition as C\nC(gateway=1)\n", "stage_a/y.py": "from stage_a.tracker import composition as cm\ncm.Composition()\n",
+               "stage_a/z.py": "from ..tracker.pipeline import TrackerPipeline as TP\nTP(store=1, simulation=True, classification_source=2)\n", "stage_a/w.py": "import importlib\nimportlib.import_module('stage_a.tracker.composition')\ngetattr(m, 'Composition')\n"}
+        out, dyn = self.sites(list(src), read=lambda f: src[f])
+        self.assertEqual([x[0] for x in out["Composition"]], ["stage_a/x.py", "stage_a/y.py"]); self.assertIn("classification_source", out["TrackerPipeline"][0][1]); self.assertEqual(sorted(set(dyn)), ["stage_a/w.py"])
 if __name__ == "__main__": unittest.main()

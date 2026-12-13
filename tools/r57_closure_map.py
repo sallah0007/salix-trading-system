@@ -4,9 +4,11 @@ Inputs (read only): TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv (the 62-row inventory
 and the git file list (pointer resolution at HEAD). The per-row hold flags, roles and one-line summaries are AUTHORED below (Coder reading, not decisions).
 Nothing is promoted from CI. Run:  python tools/r57_closure_map.py  (writes the CSV, prints the Markdown table block)
 """
-import csv, collections, json, re, subprocess, sys
-
-DOC = "docs/closeout/"
+import csv, collections, json, pathlib, re, subprocess, sys
+ROOT = pathlib.Path(__file__).resolve().parents[1]                       # R58: every path is anchored here; nothing depends on the process cwd or on sys.argv at import time
+sys.path.insert(0, str(ROOT / "tools")) if str(ROOT / "tools") not in sys.path else None
+import r57_row_receipts as RR, r57_symbol_trace as ST
+DOC = str(ROOT / "docs" / "closeout") + "/"
 FULL_ID = {"13PE_pli3...": "13PE_pli3ZlFjjPdhHtWtLyyH2XdAv8XGA4FN0KGcIlA", "1i5P8zxQ...": "1i5P8zxQmvBDKz397BxIUKM8AnBY00-ItzLMOjNGOkRM",
            "1QGcZiIQ...": "1QGcZiIQvpHUSWzVc3JVzSwCNbD987DgSnkZc2gqI-Nc", "1JIJFa4e...": "1JIJFa4e8DQx2piugWiamzCo8DuPIrWKGJNGNdw1udjg",
            "1cf1uR0w...": "1cf1uR0wJLPVsWitIy9aVLM9CZPk2fyd4bP_3tFyLKrw", "1GSaxvVS...": "1GSaxvVSkRmJDOgr7SqbPO2vHmuWEASVHzmn6Nuc5Ehw",
@@ -96,6 +98,9 @@ EXTRA_PATHS.update({
 "B18": ["stage_a/core/tracker_core.py"],
 "D12'": ["stage_a/gateway/v038.py", "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py", "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py", "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py"],
 "D14": ["stage_a/tracker/registry_semantics.py", "stage_a/context/news_hub_v2.py", "tests/trk_stage_a/test_r44_d14_boundary.py"],
+"TR-06": ["tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py", "tests/trk_stage_a/mutation_sweep_r57_tr06.py", "stage_a/tracker/pipeline.py"],
+"TR-13": ["stage_a/fw/outcome_desk.py", "stage_a/gateway/outcome_series.py", "stage_a/gateway/binding_registry.py", "stage_a/gateway/exact_content.py", "tests/trk_stage_a/test_r28_h3.py", "tests/trk_stage_a/test_r55_h1_binding_immutable.py",
+          "tests/trk_stage_a/test_r58_exact_content_pins.py", "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py", "tests/trk_stage_a/mutation_sweep_r58_exact_content.py"],
 "A07-2": ["docs/a07/A07_R44_R06_V240_RECORD.md", "docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md", "tools/r57_r06_pa_edit.py", "tests/trk_stage_a/test_r57_r06_pa_edit.py"],
 })
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
@@ -132,26 +137,32 @@ INSPECTED_13DEC = {
  "TR-12": ("ISOLATED_SYNTHETIC", "event_context_store has no owning caller; its ports are caller-supplied and held by D13 (R54 reading; 13 Dec screen: referenced, not called, by news_hub_v2)."),
  "D2": ("ISOLATED_SYNTHETIC", "security/principals has no non-test reference (13 Dec screen). Appointment of the principal set is an Owner act."),
  "D1": ("INJECTED_UNBOUND", "construction_binding is a prepared wrapper whose `installed` is always False; the production default of the governed construction authority refuses (13 Dec read of the module header and tracker_component/__init__). Principal and source admission held."),
+ "TR-13": ("INJECTED_UNBOUND", "13 Dec symbol trace: OutcomeSeriesDesk.register_h1 (-> TypedH1.correlation -> ConsumerBindingRecord) and OutcomeSeriesDesk.request have NO non-test caller of those names; TypedH1 is constructed by no non-test code; the only non-test construction of the desk is Composition.outcome_desk() (tracker/composition.py:443) with the gateway alone, so its currentness, ledgers and issuer ports are bound nowhere, and Composition is itself never constructed by non-test code. H3 evaluation (gateway/outcome_series.evaluate) is reached only through that desk. R58 (13 Dec): ONE exact content rule now governs the H1/H2 pin, replay, readback, TypedH1 equality/hash, FinalBindingRegistry payload, desk pin check and the issued-package readback (tests test_r58_*). Held: CBID issuer, H1/H3 field instances, D13 byte codec."),
  "A07-1": ("OUT_OF_GRAPH_ONLY", "tools/a07_r47_member_reconcile.py is an out-of-graph reconciliation tool with tests/trk_stage_a/test_r47_member_reconcile.py; no Tracker runtime caller by design. Per-qualifier confirmation against D22/D24/D26 is a Manager/ML-source-owner act."),
  "A07-2": ("DOCUMENTARY_PLUS_CANDIDATE_TOOL", "Two documents plus the existing proposal-only candidate tools/r57_r06_pa_edit.py with tests/trk_stage_a/test_r57_r06_pa_edit.py. LIMITS: the real-bytes test runs only when R06_ORIGINAL and R06_CASES point at the original V240 files (the single hosted skip); no original file was searched for or supplied; the tool incorporates nothing, edits no Drive object and appoints no one. Governed R06 reconciliation and readback are Manager acts."),
 }
 PRODUCTION_BINDING = "13 Dec: non-test code constructs TrackerPipeline once (ops/separated_handlers.py, simulation=True, no optional port, drives _accept only) and never constructs Composition. So every ENTRY_REACHABLE_CALL_SITE is a static call site under an entry that production does not bind; none is proof of runtime invocation."
 
-AUTO_CLASS = {"ENTRY_REACHABLE_CALL_SITE": "RUNTIME_ENTRY_CALL_SITE", "PARTIAL_ENTRY_REACHABLE_CALL_SITE": "RUNTIME_ENTRY_CALL_SITE_PARTIAL", "DISCONNECTED_GRAPH_CHAIN": "DISCONNECTED",
-              "NO_NON_TEST_GRAPH_REFERENCE": "ISOLATED_SYNTHETIC", "NO_EVIDENCE": "NO_EVIDENCE", "OUT_OF_GRAPH_ONLY": "OUT_OF_GRAPH_ONLY", "DOCUMENTARY_ONLY": "DOCUMENTARY"}
+AUTO_CLASS = {"ENTRY_REACHABLE_CALL_SITE": "RUNTIME_ENTRY_CALL_SITE", "PARTIAL_ENTRY_REACHABLE_CALL_SITE": "RUNTIME_ENTRY_CALL_SITE_PARTIAL", "CALLED_ONLY_FROM_UNREACHED_MODULES": "CALLED_ONLY_FROM_UNREACHED_MODULES",
+              "REFERENCED_NOT_CALLED_NOT_PROVEN_DISCONNECTED": "REFERENCED_NOT_CALLED_NOT_PROVEN_DISCONNECTED", "NO_NON_TEST_GRAPH_REFERENCE": "NO_NON_TEST_MODULE_REFERENCE", "NO_EVIDENCE": "NO_EVIDENCE", "OUT_OF_GRAPH_ONLY": "OUT_OF_GRAPH_ONLY", "DOCUMENTARY_ONLY": "DOCUMENTARY"}
 WIRING_NOTE = {"RUNTIME_ENTRY_CALL_SITE": "a static call site under an entry that production does not bind (PRODUCTION_BINDING)", "RUNTIME_ENTRY_CALL_SITE_PARTIAL": "some modules have a static call site under an unbound entry; the others have none",
-               "DISCONNECTED": "call sites exist only in modules the entries cannot reach", "ISOLATED_SYNTHETIC": "exercised by tests only", "INJECTED_UNBOUND": "a port/opt-in constructor exists and no non-test code binds it",
-               "NO_EVIDENCE": "no code pointer exists, so there is nothing to wire", "OUT_OF_GRAPH_ONLY": "a tool outside the runtime graph", "DOCUMENTARY": "documents only"}
+               "CALLED_ONLY_FROM_UNREACHED_MODULES": "name-matched call sites exist only in modules the entries cannot reach (static; not proof of runtime absence)",
+               "REFERENCED_NOT_CALLED_NOT_PROVEN_DISCONNECTED": "the module is only imported or referenced by other non-test modules; a call through an instance, a parameter or a string dispatch is invisible to this screen, so DISCONNECTED is NOT claimed (see symbol_trace_13dec)",
+               "NO_NON_TEST_MODULE_REFERENCE": "no non-test module imports or references it (module level); exercised by tests only",
+               "NAMED_SYMBOLS_NO_NON_TEST_CALLER": "every symbol the row names has NO call of that name in any non-test file (firm negative for direct static calls; reflection or dynamic dispatch would be invisible)",
+               "ISOLATED_SYNTHETIC": "exercised by tests only", "INJECTED_UNBOUND": "a port/opt-in constructor exists and no non-test code binds it", "DISCONNECTED": "call sites only in modules the entries cannot reach",
+               "NO_EVIDENCE": "no code pointer exists, so there is nothing to wire", "OUT_OF_GRAPH_ONLY": "a tool outside the runtime graph", "DOCUMENTARY": "documents only",
+               "DOCUMENTARY_PLUS_CANDIDATE_TOOL": "documents plus an out-of-graph proposal-only candidate tool; no Tracker runtime caller by design; the real-bytes test needs the original V240 files (not supplied)"}
 
 ENTRY_MODULES = ("stage_a.tracker.pipeline", "stage_a.tracker.composition")
-def screen(files):
+def screen(files, root=ROOT):
     """13 Dec reconciliation (amended): a deterministic STATIC symbol/caller screen over stage_a (AST; nothing is executed). It answers only where a name from a module is CALLED or REFERENCED in other
     non-test stage_a code, and whether that other module is reachable by imports from the owning entry modules. A call site is not an invocation, an import is not a call, and a runtime-composed
     caller is invisible to it. Returns (reached, module_of_path, kind_of_module, callers_of_module)."""
     import ast
     mods = {f[:-3].replace("/", "."): f for f in files if f.startswith(("stage_a/", "tracker_component/")) and f.endswith(".py")}
     mods = {(m[:-9] if m.endswith(".__init__") else m): f for m, f in mods.items()}
-    tree = {m: ast.parse(open(f).read()) for m, f in mods.items()}
+    tree = {m: ast.parse((pathlib.Path(root) / f).read_text()) for m, f in mods.items()}
     def binds(m):
         f = mods[m]; pkg = m if f.endswith("__init__.py") else m.rsplit(".", 1)[0]; out = {}
         for n in ast.walk(tree[m]):
@@ -212,24 +223,29 @@ def row_screen(code_paths, unresolved, reached, mod_of, kind):
         good = {"IS_OWNING_ENTRY", "ENTRY_REACHABLE_CALL_SITE"}
         if all(k in good for k in mk): cls = "ENTRY_REACHABLE_CALL_SITE"
         elif any(k in good for k in mk): cls = "PARTIAL_ENTRY_REACHABLE_CALL_SITE"
-        elif "NON_REACHED_CALL_SITE" in mk or "REFERENCED_NOT_CALLED" in mk: cls = "DISCONNECTED_GRAPH_CHAIN"
+        elif "NON_REACHED_CALL_SITE" in mk: cls = "CALLED_ONLY_FROM_UNREACHED_MODULES"
+        elif "REFERENCED_NOT_CALLED" in mk: cls = "REFERENCED_NOT_CALLED_NOT_PROVEN_DISCONNECTED"
         else: cls = "NO_NON_TEST_GRAPH_REFERENCE"
     return path_kind, reach, cls, detail
 
-def receipt_of(tests, rc):
-    """Dated receipt from tools/r57_row_receipts_13dec.json: sums the recorded per-file counts; a file the run did not collect (a sweep or harness script) or an absent record is NAMED, never counted as success."""
+RECEIPTS = ROOT / "tools" / "r57_row_receipts_13dec.json"; RAW_REPORT = ROOT / "tools" / "evidence" / "r57_row_receipts_13dec.junit.xml"
+def receipt_of(tests, rc, stale=()):
+    """Dated receipt from tools/r57_row_receipts_13dec.json (validated against the raw JUnit report by tools/r57_row_receipts.py): sums the recorded per-file counts. A pointer that is not a collected test file (a sweep or harness script, a README) or has no record is NAMED, never counted;
+    a file whose recorded blob no longer matches this checkout, or a code digest that differs, is named STALE."""
     if not tests: return "NO_TEST_POINTER"
     ok = [rc["files"][t] for t in tests if t in rc["files"]]; miss = [t.rsplit("/", 1)[-1] for t in tests if t not in rc["files"]]
     txt = "%d passed, %d skipped, %d failed (%d files) at %s on %s" % (sum(x["passed"] for x in ok), sum(x["skipped"] for x in ok), sum(x["failed"] for x in ok), len(ok), rc["runtime_head"][:8], rc["date"])
-    return txt + ("; NOT_A_COLLECTED_TEST_FILE or no record: " + ",".join(miss) if miss else "")
+    st = [w for w in stale if w == "CODE_DIGEST_DIFFERS" or w.split(":", 1)[-1] in tests]
+    return txt + ("; NOT_A_COLLECTED_TEST_FILE or no record: " + ",".join(miss) if miss else "") + ("; RECEIPT_STALE: " + ",".join(st) if st else "")
 
-def main(write=True):
-    files = subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.split("\n")
+def main(write=True, root=ROOT):
+    files = subprocess.run(["git", "ls-files"], capture_output=True, text=True, cwd=root).stdout.split("\n")
     py = [f for f in files if f.endswith(".py")]
     dirs = {f.rsplit("/", 1)[0] for f in files if "/" in f}
     base = collections.defaultdict(list)
     for f in py: base[f.rsplit("/", 1)[-1]].append(f)
-    reached, mod_of, kind = screen(files); rc = json.load(open("tools/r57_row_receipts_13dec.json"))
+    reached, mod_of, kind = screen(files, root); rc = json.load(open(pathlib.Path(root) / "tools" / "r57_row_receipts_13dec.json")); stale = RR.staleness(rc, root)
+    idx = ST.build(files, root)
     raw = list(csv.DictReader(open(DOC + "TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv")))[:62]
     ft = {}
     for l in open(DOC + "TRK-STAGE-A-R57-FINISH-TRACE.md").read().splitlines():
@@ -279,6 +295,18 @@ def main(write=True):
         elif disp == "OPEN_SEMANTIC_GAPS_PORTS_ONLY": present = "PORTS_ONLY"
         else: present = "CANDIDATE_ONLY"
         holds = H[k][0]
+        rs = row_screen(code, unres, reached, mod_of, kind)
+        trs = [dict(ST.trace(idx, f_, q_), kind=k_, line=l_) for f_, q_, k_, l_ in idx["defs"] if f_ in code]; short = lambda q: q.split(".")[-1]
+        toks = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{4,}", subparts)); named = [t for t in trs if short(t["symbol"]) in toks]
+        named13 = "; ".join("%s: %s non-test caller file(s)%s, %d test file(s)%s" % (t["symbol"], len(t["nontest_caller_files"]), " (" + ",".join(c.rsplit("/", 1)[-1] for c in t["nontest_caller_files"][:3]) + ")" if t["nontest_caller_files"] else "", len(t["test_files"]), ", unbound ports " + ",".join(t["unbound_ports"]) if t["unbound_ports"] else "") for t in named[:6]) or "-"
+        sym13 = ST.summary(trs)
+        if k in INSPECTED_13DEC: cls13, ev13, basis13 = INSPECTED_13DEC[k][0], INSPECTED_13DEC[k][1], "HAND_INSPECTED_13DEC"
+        else:
+            cls13 = AUTO_CLASS.get(rs[2], "MIXED_OR_UNTYPED:" + rs[2])
+            if named and all(not t["nontest_caller_files"] and not t["same_file_call"] for t in named): cls13 = "NAMED_SYMBOLS_NO_NON_TEST_CALLER"
+            ev13 = "AST screen + symbol trace (name match; no execution; see symbol_trace_13dec and named_symbols_13dec); %s" % WIRING_NOTE.get(cls13, "MIXED_OR_UNTYPED")
+            basis13 = "AST_SCREEN_PLUS_SYMBOL_TRACE_13DEC" if trs else "AST_SCREEN_ONLY"
+        WIRING_NOTE.setdefault(cls13, "MIXED_OR_UNTYPED: " + cls13)
         out.append(dict(row=k, queue_status_history=r["status"] if k != "D11" else "SOURCE_SUPPLIED", finish_trace_disposition=disp,
             implemented_candidate_subparts_present=present, implemented_candidate_subparts=subparts, code_paths_at_head=";".join(code),
             test_files_at_head=";".join(tests), unresolved_symbol_files=";".join(unres),
@@ -286,14 +314,22 @@ def main(write=True):
             hold_manager_act="Y" if "M" in holds else "", hold_owner_appointment="Y" if "W" in holds else "",
             missing_input_or_decision_summary=H[k][3], missing_input_or_decision_full=fix(f[4]), responsible_role=H[k][1],
             next_dependency=H[k][2], step3_group=f[5], reconciliation_note=NOTES.get(k, ""), queue_current_status_8Dec_history=r["current_status_8Dec"] if k != "D11" else "",
-            **dict(zip(("path_kind_13dec", "graph_reach_13dec", "caller_screen_13dec", "caller_screen_detail_13dec"), row_screen(code, unres, reached, mod_of, kind))),
-            caller_class_13dec=(INSPECTED_13DEC[k][0] if k in INSPECTED_13DEC else AUTO_CLASS.get(row_screen(code, unres, reached, mod_of, kind)[2], "MIXED_OR_UNTYPED:" + row_screen(code, unres, reached, mod_of, kind)[2])),
-            caller_evidence_13dec=(INSPECTED_13DEC[k][1] if k in INSPECTED_13DEC else "AST screen only (see caller_screen_detail_13dec); %s" % WIRING_NOTE.get(AUTO_CLASS.get(row_screen(code, unres, reached, mod_of, kind)[2], ""), "untyped")),
-            inspection_basis_13dec="HAND_INSPECTED_13DEC" if k in INSPECTED_13DEC else "AST_SCREEN_ONLY",
-            test_receipt_13dec=receipt_of(tests, rc),
-            remaining_work_13dec=("INPUT/DECISION: %s | WIRING: %s" % (H[k][3], WIRING_NOTE.get(INSPECTED_13DEC[k][0] if k in INSPECTED_13DEC else AUTO_CLASS.get(row_screen(code, unres, reached, mod_of, kind)[2], ""), "untyped"))),
+            **dict(zip(("path_kind_13dec", "graph_reach_13dec", "caller_screen_13dec", "caller_screen_detail_13dec"), rs)),
+            caller_class_13dec=cls13, caller_evidence_13dec=ev13, inspection_basis_13dec=basis13, symbol_trace_13dec=sym13, named_symbols_13dec=named13,
+            test_receipt_13dec=receipt_of(tests, rc, stale),
+            remaining_work_13dec=("INPUT/DECISION: %s | WIRING: %s" % (H[k][3], WIRING_NOTE[cls13])),
             lanes_13dec="+".join(n for n, f in (("SOURCE_OR_SPEC_DECISION", "S"), ("MANAGER_ASSURANCE_OR_RECORDING", "M"), ("OWNER_POLICY_OR_APPOINTMENT", "W"), ("OPERATIONAL_QUALIFICATION", "O")) if f in holds) or "NO_HOLD_RECORDED"))
+    by_file = collections.defaultdict(list)
+    for o in out:
+        for f_ in [x for x in o["code_paths_at_head"].split(";") if x]: by_file[f_].append(o["row"])
+    sym_rows = []
+    for f_, q_, k_, l_ in idx["defs"]:
+        if f_ not in by_file: continue
+        t = ST.trace(idx, f_, q_)
+        sym_rows.append(dict(owning_path=f_, rows=";".join(by_file[f_]), symbol=q_, kind=k_, line=l_, nontest_caller_files=";".join(t["nontest_caller_files"]), same_file_call="Y" if t["same_file_call"] else "", test_file_count=len(t["test_files"]), test_files_first3=";".join(t["test_files"][:3]), unbound_optional_ports=",".join(t["unbound_ports"])))
     if write:
+        with open(DOC + "TRK-STAGE-A-R57-SYMBOL-TRACE.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(sym_rows[0].keys()), lineterminator="\n"); w.writeheader(); w.writerows(sym_rows)
         with open(DOC + "TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.csv", "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(out[0].keys()), lineterminator="\n"); w.writeheader(); w.writerows(out)
     return out

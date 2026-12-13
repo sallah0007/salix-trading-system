@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from ..errors import Refusal
 from ..gateway import outcome_series as H
+from ..gateway.exact_content import same as _same_content, exact_equal
 from ..gateway.contracts import Binding
 HELD_FIELDS = ("SEGMENT_REF", "KNOWABLE_AT", "ADMISSIBILITY_STATE")
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ class OutcomeSeriesDesk:
         old = self._h1.get(cbid)
         if old is not None and old != h1: raise Refusal(cbid, code="CONSUMER_BINDING_H1_CONTENT_IMMUTABLE")           # one final immutable binding per CBID in this desk; a second payload is refused unless identical
         pin = getattr(self._g, "final_store", None) and self._g.final_store.pin_of(identity)
-        if pin and isinstance(pin[-1], dict) and "H1" in pin[-1] and pin[-1]["H1"] != json.loads(json.dumps(h1.thaw(), sort_keys=True)): raise Refusal(cbid, code="CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE")   # and it must be the H1 the window identity was resolved with (durable pin, survives restart)
+        if pin and isinstance(pin[-1], dict) and "H1" in pin[-1] and not _same_content(pin[-1]["H1"], h1.thaw()): raise Refusal(cbid, code="CONSUMER_BINDING_H1_NOT_THE_RESOLVED_ONE")   # and it must be the H1 the window identity was resolved with (durable pin, survives restart)
         reg = getattr(self._g, "binding_registry", None)
         if reg is not None: reg.register(h1)                                                                      # the ONLY registry effect, after all validation; a conflicting final refuses here and leaves the desk unchanged
         self._cb[rec.consumer_binding_id] = rec; self._by_req[rec.request_id] = rec.consumer_binding_id; self._h1[cbid] = h1; return rec
@@ -78,7 +79,7 @@ class OutcomeSeriesDesk:
             self.last_currentness_held = _ch
         old = self._r.get(request_id)
         if old is not None:
-            if old[0] != pkg: raise Refusal(request_id, code="OUTCOME_REQUEST_IMMUTABLE")
+            if not exact_equal(old[0], pkg): raise Refusal(request_id, code="OUTCOME_REQUEST_IMMUTABLE")      # R58: exact content, not Python ==
             return old[1]
         out = OutcomeReturn(request_id, pkg.consumer_binding_id, pkg.series_id, pkg.outcome_package_hash, H.evaluate(pkg, ctx))
         self._r[request_id] = (pkg, out); return out

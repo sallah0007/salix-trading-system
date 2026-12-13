@@ -6,6 +6,7 @@ Restart level: in-memory in one process. A fresh issuer holds NOTHING (it never 
 from ..errors import Refusal
 from . import consumer_request as CR
 from . import contracts as G
+from .exact_content import exact_equal
 import copy as _copy
 import dataclasses, json
 from . import request_basis as RBM
@@ -405,15 +406,15 @@ class ResponseIssuer:
         if consumer_id != m.consumer: raise Refusal(repr(consumer_id), code="CONSUMER_RESPONSE_FOREIGN_CONSUMER")
         if not (isinstance(context, dict) and set(context) == {"build", "run", "attempt", "policy"}): raise Refusal("context", code="CONSUMER_RESPONSE_CONTEXT_NOT_SUPPLIED_HELD")
         for f in ("build", "run", "attempt", "policy"):
-            if context[f] != getattr(m, f): raise Refusal(f, code="CONSUMER_RESPONSE_CONTEXT_MISMATCH:" + f.upper())
-        if package != pkg: raise Refusal(request_id, code="CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")
+            if not exact_equal(context[f], getattr(m, f)): raise Refusal(f, code="CONSUMER_RESPONSE_CONTEXT_MISMATCH:" + f.upper())
+        if not exact_equal(package, pkg): raise Refusal(request_id, code="CONSUMER_RESPONSE_PACKAGE_NOT_THE_ISSUED_ONE")      # R58: exact content (an alias such as query_asof 15.0 / True is not the issued package)
         self._check_recorded(m, pins, self._mixed.get(request_id))      # G4: readback re-derives the view's vintage classification from the PINNED outcomes and compares it to the declaration recorded at issue
         sel = selected_policy(list(pins.values()), pkg.resolver_policy); xr = sel if self._pstat.get(request_id) == GOVERNED_EXACT else None
         CR.check_response(m, pkg, **self._kw(m, xr))
         if self._full(m):                                         # re-derive every p321 field from the PINNED outcomes + the CURRENT gateway watermark and compare to the issued package
             now = self._fields(m, [(k, o.entry) for k, o in pins.items() if isinstance(o, G.Binding)], pkg.resolver_policy, xr); ec = self._event_context(m)
             for f, v in now.items():
-                if f != "watermarks" and getattr(pkg, f) != v: raise Refusal(f, code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:" + f.upper())
+                if f != "watermarks" and not exact_equal(getattr(pkg, f), v): raise Refusal(f, code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:" + f.upper())
             if (pkg.event_context, pkg.coverage_state) != ec: raise Refusal("event_context", code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:EVENT_CONTEXT")
         for k, o in pins.items():
             now = self._outcome(subs[k], m.consumer)

@@ -4,6 +4,7 @@ CONSUMER_BINDING_ID (H1, package field) and MANIFEST_OR_DATASET_BINDING_ID (fina
 carry it CANNOT be correlated to a final-resolution identity: `correlation()` refuses (HELD; never derived from the CBID). Who issues H1 is the Gateway per the contract; this module issues nothing, appoints no principal and defines no byte encoding (D13)."""
 from types import MappingProxyType
 from ..errors import Refusal
+from .exact_content import snapshot, canon
 from .v038 import check_h1, check_binding_matches_identity, h1_is_ml
 
 
@@ -14,18 +15,19 @@ def _freeze(x):
 
 
 class TypedH1:
-    __slots__ = ("_f",)
+    __slots__ = ("_f", "_c")
     def __init__(self, fields: dict, decision_window: bool = True):
         if not isinstance(fields, dict): raise Refusal(type(fields).__name__, code="H1_RECORD_NOT_A_MAPPING")
-        d = fields                                                       # read only here: _freeze below builds NEW nested containers, so nothing aliases the caller's dict
+        try: d = snapshot(fields)                                        # R58: ONE exact snapshot of the caller's dict; every later read (check, freeze, hash) is of THIS copy, so nothing aliases or can change under us. Unsupported values refuse here, before any use
+        except Refusal as e: raise Refusal(e.args[0] if e.args else "", code="H1_RECORD_VALUE_UNSUPPORTED")
         check_h1(d, decision_window)                                    # presence, vocabulary, class mismatch, ML applicability: the existing checker, unchanged
         for k in ("CONSUMER_BINDING_ID", "CONSUMER_ID", "REQUEST_ID"):
             if not (isinstance(d[k], str) and d[k]): raise Refusal(k, code="H1_ID_FIELD_NOT_A_NONEMPTY_STRING")
-        object.__setattr__(self, "_f", _freeze(d))
+        object.__setattr__(self, "_f", _freeze(d)); object.__setattr__(self, "_c", canon(d))
     def __setattr__(self, k, v): raise Refusal(k, code="H1_RECORD_IMMUTABLE")
     def __delattr__(self, k): raise Refusal(k, code="H1_RECORD_IMMUTABLE")
-    def __eq__(self, o): return isinstance(o, TypedH1) and self.thaw() == o.thaw()
-    def __hash__(self): return hash(repr(sorted(self.thaw().items(), key=lambda kv: kv[0])))
+    def __eq__(self, o): return isinstance(o, TypedH1) and self._c == o._c      # R58: exact type-preserving content (1 != True != 1.0, 0.0 != -0.0): equality, hash and the registry's stored bytes now agree
+    def __hash__(self): return hash(self._c)
     @property
     def fields(self): return self._f
     def thaw(self):
