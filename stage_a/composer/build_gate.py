@@ -16,8 +16,8 @@ BUILD_BOUND = ("CANDIDATE_IDENTITY", "EXPECTED_DELIVERY_CONTRACT", "OUTCOME_INFO
 
 def accept_build_start(claims, order_id, build_request: dict) -> dict:
     if type(order_id) is not str or not order_id: raise Refusal(type(order_id).__name__, code="COMPOSER_BUILD_NEEDS_TRACKER_ORDER_ID")       # an order OBJECT is not an order
-    if not hasattr(claims, "verified_order"): raise Refusal(type(claims).__name__, code="COMPOSER_BUILD_NEEDS_CLAIM_AUTHORITY")
-    try: o = claims.verified_order(order_id)
+    if not hasattr(claims, "verified_open_order"): raise Refusal(type(claims).__name__, code="COMPOSER_BUILD_NEEDS_CLAIM_AUTHORITY")      # fail closed: an authority that cannot verify AND state-check at one basis cannot start a build
+    try: o = claims.verified_open_order(order_id)      # ONE pinned basis for anchor/revocation/grant/expiry AND lifecycle (read-time validation only; this gate starts no build and is not an atomic admission proof)
     except ClaimRefusal as e: raise Refusal(order_id, code="COMPOSER_BUILD_WITHOUT_TRACKER_ORDER" if e.code == "NO_ORDER" else "COMPOSER_BUILD_ORDER_NOT_VERIFIED:" + e.code)
     cons = o.constraints
     if cons is None: raise Refusal(order_id, code="COMPOSER_BUILD_ORDER_CARRIES_NO_CONSTRAINTS")

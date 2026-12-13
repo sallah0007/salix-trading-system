@@ -33,8 +33,8 @@ def check_shape(b):
     if type(b) is not RequestBasis: return RequestBasis(held="REQUEST_BASIS_NOT_A_REQUEST_BASIS")
     if b.held: return b
     bad = None
-    if b.mode not in MODES: bad = "REQUEST_BASIS_MODE_UNKNOWN"
-    elif b.causal_origin not in CAUSAL_ORIGINS: bad = "REQUEST_BASIS_CAUSAL_ORIGIN_UNKNOWN"
+    if type(b.mode) is not str or b.mode not in MODES: bad = "REQUEST_BASIS_MODE_UNKNOWN"      # R60: exact str (a forged-equality object is not a known mode)
+    elif type(b.causal_origin) is not str or b.causal_origin not in CAUSAL_ORIGINS: bad = "REQUEST_BASIS_CAUSAL_ORIGIN_UNKNOWN"
     elif any(r is not None and type(r) is not Ref for r in (b.source_vintage_ref, b.causal_policy_ref, b.second_causal_policy_ref)): bad = "REQUEST_BASIS_REF_MALFORMED"
     elif type(b.query) is not str or (b.purpose is not None and (type(b.purpose) is not str or not b.purpose)): bad = "REQUEST_BASIS_QUERY_MALFORMED"
     return RequestBasis(held=bad) if bad else b

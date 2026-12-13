@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Optional, Tuple
 from ..errors import Refusal, IntegrityFailure
+from .exact_content import exact_equal
 from ..schema import objects as O
 from . import binding as B
 from ..schema.encoding import Ref, CodeTables
@@ -89,6 +90,15 @@ class SettlementPolicy:
     """SUPPLIED operational inputs (tests use clearly labelled synthetic values): S = versioned settlement delay; certified_max_visibility_lag = the lag S is certified to cover (None = no certification supplied: the Gateway holds, it never assumes one)."""
     settlement_delay: int; certified_max_visibility_lag: Optional[int] = None
     historical_policy: Optional[Callable] = field(default=None, compare=False, repr=False)      # BATCH 104: OPTIONAL owning-source port `historical_policy(receipt_time) -> (S, certified lag, rules revision)`: the policy that was in force AT a recorded receipt time. Used ONLY for an admission whose original basis was not recorded (certification gap, earlier layout); absent/None/raising/malformed = the window is HELD, a newly supplied policy is never assumed to have been in force. SYNTHETIC in tests
+    expected_basis: Optional[tuple] = field(default=None, compare=False, repr=False)      # R57 D16: (unit, clock_domain) the OWNING source expects; set ONLY by `certified`. When set, a historical answer must be a certified record under the same basis (a bare tuple holds). Never defaulted.
+    certification_ref: Optional[str] = field(default=None, compare=False, repr=False)      # R57 D16: certifier/evidence labels of the record wiring validated (audit label only; NOT stored in any basis)
+    @classmethod
+    def certified(cls, cert, *, expected_unit, expected_clock_domain, historical_policy=None):
+        """BOUNDED CONSTRUCTOR (R57 D16): validates SUPPLIED certification metadata when the policy is BUILT and makes historical recovery under THIS policy require a certified record. It is NOT universal certification: `set_settlement_authority` still accepts any exact `SettlementPolicy`, so a plain policy keeps its accepted Step 1 behaviour (bare-tuple history, no metadata), the stored basis is the unchanged 4-tuple (no source defines a byte layout for certification metadata), no certifier or delay is qualified here, and no production caller wires either form."""
+        """R57 D16: build the policy from a SUPPLIED certification record. Missing/incomplete/mismatched metadata raises (fail-closed at wiring: the Gateway then has no policy and holds fresh windows as SETTLEMENT_NOT_WIRED_HELD). No value, unit, clock or certifier is defined or defaulted here; a supplied record is not qualified."""
+        from .settlement_certification import validate_certification
+        validate_certification(cert, expected_unit, expected_clock_domain)
+        return cls(cert.settlement_delay, cert.certified_max_visibility_lag, historical_policy, (expected_unit, expected_clock_domain), cert.certifier_ref + " | " + cert.evidence_ref)
 
 @dataclass(frozen=True)
 class AdmissionFacts:
@@ -168,6 +178,8 @@ class EraDisclosurePolicy:
     contract_ref: object; availability_material: bool
 ERAS = ("LIVE", "BACKFILL")      # labelled FIXTURE vocabulary of the per-row era marking (the Contract names backfill-era and live-era values; it defines no enum)
 
+H2_PINNED_KEYS = ("CONSUMER_BINDING_ID", "CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "REQUESTED_WINDOW_START", "REQUESTED_WINDOW_END", "EVENT_RECORD_REFS", "AVAILABLE_ASOF",
+                  "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")      # == v038.H2_REQUIRED + the four optional pinned keys (pinned by a test)
 class SimulatedGateway:
     """Resolves dependencies at a consumer fence and stores each outcome ONCE (G4 idempotent, G5/G6 immutable)."""
     def __init__(self, tables: CodeTables, status, watermark: int = 0, allow_uncommitted_status: bool = False, health_source=None, allow_shape_only_health: bool = False, allow_simulation_status: bool = False):
@@ -566,19 +578,40 @@ class SimulatedGateway:
     def _context_pin(request_id, identity, fence, h1, h2, alias_of=None):
         """Pair-validate and reduce the Event/Context delivery to its stable governing fields. A caller cannot supply an H2 without its H1, an H1 requesting context without an H2, or a stray H2; the binding, consumer, REQUEST_ID and cutoff must be the ones this window is resolved with. Candidate/unadmitted: nothing here proves the stored facts or any provider."""
         from . import v038 as V
+        from .exact_content import same
         if h1 is None: raise Refusal(request_id, code="CONTEXT_H2_WITHOUT_H1_BINDING")
-        if not isinstance(h1, dict): h1 = h1.thaw() if hasattr(h1, "thaw") else None
-        if h1 is None: raise Refusal(request_id, code="CONTEXT_H1_NOT_A_RECORD")
+        h1 = SimulatedGateway._snap_h1(request_id, h1); h2 = SimulatedGateway._snap_h2(request_id, h2)      # R58: ONE exact snapshot of each supplied record; every check and the pin below read THESE copies (a caller mutating its own object, or a view that changes between reads, cannot make the check and the pin differ). Unsupported values refuse here.
         V.check_h1(h1); V.check_binding_matches_identity(h1, identity)
         if h1["REQUEST_ID"] != (alias_of or request_id): raise Refusal("%r!=%r" % (h1["REQUEST_ID"], alias_of or request_id), code="CONTEXT_H1_REQUEST_ID_DIFFERS")      # a separately correlated alias request presents the ORIGINAL unchanged H1, which names the ORIGINAL request; the H1 itself is never changed
         V.check_h2_applicability(h1, h2)
-        try: h1c = json.loads(json.dumps(h1, sort_keys=True))                    # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; JSON-friendly copy, no aliasing
-        except (TypeError, ValueError): raise Refusal(request_id, code="CONTEXT_H1_CONTENT_NOT_PINNABLE")
+        h1c = h1                                                                 # E09-M1: the FULL H1 content (every field, incl. PACKAGE_HASH / FINAL_PACKAGE_HASH / BOUND_PAYLOAD_OR_PACKAGE_ID) is pinned with the identity; the exact snapshot (no aliasing, types preserved)
         if h2 is None: return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "CONTEXT": None, "H1": h1c}
-        if h2["AVAILABLE_ASOF"] != fence: raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], fence), code="CONTEXT_CUTOFF_DIFFERS_FROM_RESOLUTION_FENCE")
-        keys = V.H2_REQUIRED + ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")
-        return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "H1": h1c, "CONTEXT": {k: (list(h2[k]) if isinstance(h2.get(k), (list, tuple)) else h2.get(k)) for k in keys}}
+        if V._ne(h2["AVAILABLE_ASOF"], fence): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], fence), code="CONTEXT_CUTOFF_DIFFERS_FROM_RESOLUTION_FENCE")
+        return {"CONSUMER_BINDING_ID": h1["CONSUMER_BINDING_ID"], "H1": h1c, "CONTEXT": {k: h2.get(k) for k in H2_PINNED_KEYS}}
 
+    @staticmethod
+    def _snap_h1(request_id, h1):
+        from .exact_content import snapshot
+        if not isinstance(h1, dict): h1 = h1.thaw() if hasattr(h1, "thaw") else None
+        if h1 is None: raise Refusal(request_id, code="CONTEXT_H1_NOT_A_RECORD")
+        if type(h1) is not dict: raise Refusal(type(h1).__name__, code="H1_FIELDS_NOT_EXACT_DICT")
+        try: return snapshot(h1)
+        except Refusal: raise Refusal(request_id, code="CONTEXT_H1_CONTENT_NOT_PINNABLE")
+    @staticmethod
+    def _snap_h2(request_id, h2):
+        """the pinned H2 keys only (what the pin records and the checks read), snapshot once; unsupported values refuse."""
+        from .exact_content import snapshot
+        if h2 is None: return None
+        if not isinstance(h2, dict): raise Refusal(request_id, code="CONTEXT_H2_NOT_A_RECORD")
+        try: return {k: snapshot(h2[k]) for k in H2_PINNED_KEYS if k in h2}
+        except Refusal: raise Refusal(request_id, code="CONTEXT_H2_CONTENT_NOT_PINNABLE")
+
+    def _pin_first_arrival(self, identity, gov, facts):
+        """R58: write the first arrival's governing pin. A TECHNICAL write failure leaves the arrival pending, as before (the next attempt retries). A pin that exists with DIFFERENT exact content means another concurrent first writer won: that is a refusal of THIS call, never a swallowed pending answer."""
+        try: self.final_store.set_pin(identity, gov, facts)
+        except Refusal as e:
+            if e.code == "RESOLUTION_IDENTITY_PARAMETERS_DIFFER": raise
+        except Exception: pass
     def _alias_refusal(self, request_id, identity, alias_of, pending=False):
         """explicit request-alias association: `alias_of` (the ORIGINAL request the unchanged H1 names) and `request_id` must be issued to the SAME final identity; `pending` = the alias request is being resolved now (resolve_window associates it)."""
         fs = self.final_store; cid = getattr(identity, "consumer_id", None)
@@ -588,6 +621,7 @@ class SimulatedGateway:
         return None
     def context_readback(self, request_id, identity, h1, h2, alias_of_request_id=None):
         """R55: consumer-side READBACK of the Event/Context pin the Gateway's final store holds for this identity. Returns blockers (empty = the H1+H2 the consumer presents are exactly the ones this identity was resolved with). It reads the pin only: no raw store read, no resolver call, no re-evaluation. A legacy (no-context) identity, an unpinned identity, a missing/stray/mismatched H2 or an H1 that does not belong to this request all block."""
+        from .exact_content import same
         fs = self.final_store
         if fs is None: return ("CONTEXT_FINAL_STORE_NOT_CONFIGURED",)
         pin = fs.pin_of(identity)
@@ -600,7 +634,8 @@ class SimulatedGateway:
             if bad: return ("CONTEXT_" + bad,)
         try: exp = self._context_pin(request_id, identity, None if h2 is None else h2.get("AVAILABLE_ASOF"), h1, h2, alias_of_request_id)
         except Refusal as e: return ("CONTEXT_" + e.code,)
-        return () if pin[-1] == exp else ("CONTEXT_NOT_THE_RESOLVED_ONES",)
+        try: return () if same(pin[-1], exp) else ("CONTEXT_NOT_THE_RESOLVED_ONES",)      # R58: exact type-preserving content, never Python == (1 == True == 1.0)
+        except Refusal: return ("CONTEXT_NOT_THE_RESOLVED_ONES",)
     def resolve_window(self, request_id: str, identity, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int, fence: int, health,
                        require_current: bool = True, data_vintage_mode: Optional[str] = None, observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None,
                        consumer_h1=None, context_h2=None, alias_of_request_id=None, request_basis=None, second_mode=None):
@@ -610,6 +645,8 @@ class SimulatedGateway:
         Candidate/simulation only: the store is the single-process FinalResolutionStore (D10); `resolve` (request-id keyed) is unchanged and does NOT use the final store."""
         if self.final_store is None: raise Refusal("no final store", code="GATEWAY_FINAL_RESOLUTION_STORE_NOT_CONFIGURED")
         if not isinstance(request_id, str) or not request_id: raise Refusal("request_id", code="GATEWAY_REQUEST_ID_INVALID")
+        from . import v038 as V
+        if consumer_h1 is not None: consumer_h1 = self._snap_h1(request_id, consumer_h1)      # R58: snapshot ONCE, before any admission/pin/effect; every later read in this call is of the snapshot (the H2 record is read exactly once, by `_context_pin`, which snapshots it)
         _mf = self._check_request_authority(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument)
         cid = getattr(identity, "consumer_id", None)
         from . import request_basis as RB
@@ -629,11 +666,18 @@ class SimulatedGateway:
                 bad = self._alias_refusal(request_id, identity, alias_of_request_id, pending=True)
                 if bad: raise Refusal(request_id, code=bad)
             gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2, alias_of_request_id)]
+            from .exact_content import snapshot as _wrapped      # R59: the WRAPPED representation (the whole governing list as pinned, compared, stored and read back), not only the H1 inside it, must be supported and round-trip BEFORE any admission, pin, registry or store effect
+            try: _wrapped(gov)
+            except Refusal: raise Refusal(request_id, code="CONTEXT_PIN_CONTENT_NOT_REPRESENTABLE")
         prior = self.final_store.pin_of(identity)
         if prior is not None and _synth and request_basis is None:      # Batch 108 re-review F1: a window ALREADY DECIDED under a legacy pin (before the unclassified-purpose hold existed) replays its stored outcome unchanged; a legacy pin with NO decided outcome still gets the hold
             _g0 = [x for x in gov if x != "REQUEST_BASIS:" + repr(basis)]
-            if prior == _g0 and self.final_store.outcome_for(identity) is not None: gov, basis, _mode_eval = _g0, None, data_vintage_mode
-        if prior is not None and prior != gov: raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
+            if not V._ne(prior, _g0) and self.final_store.outcome_for(identity) is not None: gov, basis, _mode_eval = _g0, None, data_vintage_mode
+        if prior is not None and V._ne(prior, gov): raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")      # R58: exact, type-preserving (a pinned 1 is not True/1.0, 0.0 is not -0.0)
+        _alt = [x for x in gov if x != "REQUEST_BASIS:" + repr(basis)] if (basis is not None and _synth and request_basis is None) else None
+        def _pin_ok(pin):      # R59: the SAME comparison as above, made against the pin as it is NOW (inside the store's serialized section), not as it was when this call began
+            if pin is None or not V._ne(pin, gov): return True
+            return _alt is not None and not V._ne(pin, _alt)
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
         _h1 = consumer_h1 if isinstance(consumer_h1, dict) else (consumer_h1.thaw() if hasattr(consumer_h1, "thaw") else None)
         _wctx = dict(manifest_or_dataset_binding_id=getattr(identity, "manifest_or_dataset_binding_id", None), scope=getattr(identity, "scope", None), window_fence_id=getattr(identity, "window_fence_id", None),
@@ -642,6 +686,8 @@ class SimulatedGateway:
         if _h1 is None and type(_mt) is str: _wctx["target_consumer"] = _mt      # decision 4: on a route WITHOUT an H1 the governed request manifest is the owning source of the target consumer (never guessed from the caller's label); no manifest = absent = held
         elif _h1 is not None and type(_mt) is str and type(_wctx["target_consumer"]) is str and _wctx["target_consumer"] not in (_mt, "BOTH"):      # both owning sources present and contradictory ('BOTH' is the H1 value that names either consumer): neither is recorded, the contradiction is, and authoritative completion is held; both sources stay available (pinned H1, registered manifest)
             _wctx["target_consumer"] = None; _wctx["source_conflicts"] = ("target_consumer",)
+        def _replay_check(pin):
+            if not _pin_ok(pin): raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
         def evaluate():
             if self.settlement is None and self.legacy_fixture_scope is None: raise Refusal(request_id, code="SETTLEMENT_NOT_WIRED_HELD")      # BATCH 103 item 1 (decision 3): a FRESH governed identity never silently takes the earlier route because a port is missing; stored final decisions are replayed before this runs, and only an explicitly scoped legacy fixture may decide without settlement
             _unp = self._first_basis_unproven(identity, prior, basis)      # item 2: a basis that cannot be tied to the FIRST durable receipt of this identity is never attached to it
@@ -651,18 +697,17 @@ class SimulatedGateway:
                     try: self._select_policy(entry); self._check_h1_policy(request_id, _h1, True)      # re-review (Batch 107, finding 1): a transient registry/H1 failure at a first arrival before T must not leave the receipt without its first basis, so the pin is written whatever these checks answer and their failure is re-raised below
                     except Refusal as _ce:
                         if _ce.code in _TECHNICAL_POLICY_CODES:      # a RETRYABLE technical failure: pin the first basis (no identity wedge), then surface the check's own refusal; a DEFINITIVE policy failure writes no pin (R1)
-                            try: self.final_store.set_pin(identity, gov, dict({"observed_at": None, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))
-                            except Exception: pass
+                            self._pin_first_arrival(identity, gov, dict({"observed_at": None, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))
                         raise _ce
-                    try: self.final_store.set_pin(identity, gov, dict({"observed_at": None, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))      # review F5 + item 2: pinned at ANY hold after the receipt (certification unavailable, before settlement, ...); a pin written by a LATER attempt than the receipt is flagged unproven. A failed write leaves the arrival pending: the next attempt is then unproven.
-                    except Exception: pass
+                    self._pin_first_arrival(identity, gov, dict({"observed_at": None, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))      # review F5 + item 2: pinned at ANY hold after the receipt (certification unavailable, before settlement, ...); a pin written by a LATER attempt than the receipt is flagged unproven. A failed write leaves the arrival pending: the next attempt is then unproven.
                 raise
             beff = basis if not _unp else RB.RequestBasis(held="REQUEST_BASIS_FIRST_ARRIVAL_UNPROVEN", query=basis.query, purpose=basis.purpose, origin=basis.origin)      # item 2: hold authoritative use until the original basis is proved
             try: sel = self._select_policy(entry)                                              # NEW decision only (retries return the stored outcome before this runs): a policy that does not verify refuses BEFORE the pin is written
             except Refusal:
                 if basis is not None and prior is None and not _unp and self.settlement is not None:      # re-review MEDIUM-4: the arrival is recorded and the basis is the FIRST one: a transient registry failure must not leave it unpinned (the retry would then be unproven)
-                    try: self._check_h1_policy(request_id, _h1, True); self.final_store.set_pin(identity, gov, {"observed_at": None, "watermark": self.watermark})
+                    try: self._check_h1_policy(request_id, _h1, True)
                     except Exception: pass
+                    else: self._pin_first_arrival(identity, gov, {"observed_at": None, "watermark": self.watermark})
                 raise
             self._check_h1_policy(request_id, _h1, sel is not None)
             obs = observed_at
@@ -686,7 +731,7 @@ class SimulatedGateway:
             return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, h, require_current, _mode_eval, obs, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel, settle=settle, sem=sem, basis=beff, as_known_only=(_mp == "AS_KNOWN_REPLAY"))   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
-        out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
+        out = self.final_store.resolve(request_id, identity, evaluate, _replay_check)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
         if reg is not None and isinstance(out, Binding): reg.register(consumer_h1)        # R56 Root237: ONLY an actual issued delivery lands a final H1; a committed non-delivery keeps its H1/H2 correlation and pin but mints no CBID object. The final binding object lands only AFTER the window outcome is durably resolved (a request rejected earlier mints nothing); a retry reconciles idempotently
         canon = self._window_outcome.get(identity)
         if canon is None: canon = self._window_outcome[identity] = out                  # first confirmation (or restart: adopt the STORED outcome, the store is the authority)
@@ -737,10 +782,17 @@ class SimulatedGateway:
         except Exception as e: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_PORT_RAISED_HELD") from e
         if got is None: raise Refusal(ident, code="ADMISSION_ORIGINAL_BASIS_NOT_ESTABLISHED_HELD")
         try:
+            if st.expected_basis is None and (type(got) is not tuple or len(got) != 3): raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD")
+            if st.expected_basis is not None:      # R57 D16: a policy built from a certification record accepts only a CERTIFIED historical answer under the same expected basis; a bare tuple holds (never assumed certified)
+                from .settlement_certification import SettlementCertification, validate_certification
+                if not (type(got) is tuple and len(got) == 2 and type(got[0]) is SettlementCertification): raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_CERTIFICATION_REQUIRED_HELD")
+                validate_certification(got[0], *st.expected_basis); got = (got[0].settlement_delay, got[0].certified_max_visibility_lag, got[1])
             if type(got) is not tuple or len(got) != 3: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD")
             h_s, h_lag, h_rev = got; basis = (fence, h_s, h_lag, h_rev); V.FinalResolutionStore.check_basis(basis)
             V.check_settlement(fence, h_s, h_lag, fence + h_s if is_ts(fence + h_s) else fence)
-        except Refusal as e: raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD") from e
+        except Refusal as e:
+            if e.code == "ADMISSION_HISTORICAL_POLICY_CERTIFICATION_REQUIRED_HELD": raise
+            raise Refusal(ident, code="ADMISSION_HISTORICAL_POLICY_MALFORMED_HELD") from e
         return self.final_store.complete_basis(identity, basis)
     def _hs(self, name, *a):
         """The SUPPLIED Health source's answer. A provider exception is a TECHNICAL hold (the repository's `*_PORT_RAISED_HELD` convention): it is NOT a Health reading, never becomes a Health status or a stored non-delivery outcome (the window stays undecided and a retry re-asks), and masks nothing: a Refusal the source itself raises passes through unchanged."""

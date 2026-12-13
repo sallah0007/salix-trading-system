@@ -5,6 +5,7 @@ No gateway/tracker semantics beyond comparing bytes (D14: this module names no c
 import json
 from ..errors import Refusal, UnknownCommit
 from ..ops.keys_v1 import binding_key
+from .exact_content import snapshot
 class FinalBindingRegistry:
     def __init__(self, obj_store):
         if obj_store is None: raise Refusal("store", code="BINDING_REGISTRY_STORE_MISSING")
@@ -13,8 +14,8 @@ class FinalBindingRegistry:
     def payload(h1):
         d = h1.thaw() if hasattr(h1, "thaw") else h1
         if not isinstance(d, dict) or not isinstance(d.get("CONSUMER_BINDING_ID"), str) or not d["CONSUMER_BINDING_ID"]: raise Refusal("h1", code="BINDING_REGISTRY_H1_INVALID")
-        try: return d["CONSUMER_BINDING_ID"], json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
-        except (TypeError, ValueError): raise Refusal(d["CONSUMER_BINDING_ID"], code="BINDING_REGISTRY_H1_NOT_SERIALISABLE")
+        try: return d["CONSUMER_BINDING_ID"], json.dumps(snapshot(d), sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode("ascii")      # R58: same bytes as before for every supported value; unsupported (bytearray, NaN, subclass, non-str key) refuse instead of landing
+        except (TypeError, ValueError, Refusal): raise Refusal(d["CONSUMER_BINDING_ID"], code="BINDING_REGISTRY_H1_NOT_SERIALISABLE")
     def register(self, h1, attempts=3):
         """Land this H1 as the final object for its CBID, or return when the byte-identical object is already there; a different payload is refused and the stored one is untouched."""
         cbid, raw = self.payload(h1); k = binding_key(cbid)

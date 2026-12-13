@@ -1,54 +1,102 @@
 import copy
 import functools
 import inspect
+import threading
 from .journal_port import HeadMismatch, JournalWriteRejected
 from .order import (ConstructionOrder, TrustAnchor, CLAIM_BOUND, CLAIM_CONSUMED,
                     CLAIM_RELEASED, ORDER_ISSUED, ORDER_REVOKED, ORDER_PROVENANCE)
 from .projection import Projection
 from .lookup_adapter import construction_gate, PROCEED, INCOMPLETE_LOOKUP, DUPLICATE_OR_NEAR
 
+FINAL = frozenset({"ACCEPT_FOR_REGISTRY", "REUSE_EXISTING"})      # final report verdicts: the order's accepted/reused effect (R7 s5)
+
 class Refusal(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__("%s %s" % (code, detail))
         self.code = code
 
-_IDENT_ARGS = ("subject_key", "request_id", "order_id", "claim_id")
+# Operation/subject/build/package/report references a candidate rejection receipt may carry. Scalars only, bounded: no artifact, payload, free text, deadline or port object is ever copied.
+_IDENT_ARGS = ("subject_key", "request_id", "order_id", "claim_id", "build_id", "package_id", "package_hash", "report_id", "report_hash", "prior_report_hash", "creation_request_id",
+               "old_creation_id", "new_creation_id", "builder_grant", "origin_grant", "grant_id", "role", "correction_parent", "verdict")
+_MAX_REF = 256
+
+
+def _ref(v):
+    """A detached, bounded copy of one scalar reference, or None when the value is not a plain bounded scalar (then it is simply omitted: a receipt never aliases or copies a caller object)."""
+    if isinstance(v, bool) or v is None or not isinstance(v, (str, int)):
+        return None
+    if isinstance(v, str) and len(v) > _MAX_REF:
+        return None
+    return v
 
 
 def _recorded(op):
     """R56 (SIFP Durable Coordination Addendum s3: accepted AND rejected transitions are preserved): OPT-IN, SUPPLIED-SINK plumbing. When `rejected_transition_sink` was supplied, an ATTEMPTED transition that is
-    refused (a ClaimService Refusal or a journal exception typed `JournalWriteRejected`, e.g. the real StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonical field names, retention/PII policy
-    or custody: the record is INTERNAL (AUTHORITATIVE=False), the carrier/readback/authority are SUPPLIED by the caller, and with no sink nothing changes. `stage` = AT_HEAD when the refusal arose after a HEAD
-    basis was pinned (state-verified attempt), PRE_VALIDATION otherwise (input/lookup gates before any basis)."""
+    refused (a Refusal or a journal exception typed `JournalWriteRejected`, e.g. the real StaleFence) is handed to the sink as a plain candidate dict BEFORE the refusal propagates unchanged. This invents NO wire format, canonic
+    or custody: the record is INTERNAL (AUTHORITATIVE=False), the carrier/readback/retention/authority are SUPPLIED by the caller, nothing is appended to the journal, and with no sink nothing changes. `stage` = AT_HEAD when
+    the refusal arose after a HEAD basis was pinned (state-verified attempt), PRE_VALIDATION otherwise. R57 Segment E: ONE receipt per OUTERMOST public operation (a nested wrapped call, e.g. replace_creation -> reserve or
+    revoke_grant -> settle, adds none and is named in `via`); CAS retries inside one operation yield ONE receipt for the FINAL refusal, with the last pinned basis; `journal_writes` counts the appends this operation had already
+    made when it was refused (a partial effect is visible, a success is never reported); exact replay and reads raise nothing and record nothing. A synthetic receipt is not proven durable retention and is not the R7
+    authenticated authoritative-audit operation."""
     def deco(fn):
         sig = inspect.signature(fn)
         @functools.wraps(fn)
         def wrapper(self, *a, **k):
-            if self._rej is None:
-                return fn(self, *a, **k)
-            self._pinned = None
-            try:
-                return fn(self, *a, **k)
-            except Exception as e:
-                if not isinstance(e, (Refusal, JournalWriteRejected)):
-                    raise
-                try:
-                    bound = sig.bind(self, *a, **k).arguments
-                except TypeError:
-                    bound = {}
-                rec = {"transition": op, "result": "REJECTED", "code": getattr(e, "code", type(e).__name__),
-                       "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
-                       "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "AUTHORITATIVE": False}
-                for n in _IDENT_ARGS:
-                    if n in bound: rec[n] = bound[n]
-                if "order" in bound and hasattr(bound["order"], "order_id"): rec["order_id"] = bound["order"].order_id
-                try:
-                    self._rej(rec)
-                except Exception as sink_err:
-                    raise Refusal("REJECTION_SINK_RAISED", repr(e)) from sink_err
-                raise
+            with self._lock:      # R57: one instance = one serialised caller at a time (re-entrant): receipt depth/pinned/writes and the projection are per-instance mutable state
+                return _recorded_body(self, op, sig, fn, a, k)
+        wrapper.__serialized__ = True
         return wrapper
     return deco
+
+
+def _serial(fn):
+    """R57: serialise one PUBLIC operation or read of a service instance (re-entrant). Separate instances over one journal stay independent and race only through the journal's CAS."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        with self._lock:
+            return fn(self, *a, **k)
+    wrapper.__serialized__ = True
+    return wrapper
+
+
+def _recorded_body(self, op, sig, fn, a, k):
+    if self._rej is None:
+        return fn(self, *a, **k)
+    outer = self._rdepth == 0
+    if outer:
+        self._pinned = None; self._writes = 0
+    self._rdepth += 1
+    try:
+        return fn(self, *a, **k)
+    except Exception as e:
+        if not isinstance(e, (Refusal, JournalWriteRejected)):
+            raise
+        if not outer:
+            if getattr(e, "_rej_via", None) is None:
+                try: e._rej_via = op
+                except Exception: pass
+            raise
+        err = e
+    finally:
+        self._rdepth -= 1
+    try:
+        bound = sig.bind(self, *a, **k).arguments
+    except TypeError:
+        bound = {}
+    rec = {"transition": op, "result": "REJECTED", "code": getattr(err, "code", type(err).__name__),
+           "stage": "AT_HEAD" if self._pinned is not None else "PRE_VALIDATION",
+           "head_seq": self._pinned, "journal_epoch": _epoch_of(self._j), "journal_writes": self._writes, "AUTHORITATIVE": False}
+    if getattr(err, "_rej_via", None) is not None:
+        rec["via"] = err._rej_via
+    for n in _IDENT_ARGS:
+        if n in bound and _ref(bound[n]) is not None: rec[n] = _ref(bound[n])
+    if "order" in bound and hasattr(bound["order"], "order_id") and _ref(bound["order"].order_id) is not None: rec["order_id"] = bound["order"].order_id
+    try:
+        self._rej(rec)
+    except Exception as sink_err:
+        r = Refusal("REJECTION_SINK_RAISED", repr(err)); r.original_code = rec["code"]      # the original failure stays named; no registry effect is implied
+        raise r from sink_err
+    raise err
 
 
 def _epoch_of(journal):
@@ -66,6 +114,9 @@ class ClaimService:
         self._j = journal
         self._rej = rejected_transition_sink
         self._pinned = None
+        self._lock = threading.RLock()                     # R57: per-instance re-entrant serialisation of every public operation/read
+        self._rdepth = 0                                   # R57 Segment E: nesting depth of wrapped public operations (receipts only at depth 0)
+        self._writes = 0                                   # appends made by the current outermost operation
         self._anchor = anchor
         self._p = Projection()
         self._max = max_fence_retries
@@ -79,6 +130,65 @@ class ClaimService:
 
     def _order_terminal(self, order_id):
         return any(c["order_id"] == order_id and c["state"] == "CONSUMED" for c in self._p.claims.values())
+
+    def _order_final(self, order_id):
+        """R7 s5 (selected, replica scope): an order any of whose attempts holds a FINAL (accept/reuse) report disposition is ACCEPTED/REUSED, i.e. audit-only: no new effect, no revocation or release that
+        would relabel accepted history. Read from the same journal projection by every entry point (ClaimService and ReplicaLifecycle). Deliberately SEPARATE from `_order_terminal` (consumed claim): that one
+        also relaxes the grant-revocation check in `_verify_order`, and a final order must never become freshly authorizing through it. The consume path stays separately governed."""
+        return any(d["verdict"] in FINAL and (self._p.attempts.get(d["build_id"]) or {}).get("order_id") == order_id
+                   for dd in self._p.dispositions.values() for d in dd)
+
+    def _review_pending(self, order_id, exclude_package=None):
+        """R7 s3 / R4 G3 REVIEW_PENDING: an ADMITTED attempt of this order holds a package whose CURRENT report is REVIEW_REQUIRED and whose review is not yet decided.
+        A rejected or FENCED (claim no longer BOUND) attempt no longer pends: its review is moot, and a corrective linked attempt (s29) must not be deadlocked."""
+        live = {a["build_id"] for a in self._p.attempts.values() if a["order_id"] == order_id and self._attempt_live(a)}
+        for pid, ds in self._p.dispositions.items():
+            if pid == exclude_package or not ds or ds[0]["build_id"] not in live:
+                continue
+            if ds[-1]["verdict"] == "REVIEW_REQUIRED" and (pid, ds[-1]["report_hash"]) not in self._p.reviews:
+                return pid
+        return None
+
+    def _attempt_live(self, a):
+        """A reservation is LIVE only while its attempt is ADMITTED and its own claim is still BOUND. A released/abandoned/consumed claim fences it (R7 s3); it then neither pends a review nor blocks a fresh claim's admission.
+        Pure read of the CURRENT projection: callers pin one basis first."""
+        c = self._p.claims.get(a["claim_id"])
+        return a["state"] == "ADMITTED" and c is not None and c["state"] == "BOUND"
+
+    def _order_state_at(self, order_id, head_seq):
+        """ONE-basis derived order label (R7 s3/s5). ACCEPTED (consumed or final disposition) wins: accepted history is immutable. Then REVOKED (explicit or grant-derived), EXPIRED, REVIEW_PENDING, else OPEN.
+        A released claim does NOT make an order terminal: the pipeline releases a claim on every failed intake and retries the same order (G1 permits a standalone release); no source operation here records an order CLOSED.
+        Returns (state, order_or_None); an unanchored/mismatched order raises like `_verify_order`."""
+        if order_id not in self._p.orders:
+            raise Refusal("NO_ORDER", order_id)
+        if self._order_audit_only(order_id):
+            return "ACCEPTED", None
+        try:
+            order = self._verify_order(order_id, None, head_seq)
+        except Refusal as e:
+            if e.code in ("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT"): return "REVOKED", None
+            if e.code == "ORDER_EXPIRED": return "EXPIRED", None
+            raise
+        return ("REVIEW_PENDING" if self._review_pending(order_id) is not None else "OPEN"), order
+
+    @_serial
+    def order_lifecycle_state(self, order_id: str) -> str:
+        """Read-only derived label at ONE pinned basis. Confers no authority; `verified_order` is unchanged (accepted history stays readable)."""
+        return self._order_state_at(order_id, self._basis().seq)[0]
+
+    @_serial
+    def verified_open_order(self, order_id: str):
+        """The order only if, at ONE pinned basis, it verifies (anchored, unrevoked incl. grant-derived, unexpired) AND is OPEN (not accepted, not review-pending). Read-time validation for a candidate gate that starts nothing:
+        it is NOT an atomic work-admission proof (a later append can still change the state; admission re-verifies at its own CAS). Raises Refusal like `verified_order`; ORDER_NOT_OPEN carries the state."""
+        head = self._basis()
+        order = self._verify_order(order_id, None, head.seq)
+        st, _ = self._order_state_at(order_id, head.seq)
+        if st != "OPEN":
+            raise Refusal("ORDER_NOT_OPEN", st)
+        return order
+
+    def _order_audit_only(self, order_id):
+        return self._order_terminal(order_id) or self._order_final(order_id)
 
     # -- verification, always against the synced journal view ---------------
     def _verify_order(self, order_id: str, subject_key, head_seq: int) -> ConstructionOrder:
@@ -122,7 +232,7 @@ class ClaimService:
                 rec = self._j.append(head, kind, body)
             except HeadMismatch:
                 continue
-            self._p.apply(rec)
+            self._p.apply(rec); self._writes += 1
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")
 
@@ -146,16 +256,19 @@ class ClaimService:
             return ORDER_PROVENANCE, dict(entry, order_id=order_id)
         return self._commit(build)
 
+    @_serial
     def order(self, order_id: str):
         """Fresh-synced copy of the journaled order row, or None. Reading is not verification."""
         self._p.sync(self._j)
         o = self._p.orders.get(order_id)
         return None if o is None else copy.deepcopy(o)       # detached: a caller mutating nested constraints never changes the cached projection
 
+    @_serial
     def order_provenance(self, order_id: str):
         self._p.sync(self._j)
         return [copy.deepcopy(x) for x in self._p.order_prov.get(order_id, [])]
 
+    @_serial
     def verified_order(self, order_id: str):
         """The order if it verifies NOW on the synced journal (anchored issuer, anchored source binding, not revoked, not expired); raises Refusal otherwise. Subject is not checked: the content subject is not yet known at build start."""
         return self._verify_order(order_id, None, self._basis().seq)
@@ -165,6 +278,8 @@ class ClaimService:
         def build(head):
             if order_id not in self._p.orders:
                 raise Refusal("NO_ORDER", order_id)
+            if self._order_audit_only(order_id):
+                raise Refusal("ORDER_TERMINAL_AUDIT_ONLY", order_id)      # accepted/reused/consumed history is immutable; one terminal disposition per order
             return ORDER_REVOKED, {"order_id": order_id, "reason": reason}
         return self._commit(build)
 
@@ -212,6 +327,8 @@ class ClaimService:
             if c["state"] != "BOUND":
                 raise Refusal("CLAIM_NOT_BOUND", c["state"])
             self._verify_order(c["order_id"], c["subject_key"], head.seq)
+            if self._review_pending(c["order_id"]) is not None:
+                raise Refusal("ORDER_REVIEW_PENDING", c["order_id"])      # R7 s3: review pauses new admission/acceptance (a consume is the acceptance witness)
             return CLAIM_CONSUMED, {"claim_id": claim_id, "identity_ref": identity_ref,
                                     "verified_at_head_seq": head.seq}
         self._commit(build)
@@ -225,19 +342,24 @@ class ClaimService:
                 raise Refusal("CLAIM_NOT_FOUND", claim_id)
             if c["state"] != "BOUND":
                 raise Refusal("CLAIM_NOT_BOUND", c["state"])
+            if self._order_final(c["order_id"]):
+                raise Refusal("ORDER_TERMINAL_FINAL_DISPOSITION", c["order_id"])      # a released claim reads as an unsuccessful lineage: it must not relabel an accepted order (consume is the separate path)
             return CLAIM_RELEASED, {"claim_id": claim_id, "reason": reason}
         self._commit(build)
         return copy.deepcopy(self._p.claims[claim_id])
 
+    @_serial
     def verify_projection(self):
         self._p.verify_against(self._j)
 
+    @_serial
     def claim(self, claim_id: str):
         """Fresh-synced copy of a claim row, or None."""
         self._p.sync(self._j)
         c = self._p.claims.get(claim_id)
         return None if c is None else copy.deepcopy(c)
 
+    @_serial
     def lineage(self, order_id: str, request_id: str = ""):
         """Read-only governed lineage for an order id / request id on the freshly synced journal: [] if none, else reasons (ORDER_ISSUED, ORDER_REVOKED, REQUEST_CLAIM_EXISTS).
         Used to refuse a caller-supplied 'no quant requested' flag that contradicts failed/revoked requested-build lineage (TR-06 / D8). Never authority."""
@@ -249,6 +371,7 @@ class ClaimService:
             out.append("REQUEST_CLAIM_EXISTS")
         return out
 
+    @_serial
     def consumed_record(self, claim_id: str):
         """The journal record that consumed this claim (the exercised-authority witness), or None."""
         self._p.sync(self._j)
@@ -257,15 +380,23 @@ class ClaimService:
                 return rec
         return None
 
+    @_serial
     def claim_order_snapshot(self, subject_key: str, request_id: str):
-        """R56 D1: the claim AND its verified order read from ONE pinned HEAD basis (never two separate syncs composed). Raises Refusal when no claim exists for exactly this subject/request or the order does not verify at that HEAD (revoked/expired/unanchored/subject mismatch).
+        """R56 D1 shape, UNCHANGED (exact key set pinned by tests): see `claim_order_snapshot_state` for the same-head order state a consumer needs before treating a BOUND claim as eligibility."""
+        snap = self.claim_order_snapshot_state(subject_key, request_id); snap.pop("order_state"); return snap
+
+    @_serial
+    def claim_order_snapshot_state(self, subject_key: str, request_id: str):
+        """R57 WS1: `claim_order_snapshot` PLUS `order_state` (ACCEPTED/REVIEW_PENDING/OPEN) derived at the SAME head. R56 D1 text: the claim AND its verified order read from ONE pinned HEAD basis (never two separate syncs composed). Raises Refusal when no claim exists for exactly this subject/request or the order does not verify at that HEAD (revoked/expired/unanchored/subject mismatch).
         Returns detached copies: {head_seq, head_hash, claim, order}. Read-only; confers no authority (`authorizes` remains the only yes/no)."""
         head = self._basis()
         cid = self._p.subject_claim.get(subject_key); c = None if cid is None else self._p.claims.get(cid)
         if c is None or c["request_id"] != request_id: raise Refusal("NO_CLAIM_FOR_SUBJECT_REQUEST", subject_key)
         order = self._verify_order(c["order_id"], subject_key, head.seq)
-        return {"head_seq": head.seq, "head_hash": head.hash, "claim": copy.deepcopy(c), "order": copy.deepcopy(order.to_body())}
+        return {"head_seq": head.seq, "head_hash": head.hash, "claim": copy.deepcopy(c), "order": copy.deepcopy(order.to_body()),
+                "order_state": self._order_state_at(c["order_id"], head.seq)[0]}      # same head: ACCEPTED/REVIEW_PENDING/OPEN; a consumer must not read a BOUND claim row as live eligibility
 
+    @_serial
     def authorizes(self, subject_key: str, request_id: str) -> bool:
         """True only if, on the freshly synced journal, a BOUND claim for exactly this subject and request
         exists under an order that still verifies. Never raises: any doubt is False (fail-closed)."""
@@ -278,6 +409,8 @@ class ClaimService:
             if c["state"] != "BOUND" or c["request_id"] != request_id:
                 return False
             self._verify_order(c["order_id"], subject_key, head.seq)
+            if self._order_state_at(c["order_id"], head.seq)[0] != "OPEN":
+                return False      # D-E: an audit-only (final/consumed) or review-paused order supplies no fresh authorisation merely because its claim row is still BOUND
             return True
         except Exception:
             return False

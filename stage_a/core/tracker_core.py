@@ -39,6 +39,9 @@ def _scope_key(*parts) -> str:
     import json
     return json.dumps(list(parts), separators=(",", ":"), ensure_ascii=True)
 
+class _State(dict):
+    """The replayed state: a plain dict plus the seq of the last replayed record (an attribute, so state comparisons by key are unaffected)."""
+    seq = 0
 class TrackerCore:
     PLANES = ("core_market", "event_context", "market_features", "research")       # source-named planes (DOCX s4/s21; registry s18); the write-role/restore ADMISSION is unbound (D2)
 
@@ -58,10 +61,10 @@ class TrackerCore:
 
     # ---- replay: pure function of the journal up to a given sequence ---------------------------
     def _replay(self, upto=None):
-        st = dict(obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
+        st = _State(cov={}, scopekeys={}, l2app={}, owner={}, pop={}, hold={}, hard={}, tokens={}, untok={}, obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
         for r in self._j.read_from(0):
             if upto is not None and r.seq > upto: break
-            b = json.loads(r.body_json); k = r.kind
+            b = json.loads(r.body_json); k = r.kind; st.seq = r.seq          # R57 amendment 7: the last replayed record's seq (== the committed head when replayed to it)
             if b.get("plane") != self._plane: raise IntegrityFailure("record %s carries plane %r but this Core's identity is %r (omitted/foreign/mixed journal identity; legacy untagged history is attachable only by a plane-less Core)" % (r.seq, b.get("plane"), self._plane))
             if k == "OBS_ADMITTED": st["obs"][b["key"]] = b; st["cands"].setdefault(b["key"], {})[b["cid"]] = b
             elif k == "OBS_AMBIGUOUS":
@@ -76,21 +79,31 @@ class TrackerCore:
             elif k == "DEPENDENCY":
                 st["deps"].setdefault(b["upstream"], []).append(b["dependent"]); st["ups"].setdefault(b["dependent"], []).append(b["upstream"])
             elif k == "EPOCH":
-                st["epoch"][b["key"]] = b["epoch"]; st["reverify"][b["key"]] = r.seq
+                st["epoch"][b["key"]] = b["epoch"]; st["reverify"][b["key"]] = r.seq; st["hard"][b["key"]] = r.seq
                 seen, stack = set(), list(st["deps"].get(b["key"], []))
                 while stack:                                                    # full closure: `seen` is the traversal guard, NOT 'already invalid'
                     d = stack.pop()
                     if d in seen: continue
-                    seen.add(d); st["inval"][d] = (b["key"], r.seq); st["reverify"][d] = r.seq; stack += st["deps"].get(d, [])    # the LATEST invalidation supersedes an earlier one
+                    seen.add(d); st["inval"][d] = (b["key"], r.seq); st["reverify"][d] = r.seq; st["hard"][d] = r.seq; stack += st["deps"].get(d, [])    # the LATEST invalidation supersedes an earlier one
             elif k == "RERESOLVED": st["inval"].pop(b["key"], None)
-            elif k == "REVERIFY_REQUESTED": st["reverify"][b["key"]] = r.seq
+            elif k == "REVERIFY_REQUESTED":
+                st["reverify"][b["key"]] = r.seq
+                if b.get("trigger") == "OWNING_ACCEPTANCE_UNPROVABLE": st["hold"][b["key"]] = r.seq; st["hard"][b["key"]] = r.seq          # R57 amendment 13: an unprovable owning acceptance is a HARD request: a bare observation can never re-assert the earlier Health across it; only a genuine verification records past it
+            elif k == "COVERAGE": st["cov"].setdefault(b["subject"], set()).add(b["scope"])
+            elif k == "POP": st["pop"][b["subject"]] = b["hash"]          # R57 amendment 12: the LATEST published-row population fingerprint the Core was told about
+            elif k == "OWNER": st["owner"].setdefault(b["subject"], b["nonce"])          # R57 amendment 11: the FIRST durable owner nonce wins
+            elif k == "L2_BASIS": st["l2app"].setdefault(b["subject"], (b["scope_ref"], b["contract_ref"]))          # R57 amendment 10: the FIRST durable applicability basis wins; a later different one never replaces it
+            elif k == "SCOPE_KEYS": st["scopekeys"].setdefault(b["subject"], set()).update(b["keys"])
             elif k == "Q_REASON": st["q"].setdefault(b["subject"], {"reasons": set(), "status": "QUARANTINED"})["reasons"].add(b["reason"]); st["q"][b["subject"]]["status"] = "QUARANTINED"
             elif k == "Q_REASON_WITH_REVIEW":
                 st["q"].setdefault(b["subject"], {"reasons": set(), "status": "QUARANTINED"})["reasons"].add(b["reason"]); st["q"][b["subject"]]["status"] = "QUARANTINED"; st["reviews"].setdefault(b["subject"], []).append(b["review"])
             elif k == "Q_CLEAR": st["q"][b["subject"]]["reasons"].discard(b["reason"])
             elif k == "Q_REOPEN": st["q"][b["subject"]]["status"] = "REOPENED"
-            elif k == "Q_REACTIVATE": st["q"][b["subject"]]["status"] = "ACTIVE"; st["reverify"][b["subject"]] = r.seq        # eligibility must be re-evidenced after reactivation
-            elif k == "HEALTH": st["health"][b["subject"]] = dict(b, seq=r.seq)
+            elif k == "Q_REACTIVATE": st["q"][b["subject"]]["status"] = "ACTIVE"; st["reverify"][b["subject"]] = r.seq; st["hard"][b["subject"]] = r.seq        # eligibility must be re-evidenced after reactivation
+            elif k == "HEALTH":
+                st["health"][b["subject"]] = dict(b, seq=r.seq)
+                if type(b.get("token")) is int: st["tokens"].setdefault(b["subject"], set()).add(b["token"])          # R57 amendment 8: a token is SINGLE-USE for the subject whatever Health record was committed after it
+                else: st["untok"][b["subject"]] = r.seq
             elif k == "FINDING": st["findings"].append(b)
             elif k == "AUTH_EVIDENCE": st["authev"][_scope_key(b["subject"], b["version"], b["instrument"], b["timeframe"], b["battery"], b["vintage"], list(b["dependencies"]))] = b      # keyed by the FULL claim scope: one version/scope never clears another
             elif k == "TRANSFORM_VERDICT": st["xform"][_scope_key(b["subject"], b["version"], b["kind"], b["transform_version"], b["lineage_ref"])] = b
@@ -440,7 +453,7 @@ class TrackerCore:
     def blocked(self, key: str) -> list: return self._blocked(self._replay(), key)
 
     # ---- B14 verification / Recording Health (caller-asserted evidence until a verifier is bound) ------
-    def record_verification(self, subject: str, version: str, l2_requirement: str, l2_status: str, l1: str, at: int, max_age: int, verifier_id: str, result_digest: str, definition_ref: str = None, evidence_class: str = "CALLER_ASSERTED", result=None):
+    def record_verification(self, subject: str, version: str, l2_requirement: str, l2_status: str, l1: str, at: int, max_age: int, verifier_id: str, result_digest: str, definition_ref: str = None, evidence_class: str = "CALLER_ASSERTED", result=None, token: int = None, covers=None, l2_basis=None):
         if evidence_class not in EVIDENCE_CLASSES: raise Refusal(str(evidence_class), code="HEALTH_EVIDENCE_CLASS_UNKNOWN")
         if evidence_class == COMPOSED_RECOMPUTATION:       # the composed label is earned by a typed verifier result bound to THIS subject/digest/levels, never asserted by label alone
             from ..tracker.verification.verification_result import SCOPE_MATERIALIZATION, COMPOSED_VERIFIER_ID, split_levels, result_is_self_consistent, issued_by_verifier_run
@@ -456,9 +469,94 @@ class TrackerCore:
         if not _int(at) or at < 0 or not _int(max_age) or max_age <= 0: raise Refusal("interval", code="HEALTH_INTERVAL_INVALID")
         if not all(isinstance(x, str) and x for x in (subject, version, verifier_id, result_digest)): raise Refusal("binding", code="HEALTH_BINDING_INCOMPLETE")
         if l2_requirement == "NOT_APPLICABLE_BY_GOVERNED_DEFINITION" and not definition_ref: raise Refusal("definition proof", code="NOT_APPLICABLE_NEEDS_DEFINITION_PROOF")
-        self._commit(lambda st: (None, ("HEALTH", {"subject": subject, "version": version, "req": l2_requirement, "l2": l2_status, "l1": l1, "at": at, "max_age": max_age,
-                                                    "verifier_id": verifier_id, "result_digest": result_digest, "definition_ref": definition_ref or "", "evidence_class": evidence_class,
-                                                    "basis": self._basis(st, subject)})))
+        cov = self._snapshot_covers(covers)          # R57 amendment 11: ONE immutable validated snapshot of the claim, taken once; every later check and the persisted body read THIS value, never the caller's iterable again
+        promotable = l1 != "FAIL" and l2_status != "FAIL" and (l2_requirement != "REQUIRED" or l2_status == "PASS")          # R57 amendment 10: EVERY outcome `_health` can read as HEALTHY is promotable (a governed NOT_APPLICABLE with L1 not FAIL and L2 not FAIL, whatever the L2 status, is healthy-capable), so the coverage and token guards bind it too
+        if token is not None and not (_int(token) and token > 0): raise Refusal("token", code="HEALTH_TOKEN_INVALID")
+        def decide(st):
+            if cov is not None and "L2_NOT_REQUIRED" in cov and not self._exemption_proven(st, subject, version, token, l2_basis, result_digest): raise Refusal(subject, code="L2_NOT_REQUIRED_BASIS_MISSING_OR_MISMATCH")          # R57 amendment 11: the claim needs a FRESH ADJUDICATION proof (issued only by the scope judge for THIS subject/version/token and the durable basis), never a label
+            if promotable and not self._covered(st, subject, cov): raise Refusal(subject, code="COVERAGE_NARROWER_THAN_REQUIRED")          # R57 amendment 8: the durable requirement is judged at the head the append lands on; NO writer, token or restart can narrow it
+            if token is not None and promotable and self._superseded(st, subject, token): raise Refusal(subject, code="VERIFICATION_SUPERSEDED")      # R57 amendment 7: judged against the EXACT head the append lands on (HeadMismatch revalidates), never a precheck
+            return None, ("HEALTH", {"subject": subject, "version": version, "req": l2_requirement, "l2": l2_status, "l1": l1, "at": at, "max_age": max_age,
+                                     "verifier_id": verifier_id, "result_digest": result_digest, "definition_ref": definition_ref or "", "evidence_class": evidence_class,
+                                     "basis": self._basis(st, subject), **({} if token is None else {"token": token}), **({} if cov is None else {"covers": sorted(cov)})})
+        self._commit(decide)
+    COVER_VOCAB = frozenset({"SEGMENTS", "ROWS", "L2_NOT_REQUIRED"})
+    @classmethod
+    def _snapshot_covers(cls, covers):
+        """None stays None (no claim). Otherwise ONE frozenset taken by a single iteration of a tuple/list/set/frozenset of known claim names; a generator or other iterable, an unknown name (including the bare mark name 'L2'), or a non-string is refused."""
+        if covers is None: return None
+        if type(covers) not in (tuple, list, set, frozenset): raise Refusal(type(covers).__name__, code="COVERAGE_CLAIM_INVALID")
+        c = frozenset(tuple(covers))
+        if not all(type(x) is str and x in cls.COVER_VOCAB for x in c): raise Refusal(",".join(sorted(map(str, c))), code="COVERAGE_CLAIM_INVALID")
+        return c
+    @staticmethod
+    def _exemption_proven(st, subject, version, token, proof, digest=None) -> bool:
+        from ..tracker.l2_scope import Adjudication, issued
+        return (type(proof) is Adjudication and issued(proof) and proof.evaluation == digest and token is not None and (proof.subject, proof.version, proof.token) == (subject, version, token)
+                and (proof.scope_ref, proof.contract_ref) == st["l2app"].get(subject) and proof.state == "NOT_REQUIRED_ADMITTED")
+    @staticmethod
+    def _expand(covers, trust_exemption=True):
+        c = set(covers or ())
+        if "SEGMENTS" in c or ("L2_NOT_REQUIRED" in c and trust_exemption): c.add("L2")          # a verified stored scope, or an admitted not-required scope decision, answers a required-L2 mark; neither answers ROWS
+        return c
+    @classmethod
+    def _covered(cls, st, subject, covers, trust_exemption=True) -> bool:
+        """R57 amendment 8 (common coverage invariant): a PROMOTING record must cover EVERY scope durably required for the subject (`COVERAGE` marks are grow-only and are never removed by omission, fallback, restart or a fresh token)."""
+        return set(st["cov"].get(subject, ())) <= cls._expand(covers, trust_exemption)
+    @staticmethod
+    def _superseded(st, subject, token) -> bool:
+        """R57 amendments 7/8 (common health commit invariant): a completion may PROMOTE only while (1) its evaluation's durable request is still the LATEST request/epoch/reactivation for the subject, (2) its token has not been used by ANY Health record (single use, independent of what record is visible last) and (3) no UNTOKENED Health record was committed after the request. A non-promoting record is never held back. Late records of OLDER tokened evaluations say nothing about this one."""
+        return st["reverify"].get(subject, 0) != token or token in st["tokens"].get(subject, ()) or st["untok"].get(subject, 0) > token
+    def evaluation_completed(self, subject: str, token: int) -> bool:
+        """True when a Health record carrying `token` was committed for the subject (the evaluation reached Health; a probe that was HELD or refused did not)."""
+        return token in self._replay()["tokens"].get(subject, ())
+    def require_coverage(self, subject: str, scope: str):
+        """Durably marks `scope` (SEGMENTS | ROWS | L2) as REQUIRED for the subject. Idempotent, grow-only: there is no removal path (a governed waiver would be a later governed decision; none is invented here)."""
+        if scope not in ("SEGMENTS", "ROWS", "L2") or not _nes(subject): raise Refusal(str(scope), code="COVERAGE_SCOPE_UNKNOWN")
+        self._commit(lambda st: (None, None) if scope in st["cov"].get(subject, ()) else (None, ("COVERAGE", {"subject": subject, "scope": scope})))
+    def note_owner(self, subject: str, nonce: str) -> None:
+        """R57 amendment 11: the durable OWNER anchor of a subject: a nonce the owning feature store carries too. First wins; a different one is refused. The Core journal and the feature store stay separate; this is the one value both hold."""
+        if not (_nes(subject) and _nes(nonce)): raise Refusal("owner", code="OWNER_INVALID")
+        def decide(st):
+            cur = st["owner"].get(subject)
+            if cur is None: return None, ("OWNER", {"subject": subject, "nonce": nonce})
+            if cur != nonce: raise Refusal(subject, code="OWNER_CHANGE_REFUSED")
+            return None, None
+        self._commit(decide)
+    def owner(self, subject: str): return self._replay()["owner"].get(subject)
+    def note_population(self, subject: str, fingerprint: str) -> None:
+        """R57 amendment 12: the fingerprint of the published-row population the owner last announced for `subject` (latest wins, an unchanged value appends nothing). A durable witness a cold or foreign process compares with the side journal; it is a staleness signal, not authority."""
+        if not (_nes(subject) and _nes(fingerprint)): raise Refusal("population", code="POPULATION_INVALID")
+        self._commit(lambda st: (None, None) if st["pop"].get(subject) == fingerprint else (None, ("POP", {"subject": subject, "hash": fingerprint})))
+    def population(self, subject: str): return self._replay()["pop"].get(subject)
+    def note_l2_basis(self, subject: str, scope_ref: str, contract_ref: str) -> None:
+        """R57 amendment 10: the DURABLE applicability basis (scope_ref, contract_ref) under which an admitted NOT-REQUIRED L2 decision was made for the subject. First basis wins; a different one is refused (never replaced). A fresh promotion that claims `L2_NOT_REQUIRED` must present the SAME basis AFTER its writer re-resolved it."""
+        if not (_nes(subject) and _nes(scope_ref) and _nes(contract_ref)): raise Refusal("basis", code="L2_BASIS_INVALID")
+        def decide(st):
+            cur = st["l2app"].get(subject)
+            if cur is None: return None, ("L2_BASIS", {"subject": subject, "scope_ref": scope_ref, "contract_ref": contract_ref})
+            if cur != (scope_ref, contract_ref): raise Refusal(subject, code="L2_BASIS_CHANGE_REFUSED")
+            return None, None
+        self._commit(decide)
+    def l2_basis(self, subject: str): return self._replay()["l2app"].get(subject)
+    def required_coverage(self, subject: str) -> frozenset: return frozenset(self._replay()["cov"].get(subject, ()))
+    def note_scope_keys(self, subject: str, keys) -> None:
+        """Grow-only durable record of the stored-segment keys ever observed for the subject (the Core is the freshness anchor for the object-store ledger: a ledger that lacks a key the Core holds is STALE)."""
+        keys = sorted(set(keys))
+        if not keys: return
+        self._commit(lambda st: (None, None) if set(keys) <= st["scopekeys"].get(subject, set()) else (None, ("SCOPE_KEYS", {"subject": subject, "keys": keys})))
+    def known_scope_keys(self, subject: str) -> frozenset: return frozenset(self._replay()["scopekeys"].get(subject, ()))
+    def reaffirm_health(self, subject: str, token: int, covers=None) -> bool:
+        """R57 amendments 7/8: after a verification that only OBSERVED (a cold recovery records no timed result) and found its scope VERIFIED, re-assert the Health record that stood immediately BEFORE `token`, unchanged (same at / max_age / digest / class / basis). NEVER rebase or revive: refused (False) when the token is superseded or used, when an epoch advance, invalidation or reactivation followed that record, when the epoch basis differs from the record's, or when either the observation or the earlier record fails to cover every durably required scope. The reaffirmation consumes the token."""
+        if not (_int(token) and token > 0): raise Refusal("token", code="HEALTH_TOKEN_INVALID")
+        covers = self._snapshot_covers(covers)
+        def decide(st):
+            if self._superseded(st, subject, token) or not self._covered(st, subject, covers, False): return False, None          # a CALLER's exemption label never covers here; only a prior record that carried a proven exemption does
+            prior = self._replay(token - 1)["health"].get(subject)
+            if prior is None or st["hard"].get(subject, 0) > prior["seq"] or prior["basis"] != self._basis(st, subject) or not self._covered(st, subject, prior.get("covers")): return False, None
+            body = {k: v for k, v in prior.items() if k not in ("seq", "plane", "token")}; body["token"] = token
+            return True, ("HEALTH", body)
+        return self._commit(decide)
 
     def reverify(self, subject: str, version: str, verifier, now: int, l2_requirement: str, max_age: int, definition_ref: str = None):
         """Re-verification trigger path: RUNS the supplied verifier (callable(subject, version) -> (l1, l2, result_digest)) and records its result. Binding this to the real L2 recomputation
@@ -481,8 +579,15 @@ class TrackerCore:
     def reverify_pass(self, pass_id: str):
         p = self._replay()["passes"].get(pass_id); return None if p is None else dict(p)
     def request_reverification(self, subject: str, trigger: str):
-        if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
-        self._commit(lambda st: (None, ("REVERIFY_REQUESTED", {"key": subject, "trigger": trigger})))
+        if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED", "RECOVERY_OBSERVATION", "ROW_PUBLISHED", "SEGMENT_SCOPE_GROWTH", "OWNING_ACCEPTANCE_UNPROVABLE"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
+        return self._commit(lambda st: (st.seq + 1, ("REVERIFY_REQUESTED", {"key": subject, "trigger": trigger})))          # R57 amendment 7: returns the seq of THIS request = the evaluation TOKEN a conditional completion must present
+
+    def hold_is_latest(self, subject: str) -> bool:
+        """R57 amendment 13: True when the LATEST reverification request of the subject is an unprovable-owning-acceptance hold (a repeated cold recovery does not append another)."""
+        st = self._replay(); h = st["hold"].get(subject, 0); return h > 0 and st["reverify"].get(subject, 0) == h
+    def awaiting(self, subject: str) -> bool:
+        """R57 amendment 13: True when a reverification request is newer than every Health record of the subject (the earlier evidence is already superseded; nothing more to invalidate)."""
+        st = self._replay(); h = st["health"].get(subject); return st["reverify"].get(subject, 0) > (h["seq"] if h else 0)
 
     def due_for_reverification(self, subjects, now: int, versions: dict = None) -> list:
         """versions: optional {subject: expected_version}. Health recorded for a DIFFERENT version never satisfies the expected one (it is ABSENT for that version) and never suppresses needed work."""

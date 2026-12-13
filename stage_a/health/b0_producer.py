@@ -19,6 +19,10 @@ def _canon(x):
     try: return json.dumps(x, sort_keys=True, allow_nan=False, separators=(",", ":"), default=lambda o: sorted(o) if isinstance(o, (set, frozenset)) else (_ for _ in ()).throw(TypeError(type(o).__name__)))
     except (TypeError, ValueError): raise Refusal("fact", code="B0_FACT_NOT_SERIALIZABLE")
 
+def _same(a, b):
+    """Exact, TYPE-SENSITIVE equality of two envelopes over exact JSON types (`envelope.exact_equal`): False != 0, 1 != True, 1 != 1.0, a tuple is not a list, a set is not a list, a list is not a dict; a side that is not exact JSON is never the same. Python `==` and serialize-then-compare are not used for an envelope comparison anywhere in this producer."""
+    return EN.exact_equal(a, b)
+
 @dataclass(frozen=True)
 class OwnedFactReceipt:
     kind: str; subject: tuple; source_ref: str; basis: tuple; fact_digest: str
@@ -65,7 +69,7 @@ class B0Producer:
         if self._done.get(key, (None,))[0] == rid:                                                          # the same readback-agreed fact is ONE envelope, never a second sequence; the duplicate answer is re-derived from the SINK, not from a cache
             _, eid0, plabel, whole = self._done[key]; got = self._sink.readback(eid0)
             if got is None: raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_IN_SINK")
-            if _canon(got) != whole: raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_THE_COMMITTED_ENVELOPE")       # the WHOLE retained original envelope (detached canonical serialization), not a field whitelist; later profile/clock drift never rewrites it
+            if not _same(got, whole): raise Refusal(eid0, code="B0_DUPLICATE_ENVELOPE_NOT_THE_COMMITTED_ENVELOPE")       # the WHOLE retained original envelope (a detached typed copy compared TYPE-EXACTLY), not a field whitelist or a serialization; later profile/clock drift never rewrites it
             return {"label": LABEL, "policy_label": plabel, "envelope": copy.deepcopy(got), "receipt": r2, "committed": "ALREADY_PRODUCED_SAME_RECEIPT", "profile_check": "NOT_RECHECKED_ORIGINAL_ENVELOPE_RETAINED"}
         seq = self._seq.get(key, -1) + 1
         env = {"SOURCE_AUTHORITY_REF": obs.source_ref, "SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "SUBJECT_VERSION_OR_HASH": rid,
@@ -77,9 +81,10 @@ class B0Producer:
         want = {"SUBJECT_IDENTITY": {"AUTHORITY_STATE": p["authority_state"], "INSTRUMENT_ID": p["instrument_id"], "SUBJECT": [list(x) for x in r2.subject]}, "EVIDENCE_REF": rid, "SUBJECT_VERSION_OR_HASH": rid, "PRODUCER_REPORTED_LOCAL_STATE": state}
         if set(env) != set(PRODUCER_OWNED) or any(env.get(k) != v for k, v in want.items()) or receipt_of(obs, expected_subject=expected_subject) != r2: raise Refusal(rid[:16], code="B0_ENVELOPE_NOT_THE_RECEIPT_BOUND_IDENTITY")      # re-validated BEFORE the sink
         EN.check_envelope(env, p["known_schema_versions"])                                                 # missing/None slot -> HEALTH_ENVELOPE_FIELD_MISSING
+        if not EN.exact_json(env): raise Refusal(rid[:16], code="B0_ENVELOPE_NOT_EXACT_JSON_TYPES")        # R57 amendment 2: before any sink effect or state; a tuple/set/subclass from a supplied slot would be serialized into a look-alike
         pc = self._profile_check(env)                                                                          # BEFORE any sink effect
         out = self._commit(copy.deepcopy(env)); self._ar.admit(env, True); self._seq[key] = seq                              # producer-side monotonic sequence is advanced only after the envelope landed
-        self._done[key] = (rid, env["HEALTH_EVENT_ID"], label, _canon(env))
+        self._done[key] = (rid, env["HEALTH_EVENT_ID"], label, copy.deepcopy(env))
         return {"label": LABEL, "policy_label": label, "envelope": copy.deepcopy(env), "receipt": r2, "committed": out, "profile_check": pc}          # detached: the caller's copy is not the object that was committed or retained
     def restore_from_index(self, index_reader, expected_history=None):
         """OPT-IN restart restoration of the producer-side state (V3 s C: monotonic ordering within producer/subject scope survives only if the owner's own state does; `_ar`, `_seq` and `_done` are memory-only).
@@ -101,7 +106,7 @@ class B0Producer:
         except Exception: raise Refusal("index", code="B0_RESTORE_INDEX_UNREADABLE")
         ar, seqs, done, seen = EN.AntiReplay(), {}, {}, set()
         for raw in rows:
-            if not isinstance(raw, dict): raise Refusal(type(raw).__name__, code="B0_RESTORE_ROW_MALFORMED")
+            if not isinstance(raw, dict) or not EN.exact_json(raw): raise Refusal(type(raw).__name__, code="B0_RESTORE_ROW_MALFORMED")      # R57 amendment 2: the row itself must be exact JSON (a tuple/set/subclass anywhere is malformed, not coerced)
             env = copy.deepcopy(raw); EN.check_envelope(env, self._p["known_schema_versions"])
             if env["PRODUCER_ID"] != self._p["producer"][0]: raise Refusal(str(env["PRODUCER_ID"]), code="B0_RESTORE_FOREIGN_PRODUCER")
             eid, sub = env["HEALTH_EVENT_ID"], env["SUBJECT_IDENTITY"].get("SUBJECT")
@@ -110,11 +115,11 @@ class B0Producer:
             seen.add(eid)
             try: got = self._sink.readback(eid)
             except Exception: raise Refusal(eid, code="B0_RESTORE_SINK_UNREADABLE")
-            if got != env: raise Refusal(eid, code="B0_RESTORE_ROW_NOT_THE_SINK_ENVELOPE")
+            if not _same(got, env): raise Refusal(eid, code="B0_RESTORE_ROW_NOT_THE_SINK_ENVELOPE")
             key = (env["PRODUCER_ID"], tuple(tuple(x) for x in sub)); seq = env["PRODUCER_SEQUENCE"]
             if type(seq) is not int or seq != seqs.get(key, -1) + 1: raise Refusal(eid, code="B0_RESTORE_SEQUENCE_GAP_OR_ORDER")
             ar.admit(env, True); seqs[key] = seq                                    # integrity: the row IS the sink-committed envelope (this producer's own prior output), not a re-verification of its binding
-            done[key] = (env["SUBJECT_VERSION_OR_HASH"], eid, "RESTORED_POLICY_LABEL_NOT_RECORDED", _canon(env))
+            done[key] = (env["SUBJECT_VERSION_OR_HASH"], eid, "RESTORED_POLICY_LABEL_NOT_RECORDED", copy.deepcopy(env))
         if exp is not None:                                                                     # completeness check BEFORE the state swap
             lastid = rows[-1]["HEALTH_EVENT_ID"] if rows else None
             if len(rows) < exp["n"]: raise Refusal("index", code="B0_RESTORE_EXPECTED_HISTORY_MISSING")
@@ -144,16 +149,18 @@ class B0Producer:
         elif not own: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD")      # arbitrary resolver can supply BOTH body and digest: no admission without a bound pin
         return "PROFILE_PINNED_BODY_VERIFIED"
     def _commit(self, env):
-        eid = env["HEALTH_EVENT_ID"]; pre = self._sink.readback(eid)
+        """`env` is the validated exact-JSON envelope. A typed private reference copy is taken ONCE, BEFORE any sink call, and every comparison below is TYPE-EXACT against it (`_same`): the sink is handed a fresh private copy on each call, so a sink that edits what it was given (before it copies, returns or times out) can neither change the envelope this producer then reports nor make its own edit look like the envelope, and a sink that returns a look-alike (tuple for list, set for list, False for 0) is refused, not coerced."""
+        eid = env["HEALTH_EVENT_ID"]; ref = copy.deepcopy(env); handed = lambda: copy.deepcopy(ref)
+        pre = self._sink.readback(eid)
         if pre is not None:
-            if pre != env: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
+            if not _same(pre, ref): raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
             return "ALREADY_COMMITTED"
-        try: self._sink.commit(eid, env)
+        try: self._sink.commit(eid, handed())
         except Exception:
             got = self._sink.readback(eid)
             if got is None: raise Refusal(eid, code="B0_SINK_OUTCOME_UNKNOWN")
-            if got != env: raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
+            if not _same(got, ref): raise Refusal(eid, code="B0_SINK_DIFFERENT_PAYLOAD")
             return "COMMITTED_AFTER_UNKNOWN"
         got = self._sink.readback(eid)
-        if got != env: raise Refusal(eid, code="B0_SINK_READBACK_NOT_THE_ENVELOPE")
+        if not _same(got, ref): raise Refusal(eid, code="B0_SINK_READBACK_NOT_THE_ENVELOPE")
         return "COMMITTED"

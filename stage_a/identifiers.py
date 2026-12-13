@@ -4,10 +4,10 @@ import re
 from dataclasses import dataclass
 from .errors import Refusal
 
-_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}")      # matched with fullmatch: `$` would also accept one trailing LF
 
 def check_token(value, name):
-    if not isinstance(value, str) or not _TOKEN.match(value):
+    if not isinstance(value, str) or not _TOKEN.fullmatch(value):
         raise Refusal("%s=%r" % (name, value), code="BAD_IDENTIFIER_TOKEN")
     return value
 

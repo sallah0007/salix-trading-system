@@ -47,9 +47,11 @@ class ConstructionAuthorityBinding:
         if self._rel is None: return RELATION_UNKNOWN, "RELATION_NOT_SUPPLIED", None, None
         try: key, rid = verified["content_key_composite"], verified["request_id"]
         except Exception: return RELATION_UNKNOWN, "VERIFIED_MALFORMED", None, None
-        try: snap = self._svc.claim_order_snapshot(key, rid)
+        try: snap = self._svc.claim_order_snapshot_state(key, rid)
         except Exception as e: return RELATION_UNKNOWN, "SNAPSHOT_REFUSED:" + str(getattr(e, "args", [type(e).__name__])[0])[:60], None, None
         if snap["claim"].get("state") != "BOUND": return RELATION_UNKNOWN, "CLAIM_NOT_BOUND", snap["head_seq"], snap["head_hash"]
+        if snap.get("order_state") != "OPEN": return RELATION_UNKNOWN, "ORDER_NOT_OPEN:" + str(snap.get("order_state")), snap["head_seq"], snap["head_hash"]
+        snap.pop("order_state", None)          # the supplied relation keeps receiving the unchanged R56 snapshot shape      # accepted/review-paused order: a BOUND claim row is not eligibility
         try: got = self._rel(copy.deepcopy(snap), self._adm)
         except Exception as e: return RELATION_UNKNOWN, "RELATION_RAISED:" + type(e).__name__, snap["head_seq"], snap["head_hash"]
         if got is True: return RELATION_AGREES, "", snap["head_seq"], snap["head_hash"]

@@ -29,12 +29,28 @@ class SuppliedRowInputs:
     era: Optional[str] = None      # Manager 8 Dec (finding 2): SOURCE-OWNED era evidence (Contract V0.38 Backfill / Live Era Disclosure); None = not marked (the earlier rows, whose committed bytes carry no era key)
 def _ref(r): return None if r is None else [r.ref_type, r.target_id.hex(), r.target_version.hex(), None if r.target_hash is None else r.target_hash.hex()]
 def _unref(x): return None if x is None else Ref(x[0], bytes.fromhex(x[1]), bytes.fromhex(x[2]), None if x[3] is None else bytes.fromhex(x[3]))
+import weakref
+_HOOKS = weakref.WeakKeyDictionary()          # backing keyspace -> {status-journal namespace -> [WeakCall]}
 class SimulationPublicationPath:
     def __init__(self, store, feature_journal, status_journal, status_spec):
         """status_spec: the `make_decoder` spec (its `record_kind` must be SIM_STATUS_FACT); status_journal: ObjectStoreJournal on a SIMULATION store, DISTINCT from feature_journal."""
         if type(status_journal) is not ObjectStoreJournal or authority_class_of(status_journal) != SIMULATION: raise Refusal("status journal", code="SIM_PUBLICATION_REQUIRES_SIMULATION_JOURNAL")
         if status_journal is feature_journal or not isinstance(status_spec, dict) or status_spec.get("record_kind") != STATUS_KIND: raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")
         self._st, self._fj, self._sj, self._spec = store, feature_journal, status_journal, status_spec; self._decode = make_decoder(status_spec)
+    def set_publication_hook(self, fn):
+        """R57 amendments 11/12/13: an OWNER registers a bound method callable(phase, feature_key), run immediately BEFORE and again immediately AFTER every real side-journal append for THIS status journal's namespace in this store's KEYSPACE, whichever path object or store handle commits (a second or reopened path, or another handle of the same backing store, included; several owners may register). Held weakly without a callback. Never fired for an exact replay or a refusal (nothing is appended)."""
+        if not callable(fn) or not hasattr(fn, "__self__") or not hasattr(fn, "__func__"): raise Refusal("hook", code="SIM_PUBLICATION_HOOK_INVALID")
+        from .stored_scope import backing, WeakCall
+        try: reg = _HOOKS.setdefault(backing(self._st), {}).setdefault(self._sj._ns, [])
+        except TypeError: raise Refusal("hook", code="SIM_PUBLICATION_HOOK_STORE_NOT_WATCHABLE")
+        reg[:] = [r for r in reg if r.alive()]; reg.append(WeakCall(fn))
+    def _announce(self, phase, feature_key):
+        from .stored_scope import backing
+        reg = _HOOKS.get(backing(self._st), {}).get(self._sj._ns, [])
+        for r in list(reg):
+            if not r(phase, feature_key):
+                try: reg.remove(r)
+                except ValueError: pass
     def commit(self, feature_key, supplied: SuppliedRowInputs, status_token, *, sequence, correction=False, origin=None, expected_source_head=None, expected_side_head=None):
         """Also the lawful REBUILD after a source-head advance: re-commits against the CURRENT owning head, only while the version is live."""
         if not isinstance(supplied, SuppliedRowInputs) or status_token not in self._spec["status_map"] or type(sequence) is not int or sequence < 1 or type(correction) is not bool: raise Refusal("inputs", code="SIM_PUBLICATION_INPUT_INVALID")
@@ -59,7 +75,10 @@ class SimulationPublicationPath:
         if origin is not None:
             if not (isinstance(origin, dict) and all(isinstance(k, str) and isinstance(v, (str, int)) and not isinstance(v, bool) for k, v in origin.items())): raise Refusal("origin", code="SIM_PUBLICATION_INPUT_INVALID")
             body["origin"] = dict(origin)                                                          # R50: the emitter's pointer to the committed lifecycle record this status was derived from (provenance, not authority)
-        return self._sj.append(self._sj.head() if expected_side_head is None else expected_side_head, STATUS_KIND, body)       # R51: with a pinned side HEAD the append is compare-and-append against the basis the emitter validated (HeadMismatch otherwise)
+        self._announce("BEFORE", feature_key)
+        rec = self._sj.append(self._sj.head() if expected_side_head is None else expected_side_head, STATUS_KIND, body)       # R51: with a pinned side HEAD the append is compare-and-append against the basis the emitter validated (HeadMismatch otherwise)
+        self._announce("AFTER", feature_key)
+        return rec
     @property
     def feature_journal(self):
         """Read-only handle to the OWNING journal this path re-reads (the emitter reads the committed lifecycle record from it)."""

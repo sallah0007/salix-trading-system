@@ -24,7 +24,7 @@ M = [
  (SV, '"hash": bindings[n]["hash"]} for n in sorted(bindings)})', '"hash": ""} for n in sorted(bindings)})'),
  (SV, 'and rec.get("segment_id") == segment_id(bindings)', ''),
  (SV, 'overall = "FAIL" if "FAIL" in ov else "UNAVAILABLE" if "UNAVAILABLE" in ov else', 'overall = "FAIL" if "FAIL" in ov else'),
- (SV, 'if not keys: return dict(base, overall="UNAVAILABLE"', 'if False: return dict(base, overall="UNAVAILABLE"'),
+ (SV, 'if not keys: return non("UNAVAILABLE"', 'if False: return non("UNAVAILABLE"'),          # R57 amendment 7: the empty-scope early return moved into the shared non() form
  (SV, 'if n >= max_items: out.append((sub, work[sub], "SKIPPED_BOUND_EXCEEDED", "")); continue', 'pass'),
  (SV, 'for sub, trig in core.due_for_reverification(list(subjects), now, vers): work[sub] = trig', 'for sub in subjects: work[sub] = "ABSENT"'),
  (PS, " or d[\"pid\"] != p.pid", ""),

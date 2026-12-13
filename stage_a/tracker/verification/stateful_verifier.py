@@ -2,12 +2,22 @@
 Imports only stdlib and this verifier's own independent modules. A static test asserts that."""
 from .independent_encoding import enc_bytes, parse
 from .independent_hashing import manifest_digest, graph_digest, program_digest, materialization_digest
-from .independent_traversal import (structure_violations, extracted_ops, extracted_caps, reference_evaluate,
+from .independent_traversal import (stored_structure_violations, type_violations, structure_violations, extracted_ops, extracted_caps, reference_evaluate,
                                     RefEvalError, bits, make_probe)
 from .verification_result import _issue_result, PASS, FAIL, INSUFFICIENT_EVIDENCE, SCOPE_MATERIALIZATION
 
 _REC_KEYS = {"feature_key", "feature_version", "instrument", "timeframe", "object_key", "manifest_hash",
              "graph_hash", "program_hash", "byte_length", "probe_batch", "probe_incremental", "materialization_hash"}
+
+# The producer's recorded probe-error taxonomy (re-declared here from the written protocol, NOT imported from the materializer): ONLY these two categories are admissible as a probe result.
+# Any other reference diagnostic (an internal fail-closed signal such as an unclassified/mixed outcome, a bad constant, an unknown opcode) is never a comparable category: it can never PASS.
+_ADMISSIBLE_PROBE_ERRORS = ("NON_FINITE", "DOMAIN_FAILURE")
+
+def _probe_result_wellformed(v):
+    """A recorded probe result is EITHER a list of exact 16-hex-digit binary64 strings / None, OR exactly {"error": <admissible category>}."""
+    if type(v) is dict:
+        return set(v) == {"error"} and type(v["error"]) is str and v["error"] in _ADMISSIBLE_PROBE_ERRORS
+    return type(v) is list and all(x is None or (type(x) is str and len(x) == 16 and all(c in "0123456789abcdef" for c in x)) for x in v)
 
 def probe_for(manifest_bytes: bytes):
     """The probe the materializer must run. Authored here, derived only from the stored manifest bytes."""
@@ -42,6 +52,10 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
            "fit_refs", "declared_opcodes", "declared_capabilities"}
     if not chk("manifest_field_set", isinstance(p, dict) and set(p) == top):
         return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
+    stored = stored_structure_violations(p)                                  # typed refusal BEFORE any traversal or digest walk: a malformed stored structure is a FAIL with codes, never an exception and never a PASS
+    if stored:                                                               # recorded ONLY on failure: the PASS check profile (PASS_PROFILE) and every valid result are unchanged
+        chk("stored_structure_valid", False, ",".join(stored[:8]))
+        return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
     chk("artifact_is_canonical_bytes", enc_bytes(p) == raw)
     chk("manifest_hash_recomputed", manifest_digest(raw) == record["manifest_hash"])
     chk("graph_hash_recomputed", graph_digest(p, enc_bytes) == record["graph_hash"])
@@ -58,6 +72,10 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
     chk("structure_sound", not sv, ",".join(sv))
     if sv:
         return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
+    tv = type_violations(p)
+    if tv:
+        chk("stored_types_sound", False, ",".join(tv))
+        return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
     chk("opcode_declaration_equals_extracted", p["declared_opcodes"] == extracted_ops(p))
     chk("capability_declaration_equals_extracted", p["declared_capabilities"] == extracted_caps(p))
     # numeric equivalence on the verifier's own probe, bit-exact, for both materializer paths
@@ -66,12 +84,16 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
         ref = [bits(x) for x in reference_evaluate(p, probe)]
     except RefEvalError as e:
         ref = {"error": str(e)}
+    ref_ok = not isinstance(ref, dict) or ref["error"] in _ADMISSIBLE_PROBE_ERRORS
+    chk("reference_outcome_admissible", ref_ok, "" if ref_ok else "reference diagnostic %r is not an admissible probe category" % (ref["error"],))     # an internal / unclassified reference error is never comparable, whatever the record says
     for name in ("probe_batch", "probe_incremental"):
         got = record[name]
+        wf = chk("probe_result_wellformed_" + name, _probe_result_wellformed(got), "" if _probe_result_wellformed(got) else "not an admissible producer receipt")
+        comparable = wf and ref_ok          # an outcome is compared ONLY when the producer's receipt is admissible AND the reference outcome is a comparable category: otherwise no admissible comparison occurred, so the numeric check (the L2 recomputation) can never be True
         if isinstance(ref, dict):
-            chk("equivalence_" + name, got == ref, "reference refused; materializer=%r" % (got,))
+            chk("equivalence_" + name, comparable and got == ref, "reference refused; materializer=%r" % (got,))
         else:
-            chk("equivalence_" + name, isinstance(got, list) and got == ref)
+            chk("equivalence_" + name, comparable and isinstance(got, list) and got == ref)
     status = PASS if all(ok for _, ok in checks) else FAIL
     subject["graph_hash"] = record["graph_hash"]
     subject["program_hash"] = record["program_hash"]

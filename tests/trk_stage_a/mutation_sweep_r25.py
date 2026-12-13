@@ -9,8 +9,7 @@ M = [
  (IH, '_D_MATERIALIZATION = "SALIX_MATERIALIZATION_V1"', '_D_MATERIALIZATION = "SALIX_MATERIALIZATION_V2"'),
  (RV, '    if got != want: raise Refusal', '    if False: raise Refusal'),
  (RV, 'want = SIMULATION if core.simulation else QUALIFIED', 'want = got'),
- (RV, 'evidence_class=COMPOSED_RECOMPUTATION, result=res)\n    return res\n', 'evidence_class=COMPOSED_RECOMPUTATION, result=None)\n    return res\n'),
- (RV, 'evidence_class=COMPOSED_RECOMPUTATION, result=res)\n    return res, state', 'evidence_class=COMPOSED_RECOMPUTATION, result=None)\n    return res, state'),
+ (RV, 'evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token, **({} if ex is None', 'evidence_class=COMPOSED_RECOMPUTATION, result=None, token=token, **({} if ex is None'),          # R57 amendment 8: reverify_manifest and reverify_pinned share ONE prototype writer (_record_prototype), so their two earlier mutants are this one
  (TC, 'if result is None: raise Refusal("composed evidence needs the verifier result"', 'if False: raise Refusal("composed evidence needs the verifier result"'),
  (TC, 'if not result_is_self_consistent(result): raise', 'if False: raise'),
  (TC, 'result.scope != SCOPE_MATERIALIZATION or ', ''),
@@ -39,7 +38,7 @@ M = [
  ("stage_a/tracker/reverify_scheduler.py", 'if b is None: out.append(PassItem(subject, trigger, "UNBOUND")); continue', 'if b is None: continue'),
  ("stage_a/tracker/reverify_scheduler.py", '.key() != subject:', '.key() == subject:'),
  ("stage_a/tracker/reverify_scheduler.py", 'if n >= max_items:', 'if n > max_items:'),
- ("stage_a/tracker/reverify_scheduler.py", '            core.request_reverification(subject, trigger)\n', ''),
+ ("stage_a/tracker/reverify_scheduler.py", '        token = core.request_reverification(subject, trigger)\n        res, pin', '        token = None\n        res, pin'),
  ("stage_a/tracker/reverify_scheduler.py", 'enumerate(core.due_for_reverification(list(subjects), now, {k: b[0].feature_version for k, b in bindings.items()}))', 'enumerate([(s, "ABSENT") for s in subjects])'),
  ("stage_a/tracker/reverify_scheduler.py", 'or max_items < 1: raise', ': pass; raise'),
  ("stage_a/tracker/reverify_scheduler.py", 'except Refusal as e:', 'except KeyError as e:'),

@@ -154,6 +154,7 @@ def classify_late(available_asof: int, fence: int, publish_log_position: int, wa
         return RESOLVER_FAULT
     raise Refusal("pre-fence, visible at watermark, not omitted: not a late dependency", code="NOT_LATE")
 
+from .exact_content import same as _same_content
 class FinalResolutionStore:
     """Exactly one final outcome per resolution identity; REQUEST_ID maps many-to-one; retries reuse, never re-evaluate.
 
@@ -178,9 +179,10 @@ class FinalResolutionStore:
         self._unreceipted = set()      # BATCH 104: identities for which a FIRST attempt was seen but its receipt time could not be read (no certified clock): a later reading is then NOT proof that the arrival was the first
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
-    def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate):
+    def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate, replay_check=None):
         if type(request_id) is not str or type(identity) is not FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: exact request id and identity types before any lookup/reservation
         with self._lock:
+            if replay_check is not None and identity in self._by_identity: replay_check(self.pin_of(identity))      # R59: the caller's own pinned parameters are compared to the STORED pin INSIDE the serialized replay, BEFORE the request id is attached, the stored outcome is returned or any registry effect follows (a check made earlier, outside this lock, can be overtaken by a genuine commit)
             rk = (identity.consumer_id, request_id)
             bound = self._req_ids.get(rk)               # includes reservations held by in-flight evaluations
             if bound is not None and bound != identity:
@@ -278,7 +280,7 @@ class FinalResolutionStore:
         """`pin` = the GOVERNING parameters (compared on every later call). `facts` = immutable facts about the FIRST evaluation (e.g. observation time, watermark): first writer wins, NEVER compared, so a natural later retry at another clock time is not refused (Contract V0.38 52-56: a new REQUEST_ID for the same window MUST return the stored outcome)."""
         with self._lock:
             old = self._pins.get(identity)
-            if old is not None and old != pin: raise Refusal(identity, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
+            if old is not None and not _same_content(old, pin): raise Refusal(identity, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")      # R58: exact, type-preserving content (never Python ==)
             self._pins[identity] = copy.deepcopy(pin)
             if identity not in self._facts: self._facts[identity] = copy.deepcopy(facts)
     def facts_of(self, identity: FinalResolutionIdentity):
@@ -355,17 +357,21 @@ def check_h2(fields: dict) -> None:
 def h1_has_context_request(h1: dict) -> bool:
     """H1 says Event/Context is requested/evaluated iff its CONTEXT group is present with a class other than NOT_REQUESTED (group completeness is `check_h1`'s)."""
     c = h1.get("CONTEXT_REQUIREMENT_CLASS"); return c is not None and c != "NOT_REQUESTED"
+def _ne(a, b):
+    """R58: exact, type-preserving inequality (H1 and H2 must carry the SAME content, not merely Python-equal aliases); values that are not supported content are never equal."""
+    try: return not _same_content(a, b)
+    except Refusal: return True
 def check_h1_h2_agree(h1: dict, h2: dict) -> None:
     """R55 (Registry p294 / Contract H2): the delivery's H2 EVENT_CONTEXT_DELIVERY_BINDING must be the one the H1 consumer binding announces: same CONSUMER_BINDING_ID, and the shared context fields equal (COVERAGE_BASIS only when H1 carries it). Refuses; never reconciles."""
     check_h2(h2)
-    if h2["CONSUMER_BINDING_ID"] != h1.get("CONSUMER_BINDING_ID"): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
-    if h2["AVAILABLE_ASOF"] != h1.get("ELIGIBILITY_AS_OF_T"): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
+    if _ne(h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")): raise Refusal("%r!=%r" % (h2["CONSUMER_BINDING_ID"], h1.get("CONSUMER_BINDING_ID")), code="H2_BINDING_ID_DIFFERS_FROM_H1")
+    if _ne(h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")): raise Refusal("%r!=%r" % (h2["AVAILABLE_ASOF"], h1.get("ELIGIBILITY_AS_OF_T")), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
     for k in ("APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION"):                      # the pair is bound identity (Contract H1 / H2; News Hub V2 COVERAGE_BASIS): H1 and H2 carry the SAME pair or both none; no cross-namespace mapping is invented
-        if h1.get(k) != h2.get(k): raise Refusal(k, code="H2_APPLICABILITY_MAP_DIFFERS_FROM_H1")
+        if _ne(h1.get(k), h2.get(k)): raise Refusal(k, code="H2_APPLICABILITY_MAP_DIFFERS_FROM_H1")
     for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"):
-        if h1.get(k) is not None and h1[k] != h2.get(k): raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
+        if h1.get(k) is not None and _ne(h1[k], h2.get(k)): raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
     for k in H1_CONTEXT_GROUP + ("COVERAGE_BASIS",):
-        if h1.get(k) is not None and h1[k] != h2[k]: raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
+        if h1.get(k) is not None and _ne(h1[k], h2[k]): raise Refusal(k, code="H2_DISAGREES_WITH_H1_CONTEXT")
 def check_h2_applicability(h1: dict, h2) -> None:
     if h1_has_context_request(h1):
         if h2 is None: raise Refusal(str(h1.get("CONSUMER_ID")), code="H2_REQUIRED_FOR_REQUESTED_CONTEXT")           # source: H2 REQUIRED WHEN EVENT/CONTEXT IS PART OF THE DELIVERY

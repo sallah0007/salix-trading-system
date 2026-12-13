@@ -36,7 +36,7 @@ _L2_CHECKS = ("equivalence_probe_batch", "equivalence_probe_incremental")       
 PASS_PROFILE = frozenset(("record_field_set", "artifact_present", "object_key_is_content_address", "byte_length", "manifest_field_set", "artifact_is_canonical_bytes",
                           "manifest_hash_recomputed", "graph_hash_recomputed", "program_hash_recomputed", "materialization_hash_recomputed", "declared_manifest_hash", "declared_graph_hash", "declared_program_hash",
                           "identity_binding_artifact_vs_request", "identity_binding_record_vs_request", "structure_sound", "opcode_declaration_equals_extracted", "capability_declaration_equals_extracted",
-                          "equivalence_probe_batch", "equivalence_probe_incremental"))      # the complete check profile a genuine PASS of verify_materialization carries (a test pins it to the real verifier)
+                          "reference_outcome_admissible", "probe_result_wellformed_probe_batch", "probe_result_wellformed_probe_incremental", "equivalence_probe_batch", "equivalence_probe_incremental"))      # the complete check profile a genuine PASS of verify_materialization carries (a test pins it to the real verifier)
 
 def split_levels(result):
     """(l1, l2) from the verifier's typed result. The TYPED STATUS wins: a non-PASS status can never yield PASS at either level, an unknown status or an incomplete PASS profile is never PASS, and L2 is UNAVAILABLE

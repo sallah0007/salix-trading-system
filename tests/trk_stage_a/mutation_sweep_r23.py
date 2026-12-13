@@ -23,7 +23,7 @@ M = [
      (TC, '        if not self.simulation: raise Refusal("source approval/evidence binding unbound", code="SOURCE_APPROVAL_BINDING_UNBOUND_HELD")\n        if not certifier', '        if not certifier'),
      (TC, '        if not self.simulation: raise Refusal("source approval/evidence binding unbound", code="SOURCE_APPROVAL_BINDING_UNBOUND_HELD")\n        if not creator', '        if not creator'),
      (TC, 'if self.plane is not None and b.get("plane") != self.plane: raise IntegrityFailure', 'if False: raise IntegrityFailure'),
-     (TC, '; st["reverify"][b["subject"]] = r.seq        # eligibility', '        # eligibility'),
+     (TC, '; st["reverify"][b["subject"]] = r.seq; st["hard"][b["subject"]] = r.seq        # eligibility', '; st["hard"][b["subject"]] = r.seq        # eligibility'),
      (TC, 'if o is not None: return up not in st["amb"] and self._payload_reconstructs(o)', 'if o is not None: return up not in st["amb"]')]
 T = ["tests/trk_stage_a/test_r24_core.py", "tests/trk_stage_a/test_r22_construction_binding.py", "tests/trk_stage_a/test_r20_terminal_scope.py", "tests/trk_stage_a/test_r22_boundaries.py"]
 def run():
