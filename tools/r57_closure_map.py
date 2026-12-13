@@ -104,6 +104,25 @@ EXTRA_PATHS.update({
           "tests/trk_stage_a/test_r58_exact_content_pins.py", "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py", "tests/trk_stage_a/mutation_sweep_r58_exact_content.py"],
 "A07-2": ["docs/a07/A07_R44_R06_V240_RECORD.md", "docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md", "tools/r57_r06_pa_edit.py", "tests/trk_stage_a/test_r57_r06_pa_edit.py"],
 })
+# Request ownership and restart checks span the issue path and FW window use.
+# The ML p337 comparison is adjacent evidence only, not a production binding.
+EXTRA_PATHS["B21"].extend([
+    "tests/trk_stage_a/test_r56_consumer_request.py",
+    "tests/trk_stage_a/test_r56_durable_issue.py",
+    "tests/trk_stage_a/test_r56_step1_package_policy.py",
+    "tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py",
+    "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py",
+    "tests/trk_stage_a/test_r59_manager_correlation.py",
+])
+EXTRA_PATHS["TR-13"].extend([
+    "stage_a/gateway/consumer_request.py",
+    "tests/trk_stage_a/test_r59_manager_correlation.py",
+])
+EXTRA_PATHS.setdefault("TR-14", []).extend([
+    "stage_a/ml/tracker_ml_contract.py",
+    "tests/trk_stage_a/test_r53_tracker_ml_contract.py",
+    "tests/trk_stage_a/test_r59_manager_correlation.py",
+])
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
@@ -131,8 +150,8 @@ INSPECTED_13DEC = {
  "B08": ("ISOLATED_SYNTHETIC", "tracker/duplicate_advisory has no non-test caller; it is advisory (authoritative=False) and exact definition-hash grouping only. The mandatory pre-creation exact-identity query is separate and exists in TrackerPipeline._register_baseline (pipeline.py:373). Detector policy home held."),
  "D16": ("INJECTED_UNBOUND", "settlement_certification is reached only through SettlementPolicy.certified(), an opt-in classmethod with NO non-test caller (13 Dec grep of stage_a/tools for '.certified(' finds only a docstring), and SimulatedGateway is never constructed outside tests. A plain SettlementPolicy keeps accepted Step 1 behaviour. check_settlement has no production caller (R56/R54 reading). Certifier, delay and measured values held."),
  "D10": ("ISOLATED_SYNTHETIC", "QUEUE row D10 (ML shadow publication and lifecycle status; NOT decision D-10, the Registry lifecycle-edge list). ml/shadow_publication has no importer outside tests (13 Dec grep: ShadowPublisher is named only in its own module, tools and docs). The status owning emitter is reached only through the status_emitter= parameter of Composition.accept_and_publish (R54 reading) and lifecycle through the lifecycle= parameter: INJECTED_UNBOUND. Resolver home, schedule, event identity and provider held."),
- "TR-14": ("ISOLATED_SYNTHETIC", "ml/consumer_path, augmented_desk, shadow_ledger and shadow_publication have no non-test caller (R54 callsite reading, re-confirmed by the 13 Dec screen: no non-test reference). Shadow association, reverse-H1 mapping, schedule and prediction-event identity held."),
- "B23": ("ISOLATED_SYNTHETIC", "Same modules and evidence as TR-14 (R54 callsite analysis; 13 Dec screen). Grants, principals, ledger instances and schedule held."),
+ "TR-14": ("ISOLATED_SYNTHETIC", "14 Dec follow-up to the 13 Dec screen. With a supplied feature view, ml/consumer_path._view_blockers calls tracker_ml_contract.evaluate. No entry path to the consumer was found. Shadow publication imports shadow_ledger. Source and vintage readback, shadow association, reverse-H1 mapping, schedule and prediction-event identity held."),
+ "B23": ("ISOLATED_SYNTHETIC", "The 13 Dec screen found no governed caller for shadow publication. The shadow_ledger import does not establish one. Grants, principals, ledger instances and schedule held."),
  "B11": ("INJECTED_UNBOUND", "lifecycle_framework and the status emitter are reached only through the lifecycle= and status_emitter= PARAMETERS of Composition.accept_and_publish (R54 reading; 13 Dec screen: no non-test reference). The edge matrix is unadopted; decision D-10 (Registry function) is the edge list. Not queue row D10."),
  "D3": ("ISOLATED_SYNTHETIC", "candidate_code_tables has no production importer by design (R54/R56 reading; 13 Dec screen: referenced, not called, by tracker/candidate_status). Numeric tables and grammar held (D-3/D-7)."),
  "TR-12": ("ISOLATED_SYNTHETIC", "event_context_store has no owning caller; its ports are caller-supplied and held by D13 (R54 reading; 13 Dec screen: referenced, not called, by news_hub_v2)."),
