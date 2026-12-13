@@ -62,7 +62,7 @@ def lookup_exact(port, ref, *, accept=(CURRENT,)) -> GovernedEntry:
         got = port.entries_for(ref.ref_type, ref.target_id, ref.target_version)
     except Exception as e:
         raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE") from e
-    if type(got) not in (list, tuple) or any(type(x) is not GovernedEntry or type(x.ref) is not Ref for x in got): raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")
+    if type(got) not in (list, tuple) or any(type(x) is not GovernedEntry or type(x.ref) is not Ref or type(x.ref.ref_type) is not str or type(x.ref.target_id) is not bytes or type(x.ref.target_version) is not bytes for x in got): raise Refusal(ref.ref_type, code="GOVERNED_REF_UNVERIFIABLE")      # R60: exact field types, so a forged-equality entry can never match the exact reference
     hits = [x for x in got if _match_key(x.ref) == _match_key(ref)]
     if not hits: raise Refusal(ref.ref_type, code="GOVERNED_REF_NOT_FOUND")
     if len(hits) > 1: raise Refusal(ref.ref_type, code="GOVERNED_REF_AMBIGUOUS")                  # never first-match, never registration order

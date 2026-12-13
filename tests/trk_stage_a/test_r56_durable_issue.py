@@ -40,6 +40,7 @@ from .test_r56_consumer_request import H
 class Mem:
     def __init__(self): self.d = {}; self.drop = False
     def get(self, k): return self.d.get(k)
+    def list_prefix(self, prefix): return sorted(k for k in self.d if k.startswith(prefix))      # R60: the durable membership of issued parents is read through the store interface's own list_prefix
     def put_if_absent(self, k, v):
         if self.drop or k in self.d: return False
         self.d[k] = (v, 1); return True
@@ -87,6 +88,7 @@ class Poison(unittest.TestCase):
             def __init__(s): s.on = True
             def get(s, k): return sB.d.get(k) if s.on else sA.get(k)
             def put_if_absent(s, k, v): return sA.put_if_absent(k, v)
+            def list_prefix(s, p): return (sB if s.on else sA).list_prefix(p)
         sw = Swap(); reg = registry(); gA.request_manifests = reg; i = issuer(gA, reg, durable=sw)
         self.assertEqual(code(i.recover, "q"), "CONSUMER_RESPONSE_DELIVERED_HASH_CHANGED"); self.assertNotIn("q", reg._m); self.assertNotIn("q", i._issued)      # nothing registered / issued by a rejected record
         sw.on = False; self.assertEqual(i.readback("q", "FW", pA, CTX), pA); self.assertEqual(sA.d["issue/package/q"], origA)                               # exact original restoration on the SAME issuer

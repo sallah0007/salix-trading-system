@@ -25,7 +25,7 @@ class OutcomeSeriesDesk:
     def _check_binding(self, rec, identity):
         """every validation of register_consumer_binding with NO effect: malformed record, the issued FW window identity, CBID immutability, one CBID per request. Returns None."""
         fs = getattr(self._g, "final_store", None)
-        if not (isinstance(rec, ConsumerBindingRecord) and all(isinstance(x, str) and x for x in (rec.consumer_binding_id, rec.consumer_id, rec.request_id, rec.manifest_or_dataset_binding_id))): raise Refusal("record", code="CONSUMER_BINDING_RECORD_MALFORMED")
+        if not (isinstance(rec, ConsumerBindingRecord) and all(type(x) is str and x for x in (rec.consumer_binding_id, rec.consumer_id, rec.request_id, rec.manifest_or_dataset_binding_id))): raise Refusal("record", code="CONSUMER_BINDING_RECORD_MALFORMED")
         if fs is None or rec.consumer_id != "FW" or fs.identity_of("FW", rec.request_id) != identity or getattr(identity, "consumer_id", None) != "FW" or identity.manifest_or_dataset_binding_id != rec.manifest_or_dataset_binding_id: raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_NOT_THE_ISSUED_WINDOW_IDENTITY")
         old = self._cb.get(rec.consumer_binding_id)
         if old is not None and not exact_equal(old, rec): raise Refusal(rec.consumer_binding_id, code="CONSUMER_BINDING_IMMUTABLE")

@@ -159,6 +159,7 @@ class ManifestRegistry:
     def register(self, request_id, manifest):
         if not _s(request_id) or not isinstance(manifest, ConsumerRequestManifest): raise Refusal("register", code="CONSUMER_REQUEST_REGISTRATION_MALFORMED")
         manifest.validate(label_access_classes=self._la, missingness_behaviors=self._mb, raw_semantic_kinds=self._rsk)
+        if request_id in self._parent: raise Refusal(request_id, code="CONSUMER_REQUEST_ID_IS_A_BOUND_SUB_REQUEST")      # R60: ONE role per id: a bound child never becomes a direct manifest (bind_sub already refuses the reverse order)
         old = self._m.get(request_id)
         if old is not None and old != manifest: raise Refusal(request_id, code="CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST")
         self._m[request_id] = manifest
