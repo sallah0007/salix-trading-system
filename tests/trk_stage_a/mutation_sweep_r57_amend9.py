@@ -2,7 +2,7 @@
 import pathlib, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT))
 from tests.trk_stage_a import sweep_harness as SH
-T = ["tests/trk_stage_a/test_r57_amend9_b14_population.py", "tests/trk_stage_a/test_r57_amend10_b14_renewal.py"]          # (the amendment-10 file holds the ordering/overlap tests for the publication requests)
+T = ["tests/trk_stage_a/test_r57_amend9_b14_population.py", "tests/trk_stage_a/test_r57_amend12_b14_provenance.py", "tests/trk_stage_a/test_r57_amend10_b14_renewal.py"]          # (the amendment-10 file holds the ordering/overlap tests for the publication requests)
 RM, SV, CO, TC = "stage_a/tracker/row_maintenance.py", "stage_a/tracker/stored_values.py", "stage_a/tracker/composition.py", "stage_a/core/tracker_core.py"
 M = [
     (RM, 'row = b.rows.load(h)\n', 'row = None\n'),                                                                       # sidecar claim trusted without authentication (load skipped) -> crashes into bad; see next mutants for trust paths
