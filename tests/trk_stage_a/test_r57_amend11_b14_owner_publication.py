@@ -161,12 +161,14 @@ class DirectPublication(_Base):
         self.assertEqual([x[2] for x in h.maint(15)], ["VERIFIED"]); h.delivered("B", "e3", 2, 16); h.delivered("B", "e4", 0, 16)
     def test_the_hook_fires_BEFORE_the_append_and_again_AFTER_it_and_never_for_a_replay_or_a_refusal(self):
         h = self.h; self.both(); co = h.o["B"][1]; log = []; real = co._path._sj.append
-        co._path._sj.append = lambda *a, **k: (log.append("APPEND"), real(*a, **k))[1]; hook = co._path._hook
-        co._path._hook = lambda ph, fk: (log.append(ph), hook(ph, fk))[1]
+        co._path._sj.append = lambda *a, **k: (log.append("APPEND"), real(*a, **k))[1]
+        class Probe:
+            def on(self, ph, fk): log.append(ph)
+        pr = Probe(); co._path.set_publication_hook(pr.on)          # a second registered owner: all owners are told
         try:
-            self.direct(); self.assertEqual(log, ["BEFORE", "APPEND", "AFTER"]); log.clear()
+            self.direct(); self.assertEqual(sorted(log), ["AFTER", "APPEND", "BEFORE"]); self.assertLess(log.index("BEFORE"), log.index("APPEND")); self.assertLess(log.index("APPEND"), log.index("AFTER")); log.clear()
             self.direct(); self.assertEqual(log, [])          # exact replay appends nothing, fires nothing
-        finally: co._path._sj.append = real; co._path._hook = hook
+        finally: co._path._sj.append = real
     def test_an_exact_wrapper_retry_after_a_fresh_pass_and_a_ROW_NOT_ACCEPTED_refusal_add_zero_Core_events_and_keep_delivery(self):
         h = self.h; self.both(); h.src["in2"] = 4.0; co = h.o["B"][1]; h2 = self.accept_b2_owner(); r1 = co.publish_accepted_row(h.res["B"], self.own_pub(), h2, "SIM_CUR", **self.kw())
         self.assertEqual([x[2] for x in h.maint(15)], ["VERIFIED"]); h.delivered("B", "r0", 2, 16); e0, s0 = self.ev(), self.side_len()

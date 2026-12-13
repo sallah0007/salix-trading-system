@@ -8,17 +8,17 @@ L2 = "stage_a/tracker/l2_scope.py"
 TC, RV, RS, CO, RM, SHF = "stage_a/core/tracker_core.py", "stage_a/tracker/reverification.py", "stage_a/tracker/reverify_scheduler.py", "stage_a/tracker/composition.py", "stage_a/tracker/row_maintenance.py", "tests/trk_stage_a/sweep_harness.py"
 M = [
     (TC, 'promotable = l1 != "FAIL" and l2_status != "FAIL" and (l2_requirement != "REQUIRED" or l2_status == "PASS")', 'promotable = l2_status == "PASS" and l1 != "FAIL"'),          # NOT_APPLICABLE is no longer healthy-capable
-    (TC, 'and not self._exemption_proven(st, subject, version, token, l2_basis): raise', 'and False: raise'),
+    (TC, 'and not self._exemption_proven(st, subject, version, token, l2_basis, result_digest): raise', 'and False: raise'),
     (TC, 'and (proof.scope_ref, proof.contract_ref) == st["l2app"].get(subject) and proof.state == "NOT_REQUIRED_ADMITTED")', 'and True)'),
     (TC, 'if cur != (scope_ref, contract_ref): raise Refusal(subject, code="L2_BASIS_CHANGE_REFUSED")', 'if False: raise Refusal(subject, code="L2_BASIS_CHANGE_REFUSED")'),
     (TC, 'elif k == "L2_BASIS": st["l2app"].setdefault(b["subject"], (b["scope_ref"], b["contract_ref"]))', 'elif k == "L2_BASIS": st["l2app"][b["subject"]] = (b["scope_ref"], b["contract_ref"])'),
     (RV, 'if basis is None or core.known_scope_keys(subject) or set(core.required_coverage(subject)) - {"L2"}: return None', 'if basis is None or set(core.required_coverage(subject)) - {"L2"}: return None'),
     (RV, 'if basis is None or core.known_scope_keys(subject) or set(core.required_coverage(subject)) - {"L2"}: return None', 'if basis is None or core.known_scope_keys(subject): return None'),
     (RV, 'if scope_known(store, mh) is not False: return None\n    _state, _why', 'pass\n    _state, _why'),
-    (L2, 'if state == "NOT_REQUIRED_ADMITTED" else None)', 'if True else None)'),
+    (L2, 'if state != "NOT_REQUIRED_ADMITTED": return state, why, None', 'if False: return state, why, None'),
     (RV, 'if ex is None: return False', 'pass'),
     (RV, 'if ex is None: return res, state', 'pass'),
-    (RV, 'covers=("L2_NOT_REQUIRED",), l2_basis=ex); return res, state', 'covers=("L2_NOT_REQUIRED",), l2_basis=("X", "Y")); return res, state'),
+    (RV, 'exemption=ex); return res, state', 'exemption=None); return res, state'),
     (RS, 'token=token, l2_resolver=b.l2_resolver)', 'token=token)'),
     (RS, 'l2_resolver = rest[0] if len(rest) == 1 else None', 'l2_resolver = None'),
     (CO, 'self._core.require_coverage(key, "L2"); self._core.note_l2_basis(key, l2_applicability.scope_ref, l2_applicability.contract_ref)', 'pass'),

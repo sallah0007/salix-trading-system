@@ -14,14 +14,17 @@ class Fx(unittest.TestCase):
         c = self.c; tok = c.request_reverification(self.key, "SCHEDULED")
         res = RV.reverify_accepted(c, journal=self.f.rig.journals.journal(self.fk.namespace()), store=self.f.rig.store, feature_key=self.fk, now=now, max_age=50, record=record, token=tok, l2_resolver=self.f.resolver); return tok, res[0]
     def healthy(self, now): return self.f.health(now)
-    def test_a_label_naming_the_exemption_with_a_durable_basis_but_no_adjudication_is_refused_and_nothing_promotes(self):
+    def test_the_prototype_recorder_takes_no_caller_coverage_or_basis_and_a_non_proof_exemption_is_refused(self):
+        """Amendment 12: `record_accepted_result` has no `covers`/`l2_basis` parameter (a caller cannot claim L2_NOT_REQUIRED, SEGMENTS, ROWS or a bare label there); its only exemption input is an issued Adjudication."""
         tok, res = self.fresh()
-        for covers in (("L2_NOT_REQUIRED",), ("L2",), ("l2_not_required",), ("L2_NOT_REQUIRED", "L2"), ()):
-            with self.subTest(covers=covers):
-                try: RV.record_accepted_result(self.c, res, self.fk, 70, 50, tok, covers=covers, l2_basis=self.c.l2_basis(self.key)); ok = True
-                except Refusal as e: ok = False; self.assertIn(e.code, ("L2_NOT_REQUIRED_BASIS_MISSING_OR_MISMATCH", "COVERAGE_CLAIM_INVALID", "COVERAGE_NARROWER_THAN_REQUIRED", "VERIFICATION_SUPERSEDED"))
-                self.assertFalse(ok)          # (a SEGMENTS/ROWS coverage claim is the in-process stored-value caller's claim; the Core cannot verify which segments a caller read - a stated remaining limit, not tested as closed)
+        for kw in (dict(covers=("L2_NOT_REQUIRED",)), dict(covers=("SEGMENTS",)), dict(covers=("L2",)), dict(covers=("ROWS",)), dict(l2_basis=self.c.l2_basis(self.key)), dict(covers=("SEGMENTS",), l2_basis=self.c.l2_basis(self.key))):
+            with self.subTest(kw=kw):
+                with self.assertRaises(TypeError): RV.record_accepted_result(self.c, res, self.fk, 70, 50, tok, **kw)
                 self.assertNotEqual(self.healthy(71), "HEALTHY"); self.assertNotEqual(self.f.deliver("x", 71, 80), "DELIVERED")
+        for bad in (self.c.l2_basis(self.key), ("L2_NOT_REQUIRED",), object(), "proof"):
+            with self.subTest(exemption=bad):
+                with self.assertRaises(Refusal) as e: RV.record_accepted_result(self.c, res, self.fk, 70, 50, tok, exemption=bad)
+                self.assertEqual(e.exception.code, "L2_NOT_REQUIRED_BASIS_MISSING_OR_MISMATCH"); self.assertNotEqual(self.healthy(71), "HEALTHY")
     def test_a_changing_iterable_of_coverage_claims_is_refused_not_snapshotted_differently(self):
         tok, res = self.fresh(); seq = [(), ("L2_NOT_REQUIRED",), ()]
         def gen():
@@ -40,12 +43,12 @@ class Fx(unittest.TestCase):
     def test_a_resolver_RuntimeError_in_a_triggered_pass_is_bounded_and_unrelated_work_is_preserved(self):
         f = self.f; f.mode[0] = lambda *a: (_ for _ in ()).throw(RuntimeError("resolver down"))
         out = f.renew(f.resolver); self.assertEqual(len(out), 1); self.assertNotEqual(out[0].outcome, "VERIFIED"); self.assertNotEqual(self.healthy(71), "HEALTHY")
-        s, why, proof = L2S.adjudicate(f.resolver, AP.scope_ref, AP.contract_ref, self.fk.key(), self.fk.feature_version, "t"); self.assertEqual((s, proof), ("UNAVAILABLE", None)); self.assertIn("RESOLVER_ERROR", why)
+        s, why, proof = L2S.adjudicate(f.resolver, AP.scope_ref, AP.contract_ref, self.fk.key(), self.fk.feature_version, "t", "d"); self.assertEqual((s, proof), ("UNAVAILABLE", None)); self.assertIn("RESOLVER_ERROR", why)
         self.assertEqual(L2S.judge_l2_scope(f.resolver, AP.scope_ref, AP.contract_ref, self.fk.key(), self.fk.feature_version)[0], "UNAVAILABLE")
 class ProofBinding(Fx):
     def proof(self, scope="SCOPE-REF-SUPPLIED", contract="CONTRACT-REF-SUPPLIED", token=None, resolver=None, state_ok=True):
         tok = token if token is not None else self.c.request_reverification(self.key, "SCHEDULED"); self.tok = tok
-        st, why, pf = L2S.adjudicate(resolver or _R.mk(), scope, contract, self.key, self.fk.feature_version, tok); return tok, pf
+        st, why, pf = L2S.adjudicate(resolver or _R.mk(), scope, contract, self.key, self.fk.feature_version, tok, "d"); return tok, pf
     def rec(self, tok, pf, covers=("L2_NOT_REQUIRED",)): self.c.record_verification(self.key, self.fk.feature_version, "REQUIRED", "PASS", "PASS", 70, 50, "v", "d", token=tok, covers=covers, l2_basis=pf)
     def test_control_a_proof_for_this_subject_version_token_and_the_durable_refs_records_and_renews(self):
         tok, pf = self.proof(); self.assertIsNotNone(pf); self.rec(tok, pf); self.assertEqual(self.healthy(71), "HEALTHY")

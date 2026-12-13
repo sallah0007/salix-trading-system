@@ -6,8 +6,8 @@ T = ["tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py", "tests/trk_s
 TH = ["tests/trk_stage_a/test_r57_amend11_sweep_harness.py", "tests/trk_stage_a/test_r57_amend10_sweep_harness.py"]
 TC, RV, CO, RM, SP, RP, L2, SV, SHF = "stage_a/core/tracker_core.py", "stage_a/tracker/reverification.py", "stage_a/tracker/composition.py", "stage_a/tracker/row_maintenance.py", "stage_a/tracker/sim_publication_path.py", "stage_a/tracker/row_publication.py", "stage_a/tracker/l2_scope.py", "stage_a/tracker/stored_values.py", "tests/trk_stage_a/sweep_harness.py"
 M = [
-    (SP, 'if self._hook is not None: self._hook("BEFORE", feature_key)', 'pass'),
-    (SP, 'if self._hook is not None: self._hook("AFTER", feature_key)', 'pass'),
+    (SP, 'self._announce("BEFORE", feature_key)', 'pass'),
+    (SP, 'self._announce("AFTER", feature_key)', 'pass'),
     (CO, 'if "ROWS" in self._core.required_coverage(k): self._core.request_reverification(k, "ROW_PUBLISHED")', 'pass'),
     (CO, 'if _sh is not None: _sh(path, self._on_publication)', 'pass'),
     (RM, 'return None if g[0].decode("ascii", "replace") == n else "BINDING_STORE_NOT_THE_OWNER"', 'return None'),
@@ -29,8 +29,8 @@ M = [
     (TC, 'if not all(type(x) is str and x in cls.COVER_VOCAB for x in c): raise', 'if False: raise'),
     (TC, 'c = frozenset(tuple(covers))', 'c = frozenset(covers)'),
     (TC, '**({} if cov is None else {"covers": sorted(cov)})', '**({} if covers is None else {"covers": sorted(covers)})'),
-    (TC, 'and not self._exemption_proven(st, subject, version, token, l2_basis): raise', 'and False: raise'),
-    (TC, 'return (type(proof) is Adjudication and token is not None and', 'return (token is not None and'),
+    (TC, 'and not self._exemption_proven(st, subject, version, token, l2_basis, result_digest): raise', 'and False: raise'),
+    (TC, 'return (type(proof) is Adjudication and issued(proof) and proof.evaluation == digest and token is not None and', 'return (issued(proof) and proof.evaluation == digest and token is not None and'),
     (TC, 'and (proof.scope_ref, proof.contract_ref) == st["l2app"].get(subject) and proof.state == "NOT_REQUIRED_ADMITTED")', 'and True)'),
     (TC, '(proof.subject, proof.version, proof.token) == (subject, version, token)', '(proof.subject, proof.version) == (subject, version)'),
     (TC, 'return set(st["cov"].get(subject, ())) <= cls._expand(covers, trust_exemption)', 'return set(st["cov"].get(subject, ())) <= cls._expand(covers, True)'),
