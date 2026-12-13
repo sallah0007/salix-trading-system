@@ -11,7 +11,7 @@ def _src(root, f): return ast.parse((pathlib.Path(root) / f).read_text())
 def build(files, root):
     """-> dict with defs [(file, qualname, kind, lineno)], called_in {name: {file: bool is_test}}, refs {name: {test files}}, ctor_kwargs {class: set(kw)}, ctor_calls {class: n}, ctor_optional {class: [param]}"""
     py = [f for f in files if f.endswith(".py")]
-    nontest = [f for f in py if not f.startswith("tests/") and (f.startswith(("stage_a/", "tracker_component/", "tools/")))]
+    nontest = [f for f in py if not f.startswith("tests/") and f.startswith(("stage_a/", "tracker_component/", "tools/")) and not f.startswith("tools/evidence/")]      # evidence scripts are not callers
     tests = [f for f in py if f.startswith("tests/")]
     defs, called, refs = [], collections.defaultdict(set), collections.defaultdict(set)
     ctor_kw, ctor_n, ctor_opt = collections.defaultdict(set), collections.Counter(), {}
@@ -62,4 +62,4 @@ def summary(trs):
     nocaller = [t["symbol"] for t in trs if not t["nontest_caller_files"] and not t["same_file_call"]]
     called = [t for t in trs if t["nontest_caller_files"]]
     ub = sorted({"%s.%s" % (t["symbol"], p) for t in trs if t["kind"] == "class" for p in t["unbound_ports"]})
-    return "%d public symbols: %d with a non-test caller of that name in another file, %d with none (%s); unbound optional ports: %s" % (len(trs), len(called), len(nocaller), ", ".join(nocaller[:8]) + ("..." if len(nocaller) > 8 else "") if nocaller else "-", (", ".join(ub[:6]) + ("..." if len(ub) > 6 else "")) if ub else "none")
+    return "%d public symbols: %d with a non-test caller of that name in another file, %d with none (%s); unbound optional ports: %s" % (len(trs), len(called), len(nocaller), ", ".join(nocaller[:8]) + (" and %d more (full list in the symbol-trace CSV)" % (len(nocaller) - 8) if len(nocaller) > 8 else "") if nocaller else "-", (", ".join(ub[:6]) + (" and %d more (full list in the symbol-trace CSV)" % (len(ub) - 6) if len(ub) > 6 else "")) if ub else "none")
