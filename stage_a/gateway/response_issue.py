@@ -188,8 +188,8 @@ class ResponseIssuer:
         own = {x: set() for x in ids}
         def add(pid, subs):
             for x in ({pid} | set(subs)) & own.keys(): own[x].add(pid)
-        for pid, st in self._issued.items(): add(pid, st[3].values())
-        for sid, pid in getattr(self._r, "_parent", {}).items():
+        for pid, st in tuple(self._issued.items()): add(pid, st[3].values())      # R61: snapshots, never the live dictionaries (a concurrent bind_sub / issue must not raise an untyped RuntimeError)
+        for sid, pid in self._r.parent_bindings().items():
             if sid in own: own[sid].add(pid)
         if self._dur is not None:
             for pid, subs in self._durable_membership().items(): add(pid, subs)
@@ -468,11 +468,11 @@ class ResponseIssuer:
     def _parent_for_sub(self, sub_id):
         """Batch 107 (Manager 8 Dec, exact parent/sub-request correlation): the issued PARENT a window (sub-request) id belongs to, from the STORED membership of an issued package; the registry's own parent binding, when it names a parent, must NOT disagree (after a true restart the registry may hold no sub binding: stored membership, checked against the Gateway's outcomes, then decides); None when this id is not a member of any issued aggregate (a single-window call). Two parents claiming one sub id is ambiguous and refuses."""
         par = getattr(self._r, "_parent", {}).get(sub_id)
-        found = {pid for pid, st in self._issued.items() if sub_id in st[3].values()}
+        found = {pid for pid, st in tuple(self._issued.items()) if sub_id in st[3].values()}
         allp = found | ({pid for pid, subs in self._durable_membership().items() if sub_id in subs} if self._dur is not None else set())      # R60: the DURABLE records count, including parents this process never recovered
         if len(allp) > 1: raise Refusal(sub_id, code="CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT")
         if par is not None and allp and par not in allp: raise Refusal(sub_id, code="CONSUMER_RESPONSE_SUB_REQUEST_FOREIGN_PARENT")      # the registry names one parent, the issued record another: never answered
-        if par is not None and par not in self._issued and self._dur is not None and self._dur.get("issue/package/" + par) is not None: self.recover(par); found = {pid for pid, st in self._issued.items() if sub_id in st[3].values()}
+        if par is not None and par not in self._issued and self._dur is not None and self._dur.get("issue/package/" + par) is not None: self.recover(par); found = {pid for pid, st in tuple(self._issued.items()) if sub_id in st[3].values()}
         if not found: return None
         if len(found) != 1: raise Refusal(sub_id, code="CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT")
         pid = next(iter(found))

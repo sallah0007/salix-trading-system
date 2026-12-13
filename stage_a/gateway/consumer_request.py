@@ -186,6 +186,9 @@ class ManifestRegistry:
             if not (_s(sub_id) and request_id in self._m) or sub_id in self._m: raise Refusal(repr(sub_id), code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
             if self._parent.get(sub_id, request_id) != request_id: raise Refusal(sub_id, code="CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT")
             self._parent[sub_id] = request_id
+    def parent_bindings(self):
+        """R61: a DETACHED snapshot {sub id -> parent id} taken under the same role lock the writers hold, so a reader (the issuer's ownership scan) never iterates the live dictionary while `bind_sub` mutates it."""
+        with self._roles: return dict(self._parent)
     def check(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument=None):
         m = self._m.get(self._parent.get(request_id, request_id))
         if m is None:
