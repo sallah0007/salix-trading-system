@@ -31,7 +31,7 @@ Step 1 accepted at `d4e845e24ccf8d8c7f648bb31a5f612b9c7ea19d`; PR408 and base `1
 ## 3. Phases (finite; each names what it needs)
 
 i. Batch 1 closure: Manager acceptance of the candidate substrate at its scope (the corrections are accepted; whole-Registry acceptance is separate).
-ii. Official Registry effect: D-1 to D-5, then D-6 for coupling; engineering S-1/S-2 after a release; qualification external (E-1, E-3, E-5, E-7).
+ii. Official Registry effect: D-1 to D-5, then D-6 for coupling; engineering S-1/S-2 after a release; qualification external (E-1, E-3, E-5, E-7). **13 Dec reconciliation:** D-1 alone does not release S-1/S-2; it needs D-1 with the named provider facts (PA-1 to PA-3, EXT-1), D-2 to D-5, a separate explicit engineering release, and for S-2 also D-6 and a SPENT-versus-ACCEPTED settlement (register section 7.6).
 iii. Byte/code/grammar and admission policies: D-7, D-3, then D-8 to D-14 (Composer mapping, classification, lifecycle, relationship, ledger, Health).
 iv. Services: D-15 (shadow/ML instances) and the durable services and scheduler/resolver, which are **engineering** once decided and **external** only where a provider must exist (E-2, E-3).
 v. Qualification: provider, clock, principal, evidence (E-1 to E-8), kept separate from component completion.

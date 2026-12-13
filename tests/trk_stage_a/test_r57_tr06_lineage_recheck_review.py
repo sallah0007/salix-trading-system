@@ -58,19 +58,36 @@ class InFlight(unittest.TestCase):
         self.assertEqual(pl.run(pkg).classification, "FAILED_REQUESTED_BUILD")
 
 class Malformed(unittest.TestCase):
+    def run_or_fail(self, pl, **patch_kw):
+        """A malformed or raising answer must be HELD as a typed outcome; an escaping exception is an explicit behaviour failure (not an error), so a mutant that lets it escape is killed by an assertion."""
+        escaped = None
+        with patch.object(pl._claims, "lineage", **patch_kw):
+            try: out = pl.run(pk())
+            except Exception as e: escaped = type(e).__name__          # recorded here and failed OUTSIDE the handler so the report carries no chained exception
+        if escaped: self.fail("the run raised %s instead of holding the malformed or unavailable lineage" % escaped)
+        return out
+    def test_plain_a_list_with_a_non_string_reason_is_held_not_raised_and_not_read_as_a_conflict(self):          # NOT in a subTest: the mutation sweep types only exact assertions
+        o = self.run_or_fail(qualified(GOOD), return_value=[None])
+        self.assertEqual((o.classification, o.failures[0][1]), ("CLASSIFICATION_UNRESOLVED_HELD", "CLASSIFICATION_LINEAGE_READ_MALFORMED"))
+    def test_plain_a_non_string_reason_on_the_recheck_is_held_not_raised(self):
+        o = self.run_or_fail(qualified(GOOD), side_effect=[[], [1]])
+        self.assertEqual((o.classification, o.failures[0][1]), ("CLASSIFICATION_UNRESOLVED_HELD", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE"))
+    def test_plain_a_raising_recheck_is_held_not_raised(self):
+        o = self.run_or_fail(qualified(GOOD), side_effect=[[], OSError("down")])
+        self.assertEqual((o.classification, o.failures[0][1]), ("CLASSIFICATION_UNRESOLVED_HELD", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE"))
     BAD = (None, 5, "ORDER_ISSUED", [None], [1], {"ORDER_ISSUED"}, object())
     def test_a_malformed_FIRST_read_holds_and_is_never_read_as_empty_or_as_characters(self):
         for bad in self.BAD:
             with self.subTest(bad=repr(bad)[:30]):
                 for src in (None, GOOD):
                     pl = qualified(src)
-                    with patch.object(pl._claims, "lineage", return_value=bad): o = pl.run(pk())
+                    o = self.run_or_fail(pl, return_value=bad)
                     self.assertEqual(o.classification, "CLASSIFICATION_UNRESOLVED_HELD"); self.assertEqual(o.failures[0][1], "CLASSIFICATION_LINEAGE_READ_MALFORMED"); self.assertIsNone(o.classification_source_ref); self.assertFalse(pl._events.of_kind("NO_QUANT_FEATURE"))
     def test_a_malformed_or_raising_RECHECK_holds_with_its_own_reason(self):
         for bad in (OSError("x"), None, 5, "ORDER_ISSUED", [None], {"x"}):
             with self.subTest(bad=repr(bad)[:30]):
                 pl = qualified(GOOD)
-                with patch.object(pl._claims, "lineage", side_effect=[[], bad]): o = pl.run(pk())
+                o = self.run_or_fail(pl, side_effect=[[], bad])
                 self.assertEqual((o.classification, o.failures[0][1]), ("CLASSIFICATION_UNRESOLVED_HELD", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE"))
     def test_tuple_answers_are_valid_reads_on_both_reads_and_a_tuple_recheck_conflict_rejects(self):
         pl = qualified(GOOD)
@@ -89,13 +106,11 @@ class Malformed(unittest.TestCase):
         rig = Rig(simulation=True); n = []; real = rig.pipe._claims.lineage
         with patch.object(rig.pipe._claims, "lineage", side_effect=lambda *a: (n.append(1), real(*a))[1]): o = rig.pipe.run(package(None, quant=False, request_record=None))
         self.assertEqual((o.classification, len(n)), ("NO_QUANT_FEATURE", 1))
-if __name__ == "__main__": unittest.main()
-
 class RaisingReads(unittest.TestCase):
-    """Manager 13 Dec item C: a RAISING read is an ordinary error path, and the two reads deliberately differ in SHAPE, not in safety. The established pipeline contract is that an exception from an
-    internal service read (ClaimService / journal / store) PROPAGATES to the caller (compare verified_order in _admission_of), while a SUPPLIED port is contained as a typed outcome. The first
-    lineage read is an internal read, so it propagates exactly as it did before TR-06; the recheck runs after a supplied port already answered and is held as a typed outcome. Both are
-    fail-closed: no NO_QUANT outcome, no publication, no write, and a retry after recovery gets the correct answer. This is documented, not a defect."""
+    """Manager 13 Dec item C, limited to the OBSERVED paths. A RAISING first lineage read propagates out of both entry points (the behaviour before TR-06, checked against 9ba1f18), writes nothing and
+    a retry recovers. A raising or malformed RECHECK, and a raising SUPPLIED classification source, are typed holds. Another internal path differs: an exception from the optional order-local-contract
+    readback source is contained at admission as ORDER_LOCAL_CONTRACT_READBACK_HELD (quant_intake_adapter.py `_check_order_local_contract`), so the pipeline does NOT have one uniform exception
+    contract; no general rule is claimed here and the behaviour is deliberately unchanged. Every path fails closed: no NO_QUANT outcome, no publication, no write."""
     def head(self, pl): return {k: pl._store.get(k) for k in pl._store.list_prefix("")}
     def test_a_raising_FIRST_read_propagates_unchanged_writes_nothing_and_a_retry_recovers_in_both_entry_points(self):
         for src in (None, GOOD):
@@ -106,7 +121,20 @@ class RaisingReads(unittest.TestCase):
                         with self.assertRaises(OSError):
                             pl.run(pk()) if co is None else co.accept_and_publish(pk(), None, None, sequence=1, now=1, max_age=1)
                     self.assertEqual(self.head(pl), before); self.assertFalse(pl._events.of_kind("NO_QUANT_FEATURE"))
-                    again = pl.run(pk()); self.assertEqual(again.classification, "NO_QUANT_FEATURE" if src else "CLASSIFICATION_UNRESOLVED_HELD")
+                    want = "NO_QUANT_FEATURE" if src else "CLASSIFICATION_UNRESOLVED_HELD"; mid = self.head(pl)
+                    again = pl.run(pk()) if co is None else co.accept_and_publish(pk(), None, None, sequence=1, now=1, max_age=1)          # the retry goes through the SAME entry point
+                    out = again if co is None else again.outcome
+                    self.assertEqual(out.classification, want); self.assertEqual(self.head(pl), mid)          # recovered, and the retry wrote nothing either
+                    if co is not None: self.assertEqual((again.status, again.feature_key), ("NOT_ACCEPTED", None))          # no publication through the composed entry
+    def test_the_contract_is_NOT_uniform_an_optional_readback_source_that_raises_is_contained_unlike_the_first_lineage_read(self):
+        from stage_a.tracker import quant_intake_adapter as A
+        got = []
+        def boom(order_id): raise OSError("order authority down")
+        A._check_order_local_contract(pk(), boom, lambda stage, code: got.append((stage, code)))
+        self.assertEqual(got, [("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_READBACK_HELD")])          # contained at admission as a typed hold
+        pl = qualified(None)
+        with patch.object(pl._claims, "lineage", side_effect=OSError("down")):
+            with self.assertRaises(OSError): pl.run(pk())          # whereas the first lineage read is not contained: observed, unchanged, fail-closed
     def test_a_raising_SUPPLIED_source_is_contained_as_a_typed_hold_while_the_internal_first_read_propagates(self):
         def raising_source(pkg): raise OSError("source down")
         o = qualified(raising_source).run(pk())
@@ -118,5 +146,11 @@ class RaisingReads(unittest.TestCase):
             if len(n) == 2: raise OSError("claims journal down after the supplied answer")
             return real(o, r)
         before = self.head(pl)
-        with patch.object(pl._claims, "lineage", side_effect=lineage): o = pl.run(pk())
+        escaped = None
+        with patch.object(pl._claims, "lineage", side_effect=lineage):
+            try: o = pl.run(pk())
+            except Exception as e: escaped = type(e).__name__
+        if escaped: self.fail("the recheck failure escaped as %s instead of a typed hold" % escaped)
         self.assertEqual((o.classification, o.failures), ("CLASSIFICATION_UNRESOLVED_HELD", [("CLASSIFICATION", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE")])); self.assertEqual(self.head(pl), before)
+
+if __name__ == "__main__": unittest.main()

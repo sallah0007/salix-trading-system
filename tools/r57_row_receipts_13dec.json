@@ -1,0 +1,397 @@
+{
+ "command": "python -B -m pytest <row-pointed test files> -q -p no:cacheprovider",
+ "date": "2026-12-13",
+ "files": {
+  "tests/test_registration_atomicity.py": {
+   "failed": 0,
+   "passed": 11,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_dependency_direction.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_expression.py": {
+   "failed": 0,
+   "passed": 25,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_foundations.py": {
+   "failed": 0,
+   "passed": 35,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_health_envelope.py": {
+   "failed": 0,
+   "passed": 5,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_pipeline.py": {
+   "failed": 0,
+   "passed": 44,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r10_replica_roles.py": {
+   "failed": 0,
+   "passed": 7,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r12_blast_radius.py": {
+   "failed": 0,
+   "passed": 29,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r13_build_output.py": {
+   "failed": 0,
+   "passed": 14,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r14_event_causality.py": {
+   "failed": 0,
+   "passed": 28,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r16_conformance_wiring.py": {
+   "failed": 0,
+   "passed": 26,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r22_construction_binding.py": {
+   "failed": 0,
+   "passed": 9,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r24_core.py": {
+   "failed": 0,
+   "passed": 68,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r29_intake_order.py": {
+   "failed": 0,
+   "passed": 13,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r34_health_subjects.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r35_durable_final_store.py": {
+   "failed": 0,
+   "passed": 8,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r36_outcome_desk.py": {
+   "failed": 0,
+   "passed": 3,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r38_composition.py": {
+   "failed": 0,
+   "passed": 17,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r38_lifecycle_framework.py": {
+   "failed": 0,
+   "passed": 6,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r38_relationship_snapshot.py": {
+   "failed": 0,
+   "passed": 15,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r38_stored_values_scope.py": {
+   "failed": 0,
+   "passed": 11,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r38_tr_dod.py": {
+   "failed": 0,
+   "passed": 6,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r40_health_expectation.py": {
+   "failed": 0,
+   "passed": 5,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r40_registry_integrity.py": {
+   "failed": 0,
+   "passed": 8,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r41_historical_eligibility.py": {
+   "failed": 0,
+   "passed": 8,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r41_separated_caller.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r42_consumer_path.py": {
+   "failed": 0,
+   "passed": 7,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r42_e05_owning_sources.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r42_lifecycle_eligibility.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r43_event_context_store.py": {
+   "failed": 0,
+   "passed": 6,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r43_maintenance_recovery.py": {
+   "failed": 0,
+   "passed": 7,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r43_ml_integration.py": {
+   "failed": 0,
+   "passed": 7,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r44_d14_boundary.py": {
+   "failed": 0,
+   "passed": 3,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r44_e05_rebuild_separated.py": {
+   "failed": 0,
+   "passed": 6,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r44_snapshot_carrier.py": {
+   "failed": 0,
+   "passed": 8,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r45_select_compare.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r45_shadow_ledger.py": {
+   "failed": 0,
+   "passed": 11,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r46_event_context_correction.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r46_lazy_parity.py": {
+   "failed": 0,
+   "passed": 7,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r46_ml_j2.py": {
+   "failed": 0,
+   "passed": 5,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r46_typed_shapes.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r47_member_reconcile.py": {
+   "failed": 0,
+   "passed": 3,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r47_select_incremental.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r48_replica_lifecycle.py": {
+   "failed": 0,
+   "passed": 27,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r50_commit_races.py": {
+   "failed": 0,
+   "passed": 19,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r50_composition_emitter.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r50_h1_augmented.py": {
+   "failed": 0,
+   "passed": 14,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r50_shadow_publication.py": {
+   "failed": 0,
+   "passed": 18,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r50_status_emitter.py": {
+   "failed": 0,
+   "passed": 13,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r53_real_assembly_base.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r53_row_l2_maintenance.py": {
+   "failed": 0,
+   "passed": 16,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r54_s27_s28.py": {
+   "failed": 0,
+   "passed": 6,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r56_neutral_package_authority.py": {
+   "failed": 0,
+   "passed": 4,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py": {
+   "failed": 0,
+   "passed": 18,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py": {
+   "failed": 0,
+   "passed": 123,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend10_b14_renewal.py": {
+   "failed": 0,
+   "passed": 19,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend10_sweep_harness.py": {
+   "failed": 0,
+   "passed": 11,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py": {
+   "failed": 0,
+   "passed": 23,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend11_b14_renewal.py": {
+   "failed": 0,
+   "passed": 13,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend11_sweep_harness.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend12_b14_provenance.py": {
+   "failed": 0,
+   "passed": 28,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py": {
+   "failed": 0,
+   "passed": 30,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py": {
+   "failed": 0,
+   "passed": 21,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py": {
+   "failed": 0,
+   "passed": 13,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend5_b14.py": {
+   "failed": 0,
+   "passed": 18,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend6_b14_health.py": {
+   "failed": 0,
+   "passed": 13,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend7_b14_commit.py": {
+   "failed": 0,
+   "passed": 30,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend8_b14_writers.py": {
+   "failed": 0,
+   "passed": 26,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_amend9_b14_population.py": {
+   "failed": 0,
+   "passed": 18,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_b04_admission_battery.py": {
+   "failed": 0,
+   "passed": 10,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_classification_source_port.py": {
+   "failed": 0,
+   "passed": 12,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py": {
+   "failed": 0,
+   "passed": 14,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_d16_b08.py": {
+   "failed": 0,
+   "passed": 8,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_d16_gateway_certified.py": {
+   "failed": 0,
+   "passed": 47,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_r57_r06_pa_edit.py": {
+   "failed": 0,
+   "passed": 27,
+   "skipped": 1
+  },
+  "tests/trk_stage_a/test_r57_shadow_binding_and_gate.py": {
+   "failed": 0,
+   "passed": 58,
+   "skipped": 0
+  },
+  "tests/trk_stage_a/test_verifier_independence.py": {
+   "failed": 0,
+   "passed": 17,
+   "skipped": 0
+  }
+ },
+ "runtime_head": "3557039ed82cccc43cf3eec961c8042fbea3b08e"
+}

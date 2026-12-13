@@ -96,7 +96,7 @@ EXTRA_PATHS.update({
 "B18": ["stage_a/core/tracker_core.py"],
 "D12'": ["stage_a/gateway/v038.py", "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py", "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py", "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py"],
 "D14": ["stage_a/tracker/registry_semantics.py", "stage_a/context/news_hub_v2.py", "tests/trk_stage_a/test_r44_d14_boundary.py"],
-"A07-2": ["docs/a07/A07_R44_R06_V240_RECORD.md", "docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md"],
+"A07-2": ["docs/a07/A07_R44_R06_V240_RECORD.md", "docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md", "tools/r57_r06_pa_edit.py", "tests/trk_stage_a/test_r57_r06_pa_edit.py"],
 })
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
@@ -115,28 +115,113 @@ NOTES = {
 "TR-14": "Same residual as D10: slots supplied, ShadowPublisher not invoked by any governed caller.",
 }
 
-def import_reach(files):
-    """13 Dec reconciliation: a deterministic STATIC import-graph screen (stage_a only), NOT caller proof. It asks which code modules of a row are importable from the two owning entry
-    modules (stage_a.tracker.pipeline, stage_a.tracker.composition). A module not reached here may still have a production caller through a runtime-composed path (Gateway, scheduler,
-    injected port); a module reached here may be imported without being invoked. The value is a screen for where to look, never a closure claim."""
+# 13 Dec 2026: rows whose caller class was HAND-INSPECTED (symbol and call-site reading, not the screen alone). Classes: RUNTIME_ENTRY_CALL_SITE (a call site in code reachable from the owning entry; the entry
+# itself is bound in production NOWHERE, see PRODUCTION_BINDING), INJECTED_UNBOUND (a port/parameter/opt-in constructor exists and no non-test code binds it), ISOLATED_SYNTHETIC (only tests call it),
+# DISCONNECTED (call sites only in modules the entry cannot reach), DOCUMENTARY, NO_EVIDENCE. Each text states the evidence; older R54 callsite readings are reused with their date.
+INSPECTED_13DEC = {
+ "B04": ("RUNTIME_ENTRY_CALL_SITE", "admit() is called unconditionally in TrackerPipeline._admission_of (pipeline.py:173; 13 Dec read). The optional conformance_source port has no non-test binder. Normative battery approval held."),
+ "D8": ("INJECTED_UNBOUND", "request_classification_source is reached only when a classification_source port is supplied to TrackerPipeline (no non-test binder, 13 Dec grep) and then only on the supplied no-quant route; composer/request_classification.route_from_adapter has no non-test caller (R54 reading, still true at 13 Dec). Selector predicate (D-9) held; DIRECT_TRACKER_FEATURE has no producer."),
+ "TR-06": ("INJECTED_UNBOUND", "The first lineage read and the lineage conflict reject are unconditional in TrackerPipeline.run for an adapter NO_QUANT classification (runtime call site); the supplied-source branch and its recheck exist only when classification_source is bound (no non-test binder). Tests: test_r57_classification_source_port, test_r57_tr06_lineage_recheck_review (dated receipt column)."),
+ "B08": ("ISOLATED_SYNTHETIC", "tracker/duplicate_advisory has no non-test caller; it is advisory (authoritative=False) and exact definition-hash grouping only. The mandatory pre-creation exact-identity query is separate and exists in TrackerPipeline._register_baseline (pipeline.py:373). Detector policy home held."),
+ "D16": ("INJECTED_UNBOUND", "settlement_certification is reached only through SettlementPolicy.certified(), an opt-in classmethod with NO non-test caller (13 Dec grep of stage_a/tools for '.certified(' finds only a docstring), and SimulatedGateway is never constructed outside tests. A plain SettlementPolicy keeps accepted Step 1 behaviour. check_settlement has no production caller (R56/R54 reading). Certifier, delay and measured values held."),
+ "D10": ("ISOLATED_SYNTHETIC", "QUEUE row D10 (ML shadow publication and lifecycle status; NOT decision D-10, the Registry lifecycle-edge list). ml/shadow_publication has no importer outside tests (13 Dec grep: ShadowPublisher is named only in its own module, tools and docs). The status owning emitter is reached only through the status_emitter= parameter of Composition.accept_and_publish (R54 reading) and lifecycle through the lifecycle= parameter: INJECTED_UNBOUND. Resolver home, schedule, event identity and provider held."),
+ "TR-14": ("ISOLATED_SYNTHETIC", "ml/consumer_path, augmented_desk, shadow_ledger and shadow_publication have no non-test caller (R54 callsite reading, re-confirmed by the 13 Dec screen: no non-test reference). Shadow association, reverse-H1 mapping, schedule and prediction-event identity held."),
+ "B23": ("ISOLATED_SYNTHETIC", "Same modules and evidence as TR-14 (R54 callsite analysis; 13 Dec screen). Grants, principals, ledger instances and schedule held."),
+ "B11": ("INJECTED_UNBOUND", "lifecycle_framework and the status emitter are reached only through the lifecycle= and status_emitter= PARAMETERS of Composition.accept_and_publish (R54 reading; 13 Dec screen: no non-test reference). The edge matrix is unadopted; decision D-10 (Registry function) is the edge list. Not queue row D10."),
+ "D3": ("ISOLATED_SYNTHETIC", "candidate_code_tables has no production importer by design (R54/R56 reading; 13 Dec screen: referenced, not called, by tracker/candidate_status). Numeric tables and grammar held (D-3/D-7)."),
+ "TR-12": ("ISOLATED_SYNTHETIC", "event_context_store has no owning caller; its ports are caller-supplied and held by D13 (R54 reading; 13 Dec screen: referenced, not called, by news_hub_v2)."),
+ "D2": ("ISOLATED_SYNTHETIC", "security/principals has no non-test reference (13 Dec screen). Appointment of the principal set is an Owner act."),
+ "D1": ("INJECTED_UNBOUND", "construction_binding is a prepared wrapper whose `installed` is always False; the production default of the governed construction authority refuses (13 Dec read of the module header and tracker_component/__init__). Principal and source admission held."),
+ "A07-1": ("OUT_OF_GRAPH_ONLY", "tools/a07_r47_member_reconcile.py is an out-of-graph reconciliation tool with tests/trk_stage_a/test_r47_member_reconcile.py; no Tracker runtime caller by design. Per-qualifier confirmation against D22/D24/D26 is a Manager/ML-source-owner act."),
+ "A07-2": ("DOCUMENTARY_PLUS_CANDIDATE_TOOL", "Two documents plus the existing proposal-only candidate tools/r57_r06_pa_edit.py with tests/trk_stage_a/test_r57_r06_pa_edit.py. LIMITS: the real-bytes test runs only when R06_ORIGINAL and R06_CASES point at the original V240 files (the single hosted skip); no original file was searched for or supplied; the tool incorporates nothing, edits no Drive object and appoints no one. Governed R06 reconciliation and readback are Manager acts."),
+}
+PRODUCTION_BINDING = "13 Dec: non-test code constructs TrackerPipeline once (ops/separated_handlers.py, simulation=True, no optional port, drives _accept only) and never constructs Composition. So every ENTRY_REACHABLE_CALL_SITE is a static call site under an entry that production does not bind; none is proof of runtime invocation."
+
+AUTO_CLASS = {"ENTRY_REACHABLE_CALL_SITE": "RUNTIME_ENTRY_CALL_SITE", "PARTIAL_ENTRY_REACHABLE_CALL_SITE": "RUNTIME_ENTRY_CALL_SITE_PARTIAL", "DISCONNECTED_GRAPH_CHAIN": "DISCONNECTED",
+              "NO_NON_TEST_GRAPH_REFERENCE": "ISOLATED_SYNTHETIC", "NO_EVIDENCE": "NO_EVIDENCE", "OUT_OF_GRAPH_ONLY": "OUT_OF_GRAPH_ONLY", "DOCUMENTARY_ONLY": "DOCUMENTARY"}
+WIRING_NOTE = {"RUNTIME_ENTRY_CALL_SITE": "a static call site under an entry that production does not bind (PRODUCTION_BINDING)", "RUNTIME_ENTRY_CALL_SITE_PARTIAL": "some modules have a static call site under an unbound entry; the others have none",
+               "DISCONNECTED": "call sites exist only in modules the entries cannot reach", "ISOLATED_SYNTHETIC": "exercised by tests only", "INJECTED_UNBOUND": "a port/opt-in constructor exists and no non-test code binds it",
+               "NO_EVIDENCE": "no code pointer exists, so there is nothing to wire", "OUT_OF_GRAPH_ONLY": "a tool outside the runtime graph", "DOCUMENTARY": "documents only"}
+
+ENTRY_MODULES = ("stage_a.tracker.pipeline", "stage_a.tracker.composition")
+def screen(files):
+    """13 Dec reconciliation (amended): a deterministic STATIC symbol/caller screen over stage_a (AST; nothing is executed). It answers only where a name from a module is CALLED or REFERENCED in other
+    non-test stage_a code, and whether that other module is reachable by imports from the owning entry modules. A call site is not an invocation, an import is not a call, and a runtime-composed
+    caller is invisible to it. Returns (reached, module_of_path, kind_of_module, callers_of_module)."""
     import ast
-    mods = {f[:-3].replace("/", "."): f for f in files if f.startswith("stage_a/") and f.endswith(".py")}
+    mods = {f[:-3].replace("/", "."): f for f in files if f.startswith(("stage_a/", "tracker_component/")) and f.endswith(".py")}
     mods = {(m[:-9] if m.endswith(".__init__") else m): f for m, f in mods.items()}
-    g = {}
-    for m, f in mods.items():
-        pkg = m if f.endswith("__init__.py") else m.rsplit(".", 1)[0]; out = set()
-        for n in ast.walk(ast.parse(open(f).read())):
-            if isinstance(n, ast.Import): out.update(a.name for a in n.names)
+    tree = {m: ast.parse(open(f).read()) for m, f in mods.items()}
+    def binds(m):
+        f = mods[m]; pkg = m if f.endswith("__init__.py") else m.rsplit(".", 1)[0]; out = {}
+        for n in ast.walk(tree[m]):
+            if isinstance(n, ast.Import):
+                for a in n.names:
+                    if a.name in mods: out.setdefault(a.name, set()).add(a.asname or a.name)
             elif isinstance(n, ast.ImportFrom):
                 base = pkg.split("."); base = base[:len(base) - (n.level - 1)] if n.level else []
                 mod = ".".join(base + ([n.module] if n.module else [])) if n.level else (n.module or "")
-                out.add(mod); out.update(mod + "." + a.name for a in n.names)
-        g[m] = {x for x in out if x in mods}
-    seen = {"stage_a.tracker.pipeline", "stage_a.tracker.composition"}; st = list(seen)
+                for a in n.names:
+                    full = mod + "." + a.name
+                    if full in mods: out.setdefault(full, set()).add(a.asname or a.name)
+                    elif mod in mods: out.setdefault(mod, set()).add(a.asname or a.name)
+        return out
+    G = {m: binds(m) for m in mods}
+    reached = set(ENTRY_MODULES); st = list(reached)
     while st:
-        for y in g.get(st.pop(), ()):
-            if y not in seen: seen.add(y); st.append(y)
-    return seen, {f: m for m, f in mods.items()}
+        for y in G.get(st.pop(), ()):
+            if y not in reached: reached.add(y); st.append(y)
+    called, refd = collections.defaultdict(set), collections.defaultdict(set)      # module -> callers
+    for N in mods:
+        for M, names in G[N].items():
+            if M == N: continue
+            c = r = False
+            for n in ast.walk(tree[N]):
+                if isinstance(n, ast.Call):
+                    f = n.func
+                    if (isinstance(f, ast.Name) and f.id in names) or (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in names): c = True
+                if isinstance(n, ast.Name) and n.id in names: r = True
+            if c: called[M].add(N)
+            elif r: refd[M].add(N)
+    kind = {}
+    for M in mods:
+        if M in ENTRY_MODULES: kind[M] = ("IS_OWNING_ENTRY", [])
+        elif any(n in reached for n in called[M]): kind[M] = ("ENTRY_REACHABLE_CALL_SITE", sorted(n for n in called[M] if n in reached))
+        elif called[M]: kind[M] = ("NON_REACHED_CALL_SITE", sorted(called[M]))
+        elif refd[M]: kind[M] = ("REFERENCED_NOT_CALLED", sorted(refd[M]))
+        else: kind[M] = ("NO_NON_TEST_GRAPH_REFERENCE", [])
+    return reached, {f: m for m, f in mods.items()}, kind
+
+def row_screen(code_paths, unresolved, reached, mod_of, kind):
+    """Row-level typing with NO vacuous success: every input path is typed into exactly one of GRAPH_MODULE, OUT_OF_GRAPH_TOOL (a .py outside stage_a), DOCUMENT (a non-.py file) or UNRESOLVED
+    (a named symbol file that resolves to no path). The stage_a verdict is computed ONLY over the stage_a modules, and an empty stage_a set is NO_GRAPH_MODULE, never REACHED."""
+    st = [p for p in code_paths if p in mod_of]; tool = [p for p in code_paths if p.endswith(".py") and p not in mod_of]; doc = [p for p in code_paths if not p.endswith(".py")]
+    unres = [u for u in unresolved if u]
+    kinds = sorted({t for t, f in ((("GRAPH_MODULE"), st), ("OUT_OF_GRAPH_TOOL", tool), ("DOCUMENT", doc), ("UNRESOLVED", unres)) if f for t in [t]})
+    path_kind = "+".join(kinds) if kinds else "NO_PATH"
+    if not st: reach = "NO_GRAPH_MODULE"
+    else:
+        r = [mod_of[p] in reached for p in st]
+        reach = "REACHED" if all(r) else "NOT_REACHED" if not any(r) else "PARTIAL"
+    mk = {}
+    for p in st: mk.setdefault(kind[mod_of[p]][0], []).append(mod_of[p].replace("stage_a.", ""))
+    detail = "; ".join("%s: %s" % (k, ",".join(v)) for k, v in sorted(mk.items())) or "-"
+    if not st:
+        cls = {"NO_PATH": "NO_EVIDENCE"}.get(path_kind) or ("DOCUMENTARY_ONLY" if kinds == ["DOCUMENT"] else "OUT_OF_GRAPH_ONLY" if kinds == ["OUT_OF_GRAPH_TOOL"] else "MIXED_NO_GRAPH_MODULE:" + path_kind)
+    else:
+        good = {"IS_OWNING_ENTRY", "ENTRY_REACHABLE_CALL_SITE"}
+        if all(k in good for k in mk): cls = "ENTRY_REACHABLE_CALL_SITE"
+        elif any(k in good for k in mk): cls = "PARTIAL_ENTRY_REACHABLE_CALL_SITE"
+        elif "NON_REACHED_CALL_SITE" in mk or "REFERENCED_NOT_CALLED" in mk: cls = "DISCONNECTED_GRAPH_CHAIN"
+        else: cls = "NO_NON_TEST_GRAPH_REFERENCE"
+    return path_kind, reach, cls, detail
+
+def receipt_of(tests, rc):
+    """Dated receipt from tools/r57_row_receipts_13dec.json: sums the recorded per-file counts; a file the run did not collect (a sweep or harness script) or an absent record is NAMED, never counted as success."""
+    if not tests: return "NO_TEST_POINTER"
+    ok = [rc["files"][t] for t in tests if t in rc["files"]]; miss = [t.rsplit("/", 1)[-1] for t in tests if t not in rc["files"]]
+    txt = "%d passed, %d skipped, %d failed (%d files) at %s on %s" % (sum(x["passed"] for x in ok), sum(x["skipped"] for x in ok), sum(x["failed"] for x in ok), len(ok), rc["runtime_head"][:8], rc["date"])
+    return txt + ("; NOT_A_COLLECTED_TEST_FILE or no record: " + ",".join(miss) if miss else "")
 
 def main(write=True):
     files = subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.split("\n")
@@ -144,7 +229,7 @@ def main(write=True):
     dirs = {f.rsplit("/", 1)[0] for f in files if "/" in f}
     base = collections.defaultdict(list)
     for f in py: base[f.rsplit("/", 1)[-1]].append(f)
-    reached, mod_of = import_reach(files)
+    reached, mod_of, kind = screen(files); rc = json.load(open("tools/r57_row_receipts_13dec.json"))
     raw = list(csv.DictReader(open(DOC + "TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv")))[:62]
     ft = {}
     for l in open(DOC + "TRK-STAGE-A-R57-FINISH-TRACE.md").read().splitlines():
@@ -201,7 +286,12 @@ def main(write=True):
             hold_manager_act="Y" if "M" in holds else "", hold_owner_appointment="Y" if "W" in holds else "",
             missing_input_or_decision_summary=H[k][3], missing_input_or_decision_full=fix(f[4]), responsible_role=H[k][1],
             next_dependency=H[k][2], step3_group=f[5], reconciliation_note=NOTES.get(k, ""), queue_current_status_8Dec_history=r["current_status_8Dec"] if k != "D11" else "",
-            static_import_reach_13dec=("NO_CODE_PATH" if not code else "REACHED" if all(mod_of.get(c) in reached for c in code if c in mod_of) else "NOT_REACHED" if not any(mod_of.get(c) in reached for c in code) else "PARTIAL"),
+            **dict(zip(("path_kind_13dec", "graph_reach_13dec", "caller_screen_13dec", "caller_screen_detail_13dec"), row_screen(code, unres, reached, mod_of, kind))),
+            caller_class_13dec=(INSPECTED_13DEC[k][0] if k in INSPECTED_13DEC else AUTO_CLASS.get(row_screen(code, unres, reached, mod_of, kind)[2], "MIXED_OR_UNTYPED:" + row_screen(code, unres, reached, mod_of, kind)[2])),
+            caller_evidence_13dec=(INSPECTED_13DEC[k][1] if k in INSPECTED_13DEC else "AST screen only (see caller_screen_detail_13dec); %s" % WIRING_NOTE.get(AUTO_CLASS.get(row_screen(code, unres, reached, mod_of, kind)[2], ""), "untyped")),
+            inspection_basis_13dec="HAND_INSPECTED_13DEC" if k in INSPECTED_13DEC else "AST_SCREEN_ONLY",
+            test_receipt_13dec=receipt_of(tests, rc),
+            remaining_work_13dec=("INPUT/DECISION: %s | WIRING: %s" % (H[k][3], WIRING_NOTE.get(INSPECTED_13DEC[k][0] if k in INSPECTED_13DEC else AUTO_CLASS.get(row_screen(code, unres, reached, mod_of, kind)[2], ""), "untyped"))),
             lanes_13dec="+".join(n for n, f in (("SOURCE_OR_SPEC_DECISION", "S"), ("MANAGER_ASSURANCE_OR_RECORDING", "M"), ("OWNER_POLICY_OR_APPOINTMENT", "W"), ("OPERATIONAL_QUALIFICATION", "O")) if f in holds) or "NO_HOLD_RECORDED"))
     if write:
         with open(DOC + "TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.csv", "w", newline="") as fh:
