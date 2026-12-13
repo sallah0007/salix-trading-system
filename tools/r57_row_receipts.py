@@ -20,7 +20,8 @@ def load(xml_path, root=ROOT):
     suites = [top] if top.tag == "testsuite" else list(top.iter("testsuite"))
     if not suites: raise Invalid("NO_TESTSUITE")
     want = {k: sum(int(s.get(k, "x") if str(s.get(k, "x")).isdigit() else _bad("SUITE_ATTR_" + k)) for s in suites) for k in ("tests", "failures", "errors", "skipped")}
-    seen, files, n = set(), collections.defaultdict(lambda: {"passed": 0, "skipped": 0, "failed": 0, "ids": [], "skipped_ids": []}), collections.Counter()
+    class Files(collections.defaultdict): unlisted_subtests = 0
+    seen, files, n = set(), Files(lambda: {"passed": 0, "skipped": 0, "failed": 0, "ids": [], "skipped_ids": []}), collections.Counter()
     for tc in top.iter("testcase"):
         name, cls = tc.get("name"), tc.get("classname")
         if not name or not cls: raise Invalid("TESTCASE_WITHOUT_NAME_OR_CLASSNAME")
@@ -35,7 +36,8 @@ def load(xml_path, root=ROOT):
     total = sum(n[k] for k in ("passed", "skipped", "failed"))
     if total == 0: raise Invalid("NO_TESTCASE")
     got = {"tests": total, "failures": n["failures"], "errors": n["errors"], "skipped": n["skipped"]}
-    if got != want: raise Invalid("INCONSISTENT_TOTALS: counted %s, suite says %s" % (got, want))
+    if {k: v for k, v in got.items() if k != "tests"} != {k: v for k, v in want.items() if k != "tests"} or got["tests"] > want["tests"]: raise Invalid("INCONSISTENT_TOTALS: counted %s, suite says %s" % (got, want))
+    files.unlisted_subtests = want["tests"] - got["tests"]      # pytest-subtests counts every PASSED subtest in the suite's `tests` attribute without emitting a testcase for it: the surplus is recorded (not attributed to a file); fewer total than counted cases is always rejected
     return files
 def _bad(why): raise Invalid("MALFORMED_SUITE_ATTRIBUTE:" + why)
 def code_digest(root=ROOT):
@@ -55,7 +57,7 @@ def build(xml_path, head, command, root=ROOT, date="2026-12-13"):
     for f, v in sorted(files.items()):
         ids = sorted(v["ids"]); out[f] = {"passed": v["passed"], "skipped": v["skipped"], "failed": v["failed"], "skipped_ids": sorted(v["skipped_ids"]), "ids_sha256": hashlib.sha256("\n".join(ids).encode()).hexdigest(), "blob": blob_id(root / f)}
     return {"runtime_head": head, "date": date, "command": command, "python": platform.python_version(), "pytest": pv, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
-            "code_digest": code_digest(root), "totals": {k: sum(v[k] for v in out.values()) for k in ("passed", "skipped", "failed")}, "files": out}
+            "code_digest": code_digest(root), "totals": {k: sum(v[k] for v in out.values()) for k in ("passed", "skipped", "failed")}, "unlisted_passed_subtests": files.unlisted_subtests, "files": out}
 def verify(rc, xml_path, root=ROOT):
     """re-derive from the raw report; returns the list of discrepancies ([] = the receipt is exactly what the raw report says)."""
     root = pathlib.Path(root); bad = []
@@ -72,6 +74,7 @@ def verify(rc, xml_path, root=ROOT):
         if r["ids_sha256"] != hashlib.sha256("\n".join(ids).encode()).hexdigest(): bad.append("IDENTITIES_DIFFER:" + f)
         if r["skipped_ids"] != sorted(v["skipped_ids"]): bad.append("SKIPS_DIFFER:" + f)
     if rc.get("totals") != {k: sum(v[k] for v in rc["files"].values()) for k in ("passed", "skipped", "failed")}: bad.append("TOTALS_DIFFER")
+    if rc.get("unlisted_passed_subtests") != files.unlisted_subtests: bad.append("SUBTEST_SURPLUS_DIFFERS")
     return bad
 def staleness(rc, root=ROOT):
     """names why a receipt no longer describes this checkout ([] = current): a tested file's blob changed, a tested file is gone, or the stage_a/tracker_component code digest differs."""

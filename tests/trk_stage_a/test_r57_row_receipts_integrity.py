@@ -29,16 +29,20 @@ class Controls(unittest.TestCase):
         self.bad(suite([case("tests.other.test_zzz", "test_one")]), "FOREIGN_CLASSNAME")
     def test_inconsistent_suite_totals_are_rejected_each_way(self):
         c = [case("tests.x.test_a", "t1"), case("tests.x.test_a", "t2", "fail")]
-        self.bad(suite(c, tests=3, failures=1), "INCONSISTENT_TOTALS"); self.bad(suite(c, failures=0), "INCONSISTENT_TOTALS"); self.bad(suite(c, failures=1, skipped=1), "INCONSISTENT_TOTALS"); self.bad(suite(c, tests=1, failures=1), "INCONSISTENT_TOTALS")
+        self.bad(suite(c, failures=0), "INCONSISTENT_TOTALS"); self.bad(suite(c, failures=1, skipped=1), "INCONSISTENT_TOTALS"); self.bad(suite(c, tests=1, failures=1), "INCONSISTENT_TOTALS")      # a suite that lists FEWER tests than there are cases
+        self.bad(suite(c, failures=1, errors=1), "INCONSISTENT_TOTALS")
+    def test_passed_subtests_are_the_only_allowed_surplus_and_are_recorded_not_attributed(self):
+        f = self.load(suite([case("tests.x.test_a", "t1")], tests=4)); self.assertEqual(f.unlisted_subtests, 3)
     def test_empty_malformed_and_attribute_garbage_are_rejected(self):
         self.bad(suite([]), "NO_TESTCASE"); self.bad("<testsuites>", "MALFORMED_XML"); self.bad("<foo/>", "NO_TESTSUITE")
         self.bad('<testsuites><testsuite tests="x" failures="0" errors="0" skipped="0">' + case("tests.x.test_a", "t") + "</testsuite></testsuites>", "MALFORMED_SUITE_ATTRIBUTE")
     def test_build_ties_identities_blobs_and_digest_and_verify_reproduces_it_and_detects_each_tamper(self):
         (self.d / "stage_a").mkdir(); (self.d / "stage_a" / "m.py").write_text("X = 1\n"); xml = self.d / "r.xml"; xml.write_text(suite([case("tests.x.test_a", "t1"), case("tests.x.test_b", "t2", "skip")], skipped=1))
-        rc = RR.build(xml, "deadbeef", "cmd", self.d); self.assertEqual(rc["totals"], {"passed": 1, "skipped": 1, "failed": 0}); self.assertEqual(RR.verify(rc, xml, self.d), []); self.assertEqual(RR.staleness(rc, self.d), [])
+        rc = RR.build(xml, "deadbeef", "cmd", self.d); self.assertEqual(rc["unlisted_passed_subtests"], 0); self.assertEqual(rc["totals"], {"passed": 1, "skipped": 1, "failed": 0}); self.assertEqual(RR.verify(rc, xml, self.d), []); self.assertEqual(RR.staleness(rc, self.d), [])
         t = json.loads(json.dumps(rc)); t["files"]["tests/x/test_a.py"]["passed"] = 2; self.assertIn("COUNTS_DIFFER:tests/x/test_a.py", RR.verify(t, xml, self.d))
         t = json.loads(json.dumps(rc)); t["files"]["tests/x/test_a.py"]["ids_sha256"] = "0" * 64; self.assertIn("IDENTITIES_DIFFER:tests/x/test_a.py", RR.verify(t, xml, self.d))
         t = json.loads(json.dumps(rc)); t["files"]["tests/x/test_b.py"]["skipped_ids"] = []; self.assertIn("SKIPS_DIFFER:tests/x/test_b.py", RR.verify(t, xml, self.d))
+        t = json.loads(json.dumps(rc)); t["unlisted_passed_subtests"] = 5; self.assertIn("SUBTEST_SURPLUS_DIFFERS", RR.verify(t, xml, self.d))
         t = json.loads(json.dumps(rc)); del t["files"]["tests/x/test_b.py"]; self.assertTrue(any(w.startswith("FILE_SET_DIFFERS") for w in RR.verify(t, xml, self.d)))
         xml.write_text(suite([case("tests.x.test_a", "t1"), case("tests.x.test_b", "t2")])); self.assertIn("JUNIT_SHA256_DIFFERS", RR.verify(rc, xml, self.d))
         xml.write_text(suite([case("tests.x.test_a", "t1"), case("tests.x.test_b", "t2", "skip")], skipped=1))

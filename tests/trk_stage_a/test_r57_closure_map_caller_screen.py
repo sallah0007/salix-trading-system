@@ -45,6 +45,10 @@ class Semantics(unittest.TestCase):
         out = CM.main(write=False)
         self.assertEqual([o["row"] for o in out], list(ROWS)); self.assertEqual(len(out), 62); self.assertEqual(len(set(ROWS)), 62)
         for o in out: self.assertEqual({k: str(v) for k, v in o.items()}, ROWS[o["row"]], o["row"])
+    def test_every_generated_markdown_row_is_in_the_committed_closure_map_document(self):
+        md = (ROOT / "docs/closeout/TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.md").read_text(); rows = [l for l in CM.md_table(CM.main(write=False)).splitlines() if l.startswith("| ") and not l.startswith("| Row") and not l.startswith("|---")]
+        self.assertEqual(len(rows), 62)
+        for l in rows: self.assertIn(l, md, l[:40])
     def test_register_counts_equal_the_csv(self):
         reg = (ROOT / "docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md").read_text()
         for col in ("graph_reach_13dec", "caller_class_13dec"):

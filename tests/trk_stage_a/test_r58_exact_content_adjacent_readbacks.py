@@ -34,3 +34,12 @@ def test_the_fw_desk_return_is_immutable_under_exact_content_not_python_equality
         if type(v) is int:
             for alias in (float(v), bool(v) if v in (0, 1) else float(v)):
                 assert code(d.request, "rq1", dataclasses.replace(base, **{k: alias}), ctx(), identity=w) == "OUTCOME_REQUEST_IMMUTABLE" and d.return_for("rq1") is r
+
+class _Forged(str):
+    """a str subclass whose __eq__/__ne__ always say 'equal': a presented context value or a re-derived source field of this type would pass a Python != comparison."""
+    def __eq__(s, o): return True
+    def __ne__(s, o): return False
+    __hash__ = str.__hash__
+def test_a_forged_equal_context_value_is_not_the_issued_context():
+    g, reg, w, b, iss, p = _issued()
+    for f in ("build", "run", "attempt", "policy"): assert code(iss.readback, "rq1", "FW", p, dict(RI.CTX, **{f: _Forged("zzz")})) == "CONSUMER_RESPONSE_CONTEXT_MISMATCH:" + f.upper()

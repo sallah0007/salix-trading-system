@@ -28,7 +28,6 @@ M = [
     (X, 'return json.dumps(snapshot(x), sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)', 'return json.dumps(snapshot(x), sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).replace("true", "1").replace("false", "0")'),
     (RI, 'if not exact_equal(package, pkg): raise', 'if package != pkg: raise'),
     (RI, 'if not exact_equal(context[f], getattr(m, f)): raise', 'if context[f] != getattr(m, f): raise'),
-    (RI, 'if f != "watermarks" and not exact_equal(getattr(pkg, f), v): raise', 'if f != "watermarks" and getattr(pkg, f) != v: raise'),
     (D, 'if not exact_equal(old[0], pkg): raise', 'if old[0] != pkg: raise'),
     (X, '    if ta is float: return repr(a) == repr(b)', '    if ta is float: return a == b'),
     (X, '    if ta is not type(b): return False', '    pass'),

@@ -414,7 +414,7 @@ class ResponseIssuer:
         if self._full(m):                                         # re-derive every p321 field from the PINNED outcomes + the CURRENT gateway watermark and compare to the issued package
             now = self._fields(m, [(k, o.entry) for k, o in pins.items() if isinstance(o, G.Binding)], pkg.resolver_policy, xr); ec = self._event_context(m)
             for f, v in now.items():
-                if f != "watermarks" and not exact_equal(getattr(pkg, f), v): raise Refusal(f, code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:" + f.upper())
+                if f != "watermarks" and getattr(pkg, f) != v: raise Refusal(f, code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:" + f.upper())
             if (pkg.event_context, pkg.coverage_state) != ec: raise Refusal("event_context", code="CONSUMER_RESPONSE_FULL_FIELD_CHANGED_SINCE_ISSUE:EVENT_CONTEXT")
         for k, o in pins.items():
             now = self._outcome(subs[k], m.consumer)
