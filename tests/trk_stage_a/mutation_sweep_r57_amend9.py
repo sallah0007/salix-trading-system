@@ -18,9 +18,8 @@ M = [
     (RM, 'if p0 is None or p1 is None or p0 != p1:', 'if p0 is None or p1 is None:'),                                       # unprovable detected but a CHANGED population accepted
     (RM, 'if got is None: return None\n    heads, exp = got\n    try: pub', 'if got is None: return {}\n    heads, exp = got\n    try: pub'),    # unreadable basis answers as an (equal) empty basis
     (RM, 'except Exception: return None          # unreadable journals/store: unprovable, never a basis', 'except Exception: return {}'),
-    (CO, 'if rows_req or "ROWS" in self._core.required_coverage(fk.key()): self._core.request_reverification', 'if False: self._core.request_reverification'),
     (TC, '"ROW_PUBLISHED"', '"ROW_PUBLISHED_X"'),
-    (SV, 'why = binding_defect(b, sub)', 'why = None'),                                                                      # the scheduler pass promotes on a forged nested binding
+    (SV, 'why = binding_defect(b, sub, core)', 'why = None'),                                                                      # the scheduler pass promotes on a forged nested binding
 ]
 # DOCUMENTED SURVIVORS (amendment 10 re-evaluation): the amendment-9 claim that mutants 12 (`{}` basis) and 17 (the pass-level `binding_defect`) were redundant WAS WRONG; tests in `SurvivorRepairs` now kill both (an unprovable basis at the two snapshots is UNAVAILABLE; a refused wrong-subject binding commits NO request and leaves a HEALTHY subject HEALTHY). The `bad`-list mutants now kill through the SIDECAR_NOT_AUTHENTIC reason; the equivalent version clause was removed from the code. Any mutant still reported NOT_KILLED below is reported, never credited.
 def main(): return SH.sweep(M, T, label="amend9")

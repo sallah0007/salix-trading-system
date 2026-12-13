@@ -14,38 +14,49 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 INFRA = ("ImportError", "ModuleNotFoundError", "SyntaxError", "IndentationError", "TabError")
 _TOKEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*)(:|$)")
 def _etype(el):
-    """EXACT exception class of one junit failure/error element, read from the FIRST `E ` line of its report (pytest-rewritten asserts start `assert ` and are AssertionError); falls back to the message head. A token followed by anything but ':' / end (for example `AssertionError (other)`) or an unreadable report is 'UNKNOWN' (never an assertion). An ImportError whose MESSAGE says `assert false` is an ImportError."""
+    """EXACT exception class of one junit failure/error element, from STRUCTURED evidence only: the report's first `E ` line (pytest-rewritten asserts start `assert ` and are AssertionError) and/or the element's `type` attribute. Both present and different, a token followed by anything but ':' / end (`AssertionError (other)`), or neither present (a bare message is NOT evidence) => 'UNKNOWN', which the caller refuses. An ImportError whose MESSAGE says `assert false` is an ImportError."""
     first = next((l[1:].strip() for l in (el.text or "").splitlines() if l.startswith("E ")), None)
-    if first is None: first = (el.get("message") or "").strip().splitlines()[0] if (el.get("message") or "").strip() else ""
-    if first == "assert" or first.startswith("assert "): return "AssertionError"
-    m = _TOKEN.match(first)
-    return m.group(1).rsplit(".", 1)[-1] if m else "UNKNOWN"
+    from_e = None
+    if first is not None:
+        if first == "assert" or first.startswith("assert "): from_e = "AssertionError"
+        else:
+            m = _TOKEN.match(first); from_e = m.group(1).rsplit(".", 1)[-1] if m else "UNKNOWN"
+    ty = (el.get("type") or "").strip(); from_t = ty.rsplit(".", 1)[-1] if ty else None
+    if from_e is None and from_t is None: return "UNKNOWN"
+    if from_e is not None and from_t is not None and from_e != from_t: return "UNKNOWN"
+    return from_e if from_e is not None else from_t
+def parse(xml_path, rc):
+    """Structured parse of ONE junit report -> run-result dict (see `run`). Identities are the structured pair (classname, name): a missing/empty classname or name, a duplicate pair, a testcase carrying both a verdict and a skip, an unreadable report, or a failure whose class cannot be read from structured evidence is INVALID (never a kill)."""
+    empty = dict(passed=0, failed=0, errors=0, skipped=0, ids=frozenset(), skipped_ids=frozenset(), types=[], rc=rc)
+    try: root = ET.parse(xml_path).getroot()
+    except Exception: return dict(empty, kind="INVALID", why="NO_REPORT_RC%s" % rc)
+    ids, skipped_ids, types, passed, failed, errors, skipped = [], set(), [], 0, 0, 0, 0
+    for tc in root.iter("testcase"):
+        cn, nm = tc.get("classname"), tc.get("name")
+        if not (isinstance(cn, str) and cn and isinstance(nm, str) and nm): return dict(empty, kind="INVALID", why="MALFORMED_TESTCASE_IDENTITY")
+        tid = (cn, nm); ids.append(tid)
+        bad = [c for c in tc if c.tag in ("failure", "error")]; sk = [c for c in tc if c.tag == "skipped"]
+        if bad and sk: return dict(empty, kind="INVALID", why="MALFORMED_SKIPPED_AND_FAILED_IN_ONE_TESTCASE")
+        if bad:
+            if any(c.tag == "error" for c in bad): errors += 1
+            else: failed += 1
+            types += [_etype(c) for c in bad]
+        elif sk: skipped += 1; skipped_ids.add(tid)
+        else: passed += 1
+    base = dict(rc=rc, passed=passed, failed=failed, errors=errors, skipped=skipped, ids=frozenset(ids), skipped_ids=frozenset(skipped_ids), types=types)
+    if len(set(ids)) != len(ids): return dict(base, kind="INVALID", why="DUPLICATE_TEST_IDENTITY")
+    if "UNKNOWN" in types: return dict(base, kind="INVALID", why="UNREADABLE_OR_CONTRADICTORY_FAILURE_EVIDENCE")
+    if rc == 0: return dict(base, kind="CLEAN" if passed > 0 and not failed and not errors else "INVALID", why="" if passed > 0 else "NO_TEST_PASSED_ALL_SKIPPED_OR_EMPTY")
+    if any(t in INFRA for t in types) or errors: return dict(base, kind="INVALID", why="INFRASTRUCTURE_" + ",".join(sorted(set(t for t in types if t in INFRA)) or ["ERROR_ELEMENT"]))
+    if rc == 1 and failed > 0: return dict(base, kind="FAILED", why="")
+    return dict(base, kind="INVALID", why="RC%s" % rc)
 def run(tests, timeout=420):
-    """-> dict(kind, why, rc, passed, failed, errors, skipped, ids (every testcase id incl. skipped), skipped_ids, types). kind: CLEAN | FAILED | INVALID. Identities are EXACT classname::name (no suffix stripping); a duplicate id, an unreadable report or a testcase without a verdict is INVALID (malformed execution)."""
+    """-> dict(kind, why, rc, passed, failed, errors, skipped, ids (set of (classname, name)), skipped_ids, types). kind: CLEAN | FAILED | INVALID."""
     fd, xml = tempfile.mkstemp(suffix=".xml"); os.close(fd)
-    empty = dict(passed=0, failed=0, errors=0, skipped=0, ids=frozenset(), skipped_ids=frozenset(), types=[])
     try:
         try: p = subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--tb=short", "--junitxml=" + xml, *tests], cwd=ROOT, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
-        except subprocess.TimeoutExpired: return dict(empty, kind="INVALID", why="TIMEOUT", rc=None)
-        try: root = ET.parse(xml).getroot()
-        except Exception: return dict(empty, kind="INVALID", why="NO_REPORT_RC%s" % p.returncode, rc=p.returncode)
-        ids, skipped_ids, types, passed, failed, errors, skipped = [], set(), [], 0, 0, 0, 0
-        for tc in root.iter("testcase"):
-            tid = tc.get("classname", "") + "::" + tc.get("name", ""); ids.append(tid)
-            bad = [c for c in tc if c.tag in ("failure", "error")]; sk = [c for c in tc if c.tag == "skipped"]
-            if bad:
-                if any(c.tag == "error" for c in bad): errors += 1
-                else: failed += 1
-                types += [_etype(c) for c in bad]
-            elif sk: skipped += 1; skipped_ids.add(tid)
-            else: passed += 1
-            if bad and sk: return dict(empty, kind="INVALID", why="MALFORMED_SKIPPED_AND_FAILED_IN_ONE_TESTCASE", rc=p.returncode)
-        base = dict(rc=p.returncode, passed=passed, failed=failed, errors=errors, skipped=skipped, ids=frozenset(ids), skipped_ids=frozenset(skipped_ids), types=types)
-        if len(set(ids)) != len(ids): return dict(base, kind="INVALID", why="DUPLICATE_TEST_IDENTITY")
-        if p.returncode == 0: return dict(base, kind="CLEAN" if passed > 0 and not failed and not errors else "INVALID", why="" if passed > 0 else "NO_TEST_PASSED_ALL_SKIPPED_OR_EMPTY")
-        if any(t in INFRA for t in types) or errors: return dict(base, kind="INVALID", why="INFRASTRUCTURE_" + ",".join(sorted(set(t for t in types if t in INFRA)) or ["ERROR_ELEMENT"]))
-        if p.returncode == 1 and failed > 0: return dict(base, kind="FAILED", why="")
-        return dict(base, kind="INVALID", why="RC%s" % p.returncode)
+        except subprocess.TimeoutExpired: return dict(passed=0, failed=0, errors=0, skipped=0, ids=frozenset(), skipped_ids=frozenset(), types=[], rc=None, kind="INVALID", why="TIMEOUT")
+        return parse(xml, p.returncode)
     finally:
         try: os.unlink(xml)
         except OSError: pass

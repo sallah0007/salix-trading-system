@@ -5,14 +5,14 @@ from tests.trk_stage_a import sweep_harness as SH
 T = ["tests/trk_stage_a/test_r57_amend8_b14_writers.py", "tests/trk_stage_a/test_r57_amend7_b14_commit.py", "tests/trk_stage_a/test_r57_amend6_b14_health.py", "tests/trk_stage_a/test_r57_amend5_b14.py"]
 TC, SV, RV, RS, RM, CO = "stage_a/core/tracker_core.py", "stage_a/tracker/stored_values.py", "stage_a/tracker/reverification.py", "stage_a/tracker/reverify_scheduler.py", "stage_a/tracker/row_maintenance.py", "stage_a/tracker/composition.py"
 M = [
- (TC, 'return set(st["cov"].get(subject, ())) <= cls._expand(covers)', 'return True'),
- (TC, 'if "SEGMENTS" in c or "L2_NOT_REQUIRED" in c: c.add("L2")', 'if "L2_NOT_REQUIRED" in c: c.add("L2")'),
+ (TC, 'return set(st["cov"].get(subject, ())) <= cls._expand(covers, trust_exemption)', 'return True'),
+ (TC, 'if "SEGMENTS" in c or ("L2_NOT_REQUIRED" in c and trust_exemption): c.add("L2")', 'if ("L2_NOT_REQUIRED" in c and trust_exemption): c.add("L2")'),
  (TC, 'or token in st["tokens"].get(subject, ()) or', 'or'),
  (TC, 'or st["untok"].get(subject, 0) > token', ''),
  (TC, 'st["hard"].get(subject, 0) > prior["seq"]', 'False'),
  (TC, 'or not self._covered(st, subject, prior.get("covers"))', ''),
- (TC, 'if self._superseded(st, subject, token) or not self._covered(st, subject, covers): return False, None', 'if self._superseded(st, subject, token): return False, None'),
- (TC, 'if promotable and not self._covered(st, subject, covers): raise', 'if False: raise'),
+ (TC, 'if self._superseded(st, subject, token) or not self._covered(st, subject, covers, False): return False, None', 'if self._superseded(st, subject, token): return False, None'),
+ (TC, 'if promotable and not self._covered(st, subject, cov): raise', 'if False: raise'),
  (TC, 'if type(b.get("token")) is int: st["tokens"]', 'if False: st["tokens"]'),
  (RV, 'if core.required_coverage(subject) or core.known_scope_keys(subject): return True', 'if False: return True'),
  (RV, 'and prototype_held(core, subject, store, mh):\n', 'and False:\n'),

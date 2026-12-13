@@ -51,7 +51,7 @@ _E.__name__ = _E.__qualname__ = "AssertionError (other)"
 def test_a():
     if TARGET.MODE == 1: raise _E("boom")
 """
-        c, *_ = sweep_one(src); self.assertEqual(c, "KILLED_EXCEPTION_ONLY")
+        c, *_ = sweep_one(src); self.assertTrue(c.startswith("INVALID_INFRASTRUCTURE:UNREADABLE"), c)          # amendment 11: `AssertionError (other)` is neither a clean class token nor structured type evidence => unreadable => never a kill
     def test_an_ImportError_whose_message_says_assert_false_is_invalid_infrastructure(self):
         src = """
 import TARGET
