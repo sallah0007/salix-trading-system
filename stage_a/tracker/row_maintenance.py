@@ -19,7 +19,7 @@ NEED = ("tables", "schema", "schema_registry", "reference_step", "decode", "enco
 
 @dataclass(frozen=True)
 class RowBinding:
-    journals: Any; rows: Any; store: Any; feature_key: Any; profile: Optional[dict]; segments: Any = None; published_feature_ids: Any = None      # published_feature_ids: () -> the byte feature_ids of the rows THIS feature's publication path actually published (source-bound identity link for typed rows); # segments: the feature-version StoredBinding, if the feature also has one
+    journals: Any; rows: Any; store: Any; feature_key: Any; profile: Optional[dict]; segments: Any = None; published_feature_ids: Any = None; published_origins: Any = None      # published_feature_ids: () -> the byte feature_ids of the rows THIS feature's publication path actually published (source-bound identity link for typed rows); # segments: the feature-version StoredBinding, if the feature also has one
     @property
     def journal(self): return self.journals
 
@@ -38,13 +38,15 @@ def _attribute(b, exp):
             ok[h] = row
         except Exception: bad.append(h)
     return ok, bad
-def binding_defect(b, subject=None):
+def binding_defect(b, subject=None, core=None):
     """R57 amendment 9: the nested identity of a RowBinding (and of a StoredBinding) is validated BEFORE any read, effect or promotion. A segments binding for another subject or version, another store or another journal is a defect, never evidence for THIS subject. Returns a refusal code or None."""
     fk = getattr(b, "feature_key", None)
     if fk is None: return "BINDING_FEATURE_KEY_MISSING"
     if subject is not None and fk.key() != subject: return "BINDING_SUBJECT_MISMATCH"
     def jns(j): return getattr(j, "namespace", None) or getattr(j, "_ns", None)
     from . import stored_values as SV
+    od = owner_defect(core, fk.key(), getattr(b, "store", None) if not isinstance(b, RowBinding) else b.store)
+    if od: return od
     if isinstance(b, RowBinding):
         rs = getattr(b.rows, "_s", None) if b.rows is not None else None
         if b.rows is not None and rs is not b.store: return "BINDING_ROW_READER_FOREIGN_STORE"          # R57 amendment 10: the sidecar AUTHENTICATOR must read the very store the rows are attributed from; a clean reader over another store (even with identical hashes and namespace) would authenticate bytes this store does not hold
@@ -74,9 +76,12 @@ def _pinned(journals, ns, store=None):
         except (Refusal, IntegrityFailure, KeyError, ValueError, TypeError): return None
         if h1 == h2 and (not recs or (recs[-1].seq == h1.seq and recs[-1].record_hash == h1.hash)): return h1, recs
     return None
+class _Exp(dict):
+    """{row_hash: (namespace, body)} plus `.meta` {row_hash: (journal seq, record hash)} of the owning ACCEPTED record."""
+    meta = None
 def _expected(journals, store):
     """The REQUIRED accepted row population, derived from the owning ROW_ACCEPTED journals themselves (never from what happens to be stored): {row_hash: (namespace, body)} plus the pinned heads, or (None, reason)."""
-    heads, exp = {}, {}
+    heads, exp = {}, _Exp(); exp.meta = {}
     for k in sorted(store.list_prefix("head/rowtx/")):
         ns = k[len("head/"):]; p = _pinned(journals, ns, store)
         if p is None: return None, "ROW_ACCEPTED_JOURNAL_BASIS_NOT_COHERENT_HELD"
@@ -86,8 +91,29 @@ def _expected(journals, store):
             try: body = json.loads(r.body_json)
             except ValueError: return None, "ROW_ACCEPTED_RECORD_UNPARSEABLE"
             if not (isinstance(body, dict) and body.get("version") == RA.VERSION_TAG and isinstance(body.get("row_content_hash"), str)): return None, "ROW_ACCEPTED_RECORD_MALFORMED"
-            exp[body["row_content_hash"]] = (ns, body)
+            exp[body["row_content_hash"]] = (ns, body); exp.meta[body["row_content_hash"]] = (r.seq, r.record_hash)
     return (heads, exp), ""
+def origin_defects(journals, store, origins):
+    """R57 amendment 11: every PUBLISHED row origin ({row_content_hash, row_accepted_seq, row_accepted_hash}) must equal the OWNING row journal's ACCEPTED record for that row. Returns (defects: {row_hash: code}, reason). reason != "" means the owning population could not be proven (hold)."""
+    got, why = _expected(journals, store)
+    if got is None: return {}, why
+    exp = got[1]; bad = {}
+    for o in origins:
+        h = o.get("row_content_hash")
+        if h not in exp: bad[h] = "PUBLISHED_ROW_NOT_ACCEPTED_BY_THE_OWNING_JOURNAL"
+        elif exp.meta.get(h) != (o.get("row_accepted_seq"), o.get("row_accepted_hash")): bad[h] = "PUBLISHED_ROW_ORIGIN_DIFFERS_FROM_THE_OWNING_ACCEPTANCE"
+    return bad, ""
+def owner_defect(core, subject, store):
+    """R57 amendment 11: the Core's durable OWNER nonce (if the subject has one) must equal the nonce the feature store carries. None = no anchor noted (a legacy/standalone subject: nothing to compare), else a code. An unreadable or missing store nonce is unverifiable provenance and refuses."""
+    if core is None: return None
+    try: n = core.owner(subject)
+    except Exception: return "BINDING_OWNER_UNVERIFIABLE"
+    if n is None: return None
+    try: g = store.get(OWNER_KEY)
+    except Exception: return "BINDING_OWNER_UNVERIFIABLE"
+    if g is None: return "BINDING_OWNER_UNVERIFIABLE"
+    return None if g[0].decode("ascii", "replace") == n else "BINDING_STORE_NOT_THE_OWNER"
+OWNER_KEY = "tracker-owner/nonce"
 def _fid(ns): return ns.split("/")[1] if ns.count("/") >= 4 else None
 def verify_stored_rows(b: RowBinding) -> dict:
     base = {"stream_verified": False, "provider_vintage_clock_proof": "HELD", "l1_fallback": False, "stored_values_compared": False, "route": "ROWS"}
@@ -100,6 +126,12 @@ def verify_stored_rows(b: RowBinding) -> dict:
     got, why = _expected(b.journals, b.store)
     if got is None: return non("UNAVAILABLE", why)
     heads, exp = got; fields, bad = _attribute(b, exp); badset = set(bad); out, p = {}, b.profile; evid = {}
+    try: pubo = [] if b.published_origins is None else list(b.published_origins())
+    except Exception: return non("UNAVAILABLE", "PUBLISHED_ROW_ORIGINS_UNREADABLE_HELD")
+    for o in pubo:          # R57 amendment 11: a row the publication path ALREADY published must be accepted by THIS feature's owning row journal with the very record the publication cites; a published row is never skipped as 'pending'
+        h = o.get("row_content_hash")
+        if not isinstance(h, str) or h not in exp: out[h if isinstance(h, str) else "?"] = ("FAIL", "PUBLISHED_ROW_NOT_ACCEPTED_BY_THE_OWNING_JOURNAL")
+        elif exp.meta.get(h) != (o.get("row_accepted_seq"), o.get("row_accepted_hash")): out[h] = ("FAIL", "PUBLISHED_ROW_ORIGIN_DIFFERS_FROM_THE_OWNING_ACCEPTANCE")
     rel = getattr(p.get("typed_manifest_check"), "relation", None); typed_hex = typed_m = None; typed_why = None          # R55: the SOURCE-BOUND expression -> persisted typed manifest relation (supplied mapping port + persisted, re-verified typed manifest) used ONLY for attribution; never a guessed equality or a caller boolean
     if rel is not None:
         try: typed_hex, typed_m = rel(mh)
@@ -188,11 +220,13 @@ def population_basis(b: RowBinding):
             if led is None: return None
             seg = (mh, tuple(sorted(set(b.segments.store.list_prefix("%s%s/" % (SV.STORED_PREFIX, mh))) | led)))
         except Exception: return None
-    return (tuple(sorted((ns, h.seq, h.hash) for ns, h in heads.items())), tuple(sorted(exp)), pub, seg)
+    try: po = () if b.published_origins is None else tuple(sorted((str(o.get('row_content_hash')), o.get('row_accepted_seq'), str(o.get('row_accepted_hash'))) for o in b.published_origins()))
+    except Exception: return None
+    return (tuple(sorted((ns, h.seq, h.hash) for ns, h in heads.items())), tuple(sorted(exp)), pub, seg, po)
 def verify_feature(b: RowBinding, core=None) -> dict:
     """Rows, and (when the feature also carries a feature-version StoredBinding) its segments; the WORST of the two is the single L2 outcome (FAIL > UNAVAILABLE > PASS). L1 stays the as-found binding (FAIL if either L1 FAIL). R57 amendment 9: the nested binding is validated first, and the REQUIRED population (rows, publication identities, segment keys) must be the SAME at the start and at the end of the whole combined evaluation, or the verdict is HELD."""
     from . import stored_values as SV
-    why = binding_defect(b)
+    why = binding_defect(b, None, core)
     if why is not None: return dict(_HELD_BASE, overall="UNAVAILABLE", reason=why, l1="PASS", l2="UNAVAILABLE", health_effect="NOT_HEALTHY", rows={})
     p0 = population_basis(b)
     r = verify_stored_rows(b)
@@ -221,7 +255,7 @@ def _segment_scope_known(core, b):
     except Exception: return None
 def record_row_maintenance(core, b: RowBinding, *, now, max_age, token=None) -> dict:
     from . import stored_values as SV
-    why = binding_defect(b)
+    why = binding_defect(b, None, core)
     if why is not None: raise Refusal(why, code=why)          # R57 amendment 9: validated BEFORE any request, read or Core effect
     SV._require_same_class(core, b.journals, b.store)
     if token is None: token = SV._block_during_evaluation(core, b.feature_key.key())          # R57 amendment 7: durable request BEFORE any read; only the LATEST evaluation may promote

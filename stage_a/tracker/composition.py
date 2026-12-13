@@ -51,6 +51,8 @@ class Composition:
             if o is None: raise Refusal(n, code="COMPOSITION_PART_MISSING")
         if not callable(gateway_factory): raise Refusal("gateway_factory", code="COMPOSITION_PART_MISSING")
         self._p, self._js, self._st, self._core, self._path, self._gf = pipeline, journals, store, core, path, gateway_factory; self._up = dict(upstream or {}); self.gateway = None; self._l2r = l2_scope_resolver; self._sv = {}; self._pub = {}; self._published = {}; self._b0 = None; self._plan = None; self.b0_results = {}
+        _sh = getattr(type(path), "set_publication_hook", None)          # (class lookup: an inert stub path is never touched)
+        if _sh is not None: _sh(path, self._on_publication)          # R57 amendment 11: every real append through THIS path (the wrapper, a direct RowPublication, a status emitter) invalidates first and again after
     @staticmethod
     def _report_scope_defect(rep, key, pkg, now, max_age):
         from .registry_integrity import IntegrityReport
@@ -167,6 +169,8 @@ class Composition:
         fk = out.admission.feature_key; r.feature_key = fk; key = fk.key()
         r.log("accept", "OK", out.accepted.kind)
         j = self._js.journal(fk.namespace())
+        od = self._bind_owner(fk)
+        if od is not None: r.status = "HELD_OWNER_BINDING_" + od; return r.log("owner_binding", "HELD", od)          # R57 amendment 11: the Core and THIS feature store must share one durable owner nonce before anything is published
         if research_lineage is not None:
             try: rec_att = dict(read_accepted_manifest(j, self._st, fk).recorded_lineage).get("attempt_id")
             except Refusal as e: rec_att = None
@@ -194,11 +198,11 @@ class Composition:
                     sv = {"overall": "UNAVAILABLE", "reason": "VERIFICATION_SUPERSEDED", "l1": RV.split_levels(res)[0], "l2": "UNAVAILABLE", "stored_values_compared": False, "result_digest": None}          # a newer evaluation owns the subject: this one records nothing and is never a PASS
                 r.stored_values = sv; r.log("stored_values_l2", sv["overall"], sv["reason"]); l2_ok[0] = sv["l2"] == "PASS"
         elif l2_applicability is not None and not l2_applicability.required:   # R40: a flag is not a governed definition: the supplied scope must RESOLVE (exact feature/version/contract, admitted, current, unrevoked) or the L2 is UNAVAILABLE
-            sstate, swhy = L2S.judge_l2_scope(self._l2r, l2_applicability.scope_ref, l2_applicability.contract_ref, key, fk.feature_version)
+            sstate, swhy, proof = L2S.adjudicate(self._l2r, l2_applicability.scope_ref, l2_applicability.contract_ref, key, fk.feature_version, token)
             if sstate == "NOT_REQUIRED_ADMITTED": r.l2_scope = {"scope_ref": l2_applicability.scope_ref, "contract_ref": l2_applicability.contract_ref, "required": False, "resolved": True}; r.log("stored_values_l2", "NOT_REQUIRED_PER_RESOLVED_ADMITTED_SCOPE", l2_applicability.scope_ref)
             if sstate == "NOT_REQUIRED_ADMITTED":
                 self._core.require_coverage(key, "L2"); self._core.note_l2_basis(key, l2_applicability.scope_ref, l2_applicability.contract_ref)          # R57 amendment 10: the exemption is a DURABLE fact with its applicability basis; every later fresh promotion must re-resolve it
-                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token, covers=("L2_NOT_REQUIRED",), l2_basis=(l2_applicability.scope_ref, l2_applicability.contract_ref))          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
+                try: RV.record_accepted_result(self._core, res, fk, now, max_age, token, covers=("L2_NOT_REQUIRED",), l2_basis=proof)          # the prototype result is the Health evidence ONLY here (admitted not-required scope), and only for the LATEST evaluation
                 except Refusal as e:
                     if e.code != "VERIFICATION_SUPERSEDED": raise
                     l2_ok[0] = False; r.log("stored_values_l2", "UNAVAILABLE", "VERIFICATION_SUPERSEDED")
@@ -249,7 +253,38 @@ class Composition:
         j = self._js.journal(fk.namespace()); SV._require_same_class(self._core, j, self._st)
         rows = RS.PendingRowStore(self._st, tables) if tables is not None else None
         prev = self._sv.get(fk.key()); seg = prev.segments if isinstance(prev, RM.RowBinding) else prev
-        b = RM.RowBinding(self._js, rows, self._st, fk, profile if (rows is not None and RM._profile_ok(profile)) else None, seg, self._published_feature_ids(fk)); self._sv[fk.key()] = b; return b
+        b = RM.RowBinding(self._js, rows, self._st, fk, profile if (rows is not None and RM._profile_ok(profile)) else None, seg, self._published_feature_ids(fk), self._published_origins(fk)); self._sv[fk.key()] = b; return b
+    def _bind_owner(self, fk):
+        """Writes the owning store's nonce once (put_if_absent) and notes the SAME value in the Core for this subject (first wins). A subject whose Core already holds a DIFFERENT nonce (another store) is refused. Returns None or a code."""
+        import os
+        from . import row_maintenance as RM
+        try:
+            self._st.put_if_absent(RM.OWNER_KEY, os.urandom(16).hex().encode("ascii")); g = self._st.get(RM.OWNER_KEY)
+            if g is None: return "OWNER_NONCE_UNREADABLE"
+            self._core.note_owner(fk.key(), g[0].decode("ascii"))
+        except Refusal as e: return e.code
+        return None
+    def _on_publication(self, phase, feature_key):
+        """BEFORE and AFTER each real side-journal append (never for an exact replay or a refusal): a verdict earned for the earlier published/accepted population is never proof for the new one, whichever caller commits. Only subjects that already REQUIRE rows are touched."""
+        k = feature_key.key()
+        if "ROWS" in self._core.required_coverage(k): self._core.request_reverification(k, "ROW_PUBLISHED")
+    def _published_origins(self, fk):
+        """() -> [{row_content_hash,row_accepted_seq,row_accepted_hash}] cited by THIS feature version's published rows (read from its side journal at call time)."""
+        path = self._path; spec = path._spec; vern = spec["mv"][1]
+        def origins():
+            h = path._sj.head(); out = []
+            for r in (path._sj.read_from(1) if h.seq else []):
+                bd = json.loads(r.body_json); o = bd.get("origin")
+                if bd.get(vern) == fk.feature_version and isinstance(o, dict) and "row_content_hash" in o: out.append(dict(o))
+            return out
+        return origins
+    def _published_defect(self, fk, strict=True):
+        """None, or a code: a published row whose origin is not the OWNING row journal's accepted record (or whose owning population cannot be proven)."""
+        from . import row_maintenance as RM
+        try: bad, why = RM.origin_defects(self._js, self._st, self._published_origins(fk)())
+        except Exception as e: return "PUBLISHED_ROW_ORIGINS_UNREADABLE:" + type(e).__name__
+        if why: return why if strict else None          # an UNPROVABLE owning population: a mutation path (strict) refuses; recovery (non-strict) leaves it to the owning integrity checks of the consume/maintenance paths, which refuse or hold on the same unreadable journal
+        return next(iter(bad.values()), None)
     def _published_feature_ids(self, fk):
         """Source-bound identity: the byte feature_ids this feature's OWN publication path has published rows under (read from its side journal at call time, for this feature version)."""
         path = self._path; spec = path._spec; fidn, vern = spec["mv"][0], spec["mv"][1]
@@ -289,14 +324,13 @@ class Composition:
         fk = getattr(result, "feature_key", None)
         if fk is None or self._published.get(fk.key()) is not result: raise Refusal(getattr(fk, "key", lambda: None)(), code="COMPOSITION_RESULT_NOT_THIS_PUBLICATION")
         if getattr(row_publication, "_path", None) is not self._path: raise Refusal("row_publication", code="COMPOSITION_ROW_PUBLICATION_FOREIGN_PATH")
-        rows_req = "ROWS" in self._core.required_coverage(fk.key())
-        if rows_req: self._core.request_reverification(fk.key(), "ROW_PUBLISHED")          # R57 amendment 10: the durable invalidation is committed BEFORE the row population can change, so a crash between the side-journal commit and the rest of this method can never leave an earlier verdict standing over the expanded rows (invalidation precedes publication; a second request follows it)
         rec = row_publication.publish(fk, row_hash, token, **supplied)
         proj = self._path.status_projection()
         if not proj.authoritative: raise Refusal(fk.key(), code="COMPOSITION_ROW_PROJECTION_NOT_AUTHORITATIVE")
         gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
-        if rows_req or "ROWS" in self._core.required_coverage(fk.key()): self._core.request_reverification(fk.key(), "ROW_PUBLISHED")          # (second request: supersedes any evaluation that began between the first request and the commit) R57 amendment 9: a verdict that was earned for the earlier row population is never proof for the expanded one: the subject is UNKNOWN (and any evaluation in flight is superseded) until a maintenance pass covers the new row
+        why = self._published_defect(fk)
+        if why: raise Refusal(fk.key(), code="COMPOSITION_PUBLISHED_ROW_ORIGIN_NOT_OWNER_ACCEPTED:" + why)          # R57 amendment 11: before the feed, every published row must cite the OWNING acceptance
         self.gateway = gw; result.projection = proj; result.published_rows = self._path.feed(gw); result.log("row_published", "OK", "row=%s rows=%d" % (row_hash[:12], result.published_rows)); return rec
 
     def recover_publication(self, feature_key, *, stored_inputs=None):
@@ -304,6 +338,9 @@ class Composition:
         key = feature_key.key(); j = self._js.journal(feature_key.namespace())
         try: read_accepted_manifest(j, self._st, feature_key)
         except Refusal as e: raise Refusal(key, code="COMPOSITION_RECOVERY_NO_ACCEPTED_RECORD:" + e.code)
+        from . import row_maintenance as RM
+        od = RM.owner_defect(self._core, key, self._st)
+        if od: raise Refusal(key, code="COMPOSITION_RECOVERY_" + od)          # R57 amendment 11: this store must be the one the Core's durable owner nonce names (a reopened handle of the same store passes; another store never does)
         if not any(b.get("feature_key") == key for b in self._path.records()): raise Refusal(key, code="COMPOSITION_RECOVERY_NO_COMMITTED_STATUS")
         if not self._path.source_current(): raise Refusal(key, code="COMPOSITION_RECOVERY_SOURCE_HEAD_ADVANCED")
         r = CompositionResult("RECOVERED_PUBLISHED_SIMULATION", feature_key=feature_key); v = None
@@ -329,6 +366,8 @@ class Composition:
             finally: self._recovering.discard(key)
         proj = self._path.status_projection(); gw = self._gf(proj); fs = getattr(gw, "final_store", None)
         if fs is not None and hasattr(fs, "recover"): fs.recover()
+        why = self._published_defect(feature_key, strict=False)          # after the existing owning checks (a missing/corrupt owning record still surfaces as its own IntegrityFailure first)
+        if why: raise Refusal(key, code="COMPOSITION_RECOVERY_PUBLISHED_ROW_ORIGIN_NOT_OWNER_ACCEPTED:" + why)
         self.gateway = gw; r.projection = proj; r.published_rows = self._path.feed(gw); r.log("recovered_committed_status_and_rows", "OK", "rows=%d" % r.published_rows); self._published[key] = r
         if v is not None:
             if not v["overall"].startswith("VERIFIED"): r.log("stored_basis", "RECOVERY_OBSERVED_NOT_VERIFIED_DEPENDENT_WORK_BLOCKED", v["overall"] + ":" + str(v.get("reason", "")))

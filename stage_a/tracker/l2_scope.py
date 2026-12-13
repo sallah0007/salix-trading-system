@@ -16,6 +16,7 @@ def judge_l2_scope(resolver, scope_ref, contract_ref, feature_key, feature_versi
     if resolver is None: return "UNAVAILABLE", "L2_SCOPE_RESOLVER_UNBOUND_HELD"
     try: s = resolver(scope_ref, contract_ref, feature_key, feature_version)
     except Refusal: return "UNAVAILABLE", "L2_SCOPE_UNKNOWN"
+    except Exception: return "UNAVAILABLE", "L2_SCOPE_RESOLVER_ERROR"          # R57 amendment 11: a resolver bug is bounded to ITS subject (UNAVAILABLE), never an escape that aborts unrelated work in a pass
     if not isinstance(s, ResolvedL2Scope): return "UNAVAILABLE", "L2_SCOPE_UNKNOWN"
     if (s.scope_ref, s.contract_ref, s.feature_key, s.feature_version) != (scope_ref, contract_ref, feature_key, feature_version): return "UNAVAILABLE", "L2_SCOPE_FOREIGN"
     if s.revoked is not False: return "UNAVAILABLE", "L2_SCOPE_REVOKED"
@@ -23,3 +24,15 @@ def judge_l2_scope(resolver, scope_ref, contract_ref, feature_key, feature_versi
     if s.admitted is not True: return "UNAVAILABLE", "L2_SCOPE_CANDIDATE_NOT_ADMITTED"
     if type(s.required) is not bool: return "UNAVAILABLE", "L2_SCOPE_UNKNOWN"
     return ("REQUIRED" if s.required else "NOT_REQUIRED_ADMITTED"), ""
+
+_MINT = object()
+@dataclass(frozen=True)
+class Adjudication:
+    """R57 amendment 11: the typed result of ONE fresh `judge_l2_scope` that said NOT_REQUIRED_ADMITTED for this subject/version under this evaluation token. The Core accepts the `L2_NOT_REQUIRED` claim only with such an object whose refs equal the subject's durable applicability basis. Constructing one outside `adjudicate` is refused; a label, a basis tuple or a copy of earlier values is not an adjudication."""
+    subject: str; version: str; scope_ref: str; contract_ref: str; token: int; state: str; _mint: object = None
+    def __post_init__(self):
+        if self._mint is not _MINT: raise Refusal("adjudication", code="L2_ADJUDICATION_NOT_ISSUED_BY_THE_JUDGE")
+def adjudicate(resolver, scope_ref, contract_ref, subject, version, token):
+    """Runs the judge NOW and returns (state, reason, Adjudication|None); the proof exists only for NOT_REQUIRED_ADMITTED."""
+    state, why = judge_l2_scope(resolver, scope_ref, contract_ref, subject, version)
+    return state, why, (Adjudication(subject, version, scope_ref, contract_ref, token, state, _MINT) if state == "NOT_REQUIRED_ADMITTED" else None)

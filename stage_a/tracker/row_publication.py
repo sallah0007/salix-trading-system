@@ -30,6 +30,8 @@ class RowPublication:
         if failed_input_check is not None and not callable(failed_input_check): raise Refusal("failed input port", code="ROW_PUBLICATION_FAILED_INPUT_PORT_INVALID")
         self._failed = failed_input_check; self._fstat = failed_input_status
         self._gate_rel = gate_dependency_relation       # R56 OPTIONAL SUPPLIED (ref,row)->True relation, the same labelled port the acceptor used (source-owned relation unspecified)
+        if getattr(rows, "_s", store) is not store: raise Refusal("rows", code="ROW_PUBLICATION_ROW_STORE_NOT_THE_PUBLICATION_STORE")          # R57 amendment 11: rows, journals and path must be the OWNING store's
+        if getattr(path, "_st", store) is not store: raise Refusal("path", code="ROW_PUBLICATION_PATH_STORE_NOT_THE_PUBLICATION_STORE")
         self._path, self._js, self._rows, self._t, self._st = path, journals, rows, tables, store; self._tb = typed_binding        # R55: optional supplied TypedManifestBinding; None keeps the legacy candidate equality (expression hash == row quant_manifest_hash), which is NOT a typed binding
 
     def gate_correlation(self, row, row_hash, gref):
@@ -44,6 +46,7 @@ class RowPublication:
         RA.failed_input_verdict(self._failed, row, row_hash, self._fstat)
     def _derive(self, feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era=None):
         row = self._rows.load(row_hash)                                                       # committed + re-verified row only
+        if getattr(self._js.journal(RA.row_namespace(row)), "_s", self._st) is not self._st: raise Refusal(row_hash, code="ROW_ACCEPTANCE_JOURNAL_NOT_THE_OWNING_STORE")          # R57 amendment 11: the acceptance origin must be read from the OWNING store's row journal, never a foreign registry
         hit = [(r, b) for r, b in _accepted_record(self._js, row) if b["row_content_hash"] == row_hash]
         if not hit: raise Refusal(row_hash, code="ROW_NOT_ACCEPTED")
         rec, b = hit[-1]
