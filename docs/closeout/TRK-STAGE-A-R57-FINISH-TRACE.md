@@ -1,5 +1,8 @@
 # TRK Stage A - R57 finish pass: requirement -> code -> test trace (62 queue rows)
 
+> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f).** B14 is OPEN_REVIEW / AMEND at this checked head: segment-population growth, direct foreign-owner recording, alternate publication paths and renewal decision/coverage binding remain under repair. Retained VERIFIED_AT_SCOPE labels and amendment narratives are Coder-scoped receipts, not independent acceptance. Historical queue/CSV labels do not override this review. See [approval and currentness register](TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). This is a dated review overlay, not a gate release.
+
+
 Coder findings only; CODER FINDING != SALIX DECISION. Nothing here accepts, qualifies, clears a gate or adopts a source decision. Synthetic tests are not live qualification. Base: PR408 head 118ebaa17c8c4cc427ffac356580d2ebc0997784; this branch r57-tracker-finish-1 (stacked; r56-s38 is untouched).
 
 Dispositions: VERIFIED_AT_SCOPE (already implemented; re-verified by the full suite at the final head), FIXED_THIS_PASS (code/tests added or a defect fixed here; the residual input is named), BLOCKED_EXTERNAL (needs the named source/owner input; no code can supply it without inventing policy), MANAGER_OR_OWNER_ACT (a recording/appointment/derivation that is not code).
