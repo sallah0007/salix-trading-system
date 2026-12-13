@@ -61,7 +61,7 @@ class TrackerCore:
 
     # ---- replay: pure function of the journal up to a given sequence ---------------------------
     def _replay(self, upto=None):
-        st = _State(cov={}, scopekeys={}, l2app={}, owner={}, pop={}, hard={}, tokens={}, untok={}, obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
+        st = _State(cov={}, scopekeys={}, l2app={}, owner={}, pop={}, hold={}, hard={}, tokens={}, untok={}, obs={}, cands={}, amb={}, contracts={}, snaps={}, policies={}, epoch={}, deps={}, ups={}, inval={}, q={}, health={}, findings=[], quar_raw={}, reverify={}, reviews={}, tasks={}, authev={}, xform={}, assoc={}, snapiss={}, anc={}, passes={}, resolved={})
         for r in self._j.read_from(0):
             if upto is not None and r.seq > upto: break
             b = json.loads(r.body_json); k = r.kind; st.seq = r.seq          # R57 amendment 7: the last replayed record's seq (== the committed head when replayed to it)
@@ -88,6 +88,7 @@ class TrackerCore:
             elif k == "RERESOLVED": st["inval"].pop(b["key"], None)
             elif k == "REVERIFY_REQUESTED":
                 st["reverify"][b["key"]] = r.seq
+                if b.get("trigger") == "OWNING_ACCEPTANCE_UNPROVABLE": st["hold"][b["key"]] = r.seq; st["hard"][b["key"]] = r.seq          # R57 amendment 13: an unprovable owning acceptance is a HARD request: a bare observation can never re-assert the earlier Health across it; only a genuine verification records past it
             elif k == "COVERAGE": st["cov"].setdefault(b["subject"], set()).add(b["scope"])
             elif k == "POP": st["pop"][b["subject"]] = b["hash"]          # R57 amendment 12: the LATEST published-row population fingerprint the Core was told about
             elif k == "OWNER": st["owner"].setdefault(b["subject"], b["nonce"])          # R57 amendment 11: the FIRST durable owner nonce wins
@@ -578,8 +579,15 @@ class TrackerCore:
     def reverify_pass(self, pass_id: str):
         p = self._replay()["passes"].get(pass_id); return None if p is None else dict(p)
     def request_reverification(self, subject: str, trigger: str):
-        if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED", "RECOVERY_OBSERVATION", "ROW_PUBLISHED", "SEGMENT_SCOPE_GROWTH"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
+        if trigger not in ("STALE", "ABSENT", "EPOCH_ADVANCED", "QUARANTINE_CLEARED", "SCHEDULED", "RECOVERY_OBSERVATION", "ROW_PUBLISHED", "SEGMENT_SCOPE_GROWTH", "OWNING_ACCEPTANCE_UNPROVABLE"): raise Refusal(trigger, code="UNKNOWN_REVERIFY_TRIGGER")
         return self._commit(lambda st: (st.seq + 1, ("REVERIFY_REQUESTED", {"key": subject, "trigger": trigger})))          # R57 amendment 7: returns the seq of THIS request = the evaluation TOKEN a conditional completion must present
+
+    def hold_is_latest(self, subject: str) -> bool:
+        """R57 amendment 13: True when the LATEST reverification request of the subject is an unprovable-owning-acceptance hold (a repeated cold recovery does not append another)."""
+        st = self._replay(); h = st["hold"].get(subject, 0); return h > 0 and st["reverify"].get(subject, 0) == h
+    def awaiting(self, subject: str) -> bool:
+        """R57 amendment 13: True when a reverification request is newer than every Health record of the subject (the earlier evidence is already superseded; nothing more to invalidate)."""
+        st = self._replay(); h = st["health"].get(subject); return st["reverify"].get(subject, 0) > (h["seq"] if h else 0)
 
     def due_for_reverification(self, subjects, now: int, versions: dict = None) -> list:
         """versions: optional {subject: expected_version}. Health recorded for a DIFFERENT version never satisfies the expected one (it is ABSENT for that version) and never suppresses needed work."""

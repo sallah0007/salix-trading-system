@@ -30,7 +30,7 @@ class SuppliedRowInputs:
 def _ref(r): return None if r is None else [r.ref_type, r.target_id.hex(), r.target_version.hex(), None if r.target_hash is None else r.target_hash.hex()]
 def _unref(x): return None if x is None else Ref(x[0], bytes.fromhex(x[1]), bytes.fromhex(x[2]), None if x[3] is None else bytes.fromhex(x[3]))
 import weakref
-_HOOKS = weakref.WeakKeyDictionary()          # store -> {status-journal namespace -> [WeakMethod]}
+_HOOKS = weakref.WeakKeyDictionary()          # backing keyspace -> {status-journal namespace -> [WeakCall]}
 class SimulationPublicationPath:
     def __init__(self, store, feature_journal, status_journal, status_spec):
         """status_spec: the `make_decoder` spec (its `record_kind` must be SIM_STATUS_FACT); status_journal: ObjectStoreJournal on a SIMULATION store, DISTINCT from feature_journal."""
@@ -38,17 +38,19 @@ class SimulationPublicationPath:
         if status_journal is feature_journal or not isinstance(status_spec, dict) or status_spec.get("record_kind") != STATUS_KIND: raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")
         self._st, self._fj, self._sj, self._spec = store, feature_journal, status_journal, status_spec; self._decode = make_decoder(status_spec)
     def set_publication_hook(self, fn):
-        """R57 amendments 11/12: an OWNER registers a bound method callable(phase, feature_key), run immediately BEFORE and again immediately AFTER every real side-journal append for THIS status journal's namespace on THIS store, whichever path object commits (a second or reopened path over the same store and journal included; several owners may register). Held weakly. Never fired for an exact replay or a refusal (nothing is appended)."""
-        if not callable(fn) or not hasattr(fn, "__self__"): raise Refusal("hook", code="SIM_PUBLICATION_HOOK_INVALID")
-        try: reg = _HOOKS.setdefault(self._st, {}).setdefault(self._sj._ns, [])
+        """R57 amendments 11/12/13: an OWNER registers a bound method callable(phase, feature_key), run immediately BEFORE and again immediately AFTER every real side-journal append for THIS status journal's namespace in this store's KEYSPACE, whichever path object or store handle commits (a second or reopened path, or another handle of the same backing store, included; several owners may register). Held weakly without a callback. Never fired for an exact replay or a refusal (nothing is appended)."""
+        if not callable(fn) or not hasattr(fn, "__self__") or not hasattr(fn, "__func__"): raise Refusal("hook", code="SIM_PUBLICATION_HOOK_INVALID")
+        from .stored_scope import backing, WeakCall
+        try: reg = _HOOKS.setdefault(backing(self._st), {}).setdefault(self._sj._ns, [])
         except TypeError: raise Refusal("hook", code="SIM_PUBLICATION_HOOK_STORE_NOT_WATCHABLE")
-        reg.append(weakref.WeakMethod(fn))
+        reg[:] = [r for r in reg if r.alive()]; reg.append(WeakCall(fn))
     def _announce(self, phase, feature_key):
-        reg = _HOOKS.get(self._st, {}).get(self._sj._ns, [])
+        from .stored_scope import backing
+        reg = _HOOKS.get(backing(self._st), {}).get(self._sj._ns, [])
         for r in list(reg):
-            f = r()
-            if f is None: reg.remove(r); continue
-            f(phase, feature_key)
+            if not r(phase, feature_key):
+                try: reg.remove(r)
+                except ValueError: pass
     def commit(self, feature_key, supplied: SuppliedRowInputs, status_token, *, sequence, correction=False, origin=None, expected_source_head=None, expected_side_head=None):
         """Also the lawful REBUILD after a source-head advance: re-commits against the CURRENT owning head, only while the version is live."""
         if not isinstance(supplied, SuppliedRowInputs) or status_token not in self._spec["status_map"] or type(sequence) is not int or sequence < 1 or type(correction) is not bool: raise Refusal("inputs", code="SIM_PUBLICATION_INPUT_INVALID")

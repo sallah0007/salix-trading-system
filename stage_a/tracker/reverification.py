@@ -137,6 +137,9 @@ def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: i
     from .row_maintenance import owner_defect
     od = owner_defect(core, feature_key.key(), store)
     if od: raise Refusal(feature_key.key(), code=od)          # R57 amendment 11: a foreign journal/store never renews THIS subject
+    from .stored_values import coherence_defect
+    cd = coherence_defect(journal, store, feature_key)
+    if cd: raise Refusal(feature_key.key(), code=cd)          # R57 amendment 13: a clean journal of ANOTHER store (same content, same feature) never renews for the owner
     if token is None: token = core.request_reverification(feature_key.key(), "SCHEDULED")          # R57 amendment 7: durable request BEFORE any read; the prior pass can never stand while this evaluation runs, and only the LATEST evaluation may promote
     body, rec, state, declared = accepted_as_found(journal, store, feature_key)
     res = verify_materialization(store_get=lambda key: (lambda g: None if g is None else g[0])(store.get(key)), record=rec, declared=declared, expect_scope_key=feature_key.key())

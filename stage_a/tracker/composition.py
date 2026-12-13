@@ -245,6 +245,7 @@ class Composition:
         sb = SV.StoredBinding(j, self._st, fk, fetch, sh); prev = self._sv.get(fk.key())
         if isinstance(prev, RM.RowBinding): b = dataclasses.replace(prev, segments=sb)          # R57 amendment 7: registration ORDER and repeats never drop a required part: the row route keeps its rows and gains the segments
         else: b = sb
+        self._hold_unprovable(fk)          # R57 amendment 13: an unprovable owning acceptance holds at registration
         self._sync_scope(fk)          # R57 amendment 12: a segment written by a process this one never heard supersedes the earlier verdict at registration
         self._sv[fk.key()] = b; return b
     def register_row_maintenance(self, result, profile):
@@ -256,6 +257,7 @@ class Composition:
         tables = profile.get("tables") if isinstance(profile, dict) else None
         j = self._js.journal(fk.namespace()); SV._require_same_class(self._core, j, self._st)
         rows = RS.PendingRowStore(self._st, tables) if tables is not None else None
+        self._hold_unprovable(fk)          # R57 amendment 13
         self._sync_population(fk)
         prev = self._sv.get(fk.key()); seg = prev.segments if isinstance(prev, RM.RowBinding) else prev
         b = RM.RowBinding(self._js, rows, self._st, fk, profile if (rows is not None and RM._profile_ok(profile)) else None, seg, self._published_feature_ids(fk), self._published_origins(fk)); self._sv[fk.key()] = b; return b
@@ -299,6 +301,25 @@ class Composition:
         if cur != ph:
             if request and "ROWS" in self._core.required_coverage(k) and cur is not None: self._core.request_reverification(k, "ROW_PUBLISHED")
             if ph != "UNREADABLE": self._core.note_population(k, ph)
+    def _owning_unprovable(self, fk):
+        """R57 amendment 13: "" when this feature version's published rows are all provable from the OWNING row journals (or it has none); else a code. A journal whose referenced record, internal record or first record cannot be read is unprovable, not absent."""
+        from . import row_maintenance as RM
+        try: origins = self._published_origins(fk)()
+        except Exception as e: return "PUBLISHED_ROW_ORIGINS_UNREADABLE:" + type(e).__name__
+        if not origins: return ""
+        try: _bad, why = RM.origin_defects(self._js, self._st, origins)
+        except Exception as e: return "OWNING_ACCEPTANCE_UNREADABLE:" + type(e).__name__
+        return why
+    def _hold_unprovable(self, fk):
+        """Durable HARD request (once, not per call) when the REQUIRED owning acceptance of the published rows cannot be proven. Health stays UNKNOWN for every Core instance and consumer until a genuine verification records past it; no time, policy or health value is invented."""
+        k = fk.key()
+        if self._owning_unprovable(fk) and not self._core.hold_is_latest(k): self._core.request_reverification(k, "OWNING_ACCEPTANCE_UNPROVABLE")
+    def _use_sync(self, fk):
+        """Durable comparison at USE (each delivery): a subject whose Health is still standing is re-checked against what the store and the side journal hold NOW (a writer or an interrupted announcement this process never heard; an owning acceptance that became unreadable). A subject already awaiting a verification has nothing left to supersede."""
+        if self._core.awaiting(fk.key()): return
+        self._sync_scope(fk)
+        if "ROWS" in self._core.required_coverage(fk.key()): self._sync_population(fk)
+        self._hold_unprovable(fk)
     def _published_origins(self, fk):
         """() -> [{row_content_hash,row_accepted_seq,row_accepted_hash}] cited by THIS feature version's published rows (read from its side journal at call time)."""
         path = self._path; spec = path._spec; vern = spec["mv"][1]
@@ -373,6 +394,7 @@ class Composition:
         od = RM.owner_defect(self._core, key, self._st)
         if od: raise Refusal(key, code="COMPOSITION_RECOVERY_" + od)          # R57 amendment 11: this store must be the one the Core's durable owner nonce names (a reopened handle of the same store passes; another store never does)
         self._sync_scope(feature_key); self._sync_population(feature_key)          # R57 amendment 12: a writer this process never heard supersedes the earlier verdict before anything is fed
+        self._hold_unprovable(feature_key)          # R57 amendment 13: a REQUIRED owning acceptance that cannot be proven holds BEFORE any observation or feed (durable HARD request: restored bytes alone never lift it, a bare observation never re-asserts across it; only a genuine verification does)
         if not any(b.get("feature_key") == key for b in self._path.records()): raise Refusal(key, code="COMPOSITION_RECOVERY_NO_COMMITTED_STATUS")
         if not self._path.source_current(): raise Refusal(key, code="COMPOSITION_RECOVERY_SOURCE_HEAD_ADVANCED")
         r = CompositionResult("RECOVERED_PUBLISHED_SIMULATION", feature_key=feature_key); v = None
@@ -432,7 +454,7 @@ class Composition:
     def deliver(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, health=None, consumer_manifest_id=None, snapshot=None, carried_evidence_sink=None, request_basis=None, data_vintage_mode=None):
         """Gateway resolution for ONE FW window under the composed Core Health. Returns the Binding after the FW verified receive; a non-delivery raises `NON_DELIVERY`. Optional `health` (health.impact_supplier) adds the consumer-closure carried-upstream check BEFORE resolution; omitted => only the Core ancestry check applies (named in closeout 27)."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")
-        fk = self._owning_subject(result, entry, binding)                   # R56: the EXISTING exact-publication/subject guard runs BEFORE the supplier and any evidence sink (a refused request emits no carried-evidence record)
+        fk = self._owning_subject(result, entry, binding); self._use_sync(fk)                   # R57 amendment 13: durable comparison at USE (R56: the EXISTING exact-publication/subject guard runs BEFORE the supplier and any evidence sink (a refused request emits no carried-evidence record)
         if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
         def _dependency_work():                                              # BATCH 103 item 3: the impact decision, the carried-evidence record and Core `gateway_health` are DEPENDENCY/Health work: the Gateway runs this ONLY for a timely window it is about to evaluate (at/after T). A stored final decision (retry), a pending window before T and a late identity never reach it. The subject guard and the opted-in association check above stay BEFORE any of it.
@@ -452,7 +474,7 @@ class Composition:
     def deliver_ml(self, request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, result: CompositionResult, *, binding, now, ref, resolved_at, tables, row_id, generation_ref, vintage_mode, omissions, exclusion_reason, health=None, consumer_manifest_id=None, carried_evidence_sink=None, request_basis=None):
         """R53: the ML twin of `deliver`: the SAME composed Core Health (require_ancestry=True), the SAME Gateway window path (ML's OWN consumer-local outcome under the durable final store) and then `ml.receiver.build_row`. A required non-delivery needs the caller's explicit tagged exclusion reason (build_row refuses without); the returned row is `included` only for a delivered Binding. The ML closure check (optional `health`) uses the ML consumer kind. Nothing here fabricates a generation, dataset or manifest: `generation_ref`/`vintage_mode`/`omissions` are supplied."""
         if self.gateway is None or result.feature_key is None: raise Refusal("not published", code="COMPOSITION_NOT_PUBLISHED")
-        fk = self._owning_subject(result, entry, binding)                   # R56: same ordering as `deliver`
+        fk = self._owning_subject(result, entry, binding); self._use_sync(fk)                   # R57 amendment 13: durable comparison at USE (R56: same ordering as `deliver`
         if carried_evidence_sink is not None and not self._core.subject_associated(fk.key(), binding): raise Refusal(fk.key(), code="COMPOSITION_SUBJECT_ASSOCIATION_UNBOUND")      # R56 (opted-in only): the Core's EXISTING caller-asserted subject association must hold BEFORE any supplier/sink effect; legacy callers are unchanged (gateway_health still holds an unassociated binding)
         if carried_evidence_sink is not None and health is None: raise Refusal("no carried decision to record", code="CARRIED_EVIDENCE_REQUIRES_HEALTH_SUPPLIER_HELD")
         def _dependency_work():                                              # BATCH 103 item 3: same as `deliver`: impact/carried-evidence/Core Health work runs only when the Gateway evaluates a timely window

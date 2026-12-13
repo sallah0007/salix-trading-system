@@ -61,6 +61,8 @@ def binding_defect(b, subject=None, core=None):
     if s.feature_key.key() != fk.key(): return "BINDING_SEGMENTS_FOR_ANOTHER_SUBJECT"
     if s.store is not b.store and isinstance(b, RowBinding): return "BINDING_SEGMENTS_FOREIGN_STORE"
     if jns(s.journal) != fk.namespace(): return "BINDING_SEGMENTS_FOREIGN_JOURNAL"
+    cd = SV.coherence_defect(s.journal, s.store, fk)          # R57 amendment 13: the segments journal is over the SAME keyspace as the segments store
+    if cd: return "BINDING_SEGMENTS_" + cd
     if isinstance(b, RowBinding) and getattr(b.journals, "journal", None) is not None:
         try:
             if jns(b.journals.journal(fk.namespace())) != fk.namespace(): return "BINDING_ROW_JOURNALS_FOREIGN"

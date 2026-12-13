@@ -38,16 +38,32 @@ def scope_known(store, mh):
     return bool(led or listed)
 
 import weakref
-_WATCH = weakref.WeakKeyDictionary()          # store -> [WeakMethod]
+def backing(store):
+    """R57 amendment 13: the physical keyspace a store handle reads. Two `SimulationStore` wrappers over ONE inner store are two handles of the same keyspace (a reopened or alternate handle); everything else is its own keyspace. A registry keyed by the handle object would miss a writer on another handle."""
+    from ..storage.authority_class import SimulationStore
+    return store._i if type(store) is SimulationStore else store
+class WeakCall:
+    """A bound method held WITHOUT a weakref callback: the owner object is held weakly, the function strongly. No callback means no finalisation-order hazard (an unraisable error when the registry entry and its owner die in one collection); dead entries are pruned by the registry's own calls."""
+    __slots__ = ("_o", "_f")
+    def __init__(self, fn): self._o, self._f = weakref.ref(fn.__self__), fn.__func__
+    def alive(self): return self._o() is not None
+    def __call__(self, *a):
+        o = self._o()
+        if o is None: return False
+        self._f(o, *a); return True
+def same_backing(a, b): return a is b or backing(a) is backing(b)
+_WATCH = weakref.WeakKeyDictionary()          # backing keyspace -> [WeakCall]
 def watch(store, fn):
-    """R57 amendment 12: an OWNER (a Composition) registers a bound method callable(phase, feature_key) run immediately BEFORE and AFTER every real NEW stored-segment write on `store`, whichever caller persists it, so the owner can invalidate the earlier verdict before the REQUIRED scope grows. Held weakly; an exact replay of an existing segment announces nothing."""
-    if not (callable(fn) and hasattr(fn, "__self__")): return False
-    try: _WATCH.setdefault(store, []).append(weakref.WeakMethod(fn))
+    """R57 amendments 12/13: an OWNER (a Composition) registers a bound method callable(phase, feature_key) run BEFORE, after the scope is durably KNOWN, and AFTER every real NEW stored-segment write on the store's keyspace (any handle of it), whichever caller persists it, so the owner can invalidate the earlier verdict before and after the REQUIRED scope grows. Held weakly; dead entries are pruned here. An exact replay of an existing segment announces nothing."""
+    if not (callable(fn) and hasattr(fn, "__self__") and hasattr(fn, "__func__")): return False
+    try: reg = _WATCH.setdefault(backing(store), [])
     except TypeError: return False
-    return True
+    reg[:] = [r for r in reg if r.alive()]; reg.append(WeakCall(fn)); return True
 def announce(store, feature_key, phase):
-    reg = _WATCH.get(store, [])
+    try: reg = _WATCH.get(backing(store), [])
+    except TypeError: return
     for r in list(reg):
-        f = r()
-        if f is None: reg.remove(r); continue
-        f(phase, feature_key)
+        if not r(phase, feature_key): 
+            try: reg.remove(r)
+            except ValueError: pass
+def watcher_count(store): return len(_WATCH.get(backing(store), []))

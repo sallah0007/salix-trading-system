@@ -19,11 +19,25 @@ def segment_id(bindings) -> str:
 def stored_values_key(materialization_hash, seg): return "%s%s/%s.json" % (STORED_PREFIX, materialization_hash, seg)
 def _check_bindings(b):
     return isinstance(b, dict) and b and all(isinstance(n, str) and SI._shape_ok(v) for n, v in b.items())
+def coherence_defect(journal, store, feature_key):
+    """R57 amendment 13: the ACCEPTED journal must be the feature's OWN journal (its namespace) over the SAME keyspace as the store the stored segments live in. A clean journal of another store with identical content (same materialization hash) is not the owner's acceptance, and verifying the owner's segments against it would record for the owner. Returns a code or None. A reopened or alternate handle of the same backing store is the same keyspace and passes."""
+    from .stored_scope import same_backing
+    ns = getattr(journal, "namespace", None) or getattr(journal, "_ns", None)
+    try: want = feature_key.namespace()
+    except Exception: return "STORED_JOURNAL_NAMESPACE_UNVERIFIABLE"
+    if ns != want: return "STORED_JOURNAL_FOREIGN_NAMESPACE"
+    js = getattr(journal, "_s", None)
+    if js is None or not same_backing(js, store): return "STORED_JOURNAL_NOT_OVER_THE_STORE"
+    return None
+def _require_coherent(journal, store, feature_key):
+    why = coherence_defect(journal, store, feature_key)
+    if why: raise Refusal(feature_key.key(), code=why)
 def persist_stored_values(*, journal, store, feature_key, bindings, fetch, series_hash) -> dict:
     """Write-once producer record for the ACCEPTED materialization: values evaluated by the producer path over the fetched series whose hashes equal the supplied bindings. Identical retry idempotent; different bytes under the same accepted materialization AND SEGMENT refuse (IntegrityFailure); a different segment (different bound input hashes) is a different record (R38)."""
     bindings = SI.snap_bindings(bindings)          # R57 amendment 5 item 1: one detached binding map for every later read and callback
     if not (_check_bindings(bindings) and callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
     if authority_class_of(journal) != authority_class_of(store): raise Refusal("journal/store class", code="STORED_VALUES_CLASS_MISMATCH")      # R38: before any write
+    _require_coherent(journal, store, feature_key)          # R57 amendment 13: the journal is the feature's own over THIS keyspace, before any write
     names, raw, p, why = SI._as_found(journal, store, feature_key)
     if names is None: raise Refusal(why, code="STORED_VALUES_ACCEPTED_RECORD_NOT_AS_FOUND")
     body = accepted_as_found(journal, store, feature_key)[0]
@@ -45,7 +59,9 @@ def persist_stored_values(*, journal, store, feature_key, bindings, fetch, serie
     rec["segment_id"] = segment_id(bindings); data = canonical_bytes(rec); k = stored_values_key(body["materialization_hash"], rec["segment_id"])
     fresh = store.get(k) is None
     if fresh: announce(store, feature_key, "BEFORE")          # R57 amendment 12: every owner invalidates BEFORE the required scope can grow (and again after), whoever persists
-    if not note_known(store, body["materialization_hash"], {k}): raise Refusal(k, code="STORED_VALUES_SCOPE_NOT_RECORDABLE")          # R57 amendment 7: the REQUIRED scope is durably known BEFORE the segment exists (a lost write refuses the persist; a crash leaves a known-absent key = UNAVAILABLE, never a narrower scope)
+    ok = note_known(store, body["materialization_hash"], {k})
+    if fresh: announce(store, feature_key, "KNOWN")          # R57 amendment 13: a verdict recorded between the BEFORE announcement and this write (a pass that did not yet see the key) is superseded now that the scope is known, even when the write below is lost or the process stops before AFTER; announced whether or not the ledger write is confirmed (an unconfirmed write may still have landed)
+    if not ok: raise Refusal(k, code="STORED_VALUES_SCOPE_NOT_RECORDABLE")          # R57 amendment 7: the REQUIRED scope is durably known BEFORE the segment exists (a lost write refuses the persist; a crash leaves a known-absent key = UNAVAILABLE, never a narrower scope)
     if not store.put_if_absent(k, data):
         got = store.get(k)
         if got is None or got[0] != data: raise IntegrityFailure("stored values for %s differ" % body["materialization_hash"])
@@ -78,6 +94,7 @@ def verify_stored_values(*, journal, store, feature_key, bindings, fetch, series
     base = dict(_BASE)
     bindings = SI.snap_bindings(bindings)
     if not (_check_bindings(bindings) and callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
+    _require_coherent(journal, store, feature_key)          # R57 amendment 13
     found = SI._as_found_full(journal, store, feature_key)
     if found[0] is None: return dict(base, overall="UNAVAILABLE", reason=found[3], l1="FAIL", l2="UNAVAILABLE", health_effect="NOT_HEALTHY")
     got = store.get(stored_values_key(found[4]["materialization_hash"], segment_id(bindings)))
@@ -99,6 +116,7 @@ def verify_all_stored_segments(*, journal, store, feature_key, fetch, series_has
     requested = SI.snap_bindings(requested) if requested is not None else None
     if requested is not None and not _check_bindings(requested): raise Refusal("bindings", code="STORED_VALUES_INPUTS_INVALID")
     def non(overall, reason, l1="PASS", mh=None): return dict(base, overall=overall, reason=reason, l1=l1, l2=overall, health_effect="NOT_HEALTHY", segments={}, unverified_keys=[], materialization_hash=mh, by_key={})
+    _require_coherent(journal, store, feature_key)          # R57 amendment 13
     found = SI._as_found_full(journal, store, feature_key)
     if found[0] is None: return non("UNAVAILABLE", found[3], l1="FAIL")
     mh = found[4]["materialization_hash"]; led, _e = read_ledger(store, mh)
@@ -135,12 +153,13 @@ def verify_all_stored_segments(*, journal, store, feature_key, fetch, series_has
     l1 = "FAIL" if any(v["l1"] == "FAIL" for v in out.values()) else "PASS"
     return dict(base, overall=overall, reason=reason, l1=l1, l2="PASS" if good else overall, stored_values_compared=good, health_effect="NONE_ASSERTED" if good else "NOT_HEALTHY",
                 segments={k.rsplit("/", 1)[1]: v["overall"] for k, v in out.items()}, unverified_keys=sorted(k for k, v in out.items() if not v["overall"].startswith("VERIFIED")), materialization_hash=mh, scope_recorded=recorded, by_key=out, requested_key=req_key)
-def _boundary(core, store, feature_key, fetch, series_hash):
+def _boundary(core, journal, store, feature_key, fetch, series_hash):
     """Every real RECORDING boundary, direct or scheduled: the store must be the OWNER the Core's durable nonce names (a clean foreign journal/store/fetch for the same feature never records for the owner), and the inputs must be well formed, before any request, read or Core effect."""
     from .row_maintenance import owner_defect
     if not (callable(getattr(feature_key, "key", None)) and callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
     od = owner_defect(core, feature_key.key(), store)
     if od: raise Refusal(feature_key.key(), code=od)
+    _require_coherent(journal, store, feature_key)          # R57 amendment 13: the journal is THIS feature's own over THIS keyspace (a clean journal of another store never records for the owner)
 def _population(store, mh, pre):
     """The currently known stored-segment keys (listing UNION ledger) or None when either cannot be read."""
     led, _e = read_ledger(store, mh)
@@ -153,7 +172,7 @@ def _block_during_evaluation(core, subject, trigger="SCHEDULED"):
 def record_stored_value_maintenance(core, *, journal, store, feature_key, bindings, fetch, series_hash, now, max_age, token=None, mark=True) -> dict:
     """One bounded maintenance call for the supplied segment. The supplied segment is verified INSIDE the one all-known-segment snapshot (one read per key), and the recorded outcome is the worst of the supplied segment and the rest of the scope, so the supplied segment can never make the subject healthy while ANOTHER known segment is failed/unavailable, and its own failure is always part of the known scope. `token` = the evaluation token of a caller that already requested (accept_and_publish); absent = this call issues its own request. Digest = domain-separated hash of the typed outcome."""
     _require_same_class(core, journal, store)
-    _boundary(core, store, feature_key, fetch, series_hash)          # R57 amendment 12: owner provenance and input shape BEFORE any request or effect
+    _boundary(core, journal, store, feature_key, fetch, series_hash)          # R57 amendment 12: owner provenance and input shape BEFORE any request or effect
     bindings = SI.snap_bindings(bindings)
     if bindings is None or not _check_bindings(bindings): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
     if token is None: token = _block_during_evaluation(core, feature_key.key())
@@ -173,7 +192,7 @@ def _observe_scope(core, feature_key, allv, mark=True):
     core.note_scope_keys(feature_key.key(), [k for k, v in allv.get("by_key", {}).items() if v.get("reason") != "STORED_VALUES_ABSENT"])
 def record_stored_value_maintenance_all(core, *, journal, store, feature_key, fetch, series_hash, now, max_age, token=None, mark=True) -> dict:
     _require_same_class(core, journal, store)
-    _boundary(core, store, feature_key, fetch, series_hash)
+    _boundary(core, journal, store, feature_key, fetch, series_hash)
     if token is None: token = _block_during_evaluation(core, feature_key.key())
     r = verify_all_stored_segments(journal=journal, store=store, feature_key=feature_key, fetch=fetch, series_hash=series_hash, anchor=core.known_scope_keys(feature_key.key())); _observe_scope(core, feature_key, r, mark)
     digest = domain_hash("SALIX_STORED_VALUE_L2_ALL_V1", canonical_bytes({k: r[k] for k in ("overall", "reason", "l1", "l2", "stored_values_compared", "segments")}))
