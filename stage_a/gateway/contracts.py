@@ -8,6 +8,7 @@ import json
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, Optional, Tuple
 from ..errors import Refusal, IntegrityFailure
+from .exact_content import exact_equal
 from ..schema import objects as O
 from . import binding as B
 from ..schema.encoding import Ref, CodeTables
@@ -665,11 +666,18 @@ class SimulatedGateway:
                 bad = self._alias_refusal(request_id, identity, alias_of_request_id, pending=True)
                 if bad: raise Refusal(request_id, code=bad)
             gov = gov + [self._context_pin(request_id, identity, fence, consumer_h1, context_h2, alias_of_request_id)]
+            from .exact_content import snapshot as _wrapped      # R59: the WRAPPED representation (the whole governing list as pinned, compared, stored and read back), not only the H1 inside it, must be supported and round-trip BEFORE any admission, pin, registry or store effect
+            try: _wrapped(gov)
+            except Refusal: raise Refusal(request_id, code="CONTEXT_PIN_CONTENT_NOT_REPRESENTABLE")
         prior = self.final_store.pin_of(identity)
         if prior is not None and _synth and request_basis is None:      # Batch 108 re-review F1: a window ALREADY DECIDED under a legacy pin (before the unclassified-purpose hold existed) replays its stored outcome unchanged; a legacy pin with NO decided outcome still gets the hold
             _g0 = [x for x in gov if x != "REQUEST_BASIS:" + repr(basis)]
             if not V._ne(prior, _g0) and self.final_store.outcome_for(identity) is not None: gov, basis, _mode_eval = _g0, None, data_vintage_mode
         if prior is not None and V._ne(prior, gov): raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")      # R58: exact, type-preserving (a pinned 1 is not True/1.0, 0.0 is not -0.0)
+        _alt = [x for x in gov if x != "REQUEST_BASIS:" + repr(basis)] if (basis is not None and _synth and request_basis is None) else None
+        def _pin_ok(pin):      # R59: the SAME comparison as above, made against the pin as it is NOW (inside the store's serialized section), not as it was when this call began
+            if pin is None or not V._ne(pin, gov): return True
+            return _alt is not None and not V._ne(pin, _alt)
         if request_id in self._outcomes: raise Refusal(request_id, code="REQUEST_ID_USED_OUTSIDE_THIS_WINDOW")                # the legacy global request-id cache already owns this id (misuse guard retained)
         _h1 = consumer_h1 if isinstance(consumer_h1, dict) else (consumer_h1.thaw() if hasattr(consumer_h1, "thaw") else None)
         _wctx = dict(manifest_or_dataset_binding_id=getattr(identity, "manifest_or_dataset_binding_id", None), scope=getattr(identity, "scope", None), window_fence_id=getattr(identity, "window_fence_id", None),
@@ -678,6 +686,8 @@ class SimulatedGateway:
         if _h1 is None and type(_mt) is str: _wctx["target_consumer"] = _mt      # decision 4: on a route WITHOUT an H1 the governed request manifest is the owning source of the target consumer (never guessed from the caller's label); no manifest = absent = held
         elif _h1 is not None and type(_mt) is str and type(_wctx["target_consumer"]) is str and _wctx["target_consumer"] not in (_mt, "BOTH"):      # both owning sources present and contradictory ('BOTH' is the H1 value that names either consumer): neither is recorded, the contradiction is, and authoritative completion is held; both sources stay available (pinned H1, registered manifest)
             _wctx["target_consumer"] = None; _wctx["source_conflicts"] = ("target_consumer",)
+        def _replay_check(pin):
+            if not _pin_ok(pin): raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
         def evaluate():
             if self.settlement is None and self.legacy_fixture_scope is None: raise Refusal(request_id, code="SETTLEMENT_NOT_WIRED_HELD")      # BATCH 103 item 1 (decision 3): a FRESH governed identity never silently takes the earlier route because a port is missing; stored final decisions are replayed before this runs, and only an explicitly scoped legacy fixture may decide without settlement
             _unp = self._first_basis_unproven(identity, prior, basis)      # item 2: a basis that cannot be tied to the FIRST durable receipt of this identity is never attached to it
@@ -721,7 +731,7 @@ class SimulatedGateway:
             return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, h, require_current, _mode_eval, obs, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel, settle=settle, sem=sem, basis=beff, as_known_only=(_mp == "AS_KNOWN_REPLAY"))   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
-        out = self.final_store.resolve(request_id, identity, evaluate)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
+        out = self.final_store.resolve(request_id, identity, evaluate, _replay_check)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
         if reg is not None and isinstance(out, Binding): reg.register(consumer_h1)        # R56 Root237: ONLY an actual issued delivery lands a final H1; a committed non-delivery keeps its H1/H2 correlation and pin but mints no CBID object. The final binding object lands only AFTER the window outcome is durably resolved (a request rejected earlier mints nothing); a retry reconciles idempotently
         canon = self._window_outcome.get(identity)
         if canon is None: canon = self._window_outcome[identity] = out                  # first confirmation (or restart: adopt the STORED outcome, the store is the authority)

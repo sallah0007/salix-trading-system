@@ -17,6 +17,7 @@ Results per duty are PASS / FAIL / HELD; `satisfied` is True ONLY when all thirt
 import json
 from dataclasses import dataclass
 from ..errors import Refusal
+from ..gateway.exact_content import exact_equal
 
 PASS, FAIL, HELD = "PASS", "FAIL", "HELD"
 DUTIES = (("p337", "IMMUTABLE_MANIFEST"), ("p338", "EXACT_FEATURE_IDS_VERSIONS_HASHES"), ("p339", "SOURCE_IDENTITIES_AND_VINTAGE"), ("p340", "TARGET_HORIZON_IDENTITY"), ("p341", "LABEL_OUTCOME_SEPARATION"), ("p342", "TRAIN_VALIDATION_TEST_SEPARATION"),
@@ -80,14 +81,14 @@ class FeatureViewStore:
         old = self._m.get(m.manifest_id)
         if self._d is not None:                                                                            # durable: re-read the ACTUAL record before EVERY positive register (a cached idempotent retry is not a durable confirmation)
             dur = self._load(m.manifest_id)
-            if dur is not None and dur != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
-            if old is not None and old != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
+            if dur is not None and not exact_equal(dur, m): raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
+            if old is not None and not exact_equal(old, m): raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
             if dur is None and old is not None: raise Refusal(m.manifest_id, code="FEATURE_VIEW_DURABLE_RECORD_MISSING_FOR_CACHED")   # never silently re-create a record that vanished under a cached view
             if dur is None:
                 self._d[0].put_if_absent(self._key(m.manifest_id), self._enc(m)); stored = self._load(m.manifest_id)
-                if stored != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")       # lost a race to a different body, or the store did not keep what was written
+                if not exact_equal(stored, m): raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")       # lost a race to a different body, or the store did not keep what was written
             self._m[m.manifest_id] = m; return m
-        if old is not None and old != m: raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
+        if old is not None and not exact_equal(old, m): raise Refusal(m.manifest_id, code="FEATURE_VIEW_MANIFEST_IMMUTABLE")
         self._m[m.manifest_id] = m; return m
     def get(self, mid):
         m = self._m.get(mid)

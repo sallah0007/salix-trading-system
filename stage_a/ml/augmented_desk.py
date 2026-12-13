@@ -8,6 +8,7 @@ R51 handoff limitation: (i) `record_fw_return` requires an ACTUALLY ISSUED FW re
 import dataclasses
 from dataclasses import dataclass
 from ..errors import Refusal
+from ..gateway.exact_content import exact_equal
 from ..schema.encoding import Ref
 from ..fw.return_lineage import check_fw_return_classes, check_ml_input_origin
 from . import receiver as R
@@ -48,7 +49,7 @@ class AugmentedDesk:
         if fw is None or fw.kind != "FW": raise Refusal(ret.fw_manifest_id, code="FW_RETURN_MANIFEST_NOT_AN_FW_MANIFEST")
         old = self._ret.get(ret.return_id)
         if old is not None:
-            if old != ret: raise Refusal(ret.return_id, code="FW_RETURN_IMMUTABLE")
+            if not exact_equal(old, ret): raise Refusal(ret.return_id, code="FW_RETURN_IMMUTABLE")
             return old
         if self._lin.get(ret.lineage_ref, ret.return_id) != ret.return_id: raise Refusal(ret.return_id, code="FW_RETURN_LINEAGE_ALREADY_RETURNED_BY_ANOTHER")
         self._ret[ret.return_id] = ret; self._lin[ret.lineage_ref] = ret.return_id; return ret
@@ -63,7 +64,7 @@ class AugmentedDesk:
         out = AugmentedBinding(m.manifest_id, return_id, aug.gateway_rebind.request_id, lane)
         old = self._done.get(m.manifest_id)
         if old is not None:
-            if dataclasses.replace(old, association="HELD", consumer_binding_id=None, manifest_or_dataset_binding_id=None) != out: raise Refusal(m.manifest_id, code="AUGMENTED_REBIND_IMMUTABLE")
+            if not exact_equal(dataclasses.replace(old, association="HELD", consumer_binding_id=None, manifest_or_dataset_binding_id=None), out): raise Refusal(m.manifest_id, code="AUGMENTED_REBIND_IMMUTABLE")
             return old                                                                                                       # an exact replay returns the stored record (a BOUND association is never reset to HELD)
         self._done[m.manifest_id] = out; return out
     def associate(self, manifest_id, h1, identity):
@@ -77,10 +78,24 @@ class AugmentedDesk:
         if f["REQUEST_ID"] != cur.rebind_request_id: raise Refusal(f["REQUEST_ID"], code="ASSOCIATION_H1_REQUEST_NOT_THE_REBIND_REQUEST")
         fs = getattr(self._g, "final_store", None)
         if fs is None or getattr(identity, "consumer_id", None) != "ML" or fs.identity_of("ML", cur.rebind_request_id) != identity: raise Refusal(cur.rebind_request_id, code="ASSOCIATION_IDENTITY_NOT_ISSUED_TO_ML_REQUEST")
+        self._owning_evidence(h1, identity, fs)      # R59: BEFORE the first association AND before any replay
         rec = h1.correlation(identity)                                                                                       # CBID and manifest/dataset id stay distinct; held when the record carries no manifest binding id
         if cur.association == "BOUND":
             if (cur.consumer_binding_id, cur.manifest_or_dataset_binding_id) != (rec.consumer_binding_id, rec.manifest_or_dataset_binding_id): raise Refusal(manifest_id, code="AUGMENTED_ASSOCIATION_IMMUTABLE")
             return cur
         out = dataclasses.replace(cur, association="BOUND", consumer_binding_id=rec.consumer_binding_id, manifest_or_dataset_binding_id=rec.manifest_or_dataset_binding_id)
         self._done[manifest_id] = out; return out
+    def _owning_evidence(self, h1, identity, fs):
+        """R59 (Manager 14 Dec, finding 2): the supplied reverse-H1 must be the ONE the Gateway resolved this identity with, wherever that evidence exists. (a) The final store's PIN of the identity holds the exact H1 the resolution was decided under (exact, type-preserving content: a changed CONSUMER_BINDING_ID / PURPOSE / CREATED_TS=True is not it); (b) a FinalBindingRegistry on the Gateway refuses a conflicting final object for the CBID. Evidence that does not exist (a window resolved WITHOUT an H1: the R50 legacy fixture) is not invented: the earlier mapping check alone applies there, and that limit is recorded, not hidden. The Gateway's H2 is not part of this call's input, so only H1 is compared here."""
+        from ..gateway.exact_content import same
+        pin = fs.pin_of(identity) if hasattr(fs, "pin_of") else None
+        ctx = pin[-1] if isinstance(pin, (list, tuple)) and pin else None
+        if isinstance(ctx, dict) and "H1" in ctx:
+            try: ok = same(ctx["H1"], h1.thaw())
+            except Refusal: ok = False
+            if not ok: raise Refusal(h1.fields["REQUEST_ID"], code="ASSOCIATION_H1_NOT_THE_RESOLVED_ONE")
+        reg = getattr(self._g, "binding_registry", None)
+        if reg is not None:
+            try: reg.check(h1.thaw())
+            except Refusal as e: raise Refusal(e.code, code="ASSOCIATION_H1_NOT_THE_RESOLVED_ONE")
     def result_for(self, manifest_id): return self._done.get(manifest_id)

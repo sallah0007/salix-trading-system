@@ -8,7 +8,15 @@ import json
 from types import MappingProxyType
 from ..errors import Refusal
 MAX_DEPTH = 64
-def snapshot(x, _depth=0, _path=()):
+def snapshot(x):
+    """R59: the supported value as plain JSON-compatible containers, ONE read, AND provably round-trippable: the canonical JSON text of the snapshot must decode back to exactly the same content (type for type). That refuses, with no effect, what a store/registry that writes JSON text would silently change: a lone surrogate (two different Python strings, one JSON text), keys that collide once escaped, an int beyond the interpreter's text-conversion limit, a structure the codec cannot nest. It defines no byte layout (D13 stays HELD): only that the content the Gateway compares is the content it can store and read back."""
+    s = _snap(x)
+    try:
+        back = json.loads(json.dumps(s, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False))
+    except (ValueError, TypeError, RecursionError, OverflowError): raise Refusal("roundtrip", code="CONTENT_VALUE_UNSUPPORTED")
+    if not exact_equal(back, s): raise Refusal("roundtrip", code="CONTENT_VALUE_UNSUPPORTED")
+    return s
+def _snap(x, _depth=0, _path=()):
     t = type(x)
     if x is None or t is str or t is bool or t is int: return x
     if t is float:
@@ -17,12 +25,12 @@ def snapshot(x, _depth=0, _path=()):
     if _depth >= MAX_DEPTH: raise Refusal("/".join(map(str, _path)), code="CONTENT_VALUE_UNSUPPORTED")
     if t is list or t is tuple:
         items = tuple(x)                                                      # ONE read of the caller's container
-        return [snapshot(v, _depth + 1, _path + (i,)) for i, v in enumerate(items)]
+        return [_snap(v, _depth + 1, _path + (i,)) for i, v in enumerate(items)]
     if t is dict or t is MappingProxyType:
         items = tuple(x.items())
         for k, _v in items:
             if type(k) is not str: raise Refusal("/".join(map(str, _path)), code="CONTENT_VALUE_UNSUPPORTED")
-        return {k: snapshot(v, _depth + 1, _path + (k,)) for k, v in items}
+        return {k: _snap(v, _depth + 1, _path + (k,)) for k, v in items}
     raise Refusal("%s@%s" % (t.__name__, "/".join(map(str, _path))), code="CONTENT_VALUE_UNSUPPORTED")
 def canon(x):
     """canonical type-preserving text of a SNAPSHOT-able value (refuses what `snapshot` refuses)."""

@@ -179,9 +179,10 @@ class FinalResolutionStore:
         self._unreceipted = set()      # BATCH 104: identities for which a FIRST attempt was seen but its receipt time could not be read (no certified clock): a later reading is then NOT proof that the arrival was the first
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
-    def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate):
+    def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate, replay_check=None):
         if type(request_id) is not str or type(identity) is not FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: exact request id and identity types before any lookup/reservation
         with self._lock:
+            if replay_check is not None and identity in self._by_identity: replay_check(self.pin_of(identity))      # R59: the caller's own pinned parameters are compared to the STORED pin INSIDE the serialized replay, BEFORE the request id is attached, the stored outcome is returned or any registry effect follows (a check made earlier, outside this lock, can be overtaken by a genuine commit)
             rk = (identity.consumer_id, request_id)
             bound = self._req_ids.get(rk)               # includes reservations held by in-flight evaluations
             if bound is not None and bound != identity:

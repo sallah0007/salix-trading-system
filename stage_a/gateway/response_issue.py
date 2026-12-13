@@ -19,6 +19,13 @@ def _dec(b, code):
     except Exception: raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
     if not isinstance(o, dict): raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
     return o
+def _exact_subs(keys, sub_ids):
+    """R59: the sub-request map names the manifest's features by their EXACT key types and maps them to exact str ids: (feature, True) / (feature, 1.0) is not (feature, 1) (Python's `==` and hash accept both, the persisted record and the readback do not)."""
+    if type(sub_ids) is not dict or len(sub_ids) != len(keys): return False
+    for k, v in sub_ids.items():
+        if type(k) is not tuple or len(k) != 2 or type(k[0]) is not str or type(k[1]) not in (int, str) or type(v) is not str: return False
+        if not any(exact_equal(k, mk) for mk in keys): return False
+    return True
 def _hex(h): return h.hex() if isinstance(h, (bytes, bytearray)) else None
 def _ref_enc(r): return None if r is None else {"type": r.ref_type, "id": r.target_id.hex(), "version": r.target_version.hex(), "hash": None if r.target_hash is None else r.target_hash.hex()}
 def selected_policy(outcomes, package_policy):
@@ -257,7 +264,7 @@ class ResponseIssuer:
         if enc is None or enc["declared"] != MIXED: raise Refusal("mixed", code="MIXED_VINTAGE_NOT_DECLARED")
         want = _lineage_enc(vint, era)
         if not enc["lineage"] or len({(e[0], e[1]) for e in enc["lineage"]}) != len(enc["lineage"]) or {(e[0], e[1]) for e in enc["lineage"]} != {(e[0], e[1]) for e in want}: raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISSING")
-        if enc["lineage"] != want: raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISMATCH")
+        if not exact_equal(enc["lineage"], want): raise Refusal("lineage", code="MIXED_VINTAGE_LINEAGE_MISMATCH")
         if fresh:
             if self._mx is None or decl.policy_ref is None: raise Refusal("policy", code="MIXED_VINTAGE_POLICY_UNSET")
             try: RP.lookup_mixed_allow(self._mx, decl.policy_ref, m.consumer)
@@ -278,10 +285,10 @@ class ResponseIssuer:
         m = self._r._m.get(request_id)
         if m is None: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_MISSING")
         self._need_full(m, request_id); keys = {e[:2] for e in m.features}
-        if not isinstance(sub_ids, dict) or set(sub_ids) != keys: raise Refusal(request_id, code="RESPONSE_ISSUE_SUB_REQUEST_MAP_NOT_THE_MANIFEST_FEATURES")
+        if not isinstance(sub_ids, dict) or set(sub_ids) != keys or not _exact_subs(keys, sub_ids): raise Refusal(request_id, code="RESPONSE_ISSUE_SUB_REQUEST_MAP_NOT_THE_MANIFEST_FEATURES")
         done = self._issued.get(request_id)
         if done is not None:
-            if done[1] != m or done[3] != dict(sub_ids) or done[0].query_asof != query_asof or _decl_enc(mixed_declaration) != self._mixed.get(request_id): raise Refusal(request_id, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
+            if done[1] != m or done[3] != dict(sub_ids) or not exact_equal(done[0].query_asof, query_asof) or not exact_equal(_decl_enc(mixed_declaration), self._mixed.get(request_id)): raise Refusal(request_id, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
             return done[0]                                      # genuine retry: the identical stored package
         self._check_subs(request_id, sub_ids.values())      # re-review MEDIUM-1: every sub-request is bound to THIS parent (so the manifest's purpose governed its resolution)
         feats, oms, pins, dhs, ents = [], [], {}, {}, []

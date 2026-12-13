@@ -6,6 +6,10 @@ from tests.trk_stage_a import sweep_harness as SH
 T = ["tests/trk_stage_a/test_r58_exact_content_pins.py", "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py"]
 C, V, H, D, R = "stage_a/gateway/contracts.py", "stage_a/gateway/v038.py", "stage_a/gateway/h1_record.py", "stage_a/fw/outcome_desk.py", "stage_a/gateway/binding_registry.py"
 X = "stage_a/gateway/exact_content.py"; RI = "stage_a/gateway/response_issue.py"
+def _both(old, new):
+    """R59: the explicit finite-float / str-key / exact-type rules of `_snap` are ALSO enforced by the round-trip stage of `snapshot` (NaN cannot be dumped, a non-str key does not come back, a subclass does not compare exact), so removing ONE layer alone is an equivalent mutant. This mutant removes the round-trip stage too (the span from `snapshot` to the rule), so the rule's own tests must kill it."""
+    src = (ROOT / X).read_text(); a = src.index("    s = _snap(x)\n"); d = src.index("def _snap("); k = src.index(old)
+    return (X, src[a:k + len(old)], "    return _snap(x)\n" + src[d:k] + new)
 M = [
     (C, 'try: return () if same(pin[-1], exp) else ("CONTEXT_NOT_THE_RESOLVED_ONES",)', 'try: return () if pin[-1] == exp else ("CONTEXT_NOT_THE_RESOLVED_ONES",)'),
     (C, 'if prior is not None and V._ne(prior, gov): raise', 'if prior is not None and prior != gov: raise'),
@@ -22,9 +26,9 @@ M = [
     (H, '        try: d = snapshot(fields)', '        try: d = fields'),
     (D, 'not _same_content(pin[-1]["H1"], h1.thaw())', 'pin[-1]["H1"] != h1.thaw()'),
     (R, 'json.dumps(snapshot(d), sort_keys=True', 'json.dumps(d, sort_keys=True'),
-    (X, '    if t is float:\n        if x != x or x in (float("inf"), float("-inf")): raise Refusal("/".join(map(str, _path)), code="CONTENT_VALUE_UNSUPPORTED")\n        return x', '    if t is float: return x'),
-    (X, "            if type(k) is not str: raise Refusal", "            if False: raise Refusal"),
-    (X, 'if x is None or t is str or t is bool or t is int: return x', 'if x is None or isinstance(x, (str, bool, int)): return x'),
+    _both('    if t is float:\n        if x != x or x in (float("inf"), float("-inf")): raise Refusal("/".join(map(str, _path)), code="CONTENT_VALUE_UNSUPPORTED")\n        return x', '    if t is float: return x'),
+    _both("            if type(k) is not str: raise Refusal", "            if False: raise Refusal"),
+    _both('if x is None or t is str or t is bool or t is int: return x', 'if x is None or isinstance(x, (str, bool, int)): return x'),
     (X, 'return json.dumps(snapshot(x), sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)', 'return json.dumps(snapshot(x), sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).replace("true", "1").replace("false", "0")'),
     (RI, 'if not exact_equal(package, pkg): raise', 'if package != pkg: raise'),
     (RI, 'if not exact_equal(context[f], getattr(m, f)): raise', 'if context[f] != getattr(m, f): raise'),

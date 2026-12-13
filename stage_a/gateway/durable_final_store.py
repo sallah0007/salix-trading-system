@@ -235,7 +235,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 self._held.add(identity); raise
             self._adm_basis[identity] = winner[0] if winner else basis
             return self._adm_basis[identity]
-    def resolve(self, request_id, identity, evaluate):
+    def resolve(self, request_id, identity, evaluate, replay_check=None):
         if type(request_id) is not str or type(identity) is not V.FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: before any held-set / expected-commit lookup
         with self._lock:
             self._check_held(identity)
@@ -245,7 +245,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if type(exp) is not bool: raise Refusal(request_id, code="FINAL_RESOLUTION_EXPECTED_COMMIT_HELD")
                 if exp: raise Refusal(request_id, code="FINAL_RESOLUTION_COMMITTED_RECORD_MISSING")        # an issued package already depends on this final resolution: re-evaluating would silently re-decide
             had_id = identity in self._by_identity; had_rq = (identity.consumer_id, request_id) in self._req_ids
-            out = super().resolve(request_id, identity, evaluate)
+            out = super().resolve(request_id, identity, evaluate, replay_check)
             def undo():
                 if not had_id: self._by_identity.pop(identity, None)
                 if not had_rq: self._req_ids.pop((identity.consumer_id, request_id), None)
