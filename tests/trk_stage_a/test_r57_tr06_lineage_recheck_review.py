@@ -90,3 +90,33 @@ class Malformed(unittest.TestCase):
         with patch.object(rig.pipe._claims, "lineage", side_effect=lambda *a: (n.append(1), real(*a))[1]): o = rig.pipe.run(package(None, quant=False, request_record=None))
         self.assertEqual((o.classification, len(n)), ("NO_QUANT_FEATURE", 1))
 if __name__ == "__main__": unittest.main()
+
+class RaisingReads(unittest.TestCase):
+    """Manager 13 Dec item C: a RAISING read is an ordinary error path, and the two reads deliberately differ in SHAPE, not in safety. The established pipeline contract is that an exception from an
+    internal service read (ClaimService / journal / store) PROPAGATES to the caller (compare verified_order in _admission_of), while a SUPPLIED port is contained as a typed outcome. The first
+    lineage read is an internal read, so it propagates exactly as it did before TR-06; the recheck runs after a supplied port already answered and is held as a typed outcome. Both are
+    fail-closed: no NO_QUANT outcome, no publication, no write, and a retry after recovery gets the correct answer. This is documented, not a defect."""
+    def head(self, pl): return {k: pl._store.get(k) for k in pl._store.list_prefix("")}
+    def test_a_raising_FIRST_read_propagates_unchanged_writes_nothing_and_a_retry_recovers_in_both_entry_points(self):
+        for src in (None, GOOD):
+            for composed in (False, True):
+                with self.subTest(source=src is not None, composed=composed):
+                    pl = qualified(src); before = self.head(pl); co = OwningEntryPointAndIssuedIds()._comp(pl) if composed else None
+                    with patch.object(pl._claims, "lineage", side_effect=OSError("claims journal down")):
+                        with self.assertRaises(OSError):
+                            pl.run(pk()) if co is None else co.accept_and_publish(pk(), None, None, sequence=1, now=1, max_age=1)
+                    self.assertEqual(self.head(pl), before); self.assertFalse(pl._events.of_kind("NO_QUANT_FEATURE"))
+                    again = pl.run(pk()); self.assertEqual(again.classification, "NO_QUANT_FEATURE" if src else "CLASSIFICATION_UNRESOLVED_HELD")
+    def test_a_raising_SUPPLIED_source_is_contained_as_a_typed_hold_while_the_internal_first_read_propagates(self):
+        def raising_source(pkg): raise OSError("source down")
+        o = qualified(raising_source).run(pk())
+        self.assertEqual(o.classification, "CLASSIFICATION_UNRESOLVED_HELD"); self.assertIsNone(o.classification_source_ref)          # a supplied port that raises is contained
+    def test_a_raising_RECHECK_is_held_with_its_own_reason_and_writes_nothing(self):
+        pl = qualified(GOOD); real = pl._claims.lineage; n = []
+        def lineage(o, r=""):
+            n.append(1)
+            if len(n) == 2: raise OSError("claims journal down after the supplied answer")
+            return real(o, r)
+        before = self.head(pl)
+        with patch.object(pl._claims, "lineage", side_effect=lineage): o = pl.run(pk())
+        self.assertEqual((o.classification, o.failures), ("CLASSIFICATION_UNRESOLVED_HELD", [("CLASSIFICATION", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE")])); self.assertEqual(self.head(pl), before)

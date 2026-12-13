@@ -115,12 +115,36 @@ NOTES = {
 "TR-14": "Same residual as D10: slots supplied, ShadowPublisher not invoked by any governed caller.",
 }
 
+def import_reach(files):
+    """13 Dec reconciliation: a deterministic STATIC import-graph screen (stage_a only), NOT caller proof. It asks which code modules of a row are importable from the two owning entry
+    modules (stage_a.tracker.pipeline, stage_a.tracker.composition). A module not reached here may still have a production caller through a runtime-composed path (Gateway, scheduler,
+    injected port); a module reached here may be imported without being invoked. The value is a screen for where to look, never a closure claim."""
+    import ast
+    mods = {f[:-3].replace("/", "."): f for f in files if f.startswith("stage_a/") and f.endswith(".py")}
+    mods = {(m[:-9] if m.endswith(".__init__") else m): f for m, f in mods.items()}
+    g = {}
+    for m, f in mods.items():
+        pkg = m if f.endswith("__init__.py") else m.rsplit(".", 1)[0]; out = set()
+        for n in ast.walk(ast.parse(open(f).read())):
+            if isinstance(n, ast.Import): out.update(a.name for a in n.names)
+            elif isinstance(n, ast.ImportFrom):
+                base = pkg.split("."); base = base[:len(base) - (n.level - 1)] if n.level else []
+                mod = ".".join(base + ([n.module] if n.module else [])) if n.level else (n.module or "")
+                out.add(mod); out.update(mod + "." + a.name for a in n.names)
+        g[m] = {x for x in out if x in mods}
+    seen = {"stage_a.tracker.pipeline", "stage_a.tracker.composition"}; st = list(seen)
+    while st:
+        for y in g.get(st.pop(), ()):
+            if y not in seen: seen.add(y); st.append(y)
+    return seen, {f: m for m, f in mods.items()}
+
 def main(write=True):
     files = subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.split("\n")
     py = [f for f in files if f.endswith(".py")]
     dirs = {f.rsplit("/", 1)[0] for f in files if "/" in f}
     base = collections.defaultdict(list)
     for f in py: base[f.rsplit("/", 1)[-1]].append(f)
+    reached, mod_of = import_reach(files)
     raw = list(csv.DictReader(open(DOC + "TRK-STAGE-A-R57-COMPONENT-QUEUE-62.csv")))[:62]
     ft = {}
     for l in open(DOC + "TRK-STAGE-A-R57-FINISH-TRACE.md").read().splitlines():
@@ -176,7 +200,9 @@ def main(write=True):
             hold_source_decision="Y" if "S" in holds else "", hold_operational_qualification="Y" if "O" in holds else "",
             hold_manager_act="Y" if "M" in holds else "", hold_owner_appointment="Y" if "W" in holds else "",
             missing_input_or_decision_summary=H[k][3], missing_input_or_decision_full=fix(f[4]), responsible_role=H[k][1],
-            next_dependency=H[k][2], step3_group=f[5], reconciliation_note=NOTES.get(k, ""), queue_current_status_8Dec_history=r["current_status_8Dec"] if k != "D11" else ""))
+            next_dependency=H[k][2], step3_group=f[5], reconciliation_note=NOTES.get(k, ""), queue_current_status_8Dec_history=r["current_status_8Dec"] if k != "D11" else "",
+            static_import_reach_13dec=("NO_CODE_PATH" if not code else "REACHED" if all(mod_of.get(c) in reached for c in code if c in mod_of) else "NOT_REACHED" if not any(mod_of.get(c) in reached for c in code) else "PARTIAL"),
+            lanes_13dec="+".join(n for n, f in (("SOURCE_OR_SPEC_DECISION", "S"), ("MANAGER_ASSURANCE_OR_RECORDING", "M"), ("OWNER_POLICY_OR_APPOINTMENT", "W"), ("OPERATIONAL_QUALIFICATION", "O")) if f in holds) or "NO_HOLD_RECORDED"))
     if write:
         with open(DOC + "TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.csv", "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=list(out[0].keys()), lineterminator="\n"); w.writeheader(); w.writerows(out)
