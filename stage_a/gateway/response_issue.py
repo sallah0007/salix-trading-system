@@ -9,6 +9,8 @@ from . import contracts as G
 from .exact_content import exact_equal
 import copy as _copy
 import dataclasses, json
+import threading
+from contextlib import contextmanager
 from . import request_basis as RBM
 GOVERNED_EXACT, REPLAY_ONLY, LEGACY = "GOVERNED_EXACT_REF", "GOVERNED_REPLAY_ONLY_ID_KEYED", "LEGACY_UNGOVERNED"      # package policy status (see `ResponseIssuer.policy_status`)
 FULL_PORTS = ("snapshot_of", "lineage_of", "tie_break_of", "event_context_of", "policy_hash_of", "watermark_ref_of", "watermarks_current")
@@ -109,6 +111,27 @@ def _decl_enc(d):
     if d.policy_ref is not None and type(d.policy_ref) is not Ref: raise Refusal("declaration", code="MIXED_VINTAGE_DECLARATION_MALFORMED")
     if any(e[3] is not None and type(e[3]) is not Ref for e in d.lineage): raise Refusal("declaration", code="MIXED_VINTAGE_DECLARATION_MALFORMED")
     return {"declared": d.declared_mode, "policy_ref": _ref_enc(d.policy_ref), "lineage": sorted([[e[0], e[1], e[2], _ref_enc(e[3])] + ([e[4]] if len(e) == 5 else []) for e in d.lineage], key=lambda x: (str(x[0]), str(x[1])))}
+
+# Different issuers can share one simulated durable store. Serialize their
+# membership check and create in this interpreter only. A callback cannot
+# publish a nested package while the outer scan is using a prior listing.
+_issue_lock = threading.RLock()
+_publishing = False
+
+
+@contextmanager
+def _publication():
+    global _publishing
+    with _issue_lock:
+        if _publishing:
+            raise Refusal("issue", code="RESPONSE_ISSUE_REENTRANT_HELD")
+        _publishing = True
+        try:
+            yield
+        finally:
+            _publishing = False
+
+
 class ResponseIssuer:
     def __init__(self, *, gateway, registry, hasher, content_of, successor_of, formula_identity_of, resolver_policy, label_access_classes, missingness_behaviors, optional_degradation_permitted=False, durable=None, full_source=None, mixed_view_registry=None, era_policy=None, era_due_of=None):
         if gateway is None or not isinstance(registry, CR.ManifestRegistry) or not (callable(hasher) and callable(content_of) and callable(successor_of) and callable(formula_identity_of)) or not isinstance(resolver_policy, str) or not resolver_policy: raise Refusal("ports", code="RESPONSE_ISSUER_PORTS_NOT_SUPPLIED_HELD")
@@ -124,8 +147,13 @@ class ResponseIssuer:
     def issued_sub_request_ids(self):
         """Readback over the EXISTING durable `issue/package/*` records (no new registry/key/checksum): the set of sub request ids already ISSUED. Each record is validated BEFORE it is trusted - the SUPPLIED hasher check (stale/changed body refuses), request id == key, sub_ids a duplicate-free list of [feature, version, non-blank str] whose (feature, version) population is EXACTLY the record's own manifest features. It does NOT require the final outcomes to exist (a lost outcome is the thing being checked). Any malformed/foreign/empty-population/stale record RAISES: a malformed record is never an absence, and the result is never silently empty because of one."""
         if self._dur is None: raise Refusal("durable", code="RESPONSE_ISSUE_DURABLE_STORE_NOT_SUPPLIED_HELD")
-        out = set()
-        for k in self._dur.list_prefix("issue/package/"):
+        return frozenset(sid for _, members in self._durable_memberships() for sid in members)
+
+    def _durable_memberships(self):
+        listing = getattr(self._dur, "list_prefix", None)
+        if not callable(listing):
+            raise Refusal("membership", code="RESPONSE_ISSUE_MEMBERSHIP_UNAVAILABLE_HELD")
+        for k in listing("issue/package/"):
             g = self._dur.get(k)
             if g is None: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
             rid = k[len("issue/package/"):]; rec = _dec(g[0], k)
@@ -139,10 +167,32 @@ class ResponseIssuer:
                     if not (isinstance(e, list) and len(e) == 3 and all(isinstance(x, str) and x for x in (e[0], e[2])) and (type(e[1]) is int or (isinstance(e[1], str) and e[1]))): raise ValueError
                     got.append((e[0], e[1]))
                 if len(set(got)) != len(got) or set(got) != feats: raise ValueError
-                out.update(e[2] for e in subs)
+                yield rid, frozenset(e[2] for e in subs)
             except Refusal: raise
             except Exception: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
-        return frozenset(out)
+
+    def _check_membership(self, parent, subs):
+        """An issued package owns its ID and each window ID, including after restart."""
+        members = frozenset(subs.values())
+        claimed = members | {parent}
+
+        def check(other, windows):
+            if other == parent:
+                if windows != members:
+                    raise Refusal(parent, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
+            elif other in claimed or not windows.isdisjoint(claimed):
+                raise Refusal(parent, code="CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT")
+
+        if self._dur is not None:
+            for other, windows in self._durable_memberships():
+                check(other, windows)
+        for other, state in self._issued.copy().items():
+            check(other, frozenset(state[3].values()))
+        with self._r._roles:
+            for sid in claimed:
+                if self._r._parent.get(sid, parent) != parent or (sid != parent and sid in self._r._m):
+                    raise Refusal(sid, code="CONSUMER_RESPONSE_SUB_REQUEST_FOREIGN_PARENT")
+
     def bound_to(self, gateway):
         """True only for the Gateway this issuer reads AND whose registered manifests are this issuer's registry: a foreign issuer (own gateway/registry, own valid package) cannot certify a route it does not own."""
         return self._g is gateway and getattr(gateway, "request_manifests", None) is self._r
@@ -286,9 +336,11 @@ class ResponseIssuer:
         if m is None: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_MISSING")
         self._need_full(m, request_id); keys = {e[:2] for e in m.features}
         if not isinstance(sub_ids, dict) or set(sub_ids) != keys or not _exact_subs(keys, sub_ids): raise Refusal(request_id, code="RESPONSE_ISSUE_SUB_REQUEST_MAP_NOT_THE_MANIFEST_FEATURES")
+        sub_ids = sub_ids.copy()
         done = self._issued.get(request_id)
         if done is not None:
-            if done[1] != m or done[3] != dict(sub_ids) or not exact_equal(done[0].query_asof, query_asof) or not exact_equal(_decl_enc(mixed_declaration), self._mixed.get(request_id)): raise Refusal(request_id, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
+            if not exact_equal(done[1], m) or done[3] != dict(sub_ids) or not exact_equal(done[0].query_asof, query_asof) or not exact_equal(_decl_enc(mixed_declaration), self._mixed.get(request_id)): raise Refusal(request_id, code="RESPONSE_ISSUE_CHANGED_REQUEST_UNDER_SAME_IDENTITY")
+            self._check_membership(request_id, sub_ids)
             return done[0]                                      # genuine retry: the identical stored package
         self._check_subs(request_id, sub_ids.values())      # re-review MEDIUM-1: every sub-request is bound to THIS parent (so the manifest's purpose governed its resolution)
         feats, oms, pins, dhs, ents = [], [], {}, {}, []
@@ -313,11 +365,22 @@ class ResponseIssuer:
         pkg = CR.ResponsePackage(m.policy, rp, m.instrument, tuple(sorted(m.timeframes)), query_asof, tuple(feats), tuple(oms), "x", **ex)
         import dataclasses; pkg = dataclasses.replace(pkg, package_hash=self._h(self._c(pkg)))
         CR.check_response(m, pkg, **self._kw(m, sel))                 # required unavailable / silent omission / successor reference refuse BEFORE storing
-        if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs, sel, mv, disc)
-        if disc is not None: self._era_disc[request_id] = _copy.deepcopy(disc)
-        self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); self._pstat[request_id] = GOVERNED_EXACT if sel is not None else LEGACY; return pkg
+        with _publication():
+            self._check_membership(request_id, sub_ids)
+            if self._dur is not None: self._persist(request_id, m, pkg, sub_ids, dhs, sel, mv, disc)
+            if disc is not None: self._era_disc[request_id] = _copy.deepcopy(disc)
+            self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); self._pstat[request_id] = GOVERNED_EXACT if sel is not None else LEGACY; return pkg
     def _persist(self, request_id, m, pkg, sub_ids, dhs, sel=None, mv=None, disc=None):
-        rec = {"request_id": request_id, "manifest": _manifest_enc(m), "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
+        # JSON arrays lose the distinction between tuples and lists. Do not
+        # commit a request that the existing decoder cannot reproduce exactly.
+        try:
+            encoded_manifest = _manifest_enc(m)
+            restored = _manifest_dec(json.loads(_enc(encoded_manifest)))
+        except Exception as exc:
+            raise Refusal(request_id, code="RESPONSE_ISSUE_MANIFEST_ROUNDTRIP_HELD") from exc
+        if not exact_equal(restored, m):
+            raise Refusal(request_id, code="RESPONSE_ISSUE_MANIFEST_ROUNDTRIP_HELD")
+        rec = {"request_id": request_id, "manifest": encoded_manifest, "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
         if sel is not None: rec["governed_resolver_policy"] = dict(_ref_enc(sel), format=2)      # only a GOVERNED package carries it: a legacy package is written exactly as before
         if mv is not None: rec["mixed_view"] = mv      # only a MIXED package carries its declaration: a homogeneous package is written exactly as before
         if disc is not None: rec["era_duty"] = True; rec["era_disclosure"] = disc      # only a package issued under a material era disclosure carries it: FROZEN at issue, so a later row-store change can neither alter nor un-read an issued package; every other record is written exactly as before
@@ -354,6 +417,7 @@ class ResponseIssuer:
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
+        self._check_membership(request_id, subs)
         self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
         if _ed is not None: self._era_disc[request_id] = _copy.deepcopy(_ed)
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
@@ -375,7 +439,7 @@ class ResponseIssuer:
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
         reg = self._r._m.get(request_id)
-        if reg is not None and reg != m: raise Refusal(request_id, code="RESPONSE_ISSUE_RETRIEVED_MANIFEST_NOT_THE_REGISTERED_ONE")
+        if reg is not None and not exact_equal(reg, m): raise Refusal(request_id, code="RESPONSE_ISSUE_RETRIEVED_MANIFEST_NOT_THE_REGISTERED_ONE")
         return CommittedRetrieval(request_id, pkg, "2" if mk is not None else "NO_MARKER")
     def _classify(self, marker, sel):
         """Technical REPLAY of the original committed package is separate from an AFFIRMATIVE verification claim. Current-format record (marker format 2): the marker must equal the recovered exact reference, else refuse; the full-response hash is then bound to that exact reference. A marker-less record whose outcomes are ungoverned is a LEGACY package. A marker-less (or earlier-format) record whose outcomes ARE governed and whose package already names the selected policy is indistinguishable from a package written by an earlier correction (it wrote no marker) and from one whose marker was stripped: it is REPLAYED as originally committed (bytes untouched, its ID-keyed hash checked as originally issued) and is NOT reported as verified against the exact reference (`GOVERNED_REPLAY_ONLY_ID_KEYED`); stronger verification is held for it. A marker that contradicts the recovered outcomes always refuses."""
@@ -410,6 +474,7 @@ class ResponseIssuer:
                 raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
             sub_of, st = request_id, self._issued[pid]; request_id = pid
         pkg, m, pins, subs, dhs = st
+        self._check_membership(request_id, subs)
         if consumer_id != m.consumer: raise Refusal(repr(consumer_id), code="CONSUMER_RESPONSE_FOREIGN_CONSUMER")
         if not (isinstance(context, dict) and set(context) == {"build", "run", "attempt", "policy"}): raise Refusal("context", code="CONSUMER_RESPONSE_CONTEXT_NOT_SUPPLIED_HELD")
         for f in ("build", "run", "attempt", "policy"):
