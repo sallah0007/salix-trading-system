@@ -36,3 +36,18 @@ def scope_known(store, mh):
     try: listed = store.list_prefix("%s%s/" % (STORED_PREFIX, mh))
     except Exception: return None
     return bool(led or listed)
+
+import weakref
+_WATCH = weakref.WeakKeyDictionary()          # store -> [WeakMethod]
+def watch(store, fn):
+    """R57 amendment 12: an OWNER (a Composition) registers a bound method callable(phase, feature_key) run immediately BEFORE and AFTER every real NEW stored-segment write on `store`, whichever caller persists it, so the owner can invalidate the earlier verdict before the REQUIRED scope grows. Held weakly; an exact replay of an existing segment announces nothing."""
+    if not (callable(fn) and hasattr(fn, "__self__")): return False
+    try: _WATCH.setdefault(store, []).append(weakref.WeakMethod(fn))
+    except TypeError: return False
+    return True
+def announce(store, feature_key, phase):
+    reg = _WATCH.get(store, [])
+    for r in list(reg):
+        f = r()
+        if f is None: reg.remove(r); continue
+        f(phase, feature_key)

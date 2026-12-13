@@ -25,14 +25,23 @@ def judge_l2_scope(resolver, scope_ref, contract_ref, feature_key, feature_versi
     if type(s.required) is not bool: return "UNAVAILABLE", "L2_SCOPE_UNKNOWN"
     return ("REQUIRED" if s.required else "NOT_REQUIRED_ADMITTED"), ""
 
+import weakref
 _MINT = object()
-@dataclass(frozen=True)
+_ISSUED = {}          # id(proof) -> (weakref, field tuple) of every proof THIS judge issued; a copy, a dataclasses.replace() or a mutated object is not in it
+@dataclass(frozen=True, eq=False)
 class Adjudication:
-    """R57 amendment 11: the typed result of ONE fresh `judge_l2_scope` that said NOT_REQUIRED_ADMITTED for this subject/version under this evaluation token. The Core accepts the `L2_NOT_REQUIRED` claim only with such an object whose refs equal the subject's durable applicability basis. Constructing one outside `adjudicate` is refused; a label, a basis tuple or a copy of earlier values is not an adjudication."""
-    subject: str; version: str; scope_ref: str; contract_ref: str; token: int; state: str; _mint: object = None
+    """R57 amendments 11/12: the typed result of ONE fresh `judge_l2_scope` that said NOT_REQUIRED_ADMITTED for this subject/version under this evaluation token, for the evaluation whose result digest is `evaluation`. The Core accepts the `L2_NOT_REQUIRED` claim only with an object THIS module issued (registry identity plus unchanged fields), whose token, evaluation digest and refs equal the record being written. ASSURANCE LIMIT: this guards against accident, copying and `dataclasses.replace`; it is not a defence against hostile code in the same process, which can reach the registry."""
+    subject: str; version: str; scope_ref: str; contract_ref: str; token: int; state: str; evaluation: str = None; _mint: object = None
     def __post_init__(self):
         if self._mint is not _MINT: raise Refusal("adjudication", code="L2_ADJUDICATION_NOT_ISSUED_BY_THE_JUDGE")
-def adjudicate(resolver, scope_ref, contract_ref, subject, version, token):
+def _fields(p): return (p.subject, p.version, p.scope_ref, p.contract_ref, p.token, p.state, p.evaluation)
+def issued(p) -> bool:
+    """True only for an object `adjudicate` returned, with its fields still as issued."""
+    e = _ISSUED.get(id(p))
+    return e is not None and e[0]() is p and e[1] == _fields(p)
+def adjudicate(resolver, scope_ref, contract_ref, subject, version, token, evaluation=None):
     """Runs the judge NOW and returns (state, reason, Adjudication|None); the proof exists only for NOT_REQUIRED_ADMITTED."""
     state, why = judge_l2_scope(resolver, scope_ref, contract_ref, subject, version)
-    return state, why, (Adjudication(subject, version, scope_ref, contract_ref, token, state, _MINT) if state == "NOT_REQUIRED_ADMITTED" else None)
+    if state != "NOT_REQUIRED_ADMITTED": return state, why, None
+    p = Adjudication(subject, version, scope_ref, contract_ref, token, state, evaluation, _MINT); k = id(p)
+    _ISSUED[k] = (weakref.ref(p, lambda _r, k=k: _ISSUED.pop(k, None)), _fields(p)); return state, why, p

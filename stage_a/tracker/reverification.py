@@ -51,6 +51,9 @@ def reverify_pinned(core, *, manifest, declared: dict, store, now: int, max_age:
         raise Refusal("producer-declared hashes are required and must come from the request record", code="DECLARED_HASHES_REQUIRED")
     _require_class(core, store)
     fk = FeatureKey(Scope(manifest.instrument, manifest.timeframe), manifest.feature_id, manifest.feature_version); k = pinned_key(fk)
+    from .row_maintenance import owner_defect
+    od = owner_defect(core, fk.key(), store)
+    if od: raise Refusal(fk.key(), code=od)
     if token is None: token = core.request_reverification(fk.key(), "SCHEDULED")          # R57 amendment 8: the durable evaluation token precedes the pinned-record read; a newer evaluation or a stored FAIL committed meanwhile is never overwritten by this older prototype PASS
     got = store.get(k); state = "PINNED_EXISTING"
     if got is None:
@@ -69,6 +72,9 @@ def reverify_manifest(core, *, manifest, declared: dict, store, now: int, max_ag
         raise Refusal("producer-declared hashes are required and must come from the request record", code="DECLARED_HASHES_REQUIRED")
     _require_class(core, store)      # checked BEFORE any materialization write
     fk = FeatureKey(Scope(manifest.instrument, manifest.timeframe), manifest.feature_id, manifest.feature_version)
+    from .row_maintenance import owner_defect
+    od = owner_defect(core, fk.key(), store)
+    if od: raise Refusal(fk.key(), code=od)          # R57 amendment 12: direct prototype writers also record only for the owning store
     if token is None: token = core.request_reverification(fk.key(), "SCHEDULED")          # R57 amendment 7: the durable evaluation token precedes every read; only the LATEST evaluation may promote
     raw = encode_manifest(manifest)
     rec = StatefulMaterializer(store).materialize(manifest, probe_for(raw))
@@ -82,7 +88,7 @@ def prototype_held(core, subject, store=None, mh=None) -> bool:
         from .stored_scope import scope_known
         return scope_known(store, mh) is not False
     return False
-def exempt_renewal(core, subject, version, store, mh, l2_resolver, token):
+def exempt_renewal(core, subject, version, store, mh, l2_resolver, token, evaluation):
     """R57 amendments 10/11: returns a FRESH `Adjudication` when a prototype PASS may renew Health ONLY because the subject's L2 is governed by an admitted NOT-REQUIRED scope that RE-RESOLVES now (exact subject/version, admitted, current, unrevoked, required=False) through the supplied resolver, under THIS evaluation token and the DURABLE (scope_ref, contract_ref) basis. Otherwise None (held): any stored segment, row, ever-seen scope key or unreadable store, a missing basis or resolver, a revoked/stale/candidate/required/foreign/unknown/raising scope."""
     from .l2_scope import adjudicate
     basis = core.l2_basis(subject)
@@ -90,14 +96,14 @@ def exempt_renewal(core, subject, version, store, mh, l2_resolver, token):
     if store is not None and isinstance(mh, str):
         from .stored_scope import scope_known
         if scope_known(store, mh) is not False: return None
-    _state, _why, proof = adjudicate(l2_resolver, basis[0], basis[1], subject, version, token)
+    _state, _why, proof = adjudicate(l2_resolver, basis[0], basis[1], subject, version, token, evaluation)
     return proof
 def _record_prototype(core, res, subject, version, now, max_age, token, store=None, mh=None, l2_resolver=None):
     """The ONE Core record of a manifest/pinned prototype result. A promotable PASS under a required scope is HELD (not recorded: the earlier verdicts, including a stored FAIL, stand); every other result is recorded as before. Returns True when a Health record was committed."""
     l1, l2 = split_levels(res)
     ex = None
     if l2 == "PASS" and l1 != "FAIL" and prototype_held(core, subject, store, mh):
-        ex = exempt_renewal(core, subject, version, store, mh, l2_resolver, token)
+        ex = exempt_renewal(core, subject, version, store, mh, l2_resolver, token, res.result_hash)
         if ex is None: return False
     core.record_verification(subject, version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token, **({} if ex is None else dict(covers=("L2_NOT_REQUIRED",), l2_basis=ex)))
     return True
@@ -137,12 +143,12 @@ def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: i
     l1, l2 = split_levels(res)
     if record:
         if l2 == "PASS" and l1 != "FAIL" and prototype_held(core, feature_key.key(), store, body["materialization_hash"]):
-            ex = exempt_renewal(core, feature_key.key(), feature_key.feature_version, store, body["materialization_hash"], l2_resolver, token)          # R57 amendment 10: the ONLY renewal under a held scope is a RE-RESOLVED admitted not-required scope
+            ex = exempt_renewal(core, feature_key.key(), feature_key.feature_version, store, body["materialization_hash"], l2_resolver, token, res.result_hash)          # R57 amendment 10: the ONLY renewal under a held scope is a RE-RESOLVED admitted not-required scope
             if ex is None: return res, state
-            record_accepted_result(core, res, feature_key, now, max_age, token, covers=("L2_NOT_REQUIRED",), l2_basis=ex); return res, state          # R57 amendment 7: a REQUIRED stored-value scope exists (or cannot be read): the prototype PASS is NOT health evidence for this subject and is never recorded as promotable; the stored-value maintenance owns the final record (the request above keeps the subject UNKNOWN meanwhile, across a crash or restart)
+            record_accepted_result(core, res, feature_key, now, max_age, token, exemption=ex); return res, state          # R57 amendment 7: a REQUIRED stored-value scope exists (or cannot be read): the prototype PASS is NOT health evidence for this subject and is never recorded as promotable; the stored-value maintenance owns the final record (the request above keeps the subject UNKNOWN meanwhile, across a crash or restart)
         record_accepted_result(core, res, feature_key, now, max_age, token)
     return res, state
-def record_accepted_result(core, res, feature_key, now: int, max_age: int, token, covers=None, l2_basis=None):
-    """The ONE Core record of a prototype recomputation result, conditional on the caller's evaluation `token` (`Core.record_verification(token=...)`)."""
+def record_accepted_result(core, res, feature_key, now: int, max_age: int, token, exemption=None):
+    """The ONE Core record of a prototype recomputation result, conditional on the caller's evaluation `token` (`Core.record_verification(token=...)`). R57 amendment 12: this prototype recorder takes NO caller coverage claim: a prototype result never covers SEGMENTS or ROWS (nothing stored was compared here), and it covers the not-required L2 scope only through `exemption`, the `Adjudication` the judge issued for THIS token and THIS result's digest (the Core re-checks all of it)."""
     l1, l2 = split_levels(res)
-    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token, covers=covers, l2_basis=l2_basis)
+    core.record_verification(feature_key.key(), feature_key.feature_version, "REQUIRED", l2, l1, now, max_age, VERIFIER_ID, res.result_hash, evidence_class=COMPOSED_RECOMPUTATION, result=res, token=token, **({} if exemption is None else dict(covers=("L2_NOT_REQUIRED",), l2_basis=exemption)))
