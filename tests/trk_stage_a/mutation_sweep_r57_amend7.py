@@ -15,7 +15,7 @@ M = [
  (TC, 'if self._superseded(st, subject, token) or not self._covered(st, subject, covers, False): return False, None', 'if not self._covered(st, subject, covers, False): return False, None'),
  (TC, 'prior = self._replay(token - 1)["health"].get(subject)', 'prior = self._replay()["health"].get(subject)'),
  (TC, '"basis": self._basis(st, subject), **({} if token is None else {"token": token}), ', '"basis": self._basis(st, subject), '),
- (SV, 'if not note_known(store, body["materialization_hash"], {k}): raise Refusal', 'if False: raise Refusal'),
+ (SV, 'if not ok: raise Refusal', 'if False: raise Refusal'),
  (SV, 'if overall.startswith("VERIFIED") and not recorded:', 'if False:'),
  (SV, 'keys = sorted(listed | led | anchor | ({req_key} if req_key else set()))', 'keys = sorted(listed)'),
  (SV, 'keys = sorted(listed | led | anchor | ({req_key} if req_key else set()))', 'keys = sorted(listed | anchor | ({req_key} if req_key else set()))'),

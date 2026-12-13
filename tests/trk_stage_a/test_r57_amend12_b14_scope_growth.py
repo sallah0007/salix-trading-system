@@ -20,12 +20,14 @@ class Pausing(dict):
         return super().get(k, d)
 
 class Growth(unittest.TestCase):
+    use_sync = True
     def setUp(self):
         rig, pkg, fk, c, co, path = comp(); self.rig, self.fk, self.c, self.co, self.key = rig, fk, c, co, fk.key(); self.res = Pausing({"SRC/close": SER}); res = self.res
         self.si = dict(bindings={"close": {"ref": "SRC/close", "hash": H(SER)}}, fetch=lambda ref: res.get(ref), series_hash=H)
         self.r = co.accept_and_publish(pkg, supplied(), "SIM_CUR", sequence=1, now=10, max_age=50, stored_inputs=self.si); c.declare_ancestry_complete(self.key, "src")
         self.b1 = G.HealthBinding(F, fk.feature_version, I, I); c.associate_subject(self.key, self.b1, "assoc"); self.e = _entry(fid=F, ver=fk.feature_version); co.register_stored_maintenance(self.r, self.si); self.n = 0
         self.j = rig.journals.journal(fk.namespace())
+        if not self.use_sync: co._use_sync = lambda fk: None          # amendment 13 layered control: the announcement/recovery/registration layers are tested WITHOUT the later durable comparison at use
     def deliver(self, co, r, now, c=None):
         self.n += 1; n = str(self.n)
         try: co.deliver("fw" + n, W("W" + n), self.e, I, I, 3, 20, r, binding=self.b1, now=now, ref=R("hl" + n), resolved_at=11, tables=T); return "DELIVERED"
@@ -36,7 +38,9 @@ class Growth(unittest.TestCase):
     def verify_all(self): return SV.verify_all_stored_segments(journal=self.j, store=self.rig.store, feature_key=self.fk, fetch=self.si["fetch"], series_hash=H)["overall"]
     def reopen(self):
         rig = self.rig; c2 = TrackerCore(self.c._j, simulation=True); sj = ObjectStoreJournal(rig.store, "SIMPUB-" + self.fk.scope.instrument, "w%d" % id(object())); sj.acquire_epoch()
-        co2 = CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=c2, path=SP.SimulationPublicationPath(rig.store, self.j, sj, SPEC), gateway_factory=self.co._gf, l2_scope_resolver=T38.RES); return c2, co2
+        co2 = CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=c2, path=SP.SimulationPublicationPath(rig.store, self.j, sj, SPEC), gateway_factory=self.co._gf, l2_scope_resolver=T38.RES)
+        if not self.use_sync: co2._use_sync = lambda fk: None
+        return c2, co2
     def test_control_an_unchanged_population_verifies_and_delivers(self):
         self.assertEqual(self.maint(12), ["VERIFIED"]); self.assertEqual(self.deliver(self.co, self.r, 13), "DELIVERED")
     def test_a_segment_persisted_DURING_the_pass_is_never_covered_by_its_VERIFIED_and_every_consumer_denies_warm_and_cold(self):
@@ -110,10 +114,16 @@ class Unannounced(Growth):
         self.assertNotEqual(self.deliver(self.co, self.r, 13), "DELIVERED"); self.assertEqual(self.maint(14), ["VERIFIED"]); e1 = self.c._j.head().seq; self.co._sync_scope(self.fk); self.assertEqual(self.c._j.head().seq, e1)
         self.persist_b(); SS._WATCH.clear(); self.assertEqual(self.c._j.head().seq, e1)
     def test_register_stored_maintenance_itself_supersedes_after_an_unheard_write(self):
-        self.assertEqual(self.maint(12), ["VERIFIED"]); SS._WATCH.clear(); self.persist_b(); self.assertEqual(self.deliver(self.co, self.r, 13), "DELIVERED")          # nothing heard: the stale verdict still stands until a durable comparison runs
+        self.assertEqual(self.maint(12), ["VERIFIED"]); SS._WATCH.clear(); self.persist_b(); self.co._use_sync = lambda fk: None          # (amendment 13 added a comparison at USE; it is switched off here so the REGISTRATION comparison is tested alone)
+        self.assertEqual(self.deliver(self.co, self.r, 13), "DELIVERED")          # nothing heard and no use comparison: the stale verdict still stands until a durable comparison runs
         self.co.register_stored_maintenance(self.r, self.si); self.assertNotEqual(self.deliver(self.co, self.r, 14), "DELIVERED")
 def _strip(cls, base):
     for n in dir(base):
         if n.startswith("test") and n not in cls.__dict__: setattr(cls, n, None)
 _strip(Unannounced, Growth)
+class GrowthLayered(Growth):
+    """R57 amendment 13 layered control: the WHOLE growth suite again with the durable comparison AT USE switched off, so the announcement, recovery and registration layers each still carry their own tests."""
+    use_sync = False
+class UnannouncedLayered(Unannounced):
+    use_sync = False
 if __name__ == "__main__": unittest.main()
