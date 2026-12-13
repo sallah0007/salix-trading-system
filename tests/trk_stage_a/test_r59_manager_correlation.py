@@ -17,14 +17,14 @@ PREFIX = "issue/package/"
 CONFLICT = "CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT"
 
 
-def window(raw, parent="parent", run="r"):
+def window(raw, parent="parent", run="r", constraints=()):
     base = route.TB
     gateway = base._gw()
     gateway.final_store = DurableFinalResolutionStore(raw)
     gateway.final_store.recover()
     registry = route.registry(require=True)
     gateway.request_manifests = registry
-    registry.register(parent, route.manifest(run=run))
+    registry.register(parent, route.manifest(run=run, source_provider_constraints=constraints))
     if parent != "rq1":
         registry.bind_sub("rq1", parent)
     identity = route.FI("FW", "M1", "XAUUSD", "W1")
@@ -33,6 +33,37 @@ def window(raw, parent="parent", run="r"):
 
 
 class Ownership(unittest.TestCase):
+    def test_registered_and_issued_request_detach_caller_and_check_results(self):
+        raw = InMemoryObjectStore()
+        source = {"provider": "A"}
+        issuer, outcome, _ = window(raw, constraints=(source,))
+        package = issuer.issue("parent", SUBS, query_asof=15)
+        source["provider"] = "B"
+        base = route.TB
+        checked = issuer._r.check("rq1", "FW", base._entry(), base.I, base.I)
+        self.assertEqual(checked.source_provider_constraints, ({"provider": "A"},))
+        checked.source_provider_constraints[0]["provider"] = "C"
+        for name in ("B", "C"):
+            other = route.manifest(source_provider_constraints=({"provider": name},))
+            self.assertEqual(route.code(issuer._r.register, "parent", other),
+                             "CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST")
+        self.assertIs(issuer.issue("parent", SUBS, query_asof=15), package)
+        self.assertIs(issuer.readback("rq1", "FW", package, route.CTX, outcome), package)
+        fresh, _, _ = window(raw, constraints=({"provider": "A"},))
+        self.assertEqual(fresh.recover("parent"), package)
+
+    def test_durable_issue_requires_exact_manifest_round_trip(self):
+        raw = InMemoryObjectStore()
+        issuer, _, _ = window(raw, constraints=(["A"],))
+        self.assertEqual(route.code(issuer.issue, "parent", SUBS, query_asof=15),
+                         "RESPONSE_ISSUE_MANIFEST_ROUNDTRIP_HELD")
+        self.assertIsNone(raw.get(PREFIX + "parent"))
+        self.assertEqual(issuer._issued, {})
+        good, _, _ = window(raw, constraints=(("A",),))
+        package = good.issue("parent", SUBS, query_asof=15)
+        fresh, _, _ = window(raw, constraints=(("A",),))
+        self.assertEqual(fresh.recover("parent"), package)
+
     def test_both_orders_and_both_consumers(self):
         for consumer in ("FW", "ML"):
             for direct_first in (True, False):

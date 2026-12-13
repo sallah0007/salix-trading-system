@@ -3,6 +3,7 @@ Field NAMES come from the source list; every vocabulary the source does NOT give
 NOT invented: wire format, hash layout (the package hash is recomputed through a SUPPLIED hasher port and compared; no port = HELD), a Gateway.serve integration (the real serve route does not yet carry these objects: named seam).
 A pass is a candidate engineering check, never an acceptance or gate clearance."""
 from dataclasses import dataclass
+from copy import deepcopy
 from threading import RLock
 from .exact_content import exact_equal
 from ..errors import Refusal
@@ -148,6 +149,17 @@ def _check_p321(req, resp, got, policy_hash_of, watermarks_current):
     if not all(_s(x) for x in resp.event_context): raise Refusal("event_context", code="CONSUMER_RESPONSE_EVENT_CONTEXT_ENTRY_INVALID")
     if req.event_context_request and not (resp.event_context and resp.coverage_state): raise Refusal("event_context", code="CONSUMER_RESPONSE_EVENT_CONTEXT_REQUESTED_BUT_NOT_COVERED")
     if not req.event_context_request and resp.event_context: raise Refusal("event_context", code="CONSUMER_RESPONSE_EVENT_CONTEXT_NOT_REQUESTED")
+def _detached_manifest(manifest):
+    """A frozen dataclass can still contain caller-owned containers."""
+    try:
+        detached = deepcopy(manifest)
+        if exact_equal(detached, manifest):
+            return detached
+    except Exception as exc:
+        raise Refusal("manifest", code="CONSUMER_REQUEST_MANIFEST_SNAPSHOT_HELD") from exc
+    raise Refusal("manifest", code="CONSUMER_REQUEST_MANIFEST_SNAPSHOT_HELD")
+
+
 class ManifestRegistry:
     """R56: issued-request correlation for the REAL Gateway resolve routes (`SimulatedGateway.request_manifests`, optional). A request_id is bound ONCE to one validated manifest; `check` is called by `resolve` / `resolve_window`
     BEFORE any outcome lookup or evaluation, so a foreign consumer, an unrequested feature/instrument/timeframe, or (with require=True) an unregistered request is refused with no effect.
@@ -161,6 +173,7 @@ class ManifestRegistry:
         self._rsk = raw_semantic_kinds                               # OPTIONAL SUPPLIED p320 raw/semantic kind vocabulary (needed only to register a manifest that carries raw_semantic_requirements)
     def register(self, request_id, manifest):
         if not _s(request_id) or not isinstance(manifest, ConsumerRequestManifest): raise Refusal("register", code="CONSUMER_REQUEST_REGISTRATION_MALFORMED")
+        manifest = _detached_manifest(manifest)
         manifest.validate(label_access_classes=self._la, missingness_behaviors=self._mb, raw_semantic_kinds=self._rsk)
         with self._roles:
             if request_id in self._parent: raise Refusal(request_id, code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
@@ -188,4 +201,4 @@ class ManifestRegistry:
         if self._ic(instrument_id) != m.instrument: raise Refusal("instrument", code="CONSUMER_REQUEST_INSTRUMENT_NOT_IN_MANIFEST")
         if self._tc(timeframe_id) not in m.timeframes: raise Refusal("timeframe", code="CONSUMER_REQUEST_TIMEFRAME_NOT_IN_MANIFEST")
         if target_instrument is not None and not m.cross_instrument_permission: raise Refusal("xinstr", code="CONSUMER_REQUEST_CROSS_INSTRUMENT_NOT_PERMITTED")
-        return m
+        return _detached_manifest(m)

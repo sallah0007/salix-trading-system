@@ -371,7 +371,16 @@ class ResponseIssuer:
             if disc is not None: self._era_disc[request_id] = _copy.deepcopy(disc)
             self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, dict(sub_ids), dhs); self._pstat[request_id] = GOVERNED_EXACT if sel is not None else LEGACY; return pkg
     def _persist(self, request_id, m, pkg, sub_ids, dhs, sel=None, mv=None, disc=None):
-        rec = {"request_id": request_id, "manifest": _manifest_enc(m), "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
+        # JSON arrays lose the distinction between tuples and lists. Do not
+        # commit a request that the existing decoder cannot reproduce exactly.
+        try:
+            encoded_manifest = _manifest_enc(m)
+            restored = _manifest_dec(json.loads(_enc(encoded_manifest)))
+        except Exception as exc:
+            raise Refusal(request_id, code="RESPONSE_ISSUE_MANIFEST_ROUNDTRIP_HELD") from exc
+        if not exact_equal(restored, m):
+            raise Refusal(request_id, code="RESPONSE_ISSUE_MANIFEST_ROUNDTRIP_HELD")
+        rec = {"request_id": request_id, "manifest": encoded_manifest, "package": dataclasses.asdict(pkg), "sub_ids": sorted([list(k) + [v] for k, v in sub_ids.items()]), "delivered": sorted([list(k) + [v] for k, v in dhs.items()])}
         if sel is not None: rec["governed_resolver_policy"] = dict(_ref_enc(sel), format=2)      # only a GOVERNED package carries it: a legacy package is written exactly as before
         if mv is not None: rec["mixed_view"] = mv      # only a MIXED package carries its declaration: a homogeneous package is written exactly as before
         if disc is not None: rec["era_duty"] = True; rec["era_disclosure"] = disc      # only a package issued under a material era disclosure carries it: FROZEN at issue, so a later row-store change can neither alter nor un-read an issued package; every other record is written exactly as before
@@ -430,7 +439,7 @@ class ResponseIssuer:
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
         reg = self._r._m.get(request_id)
-        if reg is not None and reg != m: raise Refusal(request_id, code="RESPONSE_ISSUE_RETRIEVED_MANIFEST_NOT_THE_REGISTERED_ONE")
+        if reg is not None and not exact_equal(reg, m): raise Refusal(request_id, code="RESPONSE_ISSUE_RETRIEVED_MANIFEST_NOT_THE_REGISTERED_ONE")
         return CommittedRetrieval(request_id, pkg, "2" if mk is not None else "NO_MARKER")
     def _classify(self, marker, sel):
         """Technical REPLAY of the original committed package is separate from an AFFIRMATIVE verification claim. Current-format record (marker format 2): the marker must equal the recovered exact reference, else refuse; the full-response hash is then bound to that exact reference. A marker-less record whose outcomes are ungoverned is a LEGACY package. A marker-less (or earlier-format) record whose outcomes ARE governed and whose package already names the selected policy is indistinguishable from a package written by an earlier correction (it wrote no marker) and from one whose marker was stripped: it is REPLAYED as originally committed (bytes untouched, its ID-keyed hash checked as originally issued) and is NOT reported as verified against the exact reference (`GOVERNED_REPLAY_ONLY_ID_KEYED`); stronger verification is held for it. A marker that contradicts the recovered outcomes always refuses."""
