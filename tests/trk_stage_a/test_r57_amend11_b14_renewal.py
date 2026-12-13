@@ -25,6 +25,12 @@ class Fx(unittest.TestCase):
             with self.subTest(exemption=bad):
                 with self.assertRaises(Refusal) as e: RV.record_accepted_result(self.c, res, self.fk, 70, 50, tok, exemption=bad)
                 self.assertEqual(e.exception.code, "L2_NOT_REQUIRED_BASIS_MISSING_OR_MISMATCH"); self.assertNotEqual(self.healthy(71), "HEALTHY")
+    def test_the_Core_refuses_an_unknown_coverage_name_directly(self):
+        tok, res = self.fresh()
+        for bad in (("L2",), ("l2_not_required",), ("SEGMENTS", "everything"), (1,), ("",)):
+            with self.subTest(bad=bad):
+                with self.assertRaises(Refusal) as e: self.c.record_verification(self.key, self.fk.feature_version, "REQUIRED", "PASS", "PASS", 70, 50, "v", "d", token=tok, covers=bad)
+                self.assertEqual(e.exception.code, "COVERAGE_CLAIM_INVALID")
     def test_a_changing_iterable_of_coverage_claims_is_refused_not_snapshotted_differently(self):
         tok, res = self.fresh(); seq = [(), ("L2_NOT_REQUIRED",), ()]
         def gen():

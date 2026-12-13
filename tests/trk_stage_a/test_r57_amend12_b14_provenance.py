@@ -3,6 +3,7 @@ import dataclasses, unittest
 from stage_a.errors import Refusal
 from stage_a.tracker import stored_values as SV, reverification as RV, l2_scope as L2S, sim_publication_path as SP, composition as CO
 from . import test_r57_amend11_b14_owner_publication as _O
+from . import test_r57_amend9_b14_population as _P
 from . import test_r57_amend8_b14_writers as _W
 from stage_a.tracker.row_maintenance import OWNER_KEY as RM_OWNER
 from . import test_r57_amend11_b14_renewal as _N
@@ -94,6 +95,11 @@ class SecondPath(_O._Base):
         h = self.h; self.both(); fk = h.o["B"][0]; h.src["in2"] = 4.0; SP._HOOKS.clear(); self.direct2(); ver = fk.feature_version
         self.assertEqual(h.c.recording_health(fk.key(), ver, 14).local_state, "HEALTHY")          # stale until something compares
         h.reg(); self.assertNotEqual(h.c.recording_health(fk.key(), ver, 15).local_state, "HEALTHY")
+    paused = _P.CoherentPopulation.paused; kw = _P.CoherentPopulation.kw
+    def test_a_row_published_by_an_unheard_path_during_the_pass_is_held_by_the_population_basis_alone(self):
+        h = self.h; self.both(); h.src["in2"] = 4.0; self.accept_b2_owner()
+        def write(): SP._HOOKS.clear(); self.direct2()          # no announcement reaches any owner: only the pass's own two-snapshot population basis can notice
+        m = self.paused(write); self.assertNotIn("VERIFIED", [x[2] for x in m])
     def test_an_interleaved_pass_between_the_before_announcement_and_the_append_through_a_second_path_cannot_promote(self):
         h = self.h; self.both(); h.src["in2"] = 4.0; sp = self.second_path(); real = sp._sj.append; out = {}
         def interleaved(*a, **k): out.setdefault("m", [x[2] for x in h.maint(14)]); return real(*a, **k)

@@ -242,10 +242,10 @@ class Composition:
         if stored_inputs is not None and not (isinstance(stored_inputs, dict) and stored_inputs.get("fetch") is fetch and stored_inputs.get("series_hash") is sh): raise Refusal(fk.key(), code="COMPOSITION_MAINTENANCE_INPUT_NOT_THE_ACCEPTANCE_INPUT")
         j = self._js.journal(fk.namespace()); SV._require_same_class(self._core, j, self._st)
         from . import row_maintenance as RM
-        self._sync_scope(fk)
         sb = SV.StoredBinding(j, self._st, fk, fetch, sh); prev = self._sv.get(fk.key())
         if isinstance(prev, RM.RowBinding): b = dataclasses.replace(prev, segments=sb)          # R57 amendment 7: registration ORDER and repeats never drop a required part: the row route keeps its rows and gains the segments
         else: b = sb
+        self._sync_scope(fk)          # R57 amendment 12: a segment written by a process this one never heard supersedes the earlier verdict at registration
         self._sv[fk.key()] = b; return b
     def register_row_maintenance(self, result, profile):
         """R53 generic per-ROW L2 over THIS feature's stored rows (`row_maintenance`): a `RowBinding` is registered only for a result this Composition published; it reuses the committed row store, the ROW_ACCEPTED journals and a SUPPLIED independent-verifier profile (absent/incomplete => the maintenance result is UNAVAILABLE/NOT_HEALTHY, never PASS). When the feature also has a feature-version StoredBinding the two are combined WORST-OF in one Core record. No cadence/calendar; the profile instance is not appointed here."""

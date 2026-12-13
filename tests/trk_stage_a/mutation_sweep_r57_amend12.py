@@ -27,7 +27,7 @@ M = [
     (CO, 'if ph != "UNREADABLE": self._core.note_population(k, ph)', 'pass'),
     (CO, 'if phase == "AFTER": self._sync_population(feature_key, request=False)', 'pass'),
     (CO, '        self._sync_population(fk)\n        prev = self._sv.get(fk.key())', '        prev = self._sv.get(fk.key())'),
-    (CO, '        self._sync_scope(fk)\n        sb = SV.StoredBinding', '        sb = SV.StoredBinding'),
+    (CO, '        self._sync_scope(fk)          # R57 amendment 12: a segment written', '        pass          # R57 amendment 12: a segment written'),
     (CO, '_SS.watch(store, self._on_segment_scope)', 'pass'),
     (SP, 'self._announce("BEFORE", feature_key)', 'pass'),
     (SP, 'self._announce("AFTER", feature_key)', 'pass'),

@@ -48,7 +48,7 @@ MH = [
     (SHF, 'types += [_etype(c) for c in bad]', 'types += [_etype(bad[0])]'),
     (SHF, 'if any(t in INFRA for t in types) or errors:', 'if errors:'),
 ]
-# DOCUMENTED SURVIVOR (EQUIVALENT mutant, not a missing test): `frozenset(tuple(covers))` -> `frozenset(covers)`: the snapshot is only reached for an EXACT tuple/list/set/frozenset (type check above), for which one iteration is the same either way; a generator or other iterable is refused before this line.
+# DOCUMENTED SURVIVORS (EQUIVALENT mutants, not missing tests): (a) dropping `type(proof) is Adjudication and` from `_exemption_proven` (amendment 12: `issued(proof)` already implies the type, since only the judge registers its own objects); (b) `frozenset(tuple(covers))` -> `frozenset(covers)`: the snapshot is only reached for an EXACT tuple/list/set/frozenset (type check above), for which one iteration is the same either way; a generator or other iterable is refused before this line.
 def main():
     a = SH.sweep(M, T, label="amend11-runtime"); b = SH.sweep(MH, TH, label="amend11-harness"); return max(a, b)
 if __name__ == "__main__": sys.exit(main())
