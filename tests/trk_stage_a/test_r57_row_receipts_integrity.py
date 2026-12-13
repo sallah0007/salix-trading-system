@@ -104,7 +104,8 @@ class Committed(unittest.TestCase):
         import xml.etree.ElementTree as ET
         cases = list(ET.parse(self.raw).getroot().iter("testcase")); sk = [c for c in cases if c.find("skipped") is not None]
         self.assertEqual((len(cases), len(cases) - len(sk), len(sk)), (self.rc["totals"]["passed"] + self.rc["totals"]["skipped"], self.rc["totals"]["passed"], self.rc["totals"]["skipped"])); self.assertEqual(self.rc["collected"], len(cases))
-        self.assertEqual((self.rc["totals"]["passed"], self.rc["totals"]["skipped"], self.rc["totals"]["failed"]), (1431, 1, 0))      # the raw report at the runtime head: 1432 distinct cases = 1431 passed + 1 skipped (an earlier prose count of 1430 passed was an arithmetic slip; the JSON never said it)
+        self.assertEqual((self.rc["totals"]["passed"], self.rc["totals"]["skipped"], self.rc["totals"]["failed"]), (len(cases) - len(sk), len(sk), 0))
+        reg = (ROOT / "docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md").read_text(); self.assertIn("1432 distinct testcases = 1431 passed + 1 skipped", reg); self.assertIn("209 surplus passed subtests", reg)      # the dated clarification of the d202aae count (the earlier prose said 1430)
     def test_the_tr06_receipt_includes_the_lineage_recheck_review_file(self):
         import csv; rows = {r["row"]: r for r in csv.DictReader(open(ROOT / "docs/closeout/TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.csv"))}
         self.assertIn("tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py", rows["TR-06"]["test_files_at_head"]); self.assertIn("tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py", self.rc["files"])
