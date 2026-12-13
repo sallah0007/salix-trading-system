@@ -182,18 +182,39 @@ class TrackerPipeline:
         held = unresolved_mandatory(adm, duty_ev, simulation=self._simulation, baseline_connected=self._baseline is not None)
         if held: return "PACKAGE_MANDATORY_VERIFICATION_HELD:" + ",".join(str(h) for h in held[:3]), adm
         return None, adm
+
+    def _no_quant_lineage_conflict(self, pkg, adm, lineage):
+        if lineage:
+            return self._reject(pkg, adm, "CLASSIFICATION", None, [
+                ("CLASSIFICATION", "NO_QUANT_FLAG_CONTRADICTS_GOVERNED_LINEAGE:" + ",".join(lineage))
+            ])
+        return None
+
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
         adm, _rd = self._admission_of(pkg)
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
-            if lineage:                                       # a caller flag cannot erase governed requested-build lineage (TR-06 / D8): fail closed
-                adm.classification = FAILED_REQUESTED_BUILD
-                return self._reject(pkg, adm, "CLASSIFICATION", None, [("CLASSIFICATION", "NO_QUANT_FLAG_CONTRADICTS_GOVERNED_LINEAGE:" + ",".join(lineage))])
+            conflict = self._no_quant_lineage_conflict(pkg, adm, lineage)
+            if conflict is not None:
+                return conflict
             if not self._simulation and self._classification_source is not None:
                 from .request_classification_source import verify_supplied_classification
                 ok, ref, why = verify_supplied_classification(self._classification_source, pkg, NO_QUANT_FEATURE)
                 if ok:
+                    # TR-06/D8. The supplied read can overlap issuance, revocation or a
+                    # request claim. Recheck the relevant lineage before reporting success.
+                    try:
+                        lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
+                    except Exception:
+                        lineage = None
+                    if type(lineage) is not list or not all(type(reason) is str for reason in lineage):
+                        self._emit("CLASSIFICATION_UNRESOLVED_HELD", attempt=pkg.attempt_id)
+                        return Outcome("CLASSIFICATION", CLASSIFICATION_UNRESOLVED, admission=adm,
+                                       failures=[("CLASSIFICATION", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE")])
+                    conflict = self._no_quant_lineage_conflict(pkg, adm, lineage)
+                    if conflict is not None:
+                        return conflict
                     self._emit("NO_QUANT_FEATURE", attempt=pkg.attempt_id)
                     return Outcome("CLASSIFICATION", NO_QUANT_FEATURE, admission=adm, simulation=False, classification_source_ref=ref)
                 self._emit("CLASSIFICATION_UNRESOLVED_HELD", attempt=pkg.attempt_id)

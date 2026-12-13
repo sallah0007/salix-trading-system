@@ -86,4 +86,91 @@ class OwningEntryPointAndIssuedIds(unittest.TestCase):
         other = replace(pk(), request_id="REQ-Y"); o = pl.run(other); self.assertEqual(o.classification, "CLASSIFICATION_UNRESOLVED_HELD"); self.assertEqual(o.failures[0][1], "CLASSIFICATION_SOURCE_BOUND_TO_OTHER_REQUEST")
     def test_unbound_source_with_no_source_keeps_the_real_route_held_and_the_label_unqualified(self):
         o = qualified().run(pk()); self.assertEqual(o.classification, "CLASSIFICATION_UNRESOLVED_HELD"); self.assertIn("NO_QUANT_NOT_VERIFIED_NO_SOURCE_OWNED_REQUEST_CLASSIFICATION_MAPPING", o.failures[0][1])
+
+class InFlightLineage(unittest.TestCase):
+    """TR-06/D8. A synthetic classification read can overlap a real claims write."""
+
+    def exercise(self, change, composed):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from tracker_component.claims import ConstructionOrder
+
+        entered, resume = Event(), Event()
+
+        def source(pkg):
+            entered.set()
+            if not resume.wait(10):
+                raise TimeoutError("classification reader did not resume")
+            return GOOD(pkg)
+
+        pl = qualified(source)
+        pkg = pk()
+        writer = ClaimService(pl._claims._j, ANCHOR)
+        co = OwningEntryPointAndIssuedIds()._comp(pl) if composed else None
+
+        def run():
+            if co is None:
+                return pl.run(pkg)
+            result = co.accept_and_publish(pkg, None, None, sequence=1, now=1, max_age=1)
+            self.assertEqual(result.status, "NOT_ACCEPTED")
+            self.assertIsNone(result.feature_key)
+            return result.outcome
+
+        def snapshot():
+            return {k: pl._store.get(k) for k in pl._store.list_prefix("")}
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(run)
+            try:
+                self.assertTrue(entered.wait(10))
+                oid = "OTHER" if change in ("unrelated", "claim") else pkg.order_id
+                subject = "XAUUSD/H4/mom3"
+                writer.issue_order(ConstructionOrder(oid, subject, "SRC-BINDING-1", "MANAGER"))
+                if change == "revoke":
+                    writer.revoke_order(oid, "synthetic")
+                if change == "claim":
+                    writer.reserve(subject_key=subject, request_id=pkg.request_id,
+                                   order_id=oid, lookup_outcome=pkg.lookup_outcome)
+                if change == "failed":
+                    bad = package(order_id=oid, request_id=pkg.request_id,
+                                  attempt_id="ATT-FAILED", declared_manifest_hash="0" * 64)
+                    failed = pl.run(bad)
+                    self.assertEqual(failed.classification, "FAILED_REQUESTED_BUILD")
+                    self.assertIn(("HASH_BINDING", "DECLARED_HASH_NOT_RECOMPUTED_HASH"), failed.failures)
+                before = snapshot()
+            finally:
+                resume.set()
+            out = pending.result(timeout=10)
+
+        self.assertEqual(snapshot(), before)
+        self.assertFalse(out.accepted_ok)
+        if change == "unrelated":
+            self.assertEqual(out.classification, "NO_QUANT_FEATURE")
+            self.assertEqual(out.classification_source_ref, "SRC-REF-1")
+            return
+        reason = {"issue": "ORDER_ISSUED", "failed": "ORDER_ISSUED",
+                  "revoke": "ORDER_REVOKED", "claim": "REQUEST_CLAIM_EXISTS"}[change]
+        self.assertEqual(out.classification, "FAILED_REQUESTED_BUILD")
+        self.assertIn(("CLASSIFICATION", "NO_QUANT_FLAG_CONTRADICTS_GOVERNED_LINEAGE:" + reason), out.failures)
+        self.assertIsNone(out.classification_source_ref)
+        self.assertFalse(pl._events.of_kind("NO_QUANT_FEATURE"))
+        self.assertEqual(run().classification, out.classification)
+
+    def test_lineage_changes_during_read(self):
+        for composed in (False, True):
+            for change in ("issue", "revoke", "claim", "failed", "unrelated"):
+                with self.subTest(composed=composed, change=change):
+                    self.exercise(change, composed)
+
+    def test_unavailable_second_read_holds_instead_of_confirming_no_quant(self):
+        from unittest.mock import patch
+        for unreadable in (OSError("unavailable"), None, "", [None]):
+            with self.subTest(unreadable=unreadable):
+                pl = qualified(GOOD)
+                with patch.object(pl._claims, "lineage", side_effect=[[], unreadable]):
+                    out = pl.run(pk())
+                self.assertEqual(out.classification, "CLASSIFICATION_UNRESOLVED_HELD")
+                self.assertIsNone(out.classification_source_ref)
+                self.assertFalse(pl._events.of_kind("NO_QUANT_FEATURE"))
+
 if __name__ == "__main__": unittest.main()
