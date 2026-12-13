@@ -1,6 +1,9 @@
 # SALIX Trading Tracker — Saved Code and Preservation Index
 
-## Current preservation checkpoint — 29 November 2026, Sydney
+> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f).** The preservation checkpoints below are dated history. Their pause, latest-code and branch-count statements are not current selections. Preserved code/evidence is not rejected or deleted. See [approval and currentness register](closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). This is a dated review overlay, not a gate release.
+
+
+## HISTORICAL / STALE AS CURRENT STATUS — preservation checkpoint, 29 November 2026, Sydney
 
 Latest integrated code: main `c0988a4da74d92f44ad63f42681b12b61b462051`, through [PR #167](https://github.com/sallah0007/salix-trading-system/pull/167). Full Tracker completion/review and Owner sign-off remain pending. Claude follow-ups are paused for the weekly allowance reset; the existing scope and unfinished checklist are retained.
 
