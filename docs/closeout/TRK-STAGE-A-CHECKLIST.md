@@ -1,6 +1,6 @@
 # Tracker Stage A — persistent work checklist (Coder; code state only, governance state lives in Drive)
 
-> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f).** Current resume point: the approved full-Tracker engineering work on PR409, with Amendment 12's four B14 corrections under way at the observed check. Step 1 acceptance is preserved; Step 2 is not accepted. Earlier task rows and CURRENT labels are dated receipts; the register identifies what is superseded and what remains held. See [approval and currentness register](TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). This is a dated review overlay, not a gate release.
+> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f; later heads are in the register, section 6).** Current resume point: the approved full-Tracker engineering work on PR409, where Amendments 12 and 13 are pushed and Amendment 13 is under Manager review (not accepted); see register section 6. Step 1 acceptance is preserved; Step 2 is not accepted. Earlier task rows and CURRENT labels are dated receipts; the register identifies what is superseded and what remains held. See [approval and currentness register](TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). Heads after the checked code (Amendments 12 and 13, TR-06) are recorded in [register section 6](TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md#6-current-head-status-and-reconciled-proposals); Amendment 13 is under Manager review, not accepted. This is a dated review overlay, not a gate release.
 
 
 ## Standing Manager rule for SALIX Trading — follow the blueprint

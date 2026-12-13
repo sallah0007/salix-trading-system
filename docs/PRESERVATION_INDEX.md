@@ -1,6 +1,6 @@
 # SALIX Trading Tracker — Saved Code and Preservation Index
 
-> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f).** The preservation checkpoints below are dated history. Their pause, latest-code and branch-count statements are not current selections. Preserved code/evidence is not rejected or deleted. See [approval and currentness register](closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). This is a dated review overlay, not a gate release.
+> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f; later heads are in the register, section 6).** The preservation checkpoints below are dated history. Their pause, latest-code and branch-count statements are not current selections. Preserved code/evidence is not rejected or deleted. See [approval and currentness register](closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). Heads after the checked code (Amendments 12 and 13, TR-06) are recorded in [register section 6](closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md#6-current-head-status-and-reconciled-proposals); Amendment 13 is under Manager review, not accepted. This is a dated review overlay, not a gate release.
 
 
 ## HISTORICAL / STALE AS CURRENT STATUS — preservation checkpoint, 29 November 2026, Sydney

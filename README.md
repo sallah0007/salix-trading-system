@@ -1,6 +1,6 @@
 # SALIX Trading System — Stage A Tracker
 
-> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f).** The active full-Tracker candidate is open PR409 on open PR408, not the main-only snapshot. Step 1 has bounded acceptance; Step 2 remains under review with four B14 findings. The November pause below is historical. See [approval and currentness register](docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). This is a dated review overlay, not a gate release.
+> **CURRENTNESS NOTICE — 13 December 2026 (checked code 7a3a44f; later heads are in the register, section 6).** The active full-Tracker candidate is open PR409 on open PR408, not the main-only snapshot. Step 1 has bounded acceptance; Step 2 remains under Manager review; B14 was repaired in Amendments 12 and 13 (Amendment 13 is under Manager review, not accepted). The November pause below is historical. See [approval and currentness register](docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md). Heads after the checked code (Amendments 12 and 13, TR-06) are recorded in [register section 6](docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md#6-current-head-status-and-reconciled-proposals); Amendment 13 is under Manager review, not accepted. This is a dated review overlay, not a gate release.
 
 
 Candidate implementation of the full Trading Tracker component and its Composer, Consumer Gateway, Forward Walk, Machine Learning, Event/Context and Health interfaces.
