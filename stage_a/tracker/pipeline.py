@@ -183,6 +183,10 @@ class TrackerPipeline:
         if held: return "PACKAGE_MANDATORY_VERIFICATION_HELD:" + ",".join(str(h) for h in held[:3]), adm
         return None, adm
 
+    @staticmethod
+    def _lineage_malformed(lineage):
+        """A lineage read is a list/tuple of reason strings (empty = none). Anything else is NOT an empty answer: unreadable, never absence."""
+        return type(lineage) not in (list, tuple) or not all(type(reason) is str for reason in lineage)
     def _no_quant_lineage_conflict(self, pkg, adm, lineage):
         if lineage:
             return self._reject(pkg, adm, "CLASSIFICATION", None, [
@@ -195,6 +199,9 @@ class TrackerPipeline:
         adm, _rd = self._admission_of(pkg)
         if adm.classification == NO_QUANT_FEATURE:
             lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
+            if self._lineage_malformed(lineage):          # TR-06 review: the FIRST read is held on the same terms as the recheck (a malformed answer is not an empty one)
+                self._emit("CLASSIFICATION_UNRESOLVED_HELD", attempt=pkg.attempt_id)
+                return Outcome("CLASSIFICATION", CLASSIFICATION_UNRESOLVED, admission=adm, failures=[("CLASSIFICATION", "CLASSIFICATION_LINEAGE_READ_MALFORMED")])
             conflict = self._no_quant_lineage_conflict(pkg, adm, lineage)
             if conflict is not None:
                 return conflict
@@ -208,7 +215,7 @@ class TrackerPipeline:
                         lineage = self._claims.lineage(pkg.order_id, pkg.request_id)
                     except Exception:
                         lineage = None
-                    if type(lineage) is not list or not all(type(reason) is str for reason in lineage):
+                    if self._lineage_malformed(lineage):
                         self._emit("CLASSIFICATION_UNRESOLVED_HELD", attempt=pkg.attempt_id)
                         return Outcome("CLASSIFICATION", CLASSIFICATION_UNRESOLVED, admission=adm,
                                        failures=[("CLASSIFICATION", "CLASSIFICATION_LINEAGE_RECHECK_UNAVAILABLE")])
