@@ -16,10 +16,11 @@ class Controls(unittest.TestCase):
     def load(self, xml):
         p = self.d / "r.xml"; p.write_text(xml); return RR.load(p, self.d)
     def bad(self, xml, frag):
+        got = None
         try: self.load(xml)
-        except RR.Invalid as e: self.assertIn(frag, str(e)); return
-        except Exception as e: self.fail("ESCAPED_AS_%s_NOT_A_TYPED_REJECTION: %s" % (type(e).__name__, e))      # an untyped escape is an assertion failure, not a pass-by-exception
-        self.fail("DID_NOT_RAISE " + frag)
+        except RR.Invalid as e: got = "INVALID:" + str(e)
+        except Exception as e: got = "ESCAPED_AS_%s_NOT_A_TYPED_REJECTION: %s" % (type(e).__name__, e)      # recorded OUTSIDE the except block so the failure is a plain assertion, not a chained exception
+        self.assertTrue(got is not None and got.startswith("INVALID:") and frag in got, got or "DID_NOT_RAISE " + frag)
     def test_a_valid_report_maps_cases_to_files_and_counts_pass_skip_fail(self):
         f = self.load(suite([case("tests.x.test_a", "test_one"), case("tests.x.test_a.TestC", "test_two", "skip"), case("tests.x.test_b", "test_three", "fail")], failures=1, skipped=1))
         self.assertEqual({k: (v["passed"], v["skipped"], v["failed"]) for k, v in f.items()}, {"tests/x/test_a.py": (1, 1, 0), "tests/x/test_b.py": (0, 0, 1)})
@@ -54,10 +55,11 @@ class Controls(unittest.TestCase):
     def test_the_collected_list_rejects_duplicates_foreign_lines_a_missing_or_disagreeing_summary(self):
         def bad(txt, frag):
             (self.d / "c.txt").write_text(txt)
+            got = None
             try: RR.parse_collected(self.d / "c.txt")
-            except RR.Invalid as e: self.assertIn(frag, str(e)); return
-            except Exception as e: self.fail("ESCAPED_AS_%s_NOT_A_TYPED_REJECTION: %s" % (type(e).__name__, e))
-            self.fail("DID_NOT_RAISE " + frag)
+            except RR.Invalid as e: got = "INVALID:" + str(e)
+            except Exception as e: got = "ESCAPED_AS_%s_NOT_A_TYPED_REJECTION: %s" % (type(e).__name__, e)
+            self.assertTrue(got is not None and got.startswith("INVALID:") and frag in got, got or "DID_NOT_RAISE " + frag)
         bad(collect_txt(["tests/x/test_a.py::t", "tests/x/test_a.py::t"]), "DUPLICATE_COLLECTED"); bad(collect_txt(["stage_a/m.py::t"]), "FOREIGN_COLLECT_LINE"); bad(collect_txt(["tests/x/test_a.py::t"], n=2), "COLLECT_SUMMARY_DISAGREES"); bad("tests/x/test_a.py::t\n", "COLLECT_SUMMARY_MISSING")
         (self.d / "c.txt").write_text(collect_txt(["tests/x/test_a.py::t", "tests/x/test_a.py::u"])); self.assertEqual(RR.parse_collected(self.d / "c.txt"), ["tests/x/test_a.py::t", "tests/x/test_a.py::u"])
     def _repo(self, test_a="def test_a(): pass\n"):
@@ -74,8 +76,10 @@ class Controls(unittest.TestCase):
         head, xml, col, rc = self._built([case("tests.x.test_a", "t1"), case("tests.x.test_a", "t2", "skip")], skipped=1)
         def tamper(f):
             t = json.loads(json.dumps(rc)); f(t)
-            try: return RR.verify(t, xml, col, self.d)
-            except Exception as e: self.fail("VERIFY_ESCAPED_AS_%s: %s" % (type(e).__name__, e))      # a tampered receipt is reported, never an untyped crash
+            out = esc = None
+            try: out = RR.verify(t, xml, col, self.d)
+            except Exception as e: esc = "VERIFY_ESCAPED_AS_%s: %s" % (type(e).__name__, e)      # a tampered receipt is reported, never an untyped crash
+            self.assertIsNone(esc, esc); return out
         self.assertIn("COUNTS_DIFFER:tests/x/test_a.py", tamper(lambda t: t["files"]["tests/x/test_a.py"].update(passed=2))); self.assertIn("IDENTITIES_DIFFER:tests/x/test_a.py", tamper(lambda t: t["files"]["tests/x/test_a.py"].update(ids_sha256="0" * 64)))
         self.assertIn("SKIPS_DIFFER:tests/x/test_a.py", tamper(lambda t: t["files"]["tests/x/test_a.py"].update(skipped_ids=[]))); self.assertIn("SUBTEST_SURPLUS_DIFFERS", tamper(lambda t: t.update(unlisted_passed_subtests=5)))
         self.assertTrue(any(w.startswith("FILE_SET_DIFFERS") for w in tamper(lambda t: t["files"].pop("tests/x/test_a.py"))))
