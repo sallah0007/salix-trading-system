@@ -1,0 +1,8 @@
+# R58 predecessor negative (Coder-authored execution, 13 Dec 2026): tests/trk_stage_a/test_r56_step1_rev1_five_decisions.W at head 54a5cd64e66e3d289445d80af36c7d7c5df47d80, script /tmp/pred_probe.py equivalent to the Manager's reproduction
+PRED FW 1 -> True replay: Binding readback: () restart-readback: ()
+PRED FW 1 -> 1.0 replay: Binding readback: () restart-readback: ()
+PRED FW 0.0 -> -0.0 replay: Binding readback: () restart-readback: ()
+PRED ML 1 -> True replay: Binding readback: () restart-readback: ()
+PRED ML 1 -> 1.0 replay: Binding readback: () restart-readback: ()
+PRED ML 0.0 -> -0.0 replay: Binding readback: () restart-readback: ()
+PRED TypedH1 1==True: True hash equal: False

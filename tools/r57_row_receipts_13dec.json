@@ -1,397 +1,668 @@
 {
- "command": "python -B -m pytest <row-pointed test files> -q -p no:cacheprovider",
+ "code_digest": "143baf2afb73d08d4e576562f71069a192b50d9f312da0a4b0d683e1a2605b22",
+ "command": "python -B -m pytest <the 81 row-pointed test files listed under files, in sorted order> -q -p no:cacheprovider --junitxml=tools/evidence/r57_row_receipts_13dec.junit.xml (run from the repository root on the clean runtime head)",
  "date": "2026-12-13",
  "files": {
   "tests/test_registration_atomicity.py": {
+   "blob": "b680f54b4a6d94674cfc414758624bb8309c41f9",
    "failed": 0,
+   "ids_sha256": "95da3528d4de8a4acc6407c6b37717857c0cd684b0468b64aeda7476ac70c248",
    "passed": 11,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_dependency_direction.py": {
+   "blob": "a5dfaaeb610412c38adec987b235c0e4f34837d5",
    "failed": 0,
+   "ids_sha256": "4bfde06e79612d7df35303caf90f1fcf5b0755c3c524ff0f2735ff1271e5f79a",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_expression.py": {
+   "blob": "fa14ec402a8a8214063ab187ac42086a3df91213",
    "failed": 0,
+   "ids_sha256": "0d4d6fc4bf4f803d18ac7bc5738b253c92e8cf49636742ead914b065b8998653",
    "passed": 25,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_foundations.py": {
+   "blob": "842c855a0486cb268d2484e22b6b6e3144abef80",
    "failed": 0,
+   "ids_sha256": "20c8d56033ee132795c718c1256022bb380fc74e98f4adfa73fb936233385f1d",
    "passed": 35,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_health_envelope.py": {
+   "blob": "b8e531a6822f8cd5eb52e8f00a77ef5a30159f87",
    "failed": 0,
+   "ids_sha256": "aefa6246cbb9d1809a3242b153d9779a39a9fd99dacf54a4ca669eb2cca11e23",
    "passed": 5,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_pipeline.py": {
+   "blob": "e7da69cfabea06c289fcbbdf8ea50ca0d5dd06d8",
    "failed": 0,
+   "ids_sha256": "8a446eb667895524ca3c20651ea13b7b0b817b71a47dc90b5be45d1c0efd4ba3",
    "passed": 44,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r10_replica_roles.py": {
+   "blob": "24adcd5b325916d7bec7106669ffa5e89fefc7b1",
    "failed": 0,
+   "ids_sha256": "6cf5965272bf33617a28c1bd81bd3a173cc2f10cfcc7c30ef259b9a3ef9f07de",
    "passed": 7,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r12_blast_radius.py": {
+   "blob": "2b424609f042f6375341c9874e98d6bdb419800d",
    "failed": 0,
+   "ids_sha256": "ded8591dc982760a7b76d444119ea908b6211f7d3eaa2f6e43195ac481aec5ef",
    "passed": 29,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r13_build_output.py": {
+   "blob": "c93f83667afe3616320f6ed62d0c658c38568e75",
    "failed": 0,
+   "ids_sha256": "4984b560fbd4aec2b21d9c20950642961681daa8396a8af4702be4de1a2cc407",
    "passed": 14,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r14_event_causality.py": {
+   "blob": "a83074346a1c9a38cd90c0b2247355c6d15e1d71",
    "failed": 0,
+   "ids_sha256": "d839aa301713e95c5317da887a9dfb6be1824f9320f24cdaad37adb31de3fa16",
    "passed": 28,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r16_conformance_wiring.py": {
+   "blob": "9cfeacec39670cddbab2cce44e70a1a6d1d686ec",
    "failed": 0,
+   "ids_sha256": "f00f371c6c0d0335bee8e30e3c15d0c49d7c8dd6456ade0897d73b02460fb839",
    "passed": 26,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r22_construction_binding.py": {
+   "blob": "edee520e099381c6021f1b1519c372fc5e965a54",
    "failed": 0,
+   "ids_sha256": "c6d4f2ee2af0843dff94502eea6c627dbcacd56c0f468fb9e8cb039d3fb153bd",
    "passed": 9,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r24_core.py": {
+   "blob": "02d4cad2026b17d68365e2c5809feaae336929ce",
    "failed": 0,
+   "ids_sha256": "0949e1e8ba8673b7cff8cf91175eec36a00852297cc304776ee5b95fbaf8b778",
    "passed": 68,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r28_h3.py": {
+   "blob": "c69871ce34976b9eae389330481dca149e50563b",
+   "failed": 0,
+   "ids_sha256": "8532e35a0a57dbdc160282a8154fdf7e28f37932b37428b1747e72a518aeed03",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r29_intake_order.py": {
+   "blob": "e955555b185e556017914bc3f4852e40662347ef",
    "failed": 0,
+   "ids_sha256": "336345ec1cf4c12bf0c5c06a00b49c64831d3d516847b6f743caf3266b753010",
    "passed": 13,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r34_health_subjects.py": {
+   "blob": "b36c7548a57d3ddf962cf4dd18d8afd25a371c6a",
    "failed": 0,
+   "ids_sha256": "ab9194504382c4ac7556e4bc992db0ec76d85066c0bcf450ed89f3694a9d8a22",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r35_durable_final_store.py": {
+   "blob": "8071a19d7bee62b12bc7bd1e56efa32113c9adcd",
    "failed": 0,
+   "ids_sha256": "eda31c7f2dcccaa7f7bb875c8452c598ccd7b9602cc905c6dd9e7b3b7952670d",
    "passed": 8,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r36_outcome_desk.py": {
+   "blob": "feddf171602ad07607854450a9b403cc12ed7b50",
    "failed": 0,
+   "ids_sha256": "aa230efb0379327a14616fdfc6ea7ed7540015082af6c5d59a93e8e136a82f1b",
    "passed": 3,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r38_composition.py": {
+   "blob": "ce62f2bc9cad1022e8785dc97f8710d1a2d962fd",
    "failed": 0,
+   "ids_sha256": "a34aedda9a82d1fca43b40bffe2593dfb3d008b12b60fb9b4b922163322bd889",
    "passed": 17,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r38_lifecycle_framework.py": {
+   "blob": "ae6ff389ee6f3aabdc4ac0e544d5c02fe96d1680",
    "failed": 0,
+   "ids_sha256": "385ec105cd20c26ae3a7aa9bcc4c2d87f640d13f048cf6d5774ca5afc4d662ca",
    "passed": 6,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r38_relationship_snapshot.py": {
+   "blob": "cec325a274ee5024f92680ccedd3061bbdc0b77d",
    "failed": 0,
+   "ids_sha256": "4c407e9c5d3280ab0b4f77038d6eb2e2caf9578a7caa7964a97b4d39c50c8f52",
    "passed": 15,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r38_stored_values_scope.py": {
+   "blob": "b25b546cd607f56c5bed1472251eabd863d4cf0e",
    "failed": 0,
+   "ids_sha256": "fec273e03b2d086c205cbcab719b5707d963445ea9a2ec93344409e2d490d7f3",
    "passed": 11,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r38_tr_dod.py": {
+   "blob": "21ebc2798bba99d0e3fa2c5908d40820d3d1249c",
    "failed": 0,
+   "ids_sha256": "fd8fb03a68e77bbd54f85187adc01c3a1b448bba9a2883e3e0e84d1d338ebb3e",
    "passed": 6,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r40_health_expectation.py": {
+   "blob": "e5d7dd4569cf9665459c4bbd8d3c3f09c8112132",
    "failed": 0,
+   "ids_sha256": "48de1010723b912153d8484f4b7841176c23efc2d39f8e6f91d27300c14b2db5",
    "passed": 5,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r40_registry_integrity.py": {
+   "blob": "d52cdbd8030b0c6408303d95992732f92d626bd6",
    "failed": 0,
+   "ids_sha256": "e65a03caec4848555ce26742050acb89f561358187df91a2dedf743a37950db5",
    "passed": 8,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r41_historical_eligibility.py": {
+   "blob": "94f58a470b35f4d2f33b0826a24459e2b582cc74",
    "failed": 0,
+   "ids_sha256": "bf82e2d960b823398cfa15c4b868009d2ed73a078ee06e966c069b1c639f098f",
    "passed": 8,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r41_separated_caller.py": {
+   "blob": "6ef78b6a9216250c9917f20e350bb5b2fe874001",
    "failed": 0,
+   "ids_sha256": "9d34ae279c5754563dc4783a913a651c10e190fb1c03a8ee3a9c350c712f0c09",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r42_consumer_path.py": {
+   "blob": "40fa614306bde7b6da9cb3cc664e7217b26428ba",
    "failed": 0,
+   "ids_sha256": "d63b1b74f386d57fefd377487b67c3945f61f5ef18bda20cef5d590f1aa7ace4",
    "passed": 7,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r42_e05_owning_sources.py": {
+   "blob": "59c45794e5b7c8c436877822ac01b3e409651e57",
    "failed": 0,
+   "ids_sha256": "48a73fdf511d250ce4d1ba0f35b4d3e44585b82f6bb54be8ad4b9a3e4226e857",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r42_lifecycle_eligibility.py": {
+   "blob": "c8bcb30d0208cfaa5d74b2bfca797cdd6aa65b8f",
    "failed": 0,
+   "ids_sha256": "3708b5564fa774e2128ec6b2dcf4d35926711def42c2a29544b623c8871d1d04",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r43_event_context_store.py": {
+   "blob": "4b99069adb89e1a1e6083d26952be47d25a64971",
    "failed": 0,
+   "ids_sha256": "ecefe399430e0f5d496429eb991e99754e4e4fbb703e3cada528cf93f889d879",
    "passed": 6,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r43_maintenance_recovery.py": {
+   "blob": "c4e75c8eae910683956826be2af940fcf9f90e64",
    "failed": 0,
+   "ids_sha256": "e11356add412a65af48ded7e4a3764083809a72d47106c99ec091d6ddb97f399",
    "passed": 7,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r43_ml_integration.py": {
+   "blob": "da32d7c27bfd77be0021062185294460684030e3",
    "failed": 0,
+   "ids_sha256": "03b66d4d2230add4f72ca405830e2f7fe938bd8f620d1cd11680f36a5736f4cf",
    "passed": 7,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r44_d14_boundary.py": {
+   "blob": "b83c56499cee5d787d3c121f2bb0f28bcd94a4cd",
    "failed": 0,
+   "ids_sha256": "14dd4bc48c4eb0ef9553ffc2da4ea90435a7050975f6e03f107f79494091bfaf",
    "passed": 3,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r44_e05_rebuild_separated.py": {
+   "blob": "0c20c7fea096bcffadc544805162854f6ca51dd2",
    "failed": 0,
+   "ids_sha256": "281313ea7d9e3e25c9174ff7e4326a72bc448e4b842238ae938b0810f076ebdb",
    "passed": 6,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r44_snapshot_carrier.py": {
+   "blob": "39bd297aced03055a5fc4187342747487d1c3854",
    "failed": 0,
+   "ids_sha256": "968cfbb74ee51d97bd2045c9bfbb207c6c82a8d7aea5f9351856acb14a66c77c",
    "passed": 8,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r45_select_compare.py": {
+   "blob": "72d75c3e712c372bee1a78ca9de959a964cb60a7",
    "failed": 0,
+   "ids_sha256": "5f5e599658b280d7406a4ba395efb4e8fc427a778249ea0bd07d33685fb5f55e",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r45_shadow_ledger.py": {
+   "blob": "da2208a8f7140ccea9a961dc2b3c224aeb9407c7",
    "failed": 0,
+   "ids_sha256": "e97413f532fcde47b2e5bb91d8ba4f4f676ff898210bafae58b3688b434ee46c",
    "passed": 11,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r46_event_context_correction.py": {
+   "blob": "db9c747e555d15b5cfae0a82ef25ccff8e186114",
    "failed": 0,
+   "ids_sha256": "3e3601e642e3947f88d39772b632e0dc7fbc430d12ef6ad47f07b27100d4c1ff",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r46_lazy_parity.py": {
+   "blob": "7eb1030ef343156f376d4d3207acf5257c59aa15",
    "failed": 0,
+   "ids_sha256": "d4bb2da7e08fd76fa2d45bccfa61cd3aafde0bdd9d69d6672c00088091242e4d",
    "passed": 7,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r46_ml_j2.py": {
+   "blob": "8d411861c4fb4b930367b2c7f36c0265b035ec6c",
    "failed": 0,
+   "ids_sha256": "0688d8d94bddf4c3027587b6d6b3abdfbea0e60f8b50fe27c5c7da639cc34f09",
    "passed": 5,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r46_typed_shapes.py": {
+   "blob": "8a1bc74ed52ce6c47fec4762457e2128a1171ad2",
    "failed": 0,
+   "ids_sha256": "5d389ece06c91c0c5c7e392926a696576b768b981d1cedbc4d6fb039f19f9653",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r47_member_reconcile.py": {
+   "blob": "c34573c25a6bb1ab8b9cab77357212e2e8275383",
    "failed": 0,
+   "ids_sha256": "b5e492e1cc280e95343a045dd3141e50dc9e53f6e1e8c42b0016193bbc830093",
    "passed": 3,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r47_select_incremental.py": {
+   "blob": "a0a05d1c9267fe1818a5f74cb664f334b41172a6",
    "failed": 0,
+   "ids_sha256": "84b0facd749bdeef5b14803c10628c0e007b3d5f4f96d02b92b59499bda4e88f",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r48_replica_lifecycle.py": {
+   "blob": "86342663c5d10cdf1d4c6bd19cbf1340bfbe491e",
    "failed": 0,
+   "ids_sha256": "268cb3f40a1828c37bd48c63973e3ed8079564269c9b84556f843f389060050e",
    "passed": 27,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r50_commit_races.py": {
+   "blob": "f591fdbe1f0e60f9cba1246ae216a328dddd6eff",
    "failed": 0,
+   "ids_sha256": "d98c8614a0ce45afed04ad8c319c5108766614bd196a4fb740343c2a2617a897",
    "passed": 19,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r50_composition_emitter.py": {
+   "blob": "909027415b5cad1eb5b7ddd5ae3525645df7aa93",
    "failed": 0,
+   "ids_sha256": "95ec2982935a514b467eaa6149f31c3b6051a6f5c2ae592a03319f05e1b0d6d0",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r50_h1_augmented.py": {
+   "blob": "8c2e347bd93d6baefe351e6a87d82e42d574d0a7",
    "failed": 0,
+   "ids_sha256": "784d6f852f0c970633d77ed17b03445d297c4a3e76f8bd659c85fd5cf0c3181f",
    "passed": 14,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r50_shadow_publication.py": {
+   "blob": "b7ca0255a73a35f5c64066fb439dfbbdd0ae8244",
    "failed": 0,
+   "ids_sha256": "41d420ab85b9e04a56ec398477447c888183c4b26a9ca07ef1763ed677123e76",
    "passed": 18,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r50_status_emitter.py": {
+   "blob": "3ff2e760d4bba4d9fc5957ae9c85d4c6a76c3441",
    "failed": 0,
+   "ids_sha256": "7bd98eebb2ebff8bce6397b8d43e48a0a5c16da982f17fb6ac47a2c8612e8a69",
    "passed": 13,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r53_real_assembly_base.py": {
+   "blob": "06bfc73dc2069a595eaf723f28034e9029b9e367",
    "failed": 0,
+   "ids_sha256": "aee8a401340a53c141c95d3cde3ed1fb95739100f90451e910d197e0f2a9f381",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r53_row_l2_maintenance.py": {
+   "blob": "965da7b616a2ca0d347c2149b16d0a23a1d2f958",
    "failed": 0,
+   "ids_sha256": "deb5cba68fbe68b63c681019e799a0e3ba6d5ef5e648c33ad6094dc301a700b2",
    "passed": 16,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r54_s27_s28.py": {
+   "blob": "e9a38bf8e02caeaf6450b8aff52080ad170202e5",
    "failed": 0,
+   "ids_sha256": "a218f0b6cafc1b02a7a3312957c16752448edfc920f286f21e8760244680e5b6",
    "passed": 6,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r55_h1_binding_immutable.py": {
+   "blob": "3d6015c9f59a013615543647219fc98a7612a5c3",
+   "failed": 0,
+   "ids_sha256": "32e207b23b19a86ee3356ffb7bf6a1796b5757bb16a316454026c70f1feb655e",
+   "passed": 20,
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r56_neutral_package_authority.py": {
+   "blob": "b558895ec64bb2cf8c497eb2eaa9314885a7ec8e",
    "failed": 0,
+   "ids_sha256": "e8367cb5468ebcf1331d0a1be8acb0ec224e77adcbf3b658896efb61e330cdd6",
    "passed": 4,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py": {
+   "blob": "fc6f1c791c71c5b78ae4228d51efc31c4377e40c",
    "failed": 0,
+   "ids_sha256": "78889350f158f5e0d19fb22ba4fffd69e391bdc671c256942e6e16136393a1c4",
    "passed": 18,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py": {
+   "blob": "720b6e1449487be8ea6755cfc8833a1401001fe0",
    "failed": 0,
+   "ids_sha256": "bca5542d1c3fba9ba54b311daaf96f221d4eee06662905fd28e6c8b16b6370af",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py": {
+   "blob": "f2cfd751b052f518e56988c63830e4ffd35f7555",
    "failed": 0,
+   "ids_sha256": "db9429043bae1ea16d050eae0780b58cd2f02773992e40cbd10e8c0b2cb24816",
    "passed": 123,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend10_b14_renewal.py": {
+   "blob": "ec9750d6c391f7f0a86c922c8b75ebdfc17545ad",
    "failed": 0,
+   "ids_sha256": "e955aff4687b23beca7804483bd00f012eaca8668a5cc9ce9c2270eb8d07a0b9",
    "passed": 19,
-   "skipped": 0
-  },
-  "tests/trk_stage_a/test_r57_amend10_sweep_harness.py": {
-   "failed": 0,
-   "passed": 11,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py": {
+   "blob": "35b288ead27e7cd8eee1f2c08c9fbea94934d6a9",
    "failed": 0,
+   "ids_sha256": "50095d484df854a6437b1e1c13374bb4f5c1870c2315b6c8b1831267566c1729",
    "passed": 23,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend11_b14_renewal.py": {
+   "blob": "cf21406367b7622939765e8ada7be723a188a287",
    "failed": 0,
+   "ids_sha256": "da28f9e2f14f5ed58d3d7be18537edd373a8c3656a22c0c3fc7a6b8449cf4e76",
    "passed": 13,
-   "skipped": 0
-  },
-  "tests/trk_stage_a/test_r57_amend11_sweep_harness.py": {
-   "failed": 0,
-   "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend12_b14_provenance.py": {
+   "blob": "b94d168947be6d0a55ce68ef542b5ca7a1a3902f",
    "failed": 0,
+   "ids_sha256": "5b6da9e1eeb29cbc0e6948588290720326861c642054b2999451fe42d2774e80",
    "passed": 28,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py": {
+   "blob": "2fbe4d5558a1e97710b38d213999af767705c5fc",
    "failed": 0,
+   "ids_sha256": "5efe0bd3b9cd2c98b5ed8e7de512b28f123985dccb3f6b2e737d5e4cd77056e3",
    "passed": 30,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py": {
+   "blob": "8658f19ba70a4896867de11347c95dab69c29a6f",
    "failed": 0,
+   "ids_sha256": "dff164b376c7d069f909a1e82d22ec971c7926a27865ddb66f3d12746f2dc601",
    "passed": 21,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py": {
+   "blob": "781a7aeedfdf62a71248d2599ced778db0041921",
    "failed": 0,
+   "ids_sha256": "448e6b50f42ac53c40af0a4132d7adcdbaeddb2d530ff28e0c93c557d1d8fb35",
    "passed": 13,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend5_b14.py": {
+   "blob": "5a9fee9c6a31c2b66aa4b457b23eff69f0c31296",
    "failed": 0,
+   "ids_sha256": "723af2095948d56683ccdca3a688ece860705ee4837ec0bfd1ae9e35e9cb2701",
    "passed": 18,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend6_b14_health.py": {
+   "blob": "16d32289034e144a1682a9885057748537a23a07",
    "failed": 0,
+   "ids_sha256": "033dbaa5c6f4ef5bd10c76407186ece264acc05507677ef4a12a61b5350aa062",
    "passed": 13,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend7_b14_commit.py": {
+   "blob": "2fc304ce1119dfa22be4ae1aaf12d7bec4ba5bab",
    "failed": 0,
+   "ids_sha256": "5b5397c2bc313bc30731dad73ec6f4a5fdad39cd4ceaba36b3190b4c3241ae59",
    "passed": 30,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend8_b14_writers.py": {
+   "blob": "6239accde6fe4abf42aac2305ffd7f0d91092f9a",
    "failed": 0,
+   "ids_sha256": "c301bc5ec40e2619998b9fbef0fe919bbf7620da846f19c3aadec9651ff012e3",
    "passed": 26,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_amend9_b14_population.py": {
+   "blob": "5ded611b37068f71a544dabe4ded3aa3a12e801a",
    "failed": 0,
+   "ids_sha256": "78cb94f35165e1f936a41e2de2c2bb74223a9ede9d58f4894d3c7ba1210b86f1",
    "passed": 18,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_b04_admission_battery.py": {
+   "blob": "4561307b738b70c9fdcce286aeed61308929ac9b",
    "failed": 0,
+   "ids_sha256": "88b1ce3beacd6625770b6002479c68c48ce10c2507fdebdcd33b3ef3e23fc1e4",
    "passed": 10,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_classification_source_port.py": {
+   "blob": "a5981170a45d8a6cab439ecb7f7552397428faf4",
    "failed": 0,
+   "ids_sha256": "a223e41d3ce20ea17fb7348910129cf392a66a82f55069adfbeae04cb01f4d9e",
    "passed": 12,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py": {
+   "blob": "264de1bc23dc5133237c417785c73be1cd409a1b",
    "failed": 0,
+   "ids_sha256": "1f5a419a90d2635e9c5eabdd7c0e6b2fa065a957bab3c494f2c12ebe8dbe653c",
    "passed": 14,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_d16_b08.py": {
+   "blob": "e87ae7065a0e75b1a230b462bf62cd683e1528fa",
    "failed": 0,
+   "ids_sha256": "e7f6c010d1b1ad98443311e4a781a51752fb4843e6fdbb2b8d7579b1682d2127",
    "passed": 8,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_d16_gateway_certified.py": {
+   "blob": "602e895444fda82c2631f0019d80696263b6fa9a",
    "failed": 0,
+   "ids_sha256": "112beb41aaedac437e835edf8d583f2f4303fd4bacaa4fa552babca24e0865d7",
    "passed": 47,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_r57_r06_pa_edit.py": {
+   "blob": "05535d3334db8664c897af855ab88d355fa60b81",
    "failed": 0,
+   "ids_sha256": "e279408b11b4b2bf0b8f59927e0c2e511d4d96b66bf0aec2dc5cd69554c0b32c",
    "passed": 27,
-   "skipped": 1
+   "skipped": 1,
+   "skipped_ids": [
+    "tests.trk_stage_a.test_r57_r06_pa_edit.RealBytes::test_real_original_and_case_table"
+   ]
   },
   "tests/trk_stage_a/test_r57_shadow_binding_and_gate.py": {
+   "blob": "d8ec465761947787dbb8046519a8eb1aef8d74d0",
    "failed": 0,
+   "ids_sha256": "db441879200227c865f4aae7f72065b91fc6751111fd3d570b7ffc793fbe87da",
    "passed": 58,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py": {
+   "blob": "e4104253ab5219a2f41b38a4e10ef213b7dc3237",
+   "failed": 0,
+   "ids_sha256": "461db0f6b7e4a408e8300388b37768259208f5e9d1326c19d4d1b8a7fb0d7981",
+   "passed": 20,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py": {
+   "blob": "a7c608de8d6de9207fadf0e8744a8a6fb7497c4b",
+   "failed": 0,
+   "ids_sha256": "f79a9ac597a8f6c39ae243c694efc40a8b84ad035518b47736fb97e8ad572da6",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r58_exact_content_pins.py": {
+   "blob": "0576d5ed182a1099360b40e57f542743bcc42741",
+   "failed": 0,
+   "ids_sha256": "838f87cc608a4ad498104eae7d33508a0951c311b122e4e21f28d922d10131b3",
+   "passed": 110,
+   "skipped": 0,
+   "skipped_ids": []
   },
   "tests/trk_stage_a/test_verifier_independence.py": {
+   "blob": "e01d5a0c2b61d2cd8fb1de91847b43bc6bc093c8",
    "failed": 0,
+   "ids_sha256": "e80560c20e0ba59714e60c2a5e3cf61efe74f6937cb763e0666a7a191a7e71f1",
    "passed": 17,
-   "skipped": 0
+   "skipped": 0,
+   "skipped_ids": []
   }
  },
- "runtime_head": "3557039ed82cccc43cf3eec961c8042fbea3b08e"
+ "junit_sha256": "02fce72d4620b0df738a50613a416fac07b6683137855153524492f6db4b873a",
+ "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+ "pytest": "9.1.1",
+ "python": "3.13.18",
+ "runtime_head": "d202aaea69447f5392b1c843b3add84f008c3c17",
+ "totals": {
+  "failed": 0,
+  "passed": 1431,
+  "skipped": 1
+ },
+ "unlisted_passed_subtests": 209
 }
