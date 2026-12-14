@@ -62,7 +62,7 @@ class Cuts(unittest.TestCase):
         self.assertEqual(g.images(), b); self.assertEqual(g.r.rehydrate(d, op["row"], 1, F.OP), 993.0)
     def test_10_composition_now_forwards_an_optional_h1_and_the_default_feed_edge_reports_it_typed(self):
         for fn in (CO.Composition.deliver, CO.Composition.deliver_ml): self.assertEqual(inspect.signature(fn).parameters["consumer_h1"].default, None)      # R87: optional, omitted = the former call
-        self.assertEqual(self.full["fw_ml_edge"], "H1_PRESENT")                                                          # the default Feed supplies no per-request H1 carrier here; the connected path is test_r87_fw_ml_connected
+        self.assertEqual(self.full["fw_ml_edge"], "SIM_FEED_ML_LEG_HAS_NO_H1_HELD")                                                          # the default Feed supplies no per-request H1 carrier here; the connected path is test_r87_fw_ml_connected
 
 class Inputs(unittest.TestCase):
     def test_11_alternate_equal_output_inputs_have_equal_bits_but_different_lineage_and_wrong_step_missing_snapshot_are_refused(self):
