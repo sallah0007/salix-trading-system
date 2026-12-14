@@ -78,16 +78,38 @@ def skipped_identities(junit):
         if tc.find("skipped") is not None: out.append("%s::%s" % (tc.get("classname"), tc.get("name")))
     return sorted(out)
 def population_digest(ids): return hashlib.sha256("\n".join(sorted(ids)).encode("utf-8")).hexdigest()
+def _shape_problems(receipt, junit, collect, expected):
+    """R85: every strict input must have its exact shape (the Manager probe: a receipt with `test_files=None` raised TypeError)"""
+    bad = []
+    def strs(x): return type(x) is list and all(type(i) is str and i for i in x)
+    for k in ("head", "tree", "population_sha256"):
+        if type(expected[k]) is not str or not expected[k]: bad.append("expected %s is not a non-empty string" % k)
+    for k in ("test_files", "argv"):
+        if not strs(expected[k]) or not expected[k]: bad.append("expected %s is not a non-empty list of strings" % k)
+    if not strs(expected["skips"]): bad.append("expected skips is not a list of strings")
+    if type(expected["tests"]) is not int or expected["tests"] < 0: bad.append("expected tests is not a non-negative integer")
+    for name, v in (("junit", junit), ("collect", collect)):
+        if not isinstance(v, (str, os.PathLike)): bad.append(name + " is not a path")
+    if "test_files" in receipt and not strs(receipt["test_files"]): bad.append("receipt test_files is not a list of strings")
+    if "argv" in receipt and not strs(receipt["argv"]): bad.append("receipt argv is not a list of strings")
+    if "skips" in receipt and not strs(receipt["skips"]): bad.append("receipt skips is not a list of strings")
+    for k in ("head", "tree"):
+        if k in receipt and type(receipt[k]) is not str: bad.append("receipt %s is not a string" % k)
+    return bad
 def verify_strict(receipt, junit, collect, *, expected):
     """-> {"status": VERIFIED | INCOMPLETE_OFFLINE | FAILED, "problems": [...], "limits": [...], "exit": int}. `expected` is supplied OUTSIDE the receipt (a Manager/Owner-held record): {head, tree, test_files, argv, skips, population_sha256, tests}. The receipt's own `test_files`/`argv`/counts are NEVER the reference: a receipt with a popped key, a changed skip with refreshed counts/digests, or a consistently REDUCED population is FAILED. A missing Git object (offline) is INCOMPLETE, never VERIFIED. Historical receipts (no strict keys) are read by `verify_with_limits` explicitly, not here."""
     out = []
     need = ("head", "tree", "test_files", "argv", "skips", "population_sha256", "tests")
     if type(expected) is not dict or any(k not in expected or expected[k] is None for k in need): return {"status": FAILED, "problems": ["expectation incomplete: " + ",".join(k for k in need if type(expected) is not dict or expected.get(k) is None)], "limits": [], "exit": 1}
     if type(receipt) is not dict: return {"status": FAILED, "problems": ["receipt is not an object"], "limits": [], "exit": 1}
+    shape = _shape_problems(receipt, junit, collect, expected)                                       # R85: input SHAPES are typed before anything is read; a malformed input is FAILED, never an exception
+    if shape: return {"status": FAILED, "problems": shape, "limits": [], "exit": 1}
     miss = [k for k in REQUIRED_RECEIPT_KEYS if k not in receipt]
+    limits = []
     if miss: out.append("receipt lacks required strict keys (a historical format is not accepted on the strict path): " + ",".join(miss))
     else:
-        probs, limits = verify_with_limits(receipt, junit, collect, expected_head=expected["head"], expected_tree=expected["tree"], git=True); out += probs
+        try: probs, limits = verify_with_limits(receipt, junit, collect, expected_head=expected["head"], expected_tree=expected["tree"], git=True); out += probs
+        except Exception as e: out.append("malformed receipt or evidence: " + type(e).__name__); limits = []
     limits = [] if miss else limits
     try:
         coll, _bad = parse_collect(collect); c = counts(junit); sk = skipped_identities(junit)
@@ -95,7 +117,7 @@ def verify_strict(receipt, junit, collect, *, expected):
         if receipt.get("argv") != expected["argv"] or expected["argv"] != R57.expected_argv(sorted(expected["test_files"]), "<junit>"): out.append("recorded command differs from the EXPECTED command")
         if population_digest(coll) != expected["population_sha256"] or len(coll) != expected["tests"] or c["tests"] != expected["tests"]: out.append("collected population differs from the EXPECTED population")
         if sk != sorted(expected["skips"]) or c["skipped"] != len(expected["skips"]): out.append("skipped identities differ from the EXPECTED skips")
-    except (OSError, ET.ParseError, KeyError, TypeError) as e: out.append("unreadable evidence: " + type(e).__name__)
+    except Exception as e: out.append("unreadable evidence: " + type(e).__name__)
     if receipt.get("head") != expected["head"]: out.append("head differs from the EXPECTED head")
     status = FAILED if out else (INCOMPLETE if limits else VERIFIED)
     return {"status": status, "problems": out, "limits": limits, "exit": EXIT[status]}
