@@ -13,9 +13,15 @@ DERIVATION  = CODER_AUTHORED_READING of those documents; pointer existence CODER
 LIMITS      = No governing source was re-opened this pass and no Drive access was used. The candidate pipeline is a replica, not an official Registry implementation. R06 stays coder-reported (its original-bytes test is a CI skip). The previous 19/16/13/7/4/2/1 totals were queue classifications only and are NOT independently established present closure.
 ```
 
-## 14 December 2026 · Status mapping and shared responsibilities on draft #413
+## 14 December 2026 · Typed certification on draft #413
 
-Current receipt for runtime `c2ec9442e4a32412ba7a2639792c95792ac7dd1c`. Across 97 selected files, 1,765 cases yielded 1,764 passes and one R06 originals skip. The suite also reported 230 passing subtests. The raw collection, JUnit and commands are in tools/evidence and tools/r57_row_receipts_13dec.json. This supersedes the R62 receipt preserved at `553906c90e6e56c8a7d9f579849d7f105a0fd3ec`. Earlier counts below are historical.
+Current receipt for runtime `3a3a2f41dcb0a66b9fa851ace5ebcb93c5652537`. Across 99 selected files, 1,802 cases yielded 1,801 passes and one R06 originals skip, plus 230 passing subtests. See tools/evidence for collection and JUnit, tools/r57_row_receipts_13dec.json for commands and commit binding, and approval register §7.17 for limits. This supersedes the prior receipt at `1d7f77f26e4bd1e772a37a75c3e4974f1e5388c8`.
+
+TR-09 includes the typed modules and verifier with their caller tests. Independent evaluation and real binding still require separate evidence. Earlier summaries below are historical.
+
+## Earlier status mapping and shared responsibilities on draft #413
+
+Earlier receipt for runtime `c2ec9442e4a32412ba7a2639792c95792ac7dd1c`. Across 97 selected files, 1,765 cases yielded 1,764 passes and one R06 originals skip. The suite also reported 230 passing subtests. The raw collection, JUnit and commands are in tools/evidence and tools/r57_row_receipts_13dec.json. This supersedes the R62 receipt preserved at `553906c90e6e56c8a7d9f579849d7f105a0fd3ec`. Earlier counts below are historical.
 
 B11 now points to the status decoder and simulation writer checks. No status token, principal or lifecycle rule is selected here. Tracker Blueprint §22 places detailed schemas in a later implementation blueprint. B24 retains its pending schema dependency. The generated owner view includes shared Manager responsibilities.
 
@@ -122,7 +128,7 @@ The CSV also records two rows' own cautions: D1 (install point recorded by the M
 | TR-06 | FIXED_THIS_PASS | YES | stage_a/tracker/pipeline.py; stage_a/tracker/request_classification_source.py | tests/trk_stage_a/mutation_sweep_r57_tr06.py; tests/trk_stage_a/test_r57_classification_source_port.py; tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py | S | source-owned mapping from a governed request to its classification; the supplied port is unqualified | Spec/Tracker function | S3-4 |
 | TR-07 | VERIFIED_AT_SCOPE | YES | stage_a/fw/receiver.py; stage_a/ml/receiver.py | tests/trk_stage_a/test_r42_consumer_path.py; tests/trk_stage_a/test_r43_ml_integration.py; tests/trk_stage_a/test_r50_composition_emitter.py | W | real Gateway/status principal | Owner | S3-1 |
 | TR-08 | BLOCKED_EXTERNAL | CANDIDATE_ONLY | 11 files under stage_a/health/ (full list in the CSV) | tests/trk_stage_a/test_health_envelope.py | S | D17/D18 | Health function | S3-3 |
-| TR-09 | MANAGER_OR_OWNER_ACT | CANDIDATE_ONLY | stage_a/tracker/quant_certification.py; stage_a/tracker/verification/stateful_verifier.py | tests/trk_stage_a/test_verifier_independence.py | M | Parent V1.2 s3 independence review | Manager | S3-6 |
+| TR-09 | MANAGER_OR_OWNER_ACT | CANDIDATE_ONLY | stage_a/tracker/quant_certification.py; stage_a/tracker/typed_certification.py; stage_a/tracker/typed_program_runtime.py; stage_a/tracker/verification/independent_typed_receipt.py; stage_a/tracker/verification/stateful_verifier.py | tests/trk_stage_a/test_r56_typed_certification.py; tests/trk_stage_a/test_r56_typed_program_runtime.py; tests/trk_stage_a/test_verifier_independence.py | M | Parent V1.2 s3 independence review | Manager | S3-6 |
 | TR-10 | VERIFIED_AT_SCOPE | YES | stage_a/core/time_family.py; stage_a/tracker/lifecycle_eligibility.py | tests/trk_stage_a/test_r42_lifecycle_eligibility.py | none | none (mapping recorded) | none | none |
 | TR-11 | BLOCKED_EXTERNAL | CANDIDATE_ONLY | 16 files under stage_a/coordination/, stage_a/ops/, stage_a/storage/ (full list in the CSV) | tests/trk_stage_a/test_r41_separated_caller.py; tests/trk_stage_a/test_r42_e05_owning_sources.py | O | D1 admission and provider qualification (D5/D10) | provider | S3-5 |
 | TR-12 | VERIFIED_AT_SCOPE | YES | stage_a/context/event_context_store.py | tests/trk_stage_a/test_r43_event_context_store.py; tests/trk_stage_a/test_r46_event_context_correction.py | S | encoding interface and D13 layouts | Spec function | S3-2 |
