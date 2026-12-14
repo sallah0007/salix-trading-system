@@ -37,7 +37,10 @@ class SimulationPublicationPath:
         if type(status_journal) is not ObjectStoreJournal or authority_class_of(status_journal) != SIMULATION: raise Refusal("status journal", code="SIM_PUBLICATION_REQUIRES_SIMULATION_JOURNAL")
         if status_journal is feature_journal or type(status_spec) is not dict or status_spec.get("record_kind") != STATUS_KIND: raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")
         # The writer and replay decoder must use the same detached mapping.
-        spec = _snapshot_spec(status_spec)
+        try: spec = _snapshot_spec(status_spec)
+        except Refusal as e:
+            if e.code == "STATUS_MAPPING_ROLE_ALIASED": raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")          # R64: an aliased layout is the same unwritable-layout refusal as the writer's own collision check
+            raise
         mv = spec["mv"]
         fields = mv + tuple(spec[k] for k in ("status_field", "sequence_field",
                                              "available_asof_field", "correction_field"))

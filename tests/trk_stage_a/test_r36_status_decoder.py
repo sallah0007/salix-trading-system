@@ -53,3 +53,11 @@ class Decoder(unittest.TestCase):
         self.assertTrue(decode(Rec("STATUS_X", body(des=True))).tracker_designated)
 
 if __name__ == "__main__": unittest.main()
+
+class R64Roles(unittest.TestCase):
+    """R64 (review of the Manager's 7.16 snapshot): the role fields of a spec (status, sequence, available_asof, correction, designation) and the five identity names must be pairwise DISTINCT. One JSON field serving two roles let a correction-marked flag also be read as the Tracker designation (the CATCHING_UP -> CURRENT authority) and one number serve as both sequence and available_asof."""
+    def test_aliased_role_fields_are_refused_at_construction(self):
+        for ch in (dict(available_asof_field="seq"), dict(correction_field="seq"), dict(sequence_field="st"), dict(status_field="mver"), dict(sequence_field="fid"), dict(available_asof_field="fver"), dict(designation_field="corr"), dict(designation_field="seq"), dict(designation_field="st"), dict(designation_field="fid")):
+            self.assertEqual(code(make_decoder, dict(SPEC, **ch)), "STATUS_MAPPING_ROLE_ALIASED", ch)
+    def test_distinct_roles_still_build_and_a_designation_field_decodes(self):
+        self.assertIsNotNone(make_decoder(dict(SPEC, designation_field="des"))); f = make_decoder(dict(SPEC, designation_field="des"))(Rec("STATUS_X", body(des=True))); self.assertTrue(f.tracker_designated); self.assertFalse(f.correction_marked)

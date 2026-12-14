@@ -1,0 +1,17 @@
+
+tests/trk_stage_a/test_r64_hash_equality.py:85: AssertionError
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::StoredValues::test_ANY_hash_does_not_verify_stored_values
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::StoredValues::test_ANY_or_lying_hash_results_never_persist_and_write_nothing
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::StoredValues::test_alias_and_subclass_bindings_are_refused
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::StoredValues::test_second_different_series_with_an_ANY_hash_cannot_replace_or_pass
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::SourceInputs::test_ANY_and_lying_hash_results_do_not_verify_values
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::SourceInputs::test_ANY_and_lying_resolver_results_do_not_verify_bindings
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::SourceInputs::test_a_fetch_callback_cannot_overwrite_the_expected_output
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::SourceInputs::test_a_resolver_cannot_rewrite_the_hash_or_remove_an_extra_binding
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::SourceInputs::test_malformed_binding_maps_are_missing_or_refused
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::SourceInputs::test_malformed_expected_output_is_refused
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::RealSimPath::test_ANY_series_hash_never_passes_l2_publishes_or_delivers
+FAILED tests/trk_stage_a/test_r64_hash_equality.py::RealSimPath::test_a_wrong_second_series_with_an_ANY_hash_cannot_pass_either
+12 failed, 3 passed in 0.33s
+50ae17c32e5485adda9fe69381d6b2ae49ec7853

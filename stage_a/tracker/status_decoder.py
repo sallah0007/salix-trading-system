@@ -32,6 +32,9 @@ def _snapshot_spec(spec):
             continue
         if type(spec[key]) is not str or not spec[key]:
             invalid()
+    roles = [spec[k] for k in ("status_field", "sequence_field", "available_asof_field", "correction_field")]
+    if spec.get("designation_field") is not None: roles.append(spec["designation_field"])
+    if len(set(roles)) != len(roles) or set(roles) & set(mv): raise Refusal("spec", code="STATUS_MAPPING_ROLE_ALIASED")          # R64: one JSON field must never serve two roles (e.g. a correction flag read as the Tracker designation)
     return spec
 
 
