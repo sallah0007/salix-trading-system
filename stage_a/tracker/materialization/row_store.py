@@ -16,7 +16,7 @@ def row_key(h): return "pending-row/%s" % _hex(h)
 def fields_key(h): return "pending-row-fields/%s" % _hex(h)
 def claim_key(c): return "pending-row-claim/%s" % _hex(c)
 def _hex(h):
-    if not (isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)): raise Refusal(repr(h), code="BAD_ROW_HASH")
+    if not (type(h) is str and len(h) == 64 and all(c in "0123456789abcdef" for c in h)): raise Refusal(repr(h), code="BAD_ROW_HASH")
     return h
 
 @dataclass(frozen=True)
@@ -47,6 +47,24 @@ def _from_json(b):
     for k in ("fit_generation_ref", "step_class_ref", "state_origin_ref"): kw[k] = _ref_o(d[k])
     return O.PendingRow(**kw)
 
+def _rp(cond, what):
+    if not cond: raise Refusal(what, code="PENDING_ROW_INPUT_NOT_PLAIN")
+def _snap_ref(r, name, optional=False):
+    if r is None and optional: return None
+    _rp(type(r) is Ref and type(r.ref_type) is str and type(r.target_id) is bytes and type(r.target_version) is bytes and (r.target_hash is None or type(r.target_hash) is bytes), name)
+    return Ref(r.ref_type, r.target_id, r.target_version, r.target_hash)
+def snapshot_row(row):
+    """R66: ONE exact, detached, plain copy of a caller-supplied PendingRow, taken once before any encoding, hashing, claim or write (same class of defect as the typed manifest store: a tuple subclass or a callback that changes what a second read returns must not make the bytes, the claim and the sidecar describe different rows). Exact PendingRow, exact bytes / str / int (not bool) / None leaves, exact tuple-or-list containers, exact Ref."""
+    _rp(type(row) is O.PendingRow, "row"); kw = {}
+    for k in _B: v = getattr(row, k); _rp(v is None or type(v) is bytes, k); kw[k] = v
+    for k in _S: _rp(type(getattr(row, k)) is str, k); kw[k] = getattr(row, k)
+    for k in ("step_index", "event_time"): _rp(type(getattr(row, k)) is int, k); kw[k] = getattr(row, k)
+    v = row.input_refs_and_hashes; _rp(type(v) in (tuple, list), "input_refs_and_hashes"); out = []
+    for e in v: _rp(type(e) is tuple and len(e) == 2 and type(e[1]) is bytes, "input_refs_and_hashes"); out.append((_snap_ref(e[0], "input_ref"), e[1]))
+    kw["input_refs_and_hashes"] = tuple(out)
+    for k in ("fit_generation_ref", "step_class_ref", "state_origin_ref"): kw[k] = _snap_ref(getattr(row, k), k, optional=k != "step_class_ref")
+    return O.PendingRow(**kw)
+
 def _claim_of(row, pred_hash_hex):
     if pred_hash_hex is not None: return domain_hash(CLAIM_DOMAIN, canonical_bytes({"succ_of": pred_hash_hex}))
     ident = {"feature_id": row.feature_id.hex(), "feature_version": row.feature_version, "instrument_id": row.instrument_id.hex(), "timeframe_id": row.timeframe_id.hex(),
@@ -64,8 +82,13 @@ class PendingRowStore:
         return b, h
 
     def commit(self, row) -> RowReceipt:
+        row = snapshot_row(row)                                                 # R66: the caller's row is read ONCE; everything below uses this detached copy
         b, h = self._verified_bytes(row)
         pred = None if row.predecessor_row_hash is None else row.predecessor_row_hash.hex()
+        fj = _to_json(row)                                                      # the sidecar is prepared and validated against the bytes BEFORE any claim or write
+        try: ok = self._verified_bytes(_from_json(fj)) == (b, h)
+        except Exception: ok = False
+        if not ok: raise IntegrityFailure("row field document for %s does not re-encode to the row bytes" % h)
         if pred is not None:
             self.load(pred)                                                     # the predecessor must itself be a committed, re-verified row
         claim = claim_key(_claim_of(row, pred))
@@ -75,7 +98,6 @@ class PendingRowStore:
         if not self._s.put_if_absent(row_key(h), b):
             got = self._s.get(row_key(h))
             if got is None or got[0] != b: raise IntegrityFailure("row key %s holds different bytes" % h)
-        fj = _to_json(row)
         if not self._s.put_if_absent(fields_key(h), fj):                         # never overwrite: an existing sidecar is judged by the exact readback below
             got = self._s.get(fields_key(h))
             if got is None: raise IntegrityFailure("field document for %s vanished" % h)
