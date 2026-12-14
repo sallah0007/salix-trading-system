@@ -16,7 +16,7 @@ Three kinds of unfinished work are kept apart: **(1) implementation** (code a Co
 
 | Caller class at the map's generation | Rows |
 | --- | --- |
-| CALLED_ONLY_FROM_UNREACHED_MODULES | 6 |
+| CALLED_ONLY_FROM_UNREACHED_MODULES | 5 |
 | DOCUMENTARY_PLUS_CANDIDATE_TOOL | 1 |
 | INJECTED_UNBOUND | 7 |
 | ISOLATED_SYNTHETIC | 7 |
@@ -24,7 +24,7 @@ Three kinds of unfinished work are kept apart: **(1) implementation** (code a Co
 | NO_EVIDENCE | 9 |
 | OUT_OF_GRAPH_ONLY | 1 |
 | RUNTIME_ENTRY_CALL_SITE | 13 |
-| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 14 |
+| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 15 |
 
 ## Rows in the Manager assurance/recording lane or with no hold recorded
 
@@ -105,9 +105,9 @@ This static screen includes partial callers, simulation paths and documentary to
 | B08 | ISOLATED_SYNTHETIC | stage_a/tracker/duplicate_advisory.py | INPUT/DECISION: detector policy home; what hashes into the exact governed identity beyond the supplied subject; semantic similarity stays NOT_IMPLEMENTED_ADVISORY_ONLY &#124; ... |
 | B09 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/relationship_store.py ; stage_a/tracker/version_diff.py | INPUT/DECISION: Gateway response-package reference (p322) and Health sub-surface &#124; WIRING: some modules have a static call site under an unbound entry; the others have no... |
 | B11 | INJECTED_UNBOUND | stage_a/coordination/lifecycle_framework.py ; stage_a/tracker/sim_publication_path.py ; st... | INPUT/DECISION: allowed-edge list between the twelve lifecycle states; DISCARDED terminal question; subject-to-MV mapping &#124; WIRING: a port/opt-in constructor exists and n... |
-| B12 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/evidence_truth.py ; stage_a/tracker/lifecycle_eligibility.py | INPUT/DECISION: ADD-4 ledger schema &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
-| B13 | CALLED_ONLY_FROM_UNREACHED_MODULES | stage_a/tracker/lifecycle_eligibility.py | INPUT/DECISION: subject-to-MV mapping &#124; WIRING: name-matched call sites exist only in modules the entries cannot reach (static; not proof of runtime absence) |
-| B14 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/core/tracker_core.py ; stage_a/tracker/composition.py ; stage_a/tracker/l2_scope.p... | INPUT/DECISION: admitted scope instances and provider proof &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
+| B12 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/candidate_s3a/structure.py ; stage_a/tracker/evidence_truth.py ; stage_a/tracker/l... | INPUT/DECISION: ADD-4 ledger schema &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
+| B13 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/lifecycle_eligibility.py ; stage_a/tracker/typed_program_runtime.py | INPUT/DECISION: subject-to-MV mapping &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
+| B14 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/coordination/object_store_journal.py ; stage_a/core/tracker_core.py ; stage_a/trac... | INPUT/DECISION: admitted scope instances and provider proof &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | B15 | CALLED_ONLY_FROM_UNREACHED_MODULES | stage_a/health/envelope.py ; stage_a/health/expectation.py | INPUT/DECISION: per-subject/profile/threshold assertions (D17/D18) &#124; WIRING: name-matched call sites exist only in modules the entries cannot reach (static; not proof of ... |
 | B16 | CALLED_ONLY_FROM_UNREACHED_MODULES | stage_a/health/blast_radius.py ; stage_a/health/subject_coverage.py | INPUT/DECISION: rule for an UNDETERMINED non-required consumer; no reviewed clause defines it (module returns NO_SOURCE_RULE_UNDETERMINED_NON_REQUIRED_USE) &#124; WIRING: name... |
 | B18 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py ; stage_a/tracker/lifecycle_eligibility.py | INPUT/DECISION: provider qualification for restore and split-brain &#124; WIRING: every symbol the row names has NO call of that name in any non-test file (firm negative for d... |

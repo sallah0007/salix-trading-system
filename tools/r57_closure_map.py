@@ -145,6 +145,15 @@ EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r81_c1_referen
 EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")      # R81: FW/ML matrix
 EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")
 EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")
+# R82: sealed-member binding, rights/history, strict pins, joint authority, golden freeze, structure/intent, recording policy, C1 model, full reopen (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/tracker/sim_value_chain.py", "stage_a/candidate_s3a/sim_chain.py", "tests/trk_stage_a/test_r82_sealed_binding.py", "tests/trk_stage_a/test_r82_full_reopen.py"])
+EXTRA_PATHS.setdefault("B02", []).append("tests/trk_stage_a/test_r82_sealed_binding.py")
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r82_recording_policy.py")
+EXTRA_PATHS.setdefault("B04", []).extend(["stage_a/tracker/quant_intake_adapter.py", "stage_a/composer/build_gate.py", "tests/trk_stage_a/test_r82_request_integrity.py"])
+EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r82_joint_authority.py")
+EXTRA_PATHS.setdefault("B12", []).extend(["stage_a/candidate_s3a/structure.py", "tests/trk_stage_a/test_r82_structure_intent.py"])
+EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r82_golden_freeze.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/coordination/object_store_journal.py", "tests/trk_stage_a/test_r82_c1_model.py"])
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }

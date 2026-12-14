@@ -4,7 +4,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 
 | Row | Status | Source | WIRING (computed) | Tests exist | R54 verdict |
 |---|---|---|---|---|---|
-| B01 | SD | S4 Reg p99; S3 | core/tracker_core: importers=contracts,reverification | YES | not re-read in R54 |
+| B01 | SD | S4 Reg p99; S3 | core/tracker_core: importers=contracts,reverification,sim_value_chain | YES | not re-read in R54 |
 | B02 | IA | S4 Reg p97-102 | core/time_family: importers=snapshot_binding,tracker_core; tracker/snapshot_carrier: importers=observation_snapshot | YES | not re-read in R54 |
 | B03 | IA | S4 Reg p104-124; S5 | tracker/registry_semantics: importers=adapter,registry_entry,registry_integrity,row_snapshot+2 | YES | not re-read in R54 |
 | B04 | SD | S4/S3 s6 | tracker/quant_intake_adapter: importers=composition,pipeline,request_classification,separated_caller | YES | not re-read in R54 |
@@ -54,7 +54,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | TR-01 | SD | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-02 | MR | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-03 | SD | S2 s27 | composer/expression/canonical_encoding: importers=artifacts,composition,hashing,pipeline+2 | YES | not re-read in R54 |
-| TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+30 | YES | not re-read in R54 |
+| TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+31 | YES | not re-read in R54 |
 | TR-05 | MR | S2 s27; S7 | composer/request_record: importers=intake,quant_intake_adapter | YES | not re-read in R54 |
 | TR-06 | SF | S2 s27; Manager input | n/a (no module cited) | YES | not re-read in R54 |
 | TR-07 | IA | S2 s27; S6 | fw/receiver: importers=augmented_desk,composition,consumer_path,lanes+2; ml/receiver: importers=augmented_desk,composition,consumer_path,lanes+2 | YES | not re-read in R54 |
