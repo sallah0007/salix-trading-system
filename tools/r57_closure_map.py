@@ -39,7 +39,7 @@ H = {
 "B21": ("SO", "Platform function; Spec function for the reference", "S3-4 (b5) and S3-5", "real provider and the Gateway response-package reference"),
 "B22": ("W", "Owner", "S3-1", "principal admission (D2)"),
 "B23": ("SOW", "ML function; Owner; Platform/Time function", "S3-1, S3-5, b9", "grants/principals, era and ledger instances, schedule, prediction-event-id derivation and fence source"),
-"B24": ("M", "Manager", "S3-6", "Manager confirms which detailed schema governs"),
+"B24": ("M", "Manager", "S3-6", "Manager confirmed LATER in Tracker Blueprint section 22. Detailed governing implementation schema still to be identified"),
 "D1": ("MW", "Manager (admission); Owner (principal set)", "S3-1", "principal and source admission; the install point is recorded and the production default still refuses"),
 "D2": ("W", "Owner", "S3-1", "appointment of the principal set"),
 "D3": ("S", "A02/Spec function", "S3-2", "numeric ENUM/REF_TYPE/opcode/capability-class codes and program grammar (formats are supplied)"),
@@ -85,6 +85,9 @@ SUBPARTS_OVERRIDE = {
 }
 EXTRA_PATHS = {"D11": ["stage_a/gateway/v038.py", "tests/trk_stage_a/test_r56_neutral_package_authority.py", "tests/trk_stage_a/test_r50_h1_augmented.py", "tests/trk_stage_a/test_r42_consumer_path.py"]}
 EXTRA_PATHS.update({
+"B11": ["stage_a/tracker/status_decoder.py", "stage_a/tracker/sim_publication_path.py",
+        "tests/trk_stage_a/test_r36_status_decoder.py", "tests/trk_stage_a/test_r37_sim_publication_path.py",
+        "tests/trk_stage_a/mutation_sweep_r62_exact_widths.py"],
 "B14": ["stage_a/tracker/composition.py", "stage_a/tracker/stored_values.py", "stage_a/tracker/source_inputs.py", "stage_a/tracker/reverification.py", "stage_a/tracker/pipeline.py", "stage_a/tracker/row_maintenance.py", "stage_a/tracker/stored_scope.py", "stage_a/tracker/reverify_scheduler.py", "stage_a/core/tracker_core.py", "tests/trk_stage_a/test_r57_amend8_b14_writers.py", "tests/trk_stage_a/sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend8.py", "tests/trk_stage_a/test_r57_amend5_b14.py", "tests/trk_stage_a/test_r57_amend6_b14_health.py", "tests/trk_stage_a/test_r57_amend7_b14_commit.py", "tests/trk_stage_a/test_r53_row_l2_maintenance.py", "tests/trk_stage_a/test_r57_amend9_b14_population.py", "tests/trk_stage_a/mutation_sweep_r57_amend9.py", "tests/trk_stage_a/test_r57_amend10_b14_renewal.py", "tests/trk_stage_a/test_r57_amend10_sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend10.py", "stage_a/tracker/l2_scope.py", "stage_a/tracker/row_publication.py", "stage_a/tracker/sim_publication_path.py", "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py", "tests/trk_stage_a/test_r57_amend11_b14_renewal.py", "tests/trk_stage_a/test_r57_amend11_sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend11.py", "stage_a/tracker/stored_scope.py", "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py", "tests/trk_stage_a/test_r57_amend12_b14_provenance.py", "tests/trk_stage_a/mutation_sweep_r57_amend12.py", "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py", "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py", "tests/trk_stage_a/mutation_sweep_r57_amend13.py"],
 "B05": ["stage_a/core/tracker_core.py", "stage_a/tracker/epoch_reresolution.py"],
 "B10": ["stage_a/tracker/composition.py"],
@@ -114,7 +117,7 @@ EXTRA_PATHS["B21"].extend([
     "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py",
     "tests/trk_stage_a/test_r59_manager_correlation.py",
     "tests/trk_stage_a/test_r61_review_of_413.py",
-    "tests/trk_stage_a/mutation_sweep_r61_review_413.py", "tests/trk_stage_a/mutation_sweep_r62_exact_widths.py", "tests/trk_stage_a/test_r62_remaining_by_owner.py",
+    "tests/trk_stage_a/mutation_sweep_r61_review_413.py", "tests/trk_stage_a/test_r62_remaining_by_owner.py",
 ])
 EXTRA_PATHS["TR-13"].extend([
     "stage_a/gateway/consumer_request.py",

@@ -69,4 +69,43 @@ class Composed(unittest.TestCase):
         e = _entry(fid=F, ver=fk.feature_version); hs = lambda: c.gateway_health(key, fk.feature_version, 12, R("hl"), 11, binding=b1, require_ancestry=True)
         nd = g.resolve_window("fw1", FI("FW", "M-A", "XAUUSD", "W1"), e, I, I, 3, 20, hs()); self.assertEqual((type(nd).__name__, nd.reason), ("NonDeliveryResolution", "HEALTH_UNACCEPTABLE"))      # unknown required ancestry: fails closed on the committed-status path
         c.declare_ancestry_complete("UP", "src"); c.declare_ancestry_complete(key, "src"); d = g.resolve_window("fw2", FI("FW", "M-A", "XAUUSD", "W2"), e, I, I, 3, 20, hs()); self.assertIsInstance(d, G.Binding); self.assertIs(FWR.receive_verified(d, e, I, I, T, g), d)
+
+    def test_caller_edits_cannot_turn_superseded_into_a_gateway_binding(self):
+        import copy
+        rig, fk, fj, base, _ = build()
+        spec = copy.deepcopy(SPEC)
+        path = SP.SimulationPublicationPath(rig.store, fj, base._sj, spec)
+        spec["sequence_field"] = "other"
+        path.commit(fk, supplied(), "SIM_OUT", sequence=37)
+        head = path._sj.head()
+        for status in (C.SUPERSEDED, C.CURRENT):
+            spec["status_map"]["SIM_OUT"] = status
+            proj = path.status_projection()
+            self.assertEqual(proj.built_head, head)
+            g = gw(proj)
+            path.feed(g)
+            r = g.resolve("r1", _entry(fid=F, ver=fk.feature_version), I, I, 3, 10, _health())
+            self.assertEqual(getattr(r, "reason", None), "CHAIN_STATUS_NOT_CURRENT:SUPERSEDED")
+        self.assertEqual(path.records()[0]["seq"], 37)
+
+    def test_malformed_token_never_reaches_side_append(self):
+        rig, fk, fj, path, _ = build()
+        head = path._sj.head()
+        self.assertEqual(code(path.commit, fk, supplied(), [], sequence=1), "SIM_PUBLICATION_INPUT_INVALID")
+        self.assertEqual(path._sj.head(), head)
+
+    def test_unwritable_status_layout_refuses_before_side_append(self):
+        rig, fk, fj, base, _ = build()
+        head = base._sj.head()
+        for change in (dict(sequence_field="accepted_seq"), dict(status_field="row"),
+                       dict(status_field="origin"), dict(sequence_field="asof"),
+                       dict(bytes_fields=dict(SPEC["bytes_fields"], fid=15)),
+                       dict(bytes_fields={}), dict(designation_field="not_emitted")):
+            with self.subTest(change=change):
+                with self.assertRaises(Refusal) as refused:
+                    path = SP.SimulationPublicationPath(rig.store, fj, base._sj, dict(SPEC, **change))
+                    path.commit(fk, supplied(), "SIM_CUR", sequence=37)
+                self.assertEqual(refused.exception.code, "SIM_PUBLICATION_SPEC_INVALID")
+                self.assertEqual(base._sj.head(), head)
+
 if __name__ == "__main__": unittest.main()
