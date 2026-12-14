@@ -139,6 +139,9 @@ class SimRecorder:
             if d["digest"] != self._ddigest(content, d["bits"], d["wall"]) or content[-1] != d["bits"] or content[-2] != d["wall"] or type(d["wall"]) is not int: raise ValueError("record does not bind its own content")      # R86: content, bits and wall are bound BEFORE exposure
             return (v, d["wall"], content)
         except (ValueError, KeyError, TypeError, struct.error) as e: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_RECORD_MALFORMED_HELD") from e
+    def read_derived(self, inst, tf, formula, original_t):
+        """R87 PURE READ of the durable derived record for (instrument, timeframe, formula, original time): (value, wall, content) or None; no cache write, no approval, no claim, no evaluation"""
+        return self._read_derived((inst, tf, formula, original_t))
     def _get_derived(self, key):
         cur = self._read_derived(key)                                                          # R85: the DURABLE record is authoritative when a store exists (a stale local cache never answers over the store)
         if cur is not None: self.derived[key] = (cur[0], cur[1]); self._contents[key] = cur[2]; return cur

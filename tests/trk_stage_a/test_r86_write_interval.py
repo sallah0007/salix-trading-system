@@ -53,13 +53,15 @@ class T(unittest.TestCase):
                 if what != "rights": self.assertEqual(code(r.use, d, v, 1, h, snapshot=sn, kinds=(k,), operation="o"), "SIM_STRICT_FRESH_EFFECT_HELD:SIM_USE_BASIS_MOVED_HELD", (what, k))      # the old basis token is dead: the joint sequence moved twice
                 v, _ = r.evaluate(d); o = r.use(d, v, 1, h, snapshot=sn, kinds=(k,), operation="o2")
                 self.assertEqual((r.status[k], finals(w)), ("FRESH", 1), (what, k))                           # not held, no stale-called-fresh: a clean fresh decision under restored authority
-    def test_3_the_committing_thread_mutating_inside_the_critical_section_is_the_listed_stalled_holder_case(self):
-        w, r, d, v, h, sn, fs = self._setup("FW"); orig = fs._put
+    def test_3_the_committing_thread_mutating_inside_the_critical_section_is_rejected_r87(self):
+        w, r, d, v, h, sn, fs = self._setup("FW"); orig = fs._put; seen = []
         def put(key, rec, equal=None):
-            if "/id/" in key: w.auth.mutate_program(RA, revoked=True)                                       # same thread: re-entrant by construction (the R85 Manager wrapper)
+            if "/id/" in key:
+                try: w.auth.mutate_program(RA, revoked=True)                                       # same thread inside the irrevocable commit: R87 REJECTS it (R86 accepted it as re-entrant and the commit then read back stale)
+                except Exception as e: seen.append(getattr(e, "code", None))
             return orig(key, rec, equal)
-        fs._put = put; r.use(d, v, 1, h, snapshot=sn, kinds=("FW",), operation="o"); self.assertEqual((r.status["FW"], finals(w)), ("FRESH", 1))      # LISTED: not an independent writer; the gate cannot order a mutation that runs inside its own critical section
-        fs._put = orig; r.use(d, v, 1, h, snapshot=sn, kinds=("FW",), operation="o"); self.assertEqual(r.status["FW"], "REPLAY_STALE")
+        fs._put = put; r.use(d, v, 1, h, snapshot=sn, kinds=("FW",), operation="o"); self.assertEqual((r.status["FW"], finals(w), seen), ("FRESH", 1, ["SIM_AUTHORITY_MUTATION_DURING_IRREVOCABLE_COMMIT_HELD"]))
+        fs._put = orig; r.use(d, v, 1, h, snapshot=sn, kinds=("FW",), operation="o"); self.assertNotEqual(r.status["FW"], "REPLAY_STALE")      # the rejected mutation did not land
     def test_3b_rights_aba_with_a_reused_version_is_not_detectable_and_is_listed(self):
         w, r, d, v, h, sn, fs = self._setup("FW"); revoke(w, "rights"); w.auth.serialized(lambda: setattr(w, "rights", lambda key, f, av, asof: V.RightsEvidence("ALLOWED", 0, "rights-syn-1", None, 1)))      # 1 -> 2 -> 1: the supplied version is REUSED
         r.use(d, v, 1, h, snapshot=sn, kinds=("FW",), operation="o"); self.assertEqual(r.status["FW"], "FRESH")      # LISTED: an unversioned-by-content rights port that reuses a version number cannot be told apart from no change; the monotonic-version requirement is the port's
@@ -98,7 +100,7 @@ class T(unittest.TestCase):
                 out = orig(dd); t = threading.Thread(target=revoke, args=(sw, "program")); seen["t"] = t; t.start(); time.sleep(0.2); seen["blocked"] = t.is_alive(); return out      # after the evaluation, before the save
             r.evaluate = ev
             if first == "revoke_first":
-                self.assertIn("REVOKED", code(w.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=ap) or ""); self.assertEqual((w.r.derived, len(inner._d)), ({}, 0))
+                self.assertIn("SIM_AUTHORITY_MUTATION_DURING_IRREVOCABLE_COMMIT_HELD", code(w.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=ap) or "")      # R87: the same-thread mutation inside the recording critical section is rejected (R86: applied, then refused by the re-check); self.assertEqual((w.r.derived, len(inner._d)), ({}, 0))
             else:
                 self.assertEqual(w.r.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=ap), (113.0, 10)); seen["t"].join(5); self.assertTrue(seen["blocked"])
                 r.evaluate = orig; self.assertIn("REVOKED", code(r.evaluate, d) or ""); self.assertEqual(len(inner._d) > 0, True)      # history retained; the next evaluation refuses

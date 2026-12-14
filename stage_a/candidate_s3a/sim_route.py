@@ -167,6 +167,25 @@ class SimStrictRoute:
             if type(bits) is not bytes: raise Refusal("projection", code="SIM_ROW_PROJECTION_NOT_BYTES_HELD")
             self._proj[h] = (step, bits)
         return h
+    def reattach_row(self, d, step, value):
+        """R87 RESTART BEFORE THE FIRST CONSUMER EFFECT: find the durable pending row committed for THIS derivation at THIS step (its input ref/hash equals the route's recomputation for (d, step, value), and its event time/predecessor chain are the next link), re-register it with the route (row registration + projection) and adopt it as the chain head. Returns the row hash, or None when no such row exists (then `record` is the correct, first commit). Two rows for one derivation/step, or a row at another step, are held; nothing is written."""
+        ref, hh = self.chain.row_ref(d, step, value); hits = [h for h, row in self.ports["pending_rows"]() if tuple(row.input_refs_and_hashes) == ((ref, hh),)]
+        if len(hits) > 1: raise Refusal(str(step), code="SIM_REATTACH_ROW_FORKED_HELD")
+        if not hits: return None
+        h = hits[0]; self.ports["adopt_row"](h); self._rowreg[h] = (d.binding_hash, step); rp = self.ports.get("row_projection")
+        if callable(rp):
+            bits = rp(h)
+            if type(bits) is not bytes: raise Refusal("projection", code="SIM_ROW_PROJECTION_NOT_BYTES_HELD")
+            self._proj[h] = (step, bits)
+        return h
+    def adopt_published_prefix(self, step, row_hash):
+        """R87 RESTART: a step whose row is already ACCEPTED AND PUBLISHED durably needs no derivation (re-deriving after a LATER observation was admitted would see more data than the original did); only the chain head is adopted, and only if the pending rows form the exact predecessor chain up to this step. Returns True when the step is fully done."""
+        rows = sorted(self.ports["pending_rows"](), key=lambda p: p[1].event_time)
+        if step >= len(rows) or rows[step][0] != row_hash or (step > 0 and rows[step][1].predecessor_row_hash != rows[step - 1][0]): return False
+        try: pub = self.ports["published"](row_hash)[0]
+        except Exception: return False
+        if getattr(pub, "step_index", None) != step: return False
+        self.ports["adopt_row"](row_hash); return True
     def pinned_view(self, key):
         """R86 READ-ONLY re-derivation of a DECIDED view from its persisted pin: no snapshot is sealed and no Core record is written (`derive` re-seals). Held unless the re-derived binding equals the saved one."""
         cur = self.ledger.get(key)

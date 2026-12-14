@@ -14,25 +14,41 @@ def evaluate(derived, *, recheck=None, program_bytes, meta, decl, ceiling_ref, c
     if type(vals) is not list or len(vals) != 1 or type(vals[0]) is not float: raise Refusal("values", code="SIM_PROGRAM_OUTPUT_NOT_ONE_FLOAT")
     return vals[0], rep
 
+_TL = threading.local()
+class _Section:
+    """context manager over the coordinator lock that marks THIS thread as inside the critical section (R87)"""
+    def __init__(self, lock): self._l = lock
+    def __enter__(self): self._l.acquire(); _TL.depth = getattr(_TL, "depth", 0) + 1; return self
+    def __exit__(self, *a): _TL.depth -= 1; self._l.release(); return False
+    def acquire(self, *a, **k): return self._l.acquire(*a, **k)
+    def release(self): return self._l.release()
+
 class SimJointAuthority:
     """DETERMINISTIC SIMULATION joint source (no adopted source exists; Manager 72 decision). ONE in-memory store under ONE lock: `put_*` DETACH (deep copy) what the caller passed, so a later change to the caller's object cannot change the stored artifact; `resolve` returns detached copies of program, ceiling and the sequence read TOGETHER under the lock; the joint version is a hash over the FULL content of both artifacts plus the sequence, so two answers with different content never share a version. Labelled SELF-ASSERTED: nothing here proves the answer true and no cross-authority guarantee is claimed."""
     def __init__(self): self._p, self._c, self._seq, self._lock = {}, {}, 0, threading.RLock()
     def _bump(self): self._seq += 1
     def hold(self):
         """R86 the ONE SIM serialization coordinator: every mutation of this authority (program, ceiling, and any rights change routed through `serialized`) takes this same re-entrant lock, so a conditional effect executed under `hold()` is totally ordered against them: the mutation lands entirely BEFORE the effect (the effect's own re-check then refuses, no new effect) or entirely AFTER it (the commit wins; the history is retained and means 'valid at the commit instant'). SCOPE: this process, this authority object, and mutators that use it; an independent production authority is not covered"""
-        return self._lock
+        return _Section(self._lock)
+    def _guard_mutation(self):
+        """R87: a mutation attempted by the SAME thread while it is inside the coordinator's critical section (an irrevocable commit: the final store's identity put, the recording save, any callback they run) is REJECTED, not applied re-entrantly: otherwise the commit would land and then read back as REPLAY_STALE (Manager R86 reproduction: revoking inside `final_store._put('/id/')` still gave FRESH). A mutation from ANOTHER thread simply blocks on the lock until the section ends (ordered after the commit)."""
+        if getattr(_TL, "depth", 0) > 0: raise Refusal("authority mutation inside an irrevocable commit", code="SIM_AUTHORITY_MUTATION_DURING_IRREVOCABLE_COMMIT_HELD")
     def serialized(self, fn):
         """run a state change of a dependency (e.g. a rights evidence version) under the same coordinator"""
         with self._lock: return fn()
     def put_program(self, art):
+        self._guard_mutation()
         with self._lock: self._p[(art.ref_type, art.target_id)] = copy.deepcopy(art); self._bump()
     def put_ceiling(self, art):
+        self._guard_mutation()
         with self._lock: self._c[(art.ref_type, art.target_id)] = copy.deepcopy(art); self._bump()
     def mutate_program(self, ref, **kw):
         import dataclasses as dc
+        self._guard_mutation()
         with self._lock: k = (ref.ref_type, ref.target_id); self._p[k] = dc.replace(self._p[k], **kw); self._bump()
     def mutate_ceiling(self, pin, **kw):
         import dataclasses as dc
+        self._guard_mutation()
         with self._lock: k = (pin.ref_type, pin.target_id); self._c[k] = dc.replace(self._c[k], **kw); self._bump()
     def resolve(self, program_ref, ceiling_pin):
         with self._lock:

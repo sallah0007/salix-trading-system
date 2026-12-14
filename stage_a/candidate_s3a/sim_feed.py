@@ -5,9 +5,10 @@ Reproducible (fresh interpreter, repository root as the working directory, no te
   python -B -m stage_a.candidate_s3a.sim_feed run <DIR>        build, run the feed to the final cut, write the images, the witness and the EXTERNAL expectation
   python -B -m stage_a.candidate_s3a.sim_feed reopen <DIR>     a NEW process: verify the externally expected role set and witness, rebuild Composition+Gateway+route over COPIES, replay READ-ONLY by exact durable identity
 No caller-returned assembled Composition, no retained world between the two processes, no second Gateway, no supplied expected value used as an output."""
-import base64, copy, hashlib, json, os, sys, types
+import base64, copy, hashlib, json, os, struct, sys, types
 from ..errors import Refusal
 from ..core.tracker_core import TrackerCore
+from . import sim_authority as AU
 from ..storage.object_store import InMemoryObjectStore
 from ..storage.authority_class import SimulationStore
 from ..coordination.object_store_journal import ObjectStoreJournal
@@ -22,11 +23,19 @@ from .sim_route import PinLedger
 from .sim_fixtures import fx_r83_recording_policy as RP, fx_r81_fw_ml_matrix as MX
 
 NS = "NS-R86-FEED"
-ROLES7 = ("audit", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image
+ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
-OP = "o"; SNAP = 28
-TRANS = {("ledger", "sim-route/pin/"): R.pin_transition_ok, ("ledger", "sim-route/op/"): R.op_transition_ok}      # typed monotone transitions of the ONLY two mutable record families (never a global exemption)
+OP = "o"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
+def plan_transition_ok(old, new):
+    """`sim-feed/plan/*` (R87 witnessed per-operation plan): identity, steps and the authority epoch at start are FIXED; the three progress flags only move false -> true; identities are written once (empty -> full) and never change"""
+    try: o, n = json.loads(old), json.loads(new)
+    except ValueError: return False
+    if type(o) is not dict or type(n) is not dict or {k: v for k, v in o.items() if k not in ("progress", "identities")} != {k: v for k, v in n.items() if k not in ("progress", "identities")}: return False
+    if set(o.get("progress", {})) != set(n.get("progress", {})) or any(o["progress"][k] is True and n["progress"][k] is not True for k in o["progress"]): return False
+    return o.get("identities") in ({}, n.get("identities"))
+TRANS = {("ledger", "sim-route/pin/"): R.pin_transition_ok, ("ledger", "sim-route/op/"): R.op_transition_ok, ("ledger", "sim-feed/plan/"): plan_transition_ok}      # typed monotone transitions of the ONLY two mutable record families (never a global exemption)
 def _h(b): return hashlib.sha256(b).hexdigest()
+def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("ascii")
 def _refuse_admit(*a): raise Refusal("raw admission", code="SIM_FEED_RECORDING_MUST_NOT_ADMIT_HELD")
 def _mk(img):
     return R.restore_store(dict(img))
@@ -43,16 +52,17 @@ class Feed:
     def __init__(self, steps=STEPS): self.w = None; self.r = None; self.cuts = []; self.steps = steps; self.values = []
     def stores(self):
         w = self.w
-        return {"rows": w.a.rig.store._i, "outcomes": w.a.raws["B"], "core": w.c._j._s._i, "ledger": self.ledger_store, "audit": self.audit_store, "derived": self.derived_store, "issuer": self.issuer_store}
+        return {"rows": w.a.rig.store._i, "outcomes": w.a.raws["B"], "core": w.c._j._s._i, "ledger": self.ledger_store, "audit": self.audit_store, "derived": self.derived_store, "issuer": self.issuer_store, "authority": self.authority_store}
     def readers(self): return {n: R.inmemory_reader(s) for n, s in self.stores().items()}
     def images(self): return {n: {k: v[0] for k, v in s._d.items()} for n, s in self.stores().items()}
-    def witness(self, wid, prior=None, prior_bytes=None): return R.capture(self.readers(), witness_id=wid, namespace=NS, expected_roles=ROLES7, prior=prior, prior_bytes=prior_bytes, transitions=TRANS)
+    def witness(self, wid, prior=None, prior_bytes=None): return R.capture(self.readers(), witness_id=wid, namespace=NS, expected_roles=ROLES, prior=prior, prior_bytes=prior_bytes, transitions=TRANS)
     def cut(self, label):
         prior = self.cuts[-1] if self.cuts else None
         wit = self.witness("W-" + label, prior=prior[1] if prior else None, prior_bytes=prior[2] if prior else None); self.cuts.append((label, wit, copy.deepcopy(self.images()))); return wit
     @classmethod
     def new(cls, steps=STEPS):
-        f = cls(steps); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store = (InMemoryObjectStore() for _ in range(4))
+        f = cls(steps); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (InMemoryObjectStore() for _ in range(5))
+        w.auth = AU.DurableAuthority.bootstrap(f.authority_store, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port      # R87: the authority is the DURABLE source (its own role), never a re-minted in-memory object
         f.r = w.make("B", ledger_store=f.ledger_store); f.rec = f._recorder(); return f
     def _recorder(self): return REC.SimRecorder(_refuse_admit, {RP.POL.ref: RP.POL}, lambda i, t, at: True, derived_store=self.derived_store, audit_store=self.audit_store)
     def _approvals(self, d):
@@ -60,7 +70,7 @@ class Feed:
         return fid, (RP.ap("CALCULATE", 10, "C-R86", fid, source_view=sv, formula_version=fver), RP.ap("PERSIST_DERIVED", 10, "P-R86", fid, source_view=sv, formula_version=fver))
     def run(self, stages=None):
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
-        w, r = self.w, self.r; st = stages or (lambda label: None); out = []
+        w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); w.admit("P4", 1.0, 1.0, 5, "H4"); st("admitted%d" % i); d = r.derive(fence); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
@@ -75,18 +85,57 @@ class Feed:
         r.ledger.op_leg = watch
         try: o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=OP)
         finally: r.ledger.op_leg = ledger_op
-        self.out = o; self.status = dict(r.status)
+        self.out = o; self.status = dict(r.status); self._progress("consumed", self._identities())
         fid, approvals = self._approvals(d)
-        self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals); st("recorded")
-        self.issue(); st("issued")
+        self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals); self._progress("recorded"); st("recorded")
+        self.issue(); self._progress("issued"); st("issued")
         return o
-    def _fw_ids(self):
-        fs = self.w.o["B"][1].gateway.final_store; ident = {i.consumer_id: i for i, _ in fs.outcomes()}
+    # ---- R87 plan (witnessed, per operation, versioned; written BEFORE the first effect) ----
+    def plan(self):
+        got = self.ledger_store.get(PLAN_KEY)
+        if got is None: return None
+        try:
+            p = json.loads(got[0])
+            if type(p) is not dict or set(p) != {"version", "op", "steps", "authority", "progress", "identities"} or p["version"] != 1 or p["op"] != OP or set(p["progress"]) != {"consumed", "recorded", "issued"} or not all(type(v) is bool for v in p["progress"].values()): raise ValueError("plan")
+        except (ValueError, KeyError, TypeError) as e: raise Refusal(PLAN_KEY, code="SIM_FEED_PLAN_MALFORMED_HELD") from e
+        return p
+    def _plan_begin(self):
+        e = self.w.auth.evidence(); p = {"version": 1, "op": OP, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {"consumed": False, "recorded": False, "issued": False}, "identities": {}}
+        if not self.ledger_store.put_if_absent(PLAN_KEY, _dump(p)):
+            cur = self.plan()
+            if {k: v for k, v in cur.items() if k not in ("progress", "identities")} != {k: v for k, v in p.items() if k not in ("progress", "identities")}: raise Refusal(OP, code="SIM_FEED_PLAN_DIFFERS_HELD")
+        return self.plan()
+    def _progress(self, flag, identities=None):
+        for _ in range(8):
+            got = self.ledger_store.get(PLAN_KEY); p = self.plan()
+            if p["progress"][flag] and (identities is None or p["identities"] == identities): return p
+            p["progress"][flag] = True
+            if identities is not None: p["identities"] = identities
+            if self.ledger_store.put_if_match(PLAN_KEY, _dump(p), got[1]): return p
+        raise Refusal(OP, code="SIM_FEED_PLAN_STATE_RACE_HELD")
+    def _identities(self):
+        fs = self.w.o["B"][1].gateway.final_store; out = {}
+        for i, _ in fs.outcomes():
+            if i.consumer_id in ("FW", "ML"): out.setdefault(i.consumer_id, []).append("%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id))
+        return out
+    def _fw_ids(self, plan=None):
+        """FULL-identity resolution: the stored finals of THIS operation are selected by the plan's exact (consumer|scope|window) identity, never by consumer id alone (a second operation or scope must not shadow the first); without a plan a consumer id that maps to more than one identity is refused"""
+        fs = self.w.o["B"][1].gateway.final_store; plan = plan if plan is not None else self.plan(); allf = [i for i, _ in fs.outcomes()]; ident = {}
+        if plan is not None and plan["identities"]:
+            for kind, names in plan["identities"].items():
+                hit = [i for i in allf if "%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id) in names]
+                if len(hit) != len(names) or len(hit) != 1: raise Refusal(kind, code="SIM_FEED_FINAL_IDENTITY_NOT_UNIQUE_HELD")
+                ident[kind] = hit[0]
+        else:
+            for kind in ("FW", "ML"):
+                hit = [i for i in allf if i.consumer_id == kind]
+                if len(hit) > 1: raise Refusal(kind, code="SIM_FEED_AMBIGUOUS_CONSUMER_IDENTITY_HELD")
+                if hit: ident[kind] = hit[0]
         return fs, ident
     def _ml_h1(self):
         fs, ident = self._fw_ids(); pin = fs.pin_of(ident["ML"]); last = pin[-1] if pin else None
         return "H1_PRESENT" if isinstance(last, dict) and last.get("H1") else "SIM_FEED_ML_LEG_HAS_NO_H1_HELD"
-    def issue(self):
+    def issue(self, from_stored=False):
         """SYNTHETIC predictive issuance bound to the ACTUAL assembled FW and ML Bindings of this history (the refs are DERIVED from them, never a supplied pair). The ML leg of THIS assembly carries NO H1 (`Composition.deliver_ml` has no `consumer_h1` parameter), so the augmented adapter cannot lawfully resolve it: the typed edge is recorded, not hidden"""
         fs, ident = self._fw_ids(); fwb = self.out["FW"]; mlb = self.out["ML"].bindings[0] if hasattr(self.out["ML"], "bindings") else self.out["ML"]; ref = lambda n: FM.Ref("SIM_FEED", n.encode(), b"v", hashlib.sha256(n.encode() + FM.binding_digest(fwb).encode()).digest())
         ob = b"synthetic-predictive-output-r86"
@@ -110,30 +159,84 @@ class Feed:
         co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
         n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
-        n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.Time(20), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = A.SC.SimJointAuthority(); n.auth.put_program(A.B79.art()); n.auth.put_ceiling(A.B79.cart())
-        n.rights = lambda key, ff, av, asof: A.V.RightsEvidence("ALLOWED", 0, "rights-syn-1", None, 1); n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
+        n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.Time(20), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(_mk(images["authority"]), A.B79.art(), A.B79.cart())      # R87: rebuilt ONLY from the authority ROLE of the image (never re-minted as allowed)
+        n.rights = n.auth.rights_port; n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}      # the committed rows are READ from the rows role by their durable keys
         n.wire("B"); n.o["B"][1].gateway.final_store.recover()
-        f.ledger_store, f.audit_store, f.derived_store, f.issuer_store = (_mk(images[x]) for x in ("ledger", "audit", "derived", "issuer"))
+        f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (_mk(images[x]) for x in ("ledger", "audit", "derived", "issuer", "authority")); f.authority_store = n.auth._st
         f.r = n.make("B", ledger_store=f.ledger_store); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
-    def resume(self):
-        """RECOVER BY EXACT DURABLE IDENTITY after a cut at or after the first consumer effect (the saved operation exists): the pinned view, the saved operation and the stored finals are re-read; only what is NOT durable is completed (a missing leg, the recording, the issuance); a leg whose final is stored is NEVER re-decided and the recorder/issuer return their durable winners. Cuts BEFORE the first consumer effect are NOT resumable here (see the R86 document: a naive re-run double-effects or forks)"""
-        w, r = self.w, self.r; op = r.ledger.op_get(OP)
-        if op is None: raise Refusal(OP, code="SIM_FEED_NO_DURABLE_OPERATION_TO_RESUME_HELD")
-        d = r.pinned_view(op["key"]); v = r.rehydrate(d, op["row"], 1, OP); self.d, self.v, self.h = d, v, op["row"]; sn = MX.snap(w, SNAP)
-        self.out = r.use(d, v, 1, op["row"], snapshot=sn, kinds=("FW", "ML"), operation=OP); self.status = dict(r.status)
-        fid, approvals = self._approvals(d); self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals)
-        got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", "ret-r86")
-        if got is None: self.issue()
-        else: self.issued = got; self.fw_ml_edge = self._ml_h1()
-        return self.out
-    def replay(self):
-        """READ-ONLY replay by EXACT durable identity: the DECIDED view re-derived from its pins, the saved operation, both stored finals, the recorder's durable winner, the stored issuance. Returns (images unchanged, images before)"""
-        w, r = self.w, self.r; before = copy.deepcopy(self.images()); op = r.ledger.op_get(OP); h = op["row"]; d = r.pinned_view(op["key"]); v = r.rehydrate(d, h, 1, OP)
-        fs, ident = self._fw_ids(); self.out = {"FW": fs.outcome_for(ident["FW"]), "ML": types.SimpleNamespace(bindings=[fs.outcome_for(ident["ML"])])}; self.status = {k: ("REPLAY_STORED" if self.out[k] is not None else "MISSING") for k in self.out}; self.d, self.v, self.h = d, v, h
-        fid, approvals = self._approvals(d); self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals)      # the recorder's durable winner for the same content: a replay, not a second record
-        self.issued = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", "ret-r86"); self.fw_ml_edge = self._ml_h1()
-        return before == self.images(), before
+    def resume(self, current_authority):
+        """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
+        AU.require_current(self.w.auth.evidence(), current_authority)
+        w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0}
+        if plan is None: raise Refusal(OP, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
+        op = r.ledger.op_get(OP)
+        if op is None: self._resume_pipeline(plan, calls); op = r.ledger.op_get(OP)
+        if op is None or not op["complete"]:
+            d = r.pinned_view(op["key"]) if op is not None else self.d; h = op["row"] if op is not None else self.h
+            v = r.rehydrate(d, h, 1, OP) if op is not None else self.v; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); calls["use"] += 1
+            self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=OP); self.status = dict(r.status); op = r.ledger.op_get(OP)
+        self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
+        rd = self.read()
+        if rd["fields"].get("recorded") is None:
+            d = r.pinned_view(op["key"]); self.d = d; fid, approvals = self._approvals(d); calls["record"] += 1; self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals)
+        self._progress("recorded")
+        if self.read()["fields"].get("issuance") is None: calls["issue"] += 1; self._issue_from_store()
+        self._progress("issued"); return calls
+    def _resume_pipeline(self, plan, calls):
+        """cuts BEFORE the first consumer effect: continue the deterministic pipeline by durable predicates (committed row -> never re-recorded; accept/publish are idempotent); admission is idempotent by exact identity"""
+        w, r = self.w, self.r; calls["pipeline"] += 1; out = []
+        for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
+            prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
+            if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): continue                      # fully published already: never re-derived (a later admission would change what it sees)
+            w.admit(bar, x, y, av); w.admit("P4", 1.0, 1.0, 5, "H4"); d = r.derive(fence); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
+            h = r.reattach_row(d, i, v)
+            if h is None: h = r.record(i, d, v); calls["record"] += 1
+            r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
+        if not out or out[-1][0] != len(plan["steps"]) - 1:      # the LAST step was already published: its derivation is needed again only for the consumer use, and only after every admission (the original derived it after both)
+            i = len(plan["steps"]) - 1; fence = plan["steps"][i][4]; d = r.derive(fence); calls["derive"] += 1; v, _ = r.evaluate(d); h = r.reattach_row(d, i, v)
+            if h is None: raise Refusal(str(i), code="SIM_FEED_PUBLISHED_ROW_NOT_FOUND_HELD")
+            out.append((i, d, v, h))
+        self.d, self.v, self.h = out[-1][1:]
+        w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
+        self.sn = MX.snap(w, SNAP)
+    def _issue_from_store(self):
+        fs, ident = self._fw_ids(); op = self.r.ledger.op_get(OP)
+        self.out = {"FW": fs.outcome_for(ident["FW"]), "ML": types.SimpleNamespace(bindings=[fs.outcome_for(ident["ML"])])}; self.issue(from_stored=True)
+    def read(self, expected=None):
+        """PURE HISTORICAL READ (R87; the ONLY read API): no write, no approval claim, no evaluation, no fresh clock/snapshot, no issuance, even on partial or corrupt inputs. Never raises: -> {"status": COMPLETE_VERIFIED | INCOMPLETE | CORRUPT, "missing": [...], "problems": [...], "fields": {...}}. Needs NO authority evidence (clean historical replay stays possible when fresh authority is unavailable) and is NOT a Gateway decision. With `expected` (a dict of the SAME fields) every required field - values and status included - is compared."""
+        out = {"status": "INCOMPLETE", "missing": [], "problems": [], "fields": {}}; f = out["fields"]
+        try:
+            plan = self.plan(); r = self.r
+            if plan is None: out["missing"].append("plan")
+            else: f["plan_progress"] = dict(plan["progress"]); f["authority_at_plan"] = plan["authority"]
+            op = r.ledger.op_get(OP)
+            if op is None: out["missing"].append("operation")
+            else:
+                f["op"] = {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in op["legs"].items()}; f["op_complete"] = op["complete"]
+                if not op["complete"]: out["missing"].append("operation_complete")
+            if plan is not None and plan["identities"]:
+                fs, ident = self._fw_ids(plan); f["finals"] = {}
+                for kind in ("FW", "ML"):
+                    fin = fs.outcome_for(ident[kind]) if kind in ident else None
+                    if fin is None: out["missing"].append("final:" + kind); continue
+                    b = _entry_bits(fin); f["finals"][kind] = {"identity": "%s|%s|%s" % (ident[kind].consumer_id, ident[kind].scope, ident[kind].window_fence_id), "step": b.step_index, "bits": b.published_projection_bits.hex(), "value": struct.unpack(">d", b.published_projection_bits)[0]}
+            else: out["missing"].append("finals")
+            if op is not None:
+                d = r.pinned_view(op["key"]); fid = REC.SimRecorder.route_identity(r, d)[0]; got = self.rec.read_derived("XAUUSD", "H1", fid, 10)
+                f["recorded"] = None if got is None else [got[0], got[1]]
+                if got is None: out["missing"].append("recording")
+            got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", "ret-r86"); f["issuance"] = None if got is None else got.issuance_id
+            if got is None: out["missing"].append("issuance")
+            f["authority"] = {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}
+        except Refusal as e: out["status"] = "CORRUPT"; out["problems"].append(getattr(e, "code", "REFUSAL")); return out
+        except Exception as e: out["status"] = "CORRUPT"; out["problems"].append("UNEXPECTED_" + type(e).__name__); return out
+        if not out["missing"]: out["status"] = "COMPLETE_VERIFIED"
+        if expected is not None:
+            diff = sorted(k for k in expected if k != "status" and f.get(k) != expected[k])
+            if expected.get("status") not in (None, out["status"]): diff.append("status")
+            if diff: out["problems"].append("DIFFERS:" + ",".join(diff)); out["status"] = "CORRUPT" if out["status"] == "COMPLETE_VERIFIED" else out["status"]
+        return out
 
 def dump_images(images): return {n: {k: base64.b64encode(v).decode("ascii") for k, v in img.items()} for n, img in images.items()}
 def load_images(j): return {n: {k: base64.b64decode(v) for k, v in img.items()} for n, img in j.items()}
@@ -147,7 +250,7 @@ def main(argv):
     if cmd == "run":
         f = Feed.new(); f.run(stages=f.cut); wit = f.cut("final"); rep = f.report(); os.makedirs(d, exist_ok=True)
         json.dump(dump_images(f.images()), open(os.path.join(d, "images.json"), "w")); json.dump(witness_json(wit), open(os.path.join(d, "witness.json"), "w"))
-        json.dump({"namespace": NS, "roles": list(ROLES7), "witness_hash": wit.witness_hash, "report": rep}, open(os.path.join(d, "expected.json"), "w"), indent=1, sort_keys=True); print(json.dumps(rep, sort_keys=True)); return 0
+        json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": wit.witness_hash, "report": rep}, open(os.path.join(d, "expected.json"), "w"), indent=1, sort_keys=True); print(json.dumps(rep, sort_keys=True)); return 0
     exp = json.load(open(os.path.join(d, "expected.json"))); images = load_images(json.load(open(os.path.join(d, "images.json")))); wit = witness_load(json.load(open(os.path.join(d, "witness.json"))))
     ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
     f = ow.world; unchanged, before = f.replay(); f.cuts = []; rep = f.report(); same = {k: rep[k] for k in SAME} == {k: exp["report"][k] for k in SAME}

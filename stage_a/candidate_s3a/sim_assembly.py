@@ -184,9 +184,14 @@ class RouteWorld(Chain):
             """read-only owning lookup: the Gateway final store's stored outcome for this window identity (None when none is stored); never evaluates"""
             return co.gateway.final_store.outcome_for(FI(kind, ("M-" if kind == "FW" else "D-") + n, "XAUUSD", "W" + n))
         def row_projection(h): return self.rows.load(h).published_projection_bits
+        def pending_rows(): return [(k.rsplit("/", 1)[1], self.rows.load(k.rsplit("/", 1)[1])) for k in sorted(self.a.rig.store._i._d) if k.startswith("SIMULATION/pending-row/")]      # R87: the DURABLE pending rows (read only)
+        def adopt_row(h):
+            """R87 restart: continue the committed-row chain from an EXISTING durable row (predecessor of the next commit); never creates a row"""
+            if h in self.hashes: return
+            self.ph = h; self.hashes.append(h)
         def replay(kind, d, v, snapshot): return self.consume(tag, n, step, snapshot=snapshot, which=(kind.lower(),), pending=False)[kind.lower()]
         self.ledger = SR.PinLedger(ledger_store or SimulationStore(InMemoryObjectStore()))
-        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay, intent_fields=intent_fields, row_projection=row_projection, stored_outcome=stored_outcome))
+        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay, intent_fields=intent_fields, row_projection=row_projection, stored_outcome=stored_outcome, pending_rows=pending_rows, adopt_row=adopt_row))
     def go_route(self, steps=((("P1", 110.0, 3.0, 8, 20)),), tag="B"):
         """supplied raw observations -> Core (admit) -> route.derive -> evaluate -> record -> accept -> publish; leaves the world ready for route.use"""
         r = self.make(tag); out = []
