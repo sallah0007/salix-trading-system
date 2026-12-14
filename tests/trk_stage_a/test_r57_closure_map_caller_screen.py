@@ -111,8 +111,11 @@ class ProductionBinding(unittest.TestCase):
         return out, dyn
     def test_composition_is_never_constructed_and_the_pipeline_once_with_exactly_the_stated_keywords(self):
         out, dyn = self.sites()
-        self.assertEqual(out["Composition"], []); self.assertEqual(dyn, [])
-        self.assertEqual(out["TrackerPipeline"], [("stage_a/ops/separated_handlers.py", ["claims", "clock", "events", "journals", "simulation", "store"], 0, True)])
+        cand = lambda rows: [r for r in rows if r[0].startswith("stage_a/candidate_s3a/")]; prod = lambda rows: [r for r in rows if not r[0].startswith("stage_a/candidate_s3a/")]
+        self.assertEqual(prod(out["Composition"]), []); self.assertEqual(dyn, [])                                                                          # PRODUCTION code (every module outside the isolated candidate package) never constructs a Composition
+        self.assertEqual(prod(out["TrackerPipeline"]), [("stage_a/ops/separated_handlers.py", ["claims", "clock", "events", "journals", "simulation", "store"], 0, True)])
+        self.assertEqual([r[0] for r in cand(out["Composition"])], ["stage_a/candidate_s3a/sim_assembly.py", "stage_a/candidate_s3a/sim_feed.py"])        # R86: the ONLY other construction sites are the two opt-in SIM assemblies (isolated candidate package; no default module imports them; synthetic)
+        self.assertEqual([r[0] for r in cand(out["TrackerPipeline"])], ["stage_a/candidate_s3a/sim_fixtures/fx_fixtures.py"])                              # the vendored SYNTHETIC rig
     def test_the_constructed_pipeline_is_only_driven_through_accept(self):
         t = ast.parse(open(ROOT / "stage_a/ops/separated_handlers.py").read()); fn = next(n for n in ast.walk(t) if isinstance(n, ast.FunctionDef) and any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "TrackerPipeline" for c in ast.walk(n)))
         var = next(a.targets[0].id for a in ast.walk(fn) if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and getattr(a.value.func, "id", "") == "TrackerPipeline")

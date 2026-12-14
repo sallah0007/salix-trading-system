@@ -178,6 +178,12 @@ EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r85_recording_r
 EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r85_calc_evidence.py", "stage_a/tracker/typed_certification.py"])
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r85_c1_recompute.py")
 EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r85_receipt_shapes.py")
+# R86: ONE non-test opt-in SIM feed assembly (`sim_feed.py`, `sim_assembly.py`, vendored synthetic `sim_fixtures/`) over SEVEN store roles with a cold restart in a fresh process; the write interval serialized under the authority coordinator (conditional commit gate in the final stores); recording claims-first with digest-bound derived records; FW->ML refs derived from the actual FW binding; six literal VEC cases + setting-independent integer identity; C1 model run against a real Core (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_feed.py", "stage_a/candidate_s3a/sim_assembly.py", "stage_a/gateway/durable_final_store.py", "stage_a/gateway/v038.py", "tests/trk_stage_a/test_r86_write_interval.py", "tests/trk_stage_a/test_r86_fw_ml_join.py"])
+EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r86_feed.py")
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r86_recording_integrity.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r86_calc_controls.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r86_c1_real_core.py")
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
