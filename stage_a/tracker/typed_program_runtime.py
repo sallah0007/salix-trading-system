@@ -20,7 +20,7 @@ def certify_step_cover(manifest, *, resolve_step_classes, transition_class_of):
         try: c = transition_class_of(name, ref)
         except Exception as e: c = None; why.append("transition_class_of:%s" % type(e).__name__)
         if c is None: held = True; why.append("TRANSITION_CLASS_UNRESOLVED:%s" % name); continue
-        if c not in classes: return FAIL, why + ["TRANSITION_FOR_UNDECLARED_CLASS:%s" % name], {}
+        if type(c) is not str or c not in classes: return FAIL, why + ["TRANSITION_FOR_UNDECLARED_CLASS:%s" % name], {}
         if c in cover: return FAIL, why + ["CLASS_HAS_TWO_TRANSITIONS:%s" % c], {}
         cover[c] = (name, ref)
     if held: return HELD, why, {}
@@ -61,6 +61,19 @@ def typed_reference_step(manifest, *, tables, resolve_step_classes, transition_c
     return step
 
 CATEGORIES = ("boundary", "signed_zero", "subnormal", "overflow", "domain_failure")        # Parent GLOBAL BINARY64 RULES: 'golden vectors include boundary, signed-zero, subnormal, overflow and domain-failure cases'
+def _vector_copy(value):
+    """Detach plain vector data without invoking supplier copy hooks."""
+    if value is None or type(value) in (bool, int, float, str, bytes):
+        return value
+    if type(value) is dict:
+        return {_vector_copy(k): _vector_copy(v) for k, v in value.items()}
+    if type(value) is list:
+        return [_vector_copy(x) for x in value]
+    if type(value) is tuple:
+        return tuple(_vector_copy(x) for x in value)
+    raise TypeError("non-data vector member")
+
+
 def golden_vector_gate(vectors, impl_a, impl_b):
     """vectors: list of {id, category, inputs, expect}; expect = ("OK", bytes) canonical bits, or ("REFUSE", code). Each implementation takes `inputs` and returns bytes or raises Refusal(code). Both must match the expectation BIT-EXACTLY. HELD unless all five categories are present and the two
     implementations are distinct function objects with distinct code objects (an IDENTITY check only: it cannot prove independent authorship). Returns (status, reasons)."""
@@ -68,12 +81,19 @@ def golden_vector_gate(vectors, impl_a, impl_b):
     if not callable(impl_a) or not callable(impl_b): return HELD, ["IMPLEMENTATION_MISSING"]
     ca, cb = getattr(impl_a, "__code__", None), getattr(impl_b, "__code__", None)
     if impl_a is impl_b or ca is None or cb is None or ca is cb: return HELD, ["IMPLEMENTATIONS_NOT_DISTINCT"]
-    if not isinstance(vectors, (list, tuple)) or not vectors: return HELD, ["VECTORS_ABSENT"]
+    if vectors is None: return HELD, ["VECTORS_ABSENT"]
+    if type(vectors) not in (list, tuple): return FAIL, ["VECTOR_MALFORMED"]
+    try:
+        vectors = _vector_copy(vectors)
+    except (TypeError, RuntimeError):
+        return FAIL, ["VECTOR_MALFORMED"]
+    if not vectors: return HELD, ["VECTORS_ABSENT"]
     seen = set()
     for v in vectors:
         if not (isinstance(v, dict) and set(v) == {"id", "category", "inputs", "expect"}): return FAIL, ["VECTOR_MALFORMED"]
+        if type(v["category"]) is not str or not v["category"]: return FAIL, ["VECTOR_MALFORMED"]
         e = v["expect"]
-        if not (isinstance(e, tuple) and len(e) == 2 and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % v.get("id")]
+        if not (type(e) is tuple and len(e) == 2 and type(e[0]) is str and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % (v["id"],)]
         seen.add(v["category"])
     if not set(CATEGORIES) <= seen: return HELD, ["CATEGORIES_MISSING:" + ",".join(c for c in CATEGORIES if c not in seen)]
     for tag, impl in (("A", impl_a), ("B", impl_b)):
@@ -81,5 +101,5 @@ def golden_vector_gate(vectors, impl_a, impl_b):
             try: got = ("OK", impl(_snap(v["inputs"])))
             except Refusal as r: got = ("REFUSE", r.code)
             except Exception as ex: got = ("RAISED", type(ex).__name__)
-            if got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, v["id"]))
+            if type(got[1]) is not type(v["expect"][1]) or got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, v["id"]))
     return (FAIL, why) if why else (PASS, [])

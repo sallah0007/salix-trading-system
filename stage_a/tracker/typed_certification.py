@@ -1,7 +1,6 @@
 """R56: OPTIONAL SUPPLIED typed CERTIFICATION seam for the EXISTING Tracker intake route (Parent V1.2 s27 'CERTIFICATION' stage and s28 GENERIC PROGRAM CERTIFICATION; native-export anchors, not ordinals). It is NOT a second registration path or lifecycle object: `TrackerPipeline` calls it at its existing CERTIFICATION stage, BEFORE materialization, and a non-PASS result refuses there (no claim consumed beyond the existing reserve, no materialization, no acceptance).
 It is bound to the SAME exact typed manifest the existing `TypedManifestBinding` maps/loads/re-verifies for the accepted expression manifest. Every certification input is a SUPPLIED port: schema/program compatibility, step-class resolution, transition class, classifier and projection outputs, invariant typecheck, supported operator set, refit and Health definitions, golden vectors and the two evaluator implementations.
 No grammar, opcode, code table, step class, classifier, projection, vector, profile or default is defined here. A missing/unanswering port is HELD (INSUFFICIENT_EVIDENCE), a false/mismatching answer FAILs; neither is ever read as PASS. A PASS is a FUNCTION-IDENTITY result over SUPPLIED inputs: it does NOT show independent authorship of the two implementations, that the supplied inputs are the governed source instances, or 'no arbitrary code / no undeclared I/O' (Python callables cannot prove it), and `qualified` is always False. Candidate/SIM; clears no gate."""
-import copy
 from dataclasses import dataclass
 from typing import Tuple
 from ..errors import Refusal
@@ -34,7 +33,7 @@ def _subset(ports, name, label, declared, *a):
     try: got = list(got)
     except TypeError: return HELD, "ANSWER_NOT_ITERABLE"
     if declared is None: return HELD, "DECLARED_SET_UNRESOLVED"
-    bad = [x for x in got if x not in declared]
+    bad = [x for x in got if (label == "CLASSES" and type(x) is not str) or x not in declared]
     return (FAIL, "UNDECLARED_" + label + ":" + ",".join(sorted(map(str, bad)))) if bad else (PASS, "")
 def certify_typed_manifest(typed_hash, manifest, ports):
     ck = []
@@ -44,12 +43,14 @@ def certify_typed_manifest(typed_hash, manifest, ports):
     rsc, unresolved = ports.get("resolve_step_classes"), None
     if not callable(rsc): raw, unresolved = None, "PORT_MISSING"
     else:
-        try: raw = copy.deepcopy(rsc(manifest.step_class_set_ref))
+        try: raw = rsc(manifest.step_class_set_ref)
         except Exception as e: raw, unresolved = None, "PORT_RAISED:" + type(e).__name__
-    try: classes = None if raw is None else list(raw)
-    except TypeError: classes = None
+    try: classes = None if raw is None else tuple(raw)
+    except TypeError: classes = ()
+    except Exception as e:
+        raw, classes, unresolved = None, None, "PORT_RAISED:" + type(e).__name__
     if callable(ports.get("transition_class_of")) and (raw is not None or unresolved is None):
-        st, why, _ = certify_step_cover(manifest, resolve_step_classes=lambda ref: copy.deepcopy(raw), transition_class_of=ports["transition_class_of"]); put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", st, ";".join(why))
+        st, why, _ = certify_step_cover(manifest, resolve_step_classes=lambda ref: classes, transition_class_of=ports["transition_class_of"]); put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", st, ";".join(why))
     else: put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", HELD, unresolved or "PORT_MISSING")
     put("STEP_CLASSIFIER_RETURNS_ONLY_DECLARED_CLASSES", *_subset(ports, "classifier_outputs", "CLASSES", classes, manifest.step_classifier_ref))
     proj = ports.get("declared_projections")
@@ -69,7 +70,7 @@ def certify_typed_manifest(typed_hash, manifest, ports):
         else:
             bound = [getattr(x, "manifest_hash", None) for x in (a, b)]
             if any(x is None for x in bound): put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", HELD, "IMPLEMENTATION_NOT_DECLARED_BOUND_TO_A_MANIFEST_HASH")
-            elif any(x != typed_hash for x in bound): put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", FAIL, "IMPLEMENTATION_BOUND_TO_ANOTHER_MANIFEST")        # 'same frozen manifest/programs/inputs'
+            elif any(type(x) is not str or x != typed_hash for x in bound): put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", FAIL, "IMPLEMENTATION_BOUND_TO_ANOTHER_MANIFEST")        # 'same frozen manifest/programs/inputs'
             else: s, w = golden_vector_gate(vec, a, b); put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", s, ";".join(w))
     status = FAIL if any(c[1] == FAIL for c in ck) else HELD if any(c[1] == HELD for c in ck) else PASS
     h = domain_hash(DOMAIN, canonical_bytes({"typed_manifest_hash": typed_hash, "status": status, "checks": [list(c) for c in ck]}))

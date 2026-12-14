@@ -85,6 +85,7 @@ SUBPARTS_OVERRIDE = {
 }
 EXTRA_PATHS = {"D11": ["stage_a/gateway/v038.py", "tests/trk_stage_a/test_r56_neutral_package_authority.py", "tests/trk_stage_a/test_r50_h1_augmented.py", "tests/trk_stage_a/test_r42_consumer_path.py"]}
 EXTRA_PATHS.update({
+"TR-09": ["stage_a/tracker/typed_certification.py", "stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r56_typed_certification.py", "tests/trk_stage_a/test_r56_typed_program_runtime.py"],
 "B11": ["stage_a/tracker/status_decoder.py", "stage_a/tracker/sim_publication_path.py",
         "tests/trk_stage_a/test_r36_status_decoder.py", "tests/trk_stage_a/test_r37_sim_publication_path.py",
         "tests/trk_stage_a/mutation_sweep_r62_exact_widths.py"],
