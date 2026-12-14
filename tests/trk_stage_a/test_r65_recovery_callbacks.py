@@ -44,4 +44,15 @@ class Cold(unittest.TestCase):
     def test_a_replayed_restore_attempt_after_a_blocked_one_does_not_inherit_health(self):
         c2, co2, r2 = self.restart(series_hash=lambda x: mock.ANY); self.blocked(co2, r2, "x")
         r3 = co2.recover_publication(self.fkB, stored_inputs=self.si(series_hash=lambda x: mock.ANY)); self.blocked(co2, r3, "y")                  # a second blocked observation stays blocked
+    def test_a_callback_that_turns_invalid_after_restore_blocks_through_maintenance_and_delivery(self):
+        """The restored basis registers the SAME callables; one that turns invalid later (ANY / Liar / raising / None) is RECORDED_NOT_PASS and blocks FW and ML; the clean twin keeps delivering."""
+        for tag, bad in (("ok", None), ("any", lambda x: mock.ANY), ("liar", lambda x: Liar(H(x))), ("raise", boom), ("none", lambda x: None)):
+            with self.subTest(tag=tag):
+                self.setUp(); state = {"bad": False}
+                def sh(x, bad=bad, state=state): return bad(x) if state["bad"] else H(x)
+                c2, co2, r2 = self.restart(series_hash=sh); self.assertIn(("stored_basis", "RESTORED_FROM_STORED_SEGMENTS", "VERIFIED_STORED_EQUALS_RECOMPUTED"), r2.steps)
+                co2.register_stored_maintenance(r2); state["bad"] = bad is not None
+                o = co2.run_maintenance([(self.fkB.key(), "SCHEDULED")], now=13, max_age=50, max_items=4)
+                if bad is None: self.assertNotEqual([x[2] for x in o], ["RECORDED_NOT_PASS"]); kw = dict(binding=self.bB, now=14, ref=R("hl"), resolved_at=13, tables=T); self.assertIsInstance(co2.deliver("q0", FI("FW", "M-q0", "XAUUSD", "W1"), self.eB, I, I, 3, 20, r2, **kw), G.Binding)          # delivery AFTER the maintenance time (the fixture's own now=12 predates it)
+                else: self.assertEqual([x[2] for x in o], ["RECORDED_NOT_PASS"]); self.blocked(co2, r2, "q" + tag)
 if __name__ == "__main__": unittest.main()
