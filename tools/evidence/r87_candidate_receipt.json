@@ -614,18 +614,18 @@
   "tests/trk_stage_a/test_r87_c1_four_routes.py": "c01e45d0d80162d2e9b5c3370fc019298b875b6a5360005df2e53ea5cb59469b",
   "tests/trk_stage_a/test_r87_feed_matrix.py": "ace4d7f02aa9a0e54e8834e3169ad65c4d262238045093246cdadba9c3128207",
   "tests/trk_stage_a/test_r87_feed_resume.py": "99fda683133a5d5cf5f18f15d05b4957504f01ed6258737affc71eec344b7d6f",
-  "tests/trk_stage_a/test_r87_fw_ml_connected.py": "028786af5f5c557703230c3da162d5765838b4d92d5d914d92c0bb60a2bb8628",
+  "tests/trk_stage_a/test_r87_fw_ml_connected.py": "9ab8c330826b6e87a7615efa0bfd1b27107f8ed2e8b585aad834799a5add2b8c",
   "tests/trk_stage_a/test_r87_journal_chain.py": "b69a8b2f591beeb4a21e562abb31995cf11ec617e6aed14ad8a09971589f2328",
   "tests/trk_stage_a/test_r87_restore_factory.py": "0e29a2d6c105fae6c6a4df41f79e3a067074bf1d7fd9cd3fcd40e4ef4796dd1a"
  },
- "head": "34f64d0a122bb60951b40071ed22042997607217",
+ "head": "47c0920671ccffc77b21f7570f9e835f0e32b84e",
  "junit_counts": {
   "errors": 0,
   "failures": 0,
   "skipped": 0,
-  "tests": 475
+  "tests": 461
  },
- "junit_sha256": "4ae5893239cb15413b13751e433f5e0adbeed962a61f06b99216ce1a0ef8a038",
+ "junit_sha256": "d3248ec0e2f64ece87772cd81c0daa43a18aaf8e1be08696e9a577836cfa2e59",
  "kind": "R70_CANDIDATE_RECEIPT",
  "test_files": [
   "tests/trk_stage_a/test_r56_typed_certification.py",
