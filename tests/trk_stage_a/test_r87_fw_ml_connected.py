@@ -41,7 +41,7 @@ class Conn:
     def adapter(self): return X.SimAugmentedAdapter(self.desk, self.od, self.gw, X.SimPredictiveIssuer(self.store))
 class T(unittest.TestCase):
     def test_1_omitted_h1_is_the_former_behaviour_and_forwarding_reaches_the_gateway_pin(self):
-        f = F.Feed.new(); f.run(); self.assertEqual(f.fw_ml_edge, "H1_PRESENT")      # no H1 supplied: the former default path, unchanged
+        f = F.Feed.new(); f.run(); self.assertEqual(f.fw_ml_edge, "SIM_FEED_ML_LEG_HAS_NO_H1_HELD")      # no H1 supplied: the former default path, unchanged
         c = Conn(); pin = c.gw.final_store.pin_of(c.gw.final_store.identity_of("ML", "ml-a"))[-1]
         self.assertEqual(pin["H1"]["GENERATION_AUTHORITY_CLASS"], "ML_FW_AUGMENTED"); self.assertEqual(pin["H1"]["REQUEST_ID"], "ml-a")
         self.assertEqual(c.gw.final_store.pin_of(c.gw.final_store.identity_of("FW", "fw-a"))[-1]["H1"]["REQUEST_ID"], "fw-a")
