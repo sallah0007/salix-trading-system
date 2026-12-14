@@ -97,7 +97,7 @@ This static screen includes partial callers, simulation paths and documentary to
 
 | Row | Caller class | Code paths | Dependency (map text) |
 | --- | --- | --- | --- |
-| B01 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py ; stage_a/tracker/sim_value_chain.py | INPUT/DECISION: per-object wire layout of the observation (D13); then wire admit_observation into the pipeline &#124; WIRING: every symbol the row names has NO call of that na... |
+| B01 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/candidate_s3a/sim_chain.py ; stage_a/core/tracker_core.py ; stage_a/tracker/sim_va... | INPUT/DECISION: per-object wire layout of the observation (D13); then wire admit_observation into the pipeline &#124; WIRING: every symbol the row names has NO call of that na... |
 | B02 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/core/time_family.py ; stage_a/tracker/snapshot_carrier.py | INPUT/DECISION: watermark source and registry/calendar instance; resolve_and_bind has no caller outside tests &#124; WIRING: some modules have a static call site under an unbo... |
 | B03 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/registry_semantics.py ; stage_a/tracker/snapshot_binding.py ; stage_a/trac... | INPUT/DECISION: seven held snapshot field instances and manifest bytes (carried as explicit held inputs, authoritative=False) &#124; WIRING: some modules have a static call si... |
 | B05 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py ; stage_a/tracker/epoch_reresolution.py | INPUT/DECISION: none outstanding: Owner reservation recorded 8 Dec from frozen Master s6; any irreversible downgrade stays unapproved &#124; WIRING: every symbol the row names... |
