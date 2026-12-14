@@ -32,9 +32,9 @@ class FeedProcess(unittest.TestCase):
         self.assertEqual(hashlib.sha256(open(os.path.join(self.d, "images.json"), "rb").read()).hexdigest(), before)
     def test_3_a_tampered_image_a_missing_role_and_a_foreign_witness_are_refused_by_the_new_process(self):
         import shutil, base64
-        t = tempfile.mkdtemp(); [shutil.copy(os.path.join(self.d, n), t) for n in os.listdir(self.d)]; im = json.load(open(os.path.join(t, "images.json")))
+        t = tempfile.mkdtemp(); [shutil.copy(os.path.join(self.d, n), t) for n in os.listdir(self.d) if os.path.isfile(os.path.join(self.d, n))]; im = json.load(open(os.path.join(t, "images.json")))
         k = sorted(im["outcomes"])[0]; im["outcomes"][k] = base64.b64encode(base64.b64decode(im["outcomes"][k]) + b" ").decode(); json.dump(im, open(os.path.join(t, "images.json"), "w")); p = cmd("reopen", t); self.assertNotEqual(p.returncode, 0); self.assertIn("CAND_", p.stderr)
-        t2 = tempfile.mkdtemp(); [shutil.copy(os.path.join(self.d, n), t2) for n in os.listdir(self.d)]; im = json.load(open(os.path.join(t2, "images.json"))); del im["issuer"]; json.dump(im, open(os.path.join(t2, "images.json"), "w")); p = cmd("reopen", t2); self.assertNotEqual(p.returncode, 0); self.assertIn("CAND_", p.stderr)
+        t2 = tempfile.mkdtemp(); [shutil.copy(os.path.join(self.d, n), t2) for n in os.listdir(self.d) if os.path.isfile(os.path.join(self.d, n))]; im = json.load(open(os.path.join(t2, "images.json"))); del im["issuer"]; json.dump(im, open(os.path.join(t2, "images.json"), "w")); p = cmd("reopen", t2); self.assertNotEqual(p.returncode, 0); self.assertIn("CAND_", p.stderr)
     def test_4_no_test_framework_module_is_imported_by_the_assembly_the_feed_or_the_vendored_fixtures(self):
         root = os.path.join(REPO, "stage_a", "candidate_s3a"); files = [os.path.join(root, "sim_feed.py"), os.path.join(root, "sim_assembly.py")] + [os.path.join(root, "sim_fixtures", n) for n in os.listdir(os.path.join(root, "sim_fixtures")) if n.endswith(".py")]
         self.assertGreater(len(files), 20)

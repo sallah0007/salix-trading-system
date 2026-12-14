@@ -253,13 +253,17 @@ def main(argv):
     if cmd == "run":
         f = Feed.new(); f.run(stages=f.cut); wit = f.cut("final"); rep = f.report(); os.makedirs(d, exist_ok=True)
         json.dump(dump_images(f.images()), open(os.path.join(d, "images.json"), "w")); json.dump(witness_json(wit), open(os.path.join(d, "witness.json"), "w")); rd = f.read()
-        json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": wit.witness_hash, "report": rep, "read": rd}, open(os.path.join(d, "expected.json"), "w"), indent=1, sort_keys=True); print(json.dumps(rep, sort_keys=True)); return 0
+        json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": wit.witness_hash, "report": rep, "read": rd}, open(os.path.join(d, "expected.json"), "w"), indent=1, sort_keys=True)
+        for label, w_, img_ in f.cuts:      # every interruption point is a self-contained directory a fresh process can reopen / resume
+            cd = os.path.join(d, "cut_" + label); os.makedirs(cd, exist_ok=True); json.dump(dump_images(img_), open(os.path.join(cd, "images.json"), "w")); json.dump(witness_json(w_), open(os.path.join(cd, "witness.json"), "w"))
+            json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": w_.witness_hash, "report": None, "read": None}, open(os.path.join(cd, "expected.json"), "w"), indent=1, sort_keys=True)
+        print(json.dumps(rep, sort_keys=True)); return 0
     exp = json.load(open(os.path.join(d, "expected.json"))); images = load_images(json.load(open(os.path.join(d, "images.json")))); wit = witness_load(json.load(open(os.path.join(d, "witness.json"))))
     ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
     f = ow.world; before = copy.deepcopy(f.images())
     if cmd == "reopen":
-        rd = f.read(expected=exp["read"]["fields"] | {"status": exp["read"]["status"]}); unchanged = before == f.images()
-        print(json.dumps({"opened": ow.mode, "witness_hash": ow.witness_hash, "read_status": rd["status"], "problems": rd["problems"], "missing": rd["missing"], "images_byte_identical_after_read": unchanged, "roles": {n: len(i) for n, i in sorted(f.images().items())}}, sort_keys=True)); return 0 if (unchanged and rd["status"] == "COMPLETE_VERIFIED") else 1
+        rd = f.read(expected=None if exp["read"] is None else exp["read"]["fields"] | {"status": exp["read"]["status"]}); unchanged = before == f.images()
+        print(json.dumps({"opened": ow.mode, "witness_hash": ow.witness_hash, "read_status": rd["status"], "problems": rd["problems"], "missing": rd["missing"], "images_byte_identical_after_read": unchanged, "roles": {n: len(i) for n, i in sorted(f.images().items())}}, sort_keys=True)); return 0 if (unchanged and rd["status"] != "CORRUPT" and (exp["read"] is None or rd["status"] == "COMPLETE_VERIFIED")) else 1
     try: ev = AU.AuthorityEvidence(int(argv[4]), argv[5]); calls = f.resume(ev)
     except Refusal as e: print(json.dumps({"resumed": False, "code": e.code})); return 1
     os.makedirs(argv[3], exist_ok=True); json.dump(dump_images(f.images()), open(os.path.join(argv[3], "images.json"), "w")); rd = f.read(); print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"]}, sort_keys=True)); return 0 if rd["status"] == "COMPLETE_VERIFIED" else 1
