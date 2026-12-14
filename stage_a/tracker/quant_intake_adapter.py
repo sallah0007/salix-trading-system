@@ -333,6 +333,8 @@ def _check_fitting_manifests(pkg, m, source, fail, order_access_of=None):
         if m.instrument not in iset: fail("FITTING_MANIFEST", "FITTING_MANIFEST_INSTRUMENT_NOT_IN_FITTING_SET"); continue
         if not all(isinstance(rec[k], str) for k in ("attempt_identity", "code_formula_hash")): fail("FITTING_MANIFEST", "FITTING_MANIFEST_MALFORMED:identity"); continue
 
+_PINNED_AT_ORDER = ("REQUEST_SCHEMA_VERSION", "CANDIDATE_IDENTITY", "EXPECTED_DELIVERY_CONTRACT", "OUTCOME_INFORMATION_ACCESS", "RESEARCH_FAMILY_REFERENCE")
+
 def _check_order_local_contract(pkg, source, fail):
     """R56 Root247 (Binding p97-99 / News Hub V2 p80-89 at the normal Tracker->Composer dependency): through an OPTIONAL SUPPLIED readback `source(order_id) -> dict` (the ORDER's own stored constraints, e.g. ClaimService.verified_order(order_id).constraints), the applicable consumer-local contract fields carried by the package's request record (TEMPORAL_EVIDENCE_CONTRACT, VINTAGE_MODE, ALLOWED_INPUTS, FORBIDDEN_INPUTS, CAUSAL_FEATURE_AVAILABILITY, SCOPE, CAUSAL_BOUNDARY_DECISION_T, in whatever plain / FW_LOCAL: / ML_LOCAL: shape the order stored them) must equal the ORDER's by canonical bytes. The ORDER is authoritative: a stored field the record omits, differs on, or a local field the order never bound is a REQUEST_RECORD failure; an unreadable/malformed readback HOLDS (fail closed). No field value grammar is invented: ALLOWED_INPUTS etc. are compared as opaque supplied values; relating ALLOWED_INPUTS to the manifest's input identities needs the source-owned value grammar and stays held."""
     from ..composer.order_authority import local_family
@@ -351,6 +353,11 @@ def _check_order_local_contract(pkg, source, fail):
         if k not in rr: fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_OMITS:" + k)
         elif not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_DIFFERS:" + k)
     for k in sorted(k for k in rr if type(k) is str and local_family(k) and k not in oc): fail("REQUEST_RECORD", "ORDER_LOCAL_CONTRACT_DIFFERS:" + k)      # a local field (or another consumer's) the order never bound
+    for k in _PINNED_AT_ORDER:      # R81 F03/F04: the fields the order bound at creation and the build gate restates (`BUILD_BOUND` and the schema version), compared ONLY where the order stored them (a legacy order without them creates no key and is unchanged); a contradiction or another TYPE is a defect before any effect
+        if k not in oc or k not in rr: continue                                                    # an omission is not a contradiction: existing records that never restate a pinned field are unchanged (the schema version itself is mandatory in the record: `request_record`)
+        if not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)
+    bo = pkg.build_output
+    if type(bo) is dict and "REQUEST_SCHEMA_VERSION" in bo and "REQUEST_SCHEMA_VERSION" in oc and not same(bo["REQUEST_SCHEMA_VERSION"], oc["REQUEST_SCHEMA_VERSION"]): fail("BUILD_OUTPUT", "ORDER_PINNED_BUILD_OUTPUT_SCHEMA_VERSION_DIFFERS")      # the OUTPUT copy is required to agree only when it exists (s27 group 2 token); no key is created in an output that lacks it
 
 def admit(pkg: BuildPackage, *, accepted_fit_generations: dict, conformance=None, producer_authority=None, ancestry_resolver=None, input_resolver=None, fitting_source=None, upstream_metadata_source=None, order_access_of=None, permitted_contract_source=None, order_contract_of=None) -> Admission:
     """Pure admissibility + identification (no journal effects)."""
