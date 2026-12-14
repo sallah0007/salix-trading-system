@@ -1,7 +1,7 @@
 """R56: OPTIONAL SUPPLIED typed CERTIFICATION seam for the EXISTING Tracker intake route (Parent V1.2 s27 'CERTIFICATION' stage and s28 GENERIC PROGRAM CERTIFICATION; native-export anchors, not ordinals). It is NOT a second registration path or lifecycle object: `TrackerPipeline` calls it at its existing CERTIFICATION stage, BEFORE materialization, and a non-PASS result refuses there (no claim consumed beyond the existing reserve, no materialization, no acceptance).
 It is bound to the SAME exact typed manifest the existing `TypedManifestBinding` maps/loads/re-verifies for the accepted expression manifest. Every certification input is a SUPPLIED port: schema/program compatibility, step-class resolution, transition class, classifier and projection outputs, invariant typecheck, supported operator set, refit and Health definitions, golden vectors and the two evaluator implementations.
 No grammar, opcode, code table, step class, classifier, projection, vector, profile or default is defined here. A missing/unanswering port is HELD (INSUFFICIENT_EVIDENCE), a false/mismatching answer FAILs; neither is ever read as PASS. A PASS is a FUNCTION-IDENTITY result over SUPPLIED inputs: it does NOT show independent authorship of the two implementations, that the supplied inputs are the governed source instances, or 'no arbitrary code / no undeclared I/O' (Python callables cannot prove it), and `qualified` is always False. Candidate/SIM; clears no gate."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Tuple
 from ..errors import Refusal
 from ..storage.byte_primitives import canonical_bytes, domain_hash
@@ -13,6 +13,7 @@ LIMITS = (("IMPLEMENTATION_INDEPENDENCE", "IDENTITY_CHECK_ONLY_NOT_INDEPENDENT_A
 @dataclass(frozen=True)
 class TypedCertification:
     status: str; checks: Tuple[Tuple[str, str, str], ...]; typed_manifest_hash: str; cert_hash: str; qualified: bool = False; limits: Tuple[Tuple[str, str], ...] = LIMITS
+    expression_manifest_hash: str = ""
     @property
     def reasons(self): return tuple("%s:%s:%s" % c for c in self.checks if c[1] != PASS)
 def _ask(ports, name, *a):
@@ -84,5 +85,9 @@ def typed_certification_port(binding, ports):
         except Refusal as e:
             held = e.code.endswith("_HELD") or e.code == "TYPED_MANIFEST_NOT_PERSISTED"
             return TypedCertification(HELD if held else FAIL, (("TYPED_MANIFEST_MAPPED_PERSISTED_REVERIFIED", HELD if held else FAIL, e.code),), "", domain_hash(DOMAIN, canonical_bytes({"e": str(e.code)})))
-        return certify_typed_manifest(th, m, ports)
+        result = certify_typed_manifest(th, m, ports)
+        body = dict(expression_manifest_hash=expression_manifest_hash, typed_manifest_hash=th,
+                    status=result.status, checks=result.checks)
+        return replace(result, expression_manifest_hash=expression_manifest_hash,
+                       cert_hash=domain_hash(DOMAIN, canonical_bytes(body)))
     return cert

@@ -265,11 +265,26 @@ class TrackerPipeline:
             return o
         tc = None
         if self._typed_cert is not None:                       # s27 CERTIFICATION on the SAME exact typed manifest, BEFORE materialization; HELD or FAIL refuses here
-            try: tc = self._typed_cert(manifest_hash(manifest))
-            except Exception as e: tc = None; tcode = "TYPED_CERTIFICATION_PORT_RAISED:" + type(e).__name__
-            else: tcode = None
-            if tcode is not None or getattr(tc, "status", None) != "PASS":
-                o = self._reject(pkg, adm, "CERTIFICATION", claim_id, [("TYPED_CERTIFICATION", tcode)] if tcode else ([("TYPED_CERTIFICATION", r) for r in getattr(tc, "reasons", ())] or [("TYPED_CERTIFICATION", "RESULT_NOT_PASS")]))
+            from .typed_certification import TypedCertification
+            from .verification.independent_typed_receipt import matches_typed_pass
+            expression = manifest_hash(manifest)
+            try:
+                tc = self._typed_cert(expression)
+            except Exception:
+                tc = None
+                tcode = "TYPED_CERTIFICATION_PORT_RAISED"
+            else:
+                tcode = None
+                if type(tc) is not TypedCertification or type(tc.status) is not str:
+                    tc, tcode = None, "TYPED_CERTIFICATION_INVALID_RESULT"
+                elif tc.status == "PASS" and not matches_typed_pass(tc, expression, tc.typed_manifest_hash):
+                    tc, tcode = None, "TYPED_CERTIFICATION_RECEIPT_MISMATCH"
+            if tcode is not None or tc.status != "PASS":
+                try:
+                    reasons = [tcode] if tcode else tc.reasons or ["RESULT_NOT_PASS"]
+                except Exception:
+                    reasons = ["TYPED_CERTIFICATION_INVALID_RESULT"]
+                o = self._reject(pkg, adm, "CERTIFICATION", claim_id, [("TYPED_CERTIFICATION", r) for r in reasons])
                 o.certification, o.typed_certification = cert, tc
                 return o
 

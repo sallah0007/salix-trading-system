@@ -6,6 +6,7 @@ SUPPLIED (held when unbound; nothing defaulted or invented): `reference_step(pri
 inputs as {"declared": [(ref, hash, value), ...]} (None => INSUFFICIENT_EVIDENCE, never PASS) and `input_symbols` = the SUPPLIED symbol -> declared-input-index mapping from which the evaluation values are derived (None = held = INSUFFICIENT_EVIDENCE; never guessed); `recompute_row_hash(row)` = the independent row hash. LIMIT: this layer cannot recompute an input VALUE's hash (the input-hash rule is
 not defined here), so it binds inputs by the declared (ref, hash) pairs the resolver echoes, and states that limit in the result subject."""
 import hashlib, math, struct
+from .independent_typed_receipt import matches_typed_pass
 from .verification_result import _issue_result, PASS, FAIL, INSUFFICIENT_EVIDENCE
 
 SCOPE_ROW_STEP = "COMPONENT_ROW_STEP_V1"
@@ -104,10 +105,14 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
         eo = getattr(typed_manifest_check, "expression_of", None)
         if typed_manifest_check is None or not callable(eo): tcw = "NO_TYPED_MANIFEST_BINDING_TO_CERTIFY_AGAINST"
         else:
-            try: r = typed_certification(eo(row)); tcs, tcw = getattr(r, "status", None), ";".join(getattr(r, "reasons", ()))[:200]
+            try:
+                expression = eo(row)
+                r = typed_certification(expression)
+                tcs, tcw = getattr(r, "status", None), ";".join(getattr(r, "reasons", ()))[:200]
             except Exception as e: tcs, tcw = "HELD", "typed_certification:%s" % type(e).__name__
-            if tcs not in ("PASS", "FAIL", "HELD"): tcs, tcw = "HELD", "RESULT_NOT_A_CERTIFICATION_STATUS"
-            if tcs == "PASS" and getattr(r, "typed_manifest_hash", None) != th_a: tcs, tcw = "FAIL", "CERTIFICATION_NOT_FOR_THIS_ROWS_TYPED_MANIFEST"
+            if type(tcs) is not str or tcs not in ("PASS", "FAIL", "HELD"): tcs, tcw = "HELD", "RESULT_NOT_A_CERTIFICATION_STATUS"
+            if tcs == "PASS" and not matches_typed_pass(r, expression, th_a):
+                tcs, tcw = "FAIL", "CERTIFICATION_NOT_FOR_THIS_ROWS_TYPED_MANIFEST"
         if tcs == "HELD": held.add("typed_certification_passed"); subject["typed_certification"] = "HELD"
         else: subject["typed_certification"] = tcs
         chk("typed_certification_passed", tcs == "PASS", tcw)
