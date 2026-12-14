@@ -48,3 +48,7 @@ def test_dropped_write_and_wrong_sidecar_are_not_receipts():
     row = row0(); s, st = fresh(); h = O.row_content_hash(T, row).hex(); s.put_if_absent(RS.fields_key(h), b"{}")
     with pytest.raises(IntegrityFailure): st.commit(row)                                              # a corrupt existing sidecar is judged by the exact readback, never overwritten
     assert s.get(RS.fields_key(h))[0] == b"{}"
+def test_a_sidecar_that_does_not_re_encode_to_the_bytes_blocks_every_write(monkeypatch):
+    row = row0(); s, st = fresh(); monkeypatch.setattr(RS, "_to_json", lambda r: b"{}")
+    with pytest.raises(IntegrityFailure): st.commit(row)
+    assert s._d == {}                                                                                    # the claim, the row and the sidecar were all NOT written
