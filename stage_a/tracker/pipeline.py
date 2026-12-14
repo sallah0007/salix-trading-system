@@ -170,7 +170,7 @@ class TrackerPipeline:
     def _admission_of(self, pkg):
         """The ONE admission read used by `run` and by a caller that must judge a package WITHOUT running it (Composition's supplied-outcome path): the existing `admit` over this pipeline's own sources and the order-local readback. Reads only; returns (admission, order-contract reader)."""
         _rd = self._order_contract_reader(pkg)
-        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd)
+        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd, order_pin_policy=getattr(self, "_order_pin_policy", None))
         return adm, _rd
     def admission_defect(self, pkg):
         """R57 amendment 3 item 1: a read-only verdict on whether THIS package, on its own, passes the existing admission rules `run` applies before any effect: a quant classification, no admission failure, the verified order present, and no unresolved mandatory verification (held cases stay held). Returns (None, admission) or (code, admission). Nothing is reserved, certified, materialized, accepted or written."""
@@ -194,6 +194,9 @@ class TrackerPipeline:
             ])
         return None
 
+    def use_order_pin_policy(self, label):
+        """R82: OPT-IN explicit versioned strict applicability for fields the order pinned (e.g. `SIM_STRICT_PINS_V1`). Default (never called) is the R81 contradiction-only behaviour; an unknown label is HELD at admission."""
+        self._order_pin_policy = label
     def run(self, pkg: BuildPackage) -> Outcome:
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
         adm, _rd = self._admission_of(pkg)

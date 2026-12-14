@@ -14,7 +14,7 @@ def _same(a, b) -> bool:
 
 BUILD_BOUND = ("CANDIDATE_IDENTITY", "EXPECTED_DELIVERY_CONTRACT", "OUTCOME_INFORMATION_ACCESS", "RESEARCH_FAMILY_REFERENCE")
 
-def accept_build_start(claims, order_id, build_request: dict) -> dict:
+def accept_build_start(claims, order_id, build_request: dict, *, pin_policy=None) -> dict:
     if type(order_id) is not str or not order_id: raise Refusal(type(order_id).__name__, code="COMPOSER_BUILD_NEEDS_TRACKER_ORDER_ID")       # an order OBJECT is not an order
     if not hasattr(claims, "verified_open_order"): raise Refusal(type(claims).__name__, code="COMPOSER_BUILD_NEEDS_CLAIM_AUTHORITY")      # fail closed: an authority that cannot verify AND state-check at one basis cannot start a build
     try: o = claims.verified_open_order(order_id)      # ONE pinned basis for anchor/revocation/grant/expiry AND lifecycle (read-time validation only; this gate starts no build and is not an atomic admission proof)
@@ -22,6 +22,7 @@ def accept_build_start(claims, order_id, build_request: dict) -> dict:
     cons = o.constraints
     if cons is None: raise Refusal(order_id, code="COMPOSER_BUILD_ORDER_CARRIES_NO_CONSTRAINTS")
     if not isinstance(build_request, dict): raise Refusal("build request", code="COMPOSER_BUILD_REQUEST_MALFORMED")
+    if pin_policy is not None and pin_policy != "SIM_STRICT_PINS_V1": raise Refusal(str(pin_policy), code="COMPOSER_BUILD_PIN_POLICY_UNKNOWN_HELD")      # R82: explicit versioned strict SIM applicability; unknown labels are held
     for k in BUILD_BOUND:
         if k not in cons:
             if k in build_request and k != "RESEARCH_FAMILY_REFERENCE": raise Refusal(k, code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")        # the build asserts a constraint the order never bound
@@ -29,6 +30,7 @@ def accept_build_start(claims, order_id, build_request: dict) -> dict:
         if k not in build_request: raise Refusal(k, code="COMPOSER_BUILD_OMITS_ORDER_CONSTRAINT")
         if not _same(build_request[k], cons[k]): raise Refusal(k, code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")
     if "REQUEST_SCHEMA_VERSION" in cons:       # R81 F03: schema version pinned by the order at creation; compared only when the order bound it and the build input restates it (legacy orders unchanged)
+        if pin_policy is not None and "REQUEST_SCHEMA_VERSION" not in build_request: raise Refusal("REQUEST_SCHEMA_VERSION", code="COMPOSER_BUILD_OMITS_ORDER_CONSTRAINT")
         if "REQUEST_SCHEMA_VERSION" in build_request and not _same(build_request["REQUEST_SCHEMA_VERSION"], cons["REQUEST_SCHEMA_VERSION"]): raise Refusal("REQUEST_SCHEMA_VERSION", code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")
     stored = sorted(k for k in cons if local_family(k))                    # the actual APPLICABLE local contract, in whatever plain / FW_LOCAL: / ML_LOCAL: shape it was stored
     for k in stored:
