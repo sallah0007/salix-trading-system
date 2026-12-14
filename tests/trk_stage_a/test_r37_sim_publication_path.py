@@ -77,6 +77,7 @@ class Composed(unittest.TestCase):
         path = SP.SimulationPublicationPath(rig.store, fj, base._sj, spec)
         spec["sequence_field"] = "other"
         path.commit(fk, supplied(), "SIM_OUT", sequence=37)
+        self.assertEqual(path.records()[0].get("seq"), 37)
         head = path._sj.head()
         for status in (C.SUPERSEDED, C.CURRENT):
             spec["status_map"]["SIM_OUT"] = status
@@ -86,7 +87,6 @@ class Composed(unittest.TestCase):
             path.feed(g)
             r = g.resolve("r1", _entry(fid=F, ver=fk.feature_version), I, I, 3, 10, _health())
             self.assertEqual(getattr(r, "reason", None), "CHAIN_STATUS_NOT_CURRENT:SUPERSEDED")
-        self.assertEqual(path.records()[0]["seq"], 37)
 
     def test_malformed_token_never_reaches_side_append(self):
         rig, fk, fj, path, _ = build()
@@ -103,8 +103,7 @@ class Composed(unittest.TestCase):
                        dict(bytes_fields={}), dict(designation_field="not_emitted")):
             with self.subTest(change=change):
                 with self.assertRaises(Refusal) as refused:
-                    path = SP.SimulationPublicationPath(rig.store, fj, base._sj, dict(SPEC, **change))
-                    path.commit(fk, supplied(), "SIM_CUR", sequence=37)
+                    SP.SimulationPublicationPath(rig.store, fj, base._sj, dict(SPEC, **change))
                 self.assertEqual(refused.exception.code, "SIM_PUBLICATION_SPEC_INVALID")
                 self.assertEqual(base._sj.head(), head)
 
