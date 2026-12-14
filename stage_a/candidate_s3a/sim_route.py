@@ -159,7 +159,8 @@ class SimStrictRoute:
         if repr(b) != reg[0]: raise Refusal("basis", code="SIM_USE_BASIS_MOVED_HELD")
         return reg[0]
     def record(self, step, d, value):
-        self._proof(d, value); h = self.ports["commit_row"](step, d, value)          # instant: row commit
+        with self.chain.hold():      # R87: the row effect is ONE critical section with its proof (a same-thread authority mutation inside it is rejected; another thread waits)
+            self._proof(d, value); h = self.ports["commit_row"](step, d, value)          # instant: row commit
         self._rowreg[h] = (d.binding_hash, step)                                       # R85: THIS row hash was committed for THIS derivation at THIS step; accept/publish/use of the row for another derivation is held
         rp = self.ports.get("row_projection")
         if callable(rp):
@@ -210,9 +211,9 @@ class SimStrictRoute:
         reg = self._rowreg.get(row_hash)
         if reg is None or reg[0] != d.binding_hash or (step is not None and reg[1] != step): raise Refusal("row", code="SIM_ROW_NOT_RECORDED_FOR_THIS_DERIVATION_HELD")
     def accept(self, d, value, row_hash):
-        self._proof(d, value); self._row_is_for(d, row_hash); return self.ports["accept_row"](row_hash)                 # instant: accept
+        with self.chain.hold(): self._proof(d, value); self._row_is_for(d, row_hash); return self.ports["accept_row"](row_hash)                 # instant: accept (R87: one critical section)
     def publish(self, d, value, row_hash):
-        self._proof(d, value); self._row_is_for(d, row_hash); return self.ports["publish_row"](row_hash)                # instant: publish
+        with self.chain.hold(): self._proof(d, value); self._row_is_for(d, row_hash); return self.ports["publish_row"](row_hash)                # instant: publish (R87: one critical section)
     def _leg_checks(self, d, value, step, row_hash, snapshot):
         basis = self._proof(d, value); self.chain.snapshot_guard(snapshot, d)
         pub, auth, row = self.ports["published"](row_hash)

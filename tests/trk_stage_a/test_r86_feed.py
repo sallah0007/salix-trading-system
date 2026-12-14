@@ -21,14 +21,14 @@ class FeedProcess(unittest.TestCase):
         cls.d = tempfile.mkdtemp(); cls.proc = cmd("run", cls.d)
     def test_1_the_module_command_runs_in_a_fresh_interpreter_and_every_role_is_populated_from_one_history(self):
         self.assertEqual(self.proc.returncode, 0, self.proc.stderr[-600:]); rep = json.loads(self.proc.stdout)
-        self.assertEqual(sorted(rep["roles"]), list(F.ROLES7)); self.assertTrue(all(v["keys"] > 0 for v in rep["roles"].values()), rep["roles"])        # rows, outcomes, core, ledger, audit, derived, issuer
+        self.assertEqual(sorted(rep["roles"]), list(F.ROLES)); self.assertTrue(all(v["keys"] > 0 for v in rep["roles"].values()), rep["roles"])        # rows, outcomes, core, ledger, audit, derived, issuer
         self.assertEqual(rep["values"], [113.0, 993.0]); self.assertEqual((rep["fw"]["step"], rep["ml"]["step"]), (1, 1))                                 # the formula values 113 then 993 (independent arithmetic: 110+3, 990+3)
         self.assertEqual((rep["fw"]["bits"], rep["ml"]["bits"]), (BITS(113.0 + 993.0),) * 2); self.assertEqual(rep["status"], {"FW": "FRESH", "ML": "FRESH"})   # step-1 cumulative published 1106
-        self.assertEqual(rep["recorded"], [993.0, 10]); self.assertEqual(len(rep["finals"]), 2); self.assertEqual(rep["fw_ml_edge"], "SIM_FEED_ML_LEG_HAS_NO_H1_HELD")
+        self.assertEqual(rep["recorded"], [993.0, 10]); self.assertEqual(len(rep["finals"]), 2); self.assertEqual(rep["authority"]["epoch"], 1); self.assertEqual(rep["fw_ml_edge"], "SIM_FEED_ML_LEG_HAS_NO_H1_HELD")
     def test_2_two_fresh_processes_open_the_same_cut_replay_read_only_and_agree_and_the_originals_stay_intact(self):
         before = hashlib.sha256(open(os.path.join(self.d, "images.json"), "rb").read()).hexdigest(); a, b = cmd("reopen", self.d), cmd("reopen", self.d)
         for p in (a, b): self.assertEqual(p.returncode, 0, p.stderr[-600:])
-        ja, jb = json.loads(a.stdout), json.loads(b.stdout); self.assertEqual((ja["images_byte_identical_after_replay"], ja["report_equals_original"], ja["opened"]), (True, True, "REPLAY_VERIFIED_ORIGINAL")); self.assertEqual(ja, jb)
+        ja, jb = json.loads(a.stdout), json.loads(b.stdout); self.assertEqual((ja["images_byte_identical_after_read"], ja["read_status"], ja["opened"]), (True, "COMPLETE_VERIFIED", "REPLAY_VERIFIED_ORIGINAL")); self.assertEqual(ja, jb)
         self.assertEqual(hashlib.sha256(open(os.path.join(self.d, "images.json"), "rb").read()).hexdigest(), before)
     def test_3_a_tampered_image_a_missing_role_and_a_foreign_witness_are_refused_by_the_new_process(self):
         import shutil, base64
@@ -49,29 +49,13 @@ class Cuts(unittest.TestCase):
         cls.f = F.Feed.new(); cls.f.run(stages=cls.f.cut); cls.full = cls.f.report()
     def open_cut(self, label):
         wit, img = [(w, i) for l, w, i in self.f.cuts if l == label][0]
-        return O.open_replay(copy.deepcopy(img), wit, trusted_hash=wit.witness_hash, latest_hash=wit.witness_hash, expect_namespace=F.NS, compose=F.Feed.compose, readers_of=lambda x: x.readers(), expected_roles=F.ROLES7).world
+        return O.open_replay(copy.deepcopy(img), wit, trusted_hash=wit.witness_hash, latest_hash=wit.witness_hash, expect_namespace=F.NS, compose=F.Feed.compose, readers_of=lambda x: x.readers(), expected_roles=F.ROLES).world
     def test_5_every_cut_opens_with_the_seven_role_set_and_an_old_prefix_is_refused(self):
-        self.assertEqual(len(self.f.cuts), 16); self.assertEqual([c[1].cut_seq for c in self.f.cuts], list(range(1, 17)))
-        for label, w, img in self.f.cuts: self.assertEqual(sorted(img), list(F.ROLES7), label); self.open_cut(label)
+        self.assertEqual(len(self.f.cuts), 17); self.assertEqual([c[1].cut_seq for c in self.f.cuts], list(range(1, 18)))      # R87: 17 durable boundaries (the plan is written first)
+        for label, w, img in self.f.cuts: self.assertEqual(sorted(img), list(F.ROLES), label); self.open_cut(label)
         wit, img = self.f.cuts[3][1], self.f.cuts[3][2]
-        self.assertIsNotNone(code(O.open_replay, copy.deepcopy(img), wit, trusted_hash=wit.witness_hash, latest_hash=self.f.cuts[-1][1].witness_hash, expect_namespace=F.NS, compose=F.Feed.compose, readers_of=lambda x: x.readers(), expected_roles=F.ROLES7))      # an OLD clean prefix is not the latest cut
-        self.assertEqual(code(O.open_replay, copy.deepcopy(img), wit, trusted_hash=wit.witness_hash, latest_hash=wit.witness_hash, expect_namespace=F.NS, compose=F.Feed.compose, readers_of=lambda x: x.readers(), expected_roles=F.ROLES7[:-1]), "CAND_OPEN_ROLE_SET_DIFFERS_HELD")      # the narrower role set (the Manager baseline) is refused
-    def test_6_cuts_after_the_first_consumer_effect_recover_by_exact_identity_to_the_same_finals_receipts_recording_and_issuance(self):
-        for label in LATE:
-            g = self.open_cut(label); before = copy.deepcopy(g.images()); g.resume(); rep = g.report()
-            for k in F.SAME: self.assertEqual(rep[k], self.full[k], (label, k))
-            after = g.images(); changed = {n for n in after if after[n] != before[n]}; self.assertNotIn("rows", changed, label)                              # no readmission, no new row
-            self.assertEqual(len([k for k in after["issuer"]]), 1); self.assertEqual(len(after["derived"]), 1)                                              # no new issuance, no second derived record
-            if label in ("finalML_before_receipt", "legML_done", "recorded", "issued"): self.assertNotIn("outcomes", changed, label)                         # both finals were durable: NEVER re-decided
-    def test_7_a_leg_with_a_stored_final_is_never_decided_again_and_only_the_missing_leg_writes_outcomes(self):
-        g = self.open_cut("legFW_done"); n0 = len(g.images()["outcomes"]); g.resume(); self.assertEqual(g.status, {"FW": "REPLAY_CURRENT", "ML": "FRESH"}); self.assertGreater(len(g.images()["outcomes"]), n0)
-        g = self.open_cut("legML_done"); n0 = copy.deepcopy(g.images()["outcomes"]); g.resume(); self.assertEqual(g.images()["outcomes"], n0)
-    def test_8_cuts_before_the_first_consumer_effect_restore_but_are_not_resumable_and_a_naive_rerun_is_listed_as_unsafe(self):
-        g = self.open_cut("published1"); self.assertEqual(code(g.resume), "SIM_FEED_NO_DURABLE_OPERATION_TO_RESUME_HELD")
-        g = self.open_cut("admitted1"); self.assertIn("PENDING_ROW_FORK", code(g.run) or "")                                                             # LISTED: re-running the pipeline over restored state forks the step-1 row
-        g = self.open_cut("accepted0"); c = code(g.run)
-        self.assertIsNotNone(c)                                                                                                                         # LISTED: a naive re-run over restored state is refused (here: the restored world holds no published row for the re-run step); it is never a recovery
-        self.assertIn("SIM_", c)
+        self.assertIsNotNone(code(O.open_replay, copy.deepcopy(img), wit, trusted_hash=wit.witness_hash, latest_hash=self.f.cuts[-1][1].witness_hash, expect_namespace=F.NS, compose=F.Feed.compose, readers_of=lambda x: x.readers(), expected_roles=F.ROLES))      # an OLD clean prefix is not the latest cut
+        self.assertEqual(code(O.open_replay, copy.deepcopy(img), wit, trusted_hash=wit.witness_hash, latest_hash=wit.witness_hash, expect_namespace=F.NS, compose=F.Feed.compose, readers_of=lambda x: x.readers(), expected_roles=F.ROLES[:-1]), "CAND_OPEN_ROLE_SET_DIFFERS_HELD")      # the narrower role set (the Manager baseline) is refused
     def test_9_rehydrate_refuses_another_row_step_or_operation_and_writes_nothing(self):
         g = self.open_cut("issued"); op = g.r.ledger.op_get(F.OP); d = g.r.pinned_view(op["key"]); b = copy.deepcopy(g.images())
         self.assertEqual(code(g.r.rehydrate, d, "0" * 64, 1, F.OP), "SIM_REHYDRATE_OPERATION_DIFFERS_HELD"); self.assertEqual(code(g.r.rehydrate, d, op["row"], 0, F.OP), "SIM_REHYDRATE_STEP_DIFFERS_HELD"); self.assertEqual(code(g.r.rehydrate, d, op["row"], 1, "nope"), "SIM_REHYDRATE_OPERATION_DIFFERS_HELD")

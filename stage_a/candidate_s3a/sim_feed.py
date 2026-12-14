@@ -147,7 +147,7 @@ class Feed:
         rep = {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": _h(json.dumps(sorted((k, _h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())},
                "status": self.status, "value": self.v, "values": self.values, "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
                "finals": sorted("%s|%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id, _h(repr(i).encode())[:12]) for i, _ in fs.outcomes()),
-               "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(OP)["legs"].items()}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
+               "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(OP)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
     @classmethod
     def compose(cls, images):
@@ -215,13 +215,11 @@ class Feed:
             else:
                 f["op"] = {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in op["legs"].items()}; f["op_complete"] = op["complete"]
                 if not op["complete"]: out["missing"].append("operation_complete")
-            if plan is not None and plan["identities"]:
-                fs, ident = self._fw_ids(plan); f["finals"] = {}
-                for kind in ("FW", "ML"):
-                    fin = fs.outcome_for(ident[kind]) if kind in ident else None
-                    if fin is None: out["missing"].append("final:" + kind); continue
-                    b = _entry_bits(fin); f["finals"][kind] = {"identity": "%s|%s|%s" % (ident[kind].consumer_id, ident[kind].scope, ident[kind].window_fence_id), "step": b.step_index, "bits": b.published_projection_bits.hex(), "value": struct.unpack(">d", b.published_projection_bits)[0]}
-            else: out["missing"].append("finals")
+            fs, ident = self._fw_ids(plan); f["finals"] = {}      # by the plan's FULL identities when written, else by a UNIQUE consumer identity (an ambiguous one is a typed CORRUPT)
+            for kind in ("FW", "ML"):
+                fin = fs.outcome_for(ident[kind]) if kind in ident else None
+                if fin is None: out["missing"].append("final:" + kind); continue
+                b = _entry_bits(fin); f["finals"][kind] = {"identity": "%s|%s|%s" % (ident[kind].consumer_id, ident[kind].scope, ident[kind].window_fence_id), "step": b.step_index, "bits": b.published_projection_bits.hex(), "value": struct.unpack(">d", b.published_projection_bits)[0]}
             if op is not None:
                 d = r.pinned_view(op["key"]); fid = REC.SimRecorder.route_identity(r, d)[0]; got = self.rec.read_derived("XAUUSD", "H1", fid, 10)
                 f["recorded"] = None if got is None else [got[0], got[1]]
@@ -242,17 +240,27 @@ def dump_images(images): return {n: {k: base64.b64encode(v).decode("ascii") for 
 def load_images(j): return {n: {k: base64.b64decode(v) for k, v in img.items()} for n, img in j.items()}
 def witness_json(w): return {"witness_id": w.witness_id, "namespace": w.namespace, "scope": list(w.scope), "cut_seq": w.cut_seq, "prior_hash": w.prior_hash, "stores": [[n, [list(p) for p in ks]] for n, ks in w.stores], "views": list(w.views), "lineage": list(w.lineage)}
 def witness_load(j): return R.SimWitness(j["witness_id"], j["namespace"], tuple(j["scope"]), j["cut_seq"], j["prior_hash"], tuple((n, tuple(tuple(p) for p in ks)) for n, ks in j["stores"]), tuple(j["views"]), tuple(j["lineage"]))
-SAME = ("value", "fw", "ml", "finals", "op", "recorded", "issuance", "fw_ml_edge")
+SAME = ("value", "values", "status", "fw", "ml", "finals", "finals_full", "op", "recorded", "issuance", "fw_ml_edge", "authority")
+
+def _expected_fields(rep):
+    """the fields the pure read is compared against: values, finals identities and bits, receipts, recording, issuance (status included)"""
+    return {"op": rep["op"], "recorded": rep["recorded"], "issuance": rep["issuance"], "finals": rep["finals_full"]}
 
 def main(argv):
-    if len(argv) != 3 or argv[1] not in ("run", "reopen"): print(__doc__); return 2
+    """python -B -m stage_a.candidate_s3a.sim_feed run DIR | reopen DIR | resume DIR OUT AUTH_EPOCH AUTH_DIGEST   (reopen is the PURE read and needs no authority; resume needs the CURRENT authority head supplied on the command line, writes ONLY into OUT and leaves DIR intact, and fails closed (non-zero, no OUT) on partial or inconsistent evidence)"""
+    if len(argv) < 3 or argv[1] not in ("run", "reopen", "resume") or (argv[1] == "resume" and len(argv) != 6) or (argv[1] != "resume" and len(argv) != 3): print(main.__doc__); return 2
     cmd, d = argv[1], argv[2]
     if cmd == "run":
         f = Feed.new(); f.run(stages=f.cut); wit = f.cut("final"); rep = f.report(); os.makedirs(d, exist_ok=True)
-        json.dump(dump_images(f.images()), open(os.path.join(d, "images.json"), "w")); json.dump(witness_json(wit), open(os.path.join(d, "witness.json"), "w"))
-        json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": wit.witness_hash, "report": rep}, open(os.path.join(d, "expected.json"), "w"), indent=1, sort_keys=True); print(json.dumps(rep, sort_keys=True)); return 0
+        json.dump(dump_images(f.images()), open(os.path.join(d, "images.json"), "w")); json.dump(witness_json(wit), open(os.path.join(d, "witness.json"), "w")); rd = f.read()
+        json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": wit.witness_hash, "report": rep, "read": rd}, open(os.path.join(d, "expected.json"), "w"), indent=1, sort_keys=True); print(json.dumps(rep, sort_keys=True)); return 0
     exp = json.load(open(os.path.join(d, "expected.json"))); images = load_images(json.load(open(os.path.join(d, "images.json")))); wit = witness_load(json.load(open(os.path.join(d, "witness.json"))))
     ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
-    f = ow.world; unchanged, before = f.replay(); f.cuts = []; rep = f.report(); same = {k: rep[k] for k in SAME} == {k: exp["report"][k] for k in SAME}
-    print(json.dumps({"opened": ow.mode, "witness_hash": ow.witness_hash, "replay_status": f.status, "images_byte_identical_after_replay": unchanged, "report_equals_original": same, "roles": rep["roles"]}, sort_keys=True)); return 0 if (unchanged and same) else 1
+    f = ow.world; before = copy.deepcopy(f.images())
+    if cmd == "reopen":
+        rd = f.read(expected=exp["read"]["fields"] | {"status": exp["read"]["status"]}); unchanged = before == f.images()
+        print(json.dumps({"opened": ow.mode, "witness_hash": ow.witness_hash, "read_status": rd["status"], "problems": rd["problems"], "missing": rd["missing"], "images_byte_identical_after_read": unchanged, "roles": {n: len(i) for n, i in sorted(f.images().items())}}, sort_keys=True)); return 0 if (unchanged and rd["status"] == "COMPLETE_VERIFIED") else 1
+    try: ev = AU.AuthorityEvidence(int(argv[4]), argv[5]); calls = f.resume(ev)
+    except Refusal as e: print(json.dumps({"resumed": False, "code": e.code})); return 1
+    os.makedirs(argv[3], exist_ok=True); json.dump(dump_images(f.images()), open(os.path.join(argv[3], "images.json"), "w")); rd = f.read(); print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"]}, sort_keys=True)); return 0 if rd["status"] == "COMPLETE_VERIFIED" else 1
 if __name__ == "__main__": sys.exit(main(sys.argv))
