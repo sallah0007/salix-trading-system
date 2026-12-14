@@ -1,6 +1,6 @@
 """R87 part 4: the ACTUAL FW evidence -> augmented ML consume path on the Feed's OWN Gateway. Composition forwards an optional `consumer_h1`; the H1 carriers are built from the actual requests (sim_fw_ml.h1_carrier); the FW outcome is typed through the OutcomeSeriesDesk, the return is rebound by the AugmentedDesk, an eligible synthetic predictive result is issued, and the SimAugmentedAdapter's relation is consumed by the REAL MLConsumerPath.consume (R56 world).
 Open connection (disclosed, not hidden): the R56 consume world owns its own Gateway/registries; the relation crosses to it as `upstream_forecast_relation` exactly as in R84 test_11. Desk/association/issuer identities live in this test's store, not yet in the Feed's persisted roles."""
-import hashlib, unittest
+import contextlib, hashlib, unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_fw_ml as X
 from stage_a.candidate_s3a.sim_fixtures import fx_r50_h1_augmented as A50, fx_r28_h3 as H3, fx_boundaries as B
@@ -55,7 +55,7 @@ class T(unittest.TestCase):
         for name, mk, want in (
             ("class substitution", lambda: Conn(cls="ML_STANDALONE"), "SIM_AUG_GENERATION_CLASS_NOT_AUGMENTED_HELD"),
             ("withheld FW", lambda: Conn(structural="withheld"), "SIM_AUG_FW_STRUCTURAL_OUTCOME_NOT_PASS_HELD")):
-            with self.subTest(name):
+            with contextlib.nullcontext():
                 c = Conn(); 
                 try: c = mk()
                 except Refusal as e: self.assertEqual(e.code, want); continue
@@ -66,19 +66,19 @@ class T(unittest.TestCase):
                               ("support", dict(support_ref=B.R("other")), "SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD"), ("uncertainty", dict(uncertainty_ref=B.R("other")), "SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD"),
                               ("interval", dict(dependency_interval_ref=B.R("other")), "SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD"), ("exposure", dict(research_exposure_ref=B.R("other")), "SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD"),
                               ("generation ref", dict(generation_identity_ref=B.R("other")), "SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD")):
-            with self.subTest(name):
+            with contextlib.nullcontext():
                 c = Conn()
                 try: c.issue(**k)
                 except Refusal: continue                     # refused already at issuance: fail-closed earlier
                 self.assertEqual(code(c.adapter().upstream_relation, "ml", c.aug, lambda *a: None, as_of=c.asof()), want)
-        with self.subTest("not causally eligible"):
+        with contextlib.nullcontext():
             c = Conn(); c.issue(eligible_from=c.fwb.entry.event_time + 50); self.assertEqual(code(c.adapter().upstream_relation, "ml", c.aug, lambda *a: None, as_of=c.asof()), "SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD")
-        with self.subTest("eligible before the FW event"):
+        with contextlib.nullcontext():
             c = Conn()
             try: c.issue(eligible_from=0)
             except Refusal: pass
             else: self.assertEqual(code(c.adapter().upstream_relation, "ml", c.aug, lambda *a: None, as_of=c.asof()), "SIM_AUG_PREDICTIVE_ELIGIBLE_BEFORE_THE_FW_EVENT_HELD")
-        with self.subTest("swapped window ids"):
+        with contextlib.nullcontext():
             c = Conn(); c.issue(); other = c.adapter(); c.ret_other = FWReturnRecord("ret-other", "fw-a", "fw", ("EVIDENCE", "LINEAGE"), c.ref)
             self.assertEqual(code(other.upstream_relation, "other-ml", c.aug, lambda *a: None, as_of=c.asof()), "SIM_AUG_REBIND_NOT_VERIFIED_HELD")
     def test_4_ml_without_its_h1_never_gets_an_issued_class(self):
