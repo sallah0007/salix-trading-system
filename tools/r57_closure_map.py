@@ -138,6 +138,14 @@ EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/tracker/row_acceptance.py", "
 EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r80_s0_observation_composition.py", "tests/trk_stage_a/test_r80_s3_rehearsal.py"])      # R80: S0 isolated synthetic composition and S3 raw-to-both-receipts rehearsal (synthetic; not real-caller proof)
 EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py")      # R80: C1 design-only strict-settlement controls
 EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r80_s2_section27_and_cadence.py")      # R80: S2 s27 classification and cadence examples (synthetic)
+EXTRA_PATHS.setdefault("TR-05", []).extend(["stage_a/composer/build_gate.py", "stage_a/tracker/quant_intake_adapter.py", "tests/trk_stage_a/test_r81_request_pin.py"])      # R81: pinned request schema version and BUILD_BOUND fields
+EXTRA_PATHS.setdefault("TR-06", []).append("tests/trk_stage_a/test_r81_request_pin.py")
+EXTRA_PATHS.setdefault("TR-09", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r81_typed_program_echo.py"])      # R81: exact echoed program identity, golden corpus evidence
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/tracker/sim_value_chain.py", "tests/trk_stage_a/r81_world.py", "tests/trk_stage_a/test_r81_value_chain.py", "tests/trk_stage_a/test_r81_value_chain_controls.py", "tests/trk_stage_a/test_r81_joint_aba.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: executable SIM value chain
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r81_c1_reference_model.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: C1 design-only reference model and saved-image reopen
+EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")      # R81: FW/ML matrix
+EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
