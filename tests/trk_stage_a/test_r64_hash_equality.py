@@ -118,4 +118,22 @@ class Units(Base):
     def test_persist_codes_by_kind_of_malformation(self):
         for bad in (lambda x: mock.ANY, lambda x: Liar(H(x)), lambda x: None, lambda x: 7): self.assertEqual(code(SV.persist_stored_values, **dict(self.kw, series_hash=bad)), "STORED_VALUES_SERIES_UNUSABLE")
         self.assertEqual(code(SV.persist_stored_values, **dict(self.kw, series_hash=lambda x: "a" * 64)), "STORED_VALUES_SERIES_HASH_MISMATCH")
+def boom(*a): raise OSError("source down")
+class NoEscape(Base):
+    """R65: assertion-based control for the raising-callback protections. A callback that raises is UNAVAILABLE evidence: the call RETURNS (the exception does not escape, caught here by an explicit try so a failure is an ASSERTION, not an incidental crash), the result is not a pass, and nothing is healthy."""
+    def _returns(self, f, **kw):
+        try: return f(**kw)
+        except Exception as e: self.fail("a raising callback escaped as %s: %s" % (type(e).__name__, e))
+    def test_raising_resolver_returns_unresolved_and_fail(self):
+        v = self._returns(SI.verify_accepted_source_inputs, journal=self.j, store=self.rig.store, feature_key=self.fk, bindings=self.b, resolver=boom)
+        self.assertEqual((v["overall"], v["inputs"]["close"]), ("FAIL", "UNRESOLVED")); self.assertNotIn("BOUND_VERIFIED", v["inputs"].values())
+    def test_raising_fetch_and_hash_return_unresolved_and_fail_in_source_values(self):
+        for k in ("fetch", "series_hash"):
+            v = self._returns(SI.verify_source_values, **dict(self.kw, **{k: boom}))
+            self.assertEqual(v["overall"], "FAIL"); self.assertEqual(v["inputs"]["close"], "UNRESOLVED"); self.assertIsNone(v["recomputed"])
+    def test_raising_callbacks_in_stored_values_are_not_healthy(self):
+        SV.persist_stored_values(**self.kw)
+        for k in ("fetch", "series_hash"):
+            v = self._returns(SV.verify_stored_values, **dict(self.kw, **{k: boom}))
+            self.assertNotEqual(v["l2"], "PASS"); self.assertEqual(v["health_effect"], "NOT_HEALTHY")
 if __name__ == "__main__": unittest.main()
