@@ -40,9 +40,10 @@ class T(unittest.TestCase):
             while not stop.is_set(): i += 1; a.mutate_ceiling(B79.RC, values=dict(B79.CEIL2, MAX_OPCODE_COUNT_PER_PROGRAM=i)); a.mutate_program(B79.RA, revoked=bool(i % 2))
         t = threading.Thread(target=writer); t.start(); seen = {}
         try:
-            for _ in range(400):
+            for n in range(40000):                                                                                              # R83: read until the writer has demonstrably advanced (the fixed 400 reads could finish before the writer thread was scheduled: a flaky precondition, not a torn read)
                 r = a.resolve(B79.RA, B79.RC); k = r.decision_seq; img = (SC._full(r.program), SC._full(r.ceiling))
                 if seen.setdefault(k, (r.joint_version, img)) != (r.joint_version, img): bad.append(k)                          # one sequence number must always mean one content and one version
+                if n >= 400 and len(seen) > 5: break
         finally: stop.set(); t.join()
         self.assertEqual(bad, []); self.assertGreater(len(seen), 5)
     def test_5_both_orders_of_publication_give_distinct_sequences_and_no_fallback_to_separate_reads(self):
