@@ -82,10 +82,11 @@ def _read_all(readers):
         out[name] = dict(got)
     return out
 
-def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), lineage=(), between=None, transitions=None, prior_bytes=None):
+def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), lineage=(), between=None, transitions=None, prior_bytes=None, expected_roles=None):
     """-> SimWitness over one coherent cut. `readers` {name: callable -> {key: bytes}}; `between` (test hook) runs after the first pass. A cut that moved between two full passes is refused (CAND_RESTORE_CAPTURE_MUTATED_HELD); a failed read refuses (..._INTERRUPTED_HELD); no witness exists after a refusal."""
     if not (type(witness_id) is str and witness_id and type(namespace) is str and namespace): _refuse("CAND_RESTORE_WITNESS_FIELDS_MALFORMED_HELD")
     if not (type(scope) is tuple and all(type(x) is str for x in scope) and type(views) is tuple and all(type(x) is str for x in views) and type(lineage) is tuple and all(type(x) is str for x in lineage)): _refuse("CAND_RESTORE_WITNESS_FIELDS_MALFORMED_HELD")
+    if expected_roles is not None and (type(expected_roles) is not tuple or sorted(readers) != sorted(expected_roles)): _refuse("CAND_RESTORE_ROLE_SET_DIFFERS_HELD", "capture")      # R85: the EXACT role set is supplied from outside the image and enforced at capture too
     a = _read_all(readers)
     if between is not None: between()
     b = _read_all(readers)
@@ -99,11 +100,45 @@ def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), l
         for n, ks in prior.stores:
             now = dict(dict(stores)[n])
             for k, d in ks:
-                if _is_head(k): continue
+                if _is_head(k):
+                    if now.get(k) != d:
+                        old = (prior_bytes or {}).get(n, {}).get(k)
+                        if old is None or _h(old) != d: _refuse("CAND_RESTORE_CONTINUITY_BROKEN_HELD", "%s:%s head changed without the prior bytes to verify it" % (n, k))
+                        why = head_problem(a[n], k, old, a[n].get(k), growth=True)
+                        if why: _refuse("CAND_RESTORE_CONTINUITY_BROKEN_HELD", "%s:%s %s" % (n, k, why))
+                    continue
                 if now.get(k) != d:
                     rule = _rule(transitions, n, k); old = (prior_bytes or {}).get(n, {}).get(k); new = a[n].get(k)
                     if not (rule is not None and old is not None and new is not None and _h(old) == d and rule(old, new) is True): _refuse("CAND_RESTORE_CONTINUITY_BROKEN_HELD", "%s:%s rewritten or removed" % (n, k))      # a finalized/immutable record may not change or vanish between cuts
     return SimWitness(witness_id, namespace, scope, seq, ph, stores, views, lineage)
+
+def _parse_head(b):
+    """a journal HEAD document: exactly {"epoch": int>=0, "hash": 64 lowercase hex, "seq": int>=0}, strict; anything else -> None"""
+    try: d = json.loads(b)
+    except (ValueError, TypeError): return None
+    if type(d) is not dict or set(d) != {"epoch", "hash", "seq"}: return None
+    e, h, q = d["epoch"], d["hash"], d["seq"]
+    if type(e) is not int or type(q) is not int or type(e) is bool or type(q) is bool or e < 0 or q < 0 or type(h) is not str or len(h) != 64 or any(c not in "0123456789abcdef" for c in h): return None
+    return d
+
+def head_problem(now, key, old, new, *, growth):
+    """R85: a journal HEAD is NOT a free-form exempt key. Legitimate evolution is verified from the journal CONTENTS present in the new image: the epoch may only rise; with `growth=False` (an OPEN: acquire_epoch) seq and hash must be IDENTICAL; with `growth=True` (a later CUT) the head may advance only to a seq whose records (one per seq, no fork) all exist, the old head's record still exists and the new head's record is the one it names. Deletion, malformed bytes, rollback, fork or a head naming an absent record -> a reason string; None = legitimate."""
+    if new is None: return "head deleted"
+    o, n = _parse_head(old), _parse_head(new)
+    if o is None or n is None: return "head malformed"
+    if n["epoch"] < o["epoch"]: return "epoch rolled back"
+    pre, name = key.split(HEAD_MARK, 1); jp = "%s/journal/%s/" % (pre.rstrip("/"), name) if pre else "journal/%s/" % name
+    def recs(seq): return [k for k in now if k.startswith(jp + "%020d/" % seq)]
+    if not growth:
+        if (n["seq"], n["hash"]) != (o["seq"], o["hash"]): return "head changed during open"
+    else:
+        if n["seq"] < o["seq"]: return "head rolled back"
+        if n["seq"] == o["seq"] and n["hash"] != o["hash"]: return "head forked"
+        for q in range(o["seq"], n["seq"] + 1):
+            if q == 0: continue
+            if len(recs(q)) != 1: return "journal record missing or forked at seq %d" % q
+    if n["seq"] > 0 and (jp + "%020d/%s" % (n["seq"], n["hash"])) not in now: return "head names an absent record"
+    return None
 
 def _rule(transitions, store, key):
     """a typed, per-key-PREFIX transition rule (never a global exemption of mutable keys): rule(old_bytes, new_bytes) -> exactly True when the change is a VALID monotone transition"""
@@ -123,6 +158,8 @@ def op_transition_ok(old, new):
     except ValueError: return False
     if type(o) is not dict or type(n) is not dict or {k: v for k, v in o.items() if k not in ("legs", "complete")} != {k: v for k, v in n.items() if k not in ("legs", "complete")} or set(o.get("legs", {})) != set(n.get("legs", {})): return False
     if o.get("complete") is True and n.get("complete") is not True: return False
+    from .sim_route import op_record_problem
+    if op_record_problem(n) or op_record_problem(o): return False                                  # R85: the NEW record must itself be a valid operation record (complete iff every leg terminal, terminal legs name complete receipts, denials name type and reason)
     for k, lo in o["legs"].items():
         ln = n["legs"][k]
         if lo == ln: continue

@@ -9,6 +9,7 @@ from .test_r82_sealed_binding import mk
 NAMES = MV.NAMES; code = MV.code; bits = MV.bits
 def mkt():
     t = MV.Restore("test_8_fresh_bootstrap_is_explicit_and_established_history_is_never_a_fresh_start"); w = t.world(); return t, w
+def OK(t): return dict(ok(t), expected_roles=NAMES)
 def ok(t): return dict(trusted_hash=t.w2.witness_hash, latest_hash=t.w2.witness_hash, expect_namespace="NS1")
 PF = R.EmptyNamespaceProof("NS1", NAMES, "EP-1")
 
@@ -66,10 +67,10 @@ class Continuity(unittest.TestCase):
     def test_6_operation_records_only_move_forward(self):
         o = {"op": "o", "key": "K", "binding_hash": "b", "row": "r", "kinds": ["FW", "ML"], "basis": "x", "complete": False, "legs": {"FW": {"state": "PENDING", "receipt": ""}, "ML": {"state": "PENDING", "receipt": ""}}}
         def j(x): return json.dumps(x).encode()
-        fw = copy.deepcopy(o); fw["legs"]["FW"] = {"state": "DONE", "receipt": "r1"}; both = copy.deepcopy(fw); both["legs"]["ML"] = {"state": "DONE", "receipt": "r2"}; both["complete"] = True
+        fw = copy.deepcopy(o); fw["legs"]["FW"] = {"state": "DONE", "receipt": "a" * 64}; both = copy.deepcopy(fw); both["legs"]["ML"] = {"state": "DONE", "receipt": "b" * 64}; both["complete"] = True
         self.assertTrue(R.op_transition_ok(j(o), j(fw))); self.assertTrue(R.op_transition_ok(j(fw), j(both)))
         back = copy.deepcopy(fw); back["legs"]["FW"] = {"state": "PENDING", "receipt": ""}; self.assertFalse(R.op_transition_ok(j(fw), j(back)))                                   # DONE never rolls back
-        rew = copy.deepcopy(fw); rew["legs"]["FW"] = {"state": "DONE", "receipt": "r9"}; self.assertFalse(R.op_transition_ok(j(fw), j(rew)))                                          # a saved final is never rewritten
+        rew = copy.deepcopy(fw); rew["legs"]["FW"] = {"state": "DONE", "receipt": "c" * 64}; self.assertFalse(R.op_transition_ok(j(fw), j(rew)))                                          # a saved final is never rewritten
         unc = copy.deepcopy(both); unc["complete"] = False; self.assertFalse(R.op_transition_ok(j(both), j(unc)))
         row = copy.deepcopy(fw); row["row"] = "other"; self.assertFalse(R.op_transition_ok(j(fw), j(row)))
 
@@ -82,34 +83,34 @@ class Opened(unittest.TestCase):
         return compose, rd
     def test_7_open_replay_replays_saved_decisions_and_takes_new_ones_with_no_live_objects_and_survives_two_restarts(self):
         t, w = mkt(); compose, rd = self.comp(t, w); ref = bits(w.out)
-        ow = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **ok(t)); self.assertEqual((ow.mode, ow.witness_hash), (R.REPLAY, t.w2.witness_hash)); n = ow.world
+        ow = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **OK(t)); self.assertEqual((ow.mode, ow.witness_hash), (R.REPLAY, t.w2.witness_hash)); n = ow.world
         self.assertEqual(bits(n.consume("B", "a", 0, pending=False)), ref); self.assertEqual(bits(n.consume("B", "z", 0)), (("405c400000000000",) * 2))
-        again = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **ok(t)).world; self.assertEqual(bits(again.consume("B", "a", 0, pending=False)), ref)             # a second restart from the SAME verified image: the first world's new decision did not leak
+        again = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **OK(t)).world; self.assertEqual(bits(again.consume("B", "a", 0, pending=False)), ref)             # a second restart from the SAME verified image: the first world's new decision did not leak
         self.assertEqual(len(again.a.raws["B"]._d), len(t.good["outcomes"]))
     def test_8_every_refusal_happens_before_compose_and_a_lost_core_head_is_never_recreated(self):
         t, w = mkt(); log = []; compose, rd = self.comp(t, w, log); lost = copy.deepcopy(t.good); hk = [k for k in lost["core"] if "/head/" in k][0]; del lost["core"][hk]
-        self.assertEqual(code(O.open_replay, lost, t.w2, compose=compose, readers_of=rd, **ok(t)), "CAND_RESTORE_IMAGE_BEHIND_WITNESS_HELD")
-        mixed = copy.deepcopy(t.good); k = sorted(mixed["outcomes"])[0]; mixed["outcomes"][k] = mixed["outcomes"][k] + b" "; self.assertEqual(code(O.open_replay, mixed, t.w2, compose=compose, readers_of=rd, **ok(t)), "CAND_RESTORE_CONTENT_DIFFERS_HELD")
-        self.assertEqual(code(O.open_replay, MV.plain(t.img_pub), t.w1, trusted_hash=t.w1.witness_hash, latest_hash=t.w2.witness_hash, expect_namespace="NS1", compose=compose, readers_of=rd), "CAND_RESTORE_CURRENTNESS_UNPROVEN_HELD")     # stale prefix: archival only
-        self.assertEqual(code(O.open_replay, t.good, t.w2, trusted_hash=t.w2.witness_hash, latest_hash=t.w2.witness_hash, expect_namespace="OTHER", compose=compose, readers_of=rd), "CAND_RESTORE_FOREIGN_WITNESS_HELD")
+        self.assertEqual(code(O.open_replay, lost, t.w2, compose=compose, readers_of=rd, **OK(t)), "CAND_RESTORE_IMAGE_BEHIND_WITNESS_HELD")
+        mixed = copy.deepcopy(t.good); k = sorted(mixed["outcomes"])[0]; mixed["outcomes"][k] = mixed["outcomes"][k] + b" "; self.assertEqual(code(O.open_replay, mixed, t.w2, compose=compose, readers_of=rd, **OK(t)), "CAND_RESTORE_CONTENT_DIFFERS_HELD")
+        self.assertEqual(code(O.open_replay, MV.plain(t.img_pub), t.w1, trusted_hash=t.w1.witness_hash, latest_hash=t.w2.witness_hash, expect_namespace="NS1", expected_roles=NAMES, compose=compose, readers_of=rd), "CAND_RESTORE_CURRENTNESS_UNPROVEN_HELD")     # stale prefix: archival only
+        self.assertEqual(code(O.open_replay, t.good, t.w2, trusted_hash=t.w2.witness_hash, latest_hash=t.w2.witness_hash, expect_namespace="OTHER", expected_roles=NAMES, compose=compose, readers_of=rd), "CAND_RESTORE_FOREIGN_WITNESS_HELD")
         self.assertEqual(log, [])                                                                                                           # compose never ran
     def test_9_a_write_during_open_other_than_a_head_is_refused(self):
         t, w = mkt(); compose, rd = self.comp(t, w)
         def noisy(stores): n = compose(stores); n.a.raws["B"]._d["final-resolution/id/INJECTED"] = (b"x", 1); return n
-        self.assertEqual(code(O.open_replay, t.good, t.w2, compose=noisy, readers_of=rd, **ok(t)), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
+        self.assertEqual(code(O.open_replay, t.good, t.w2, compose=noisy, readers_of=rd, **OK(t)), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
         def noisy2(stores): n = compose(stores); n.a.raws["B"]._d.pop(sorted(n.a.raws["B"]._d)[0]); return n
-        self.assertEqual(code(O.open_replay, t.good, t.w2, compose=noisy2, readers_of=rd, **ok(t)), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
-        self.assertEqual(code(O.open_replay, t.good, t.w2, compose=compose, readers_of=lambda n: {"rows": rd(n)["rows"]}, **ok(t)), "CAND_OPEN_STORE_SET_DIFFERS_HELD")
+        self.assertEqual(code(O.open_replay, t.good, t.w2, compose=noisy2, readers_of=rd, **OK(t)), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
+        self.assertEqual(code(O.open_replay, t.good, t.w2, compose=compose, readers_of=lambda n: {"rows": rd(n)["rows"]}, **OK(t)), "CAND_OPEN_ROLE_SET_DIFFERS_HELD")
     def test_10_open_fresh_requires_empty_stores_and_writes_before_the_first_decision_are_held(self):
         empty = {n: {} for n in NAMES}; seen = []
         compose = lambda stores: seen.append(stores) or {n: dict(stores[n]) for n in NAMES}; rd = lambda wd: {n: (lambda n=n: dict(wd[n])) for n in NAMES}
-        ow = O.open_fresh(empty, roles=NAMES, empty_proof=PF, expect_namespace="NS1", compose=compose, readers_of=rd); self.assertEqual(ow.mode, R.FRESH)
+        ow = O.open_fresh(empty, roles=NAMES, empty_proof=PF, expect_namespace="NS1", expected_roles=NAMES, compose=compose, readers_of=rd); self.assertEqual(ow.mode, R.FRESH)
         bad = lambda stores: {**{n: dict(stores[n]) for n in NAMES}, "rows": {"k": b"v"}}
-        self.assertEqual(code(O.open_fresh, empty, roles=NAMES, empty_proof=PF, expect_namespace="NS1", compose=bad, readers_of=rd), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
-        self.assertEqual(code(O.open_fresh, {"rows": {}}, roles=NAMES, empty_proof=PF, expect_namespace="NS1", compose=compose, readers_of=rd), "CAND_RESTORE_BOOTSTRAP_ROLE_SET_INCOMPLETE_HELD")
+        self.assertEqual(code(O.open_fresh, empty, roles=NAMES, empty_proof=PF, expect_namespace="NS1", expected_roles=NAMES, compose=bad, readers_of=rd), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
+        self.assertEqual(code(O.open_fresh, {"rows": {}}, roles=NAMES, empty_proof=PF, expect_namespace="NS1", expected_roles=NAMES, compose=compose, readers_of=rd), "CAND_RESTORE_BOOTSTRAP_ROLE_SET_INCOMPLETE_HELD")
     def test_11_independent_arithmetic_from_the_sealed_bytes_matches_every_receipt_after_the_orchestrated_restore(self):
         import re, struct
-        t, w = mkt(); compose, rd = self.comp(t, w); ow = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **ok(t)); n = ow.world
+        t, w = mkt(); compose, rd = self.comp(t, w); ow = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **OK(t)); n = ow.world
         pays = [bytes.fromhex(m.group(1).decode()) for v in t.good["core"].values() for m in re.finditer(rb'payload_hex\\":\\"([0-9a-f]+)', v)]; self.assertTrue(pays)
         sums = sorted(float(m.group(1)) + float(m.group(2)) for p in pays for m in [re.fullmatch(rb"x=([0-9.]+);y=([0-9.]+);", p)] if m); self.assertIn(113.0, sums)            # literal arithmetic over the SEALED payload bytes (hex-decoded from the verified image's Core journal)
         lit = struct.pack(">d", 113.0).hex(); self.assertEqual(lit, "405c400000000000")

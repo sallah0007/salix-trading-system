@@ -19,7 +19,7 @@ def bits(o): return o["fw"].entry.published_projection_bits.hex(), o["ml"].bindi
 class Restore(F.Full):
     def world(self):
         w = self.build(); self.w1 = R.capture({n: (lambda d=d: {k: v[0] for k, v in d.items()}) for n, d in zip(NAMES, self.img_pub)}, witness_id="w-pub", namespace="NS1", scope=("XAUUSD",))
-        self.w2 = R.capture({n: (lambda d=d: {k: v[0] for k, v in d.items()}) for n, d in zip(NAMES, self.img_out)}, witness_id="w-out", namespace="NS1", scope=("XAUUSD",), prior=self.w1); self.good = plain(self.img_out); return w
+        self.w2 = R.capture({n: (lambda d=d: {k: v[0] for k, v in d.items()}) for n, d in zip(NAMES, self.img_out)}, witness_id="w-out", namespace="NS1", scope=("XAUUSD",), prior=self.w1, prior_bytes=plain(self.img_pub)); self.good = plain(self.img_out); return w
     def test_1_the_manager_mixed_restore_replays_993_unguarded_and_is_refused_before_anything_opens_when_guarded(self):
         w = self.world(); alt = mk(990., 3.); alt.consume("B", "a", 0); im = list(copy.deepcopy(self.img_out)); im[1] = RO.images(alt)[1]
         n = RO.reopen(w, im, type(self)); old = n.consume("B", "a", 0, pending=False); new = n.consume("B", "new", 0)
@@ -72,7 +72,7 @@ class Restore(F.Full):
         self.assertEqual(code(R.capture, rd, witness_id="m", namespace="NS1", between=lambda: st["outcomes"].__setitem__("late", b"x")), "CAND_RESTORE_CAPTURE_MUTATED_HELD")          # a store moved between the two passes
         st.pop("outcomes", None); st["outcomes"] = dict(self.good["outcomes"]); rd["outcomes"] = lambda: (_ for _ in ()).throw(OSError("read cut"))
         self.assertEqual(code(R.capture, rd, witness_id="m", namespace="NS1"), "CAND_RESTORE_CAPTURE_INTERRUPTED_HELD")
-        ok = {n: (lambda n=n: dict(self.good[n])) for n in self.good}; self.assertEqual(R.capture(ok, witness_id="n", namespace="NS1", prior=self.w2).cut_seq, 3)          # a legitimate unchanged cut extends its prior
+        ok = {n: (lambda n=n: dict(self.good[n])) for n in self.good}; self.assertEqual(R.capture(ok, witness_id="n", namespace="NS1", prior=self.w2, prior_bytes=self.good).cut_seq, 3)          # a legitimate unchanged cut extends its prior
         rew = copy.deepcopy(self.good); k = sorted(k for k in rew["outcomes"] if "/id/" in k)[0]; rew["outcomes"][k] = rew["outcomes"][k][:-2] + b"zz"
         self.assertEqual(code(R.capture, {n: (lambda n=n: dict(rew[n])) for n in rew}, witness_id="r", namespace="NS1", prior=self.w2), "CAND_RESTORE_CONTINUITY_BROKEN_HELD")          # a finalized window may not be rewritten
         gone = copy.deepcopy(self.good); del gone["outcomes"][k]; self.assertEqual(code(R.capture, {n: (lambda n=n: dict(gone[n])) for n in gone}, witness_id="g", namespace="NS1", prior=self.w2), "CAND_RESTORE_CONTINUITY_BROKEN_HELD")

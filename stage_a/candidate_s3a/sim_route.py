@@ -78,14 +78,7 @@ class PinLedger:
         if got is None: return None
         try: d = json.loads(got[0])
         except ValueError as e: raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD") from e
-        ok = type(d) is dict and d.get("op") == opid and type(d.get("legs")) is dict and type(d.get("basis")) is str and type(d.get("kinds")) is list and sorted(d["kinds"]) == sorted(d["legs"]) and type(d.get("complete")) is bool
-        if ok:
-            for v in d["legs"].values():
-                if type(v) is not dict or v.get("state") not in ("PENDING", "DONE", "NON_DELIVERY", "ENTRY_DIFFERS") or type(v.get("receipt")) is not str: ok = False; break
-                if v["state"] in ("DONE", "NON_DELIVERY") and not v["receipt"]: ok = False; break                                       # a terminal leg always names its complete receipt
-                if v["state"] == "NON_DELIVERY" and (type(v.get("detail")) is not dict or not v["detail"].get("code")): ok = False; break   # a terminal denial names its type and reason
-        if ok and d["complete"] != all(v["state"] in ("DONE", "NON_DELIVERY") for v in d["legs"].values()): ok = False                     # no phantom completion
-        if not ok: raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD")
+        if type(d) is not dict or d.get("op") != opid or op_record_problem(d): raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD")
         return d
     def op_begin(self, opid, key, binding_hash, row_hash, kinds, basis):
         rec = {"op": opid, "key": key, "binding_hash": binding_hash, "row": row_hash, "kinds": list(kinds), "basis": basis, "legs": {k: {"state": "PENDING", "receipt": ""} for k in kinds}, "complete": False}
@@ -101,6 +94,18 @@ class PinLedger:
             cur["legs"][kind] = dict({"state": state, "receipt": receipt}, **({"detail": detail} if detail is not None else {})); cur["complete"] = all(v["state"] in ("DONE", "NON_DELIVERY") for v in cur["legs"].values())
             if self._s.put_if_match(self._ok(opid), _dump(cur), got[1]): return cur
         raise Refusal(opid, code="SIM_OPERATION_STATE_RACE_HELD")
+
+def op_record_problem(d):
+    """None when `d` is a well-formed operation record, else a short reason. Shared by the ledger reader and the restore transition rule (one definition)."""
+    if type(d) is not dict: return "not a dict"
+    ok = type(d.get("op")) is str and type(d.get("legs")) is dict and type(d.get("basis")) is str and type(d.get("kinds")) is list and sorted(d["kinds"]) == sorted(d["legs"]) and type(d.get("complete")) is bool
+    if ok:
+        for v in d["legs"].values():
+            if type(v) is not dict or v.get("state") not in ("PENDING", "DONE", "NON_DELIVERY", "ENTRY_DIFFERS") or type(v.get("receipt")) is not str: ok = False; break
+            if v["state"] in ("DONE", "NON_DELIVERY") and (len(v["receipt"]) != 64 or any(c not in "0123456789abcdef" for c in v["receipt"])): ok = False; break      # a terminal leg always names its complete 64-hex receipt identity
+            if v["state"] == "NON_DELIVERY" and (type(v.get("detail")) is not dict or not v["detail"].get("code") or not v["detail"].get("reason")): ok = False; break   # a terminal denial names its type and reason
+    if ok and d["complete"] != all(v["state"] in ("DONE", "NON_DELIVERY") for v in d["legs"].values()): ok = False                     # no phantom completion
+    return None if ok else "malformed"
 
 def _exact_kinds(kinds):
     """ONE nonempty exact selection, snapshotted once: a tuple/list of unique exact `str` from FW/ML; an iterator, set, str, empty or duplicate selection is a typed refusal BEFORE any effect"""

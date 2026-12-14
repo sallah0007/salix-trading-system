@@ -15,28 +15,39 @@ class OpenedWorld:
     world: object
     witness_hash: str
 
-def _post_open(cut, readers_of, world):
+def _post_open(cut, readers_of, world, expected_roles):
+    now = readers_of(world)
+    if type(now) is not dict or sorted(now) != sorted(expected_roles) or not all(callable(v) for v in now.values()): raise Refusal("roles", code="CAND_OPEN_ROLE_SET_DIFFERS_HELD")      # R85: the EXACT externally expected role set; a compose that builds fewer (or other) stores is held, never a vacuous pass
     if cut._witness is None:
-        for n, rd in readers_of(world).items():
+        for n, rd in now.items():
             if rd(): raise Refusal(n, code="CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")          # a fresh bootstrap opens EMPTY stores: any record written before the first decision is held
         return
-    w = cut._witness; now = readers_of(world)
-    if type(now) is not dict or sorted(now) != [n for n, _ in w.stores]: raise Refusal("stores", code="CAND_OPEN_STORE_SET_DIFFERS_HELD")
+    w = cut._witness
+    if sorted(now) != [n for n, _ in w.stores]: raise Refusal("stores", code="CAND_OPEN_STORE_SET_DIFFERS_HELD")
     for n, ks in w.stores:
-        want = dict(ks); have = {k: R._h(v) for k, v in dict(now[n]()).items()}
+        want = dict(ks); cur = {k: v for k, v in dict(now[n]()).items()}; have = {k: R._h(v) for k, v in cur.items()}; old = cut._images[n]
         for k in set(want) | set(have):
-            if R._is_head(k) and k in have and k in want: continue
+            if R._is_head(k):                                                                  # R85: NO blanket head exemption: an OPEN may only raise the epoch of a head (acquire_epoch); seq and hash are those of the witnessed cut, and the head names a record that exists
+                if k not in have or k not in want: raise Refusal("%s:%s" % (n, k), code="CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
+                if have[k] != want[k]:
+                    why = R.head_problem(cur, k, old[k], cur[k], growth=False)
+                    if why: raise Refusal("%s:%s %s" % (n, k, why), code="CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
+                continue
             if want.get(k) != have.get(k): raise Refusal("%s:%s" % (n, k), code="CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
 
-def _open(cut, compose, readers_of):
+def _open(cut, compose, readers_of, expected_roles):
+    if type(expected_roles) is not tuple or not expected_roles or not all(type(r) is str and r for r in expected_roles) or len(set(expected_roles)) != len(expected_roles): raise Refusal("roles", code="CAND_OPEN_ROLE_SET_NOT_SUPPLIED_HELD")
+    if sorted(cut.images) != sorted(expected_roles): raise Refusal("roles", code="CAND_OPEN_ROLE_SET_DIFFERS_HELD")
     stores = cut.detached(); world = compose(stores)
-    _post_open(cut, readers_of, world)
+    _post_open(cut, readers_of, world, expected_roles)
     return OpenedWorld(cut.mode, world, cut.witness_hash)
 
-def open_replay(images, witness, *, trusted_hash, latest_hash, expect_namespace, compose, readers_of):
+def open_replay(images, witness, *, trusted_hash, latest_hash, expect_namespace, compose, readers_of, expected_roles=None):
+    if expected_roles is None: raise Refusal("roles", code="CAND_OPEN_ROLE_SET_NOT_SUPPLIED_HELD")
     cut = R.require_replay(R.restore(images, witness, trusted_hash=trusted_hash, latest_hash=latest_hash, expect_namespace=expect_namespace))
-    return _open(cut, compose, readers_of)
+    return _open(cut, compose, readers_of, expected_roles)
 
-def open_fresh(images, *, roles, empty_proof, expect_namespace, compose, readers_of):
+def open_fresh(images, *, roles, empty_proof, expect_namespace, compose, readers_of, expected_roles=None):
+    if expected_roles is None: raise Refusal("roles", code="CAND_OPEN_ROLE_SET_NOT_SUPPLIED_HELD")
     cut = R.require_fresh(R.restore(images, bootstrap=True, roles=roles, empty_proof=empty_proof, expect_namespace=expect_namespace))
-    return _open(cut, compose, readers_of)
+    return _open(cut, compose, readers_of, expected_roles)
