@@ -167,6 +167,26 @@ class SimStrictRoute:
             if type(bits) is not bytes: raise Refusal("projection", code="SIM_ROW_PROJECTION_NOT_BYTES_HELD")
             self._proj[h] = (step, bits)
         return h
+    def pinned_view(self, key):
+        """R86 READ-ONLY re-derivation of a DECIDED view from its persisted pin: no snapshot is sealed and no Core record is written (`derive` re-seals). Held unless the re-derived binding equals the saved one."""
+        cur = self.ledger.get(key)
+        if cur is None: raise Refusal(key, code="SIM_PINNED_VIEW_NOT_DECIDED_HELD")
+        pin, i = V.parse_pin_id(cur["pin"].encode("utf-8")); old = V.rederive_pinned(self.chain.core, self.chain.adapter.core, pin, decoder=self.chain.decoder, rights_port=self.chain.rights, input_names=self.chain.names)
+        if old.binding_hash != cur["binding_hash"]: raise Refusal(key, code="SIM_DECIDED_VIEW_CHANGED_HELD")
+        return old
+    def rehydrate(self, d, row_hash, step, operation):
+        """R86 RESTART: the route keeps its row registration, its row projection and its use basis only in process memory, so a route rebuilt over restored stores could never pass the strict fresh checks (REPLAY_STALE for a reason that is not a changed authority). Re-register them from DURABLE facts only: the saved operation record must name exactly this derivation and row; the published row must carry this step; the projection is read from the committed row through the owning port; the use basis is re-captured by evaluating the pinned derivation. Nothing is written."""
+        op = self.ledger.op_get(operation)
+        if op is None or op.get("key") != _k(d) or op.get("binding_hash") != d.binding_hash or op.get("row") != row_hash: raise Refusal(operation, code="SIM_REHYDRATE_OPERATION_DIFFERS_HELD")
+        pub = self.ports["published"](row_hash)[0]
+        if getattr(pub, "step_index", None) != step: raise Refusal(str(step), code="SIM_REHYDRATE_STEP_DIFFERS_HELD")
+        v, _ = self.evaluate(d); self._rowreg[row_hash] = (d.binding_hash, step)
+        rp = self.ports.get("row_projection")
+        if callable(rp):
+            bits = rp(row_hash)
+            if type(bits) is not bytes: raise Refusal("projection", code="SIM_ROW_PROJECTION_NOT_BYTES_HELD")
+            self._proj[row_hash] = (step, bits)
+        return v
     def _row_is_for(self, d, row_hash, step=None):
         reg = self._rowreg.get(row_hash)
         if reg is None or reg[0] != d.binding_hash or (step is not None and reg[1] != step): raise Refusal("row", code="SIM_ROW_NOT_RECORDED_FOR_THIS_DERIVATION_HELD")
