@@ -73,6 +73,7 @@ _HEX40 = re.compile(r"\b[0-9a-f]{40}\b")
 _HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
 _R67 = ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998", "b595bdd1")
 _R74 = ("929a7864", "27f8ee46", "b2d8331a", "dd4b6de3", "3df44e1c", "d3738c12")
+_R80 = ("644e0b00", "f81ec84d", "80dbf825", "32876973", "4b7e6800")
 _R79 = ("505bc728", "73a59486", "49248a72", "3567cf5f", "d3c02dd6", "23cbc3f5")
 _R78 = ("c044f6d9", "338d033b", "4d73cdd1", "562862b3", "15780d33", "a05c9cb6")
 _R77 = ("5cd92fff", "ebb7a269", "a837c49d", "845fed3e", "5d0086e9")
@@ -82,7 +83,8 @@ _R72 = ("41a1b33b", "7c83bca5", "e30a9d26", "49252045271", "969ea921")
 
 
 def _sections41(t):
-    cur = t.split("### 4.1 ", 1)[1].split("#### 4.1-R79", 1)[0]
+    cur = t.split("### 4.1 ", 1)[1].split("#### 4.1-R80", 1)[0]
+    h80 = t.split("#### 4.1-R80", 1)[1].split("#### 4.1-R79", 1)[0]
     h79 = t.split("#### 4.1-R79", 1)[1].split("#### 4.1-R78", 1)[0]
     h78 = t.split("#### 4.1-R78", 1)[1].split("#### 4.1-R77", 1)[0]
     h77 = t.split("#### 4.1-R77", 1)[1].split("#### 4.1-R76", 1)[0]
@@ -91,15 +93,16 @@ def _sections41(t):
     h74 = t.split("#### 4.1-R74", 1)[1].split("#### 4.1-R72", 1)[0]
     h72 = t.split("#### 4.1-R72", 1)[1].split("#### 4.1-H ", 1)[0]
     h67 = t.split("#### 4.1-H ", 1)[1].split("### 4.2", 1)[0]
-    return cur, h79, h78, h77, h76, h75, h74, h72, h67
+    return cur, h80, h79, h78, h77, h76, h75, h74, h72, h67
 
 
-def _coherence_problems(cur, h79, h78, h77, h76, h75, h74, h72, h67, dg):
+def _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74, h72, h67, dg):
     out = []
-    for v in _R67 + _R72 + _R74 + _R75 + _R76 + _R77 + _R78 + _R79:
+    for v in _R67 + _R72 + _R74 + _R75 + _R76 + _R77 + _R78 + _R79 + _R80:
         if v in cur: out.append("historical value %s inside the current snapshot" % v)
-    for v in _R67 + _R72 + _R74 + _R75 + _R76 + _R77 + _R78 + _R79:
+    for v in _R67 + _R72 + _R74 + _R75 + _R76 + _R77 + _R78 + _R79 + _R80:
         if v in dg: out.append("historical value %s inside DG-18.1" % v)
+    if not all(v in h80 for v in ("644e0b00", "f81ec84d", "80dbf825", "32876973", "4b7e6800")): out.append("R80 historical section lost its own tuple")
     if not all(v in h79 for v in ("505bc728", "73a59486", "49248a72", "3567cf5f", "d3c02dd6")): out.append("R79 historical section lost its own tuple")
     if not all(v in h78 for v in ("c044f6d9", "338d033b", "4d73cdd1", "562862b3", "15780d33", "a05c9cb6")): out.append("R78 historical section lost its own tuple")
     if not all(v in h77 for v in ("5cd92fff", "ebb7a269", "a837c49d", "845fed3e", "5d0086e9")): out.append("R77 historical section lost its own tuple")
@@ -110,41 +113,43 @@ def _coherence_problems(cur, h79, h78, h77, h76, h75, h74, h72, h67, dg):
     if not all(v in h67 for v in ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998")): out.append("R67 historical section lost its own tuple")
     for h in set(_HEX64.findall(dg)) | set(_HEX40.findall(dg)):
         if h not in cur: out.append("DG-18.1 identity %s is not in the current snapshot" % h[:8])
-    for h in ("644e0b00870734f7e3ee20a0840d95b4ec21e390", "f81ec84dbf36a9084f44faff7f9f3ddf09736c1a", "80dbf82508dc2eb8af7132562d0e341ba7898457", "80dbf82508dc2eb8af7132562d0e341ba7898457"):
+    for h in ("c1c220f346a6f37e4744aaf2de631afbf46d92f1", "ac0700de292c21d55213f09c5e3808d8d49cc4b5", "f805fd91851d893a2408142d77deb36a90723e15", "f805fd91851d893a2408142d77deb36a90723e15"):
         if h not in cur or h not in dg: out.append("identity %s must be in both views" % h[:8])
-    for need in ("32876973", "4b7e6800", "41d420d3"):
+    for need in ("3a63abc2", "db7abdd4", "41d420d3"):
         if need not in cur or need not in dg: out.append("%s must be in both views" % need)
     return out
 
 
 def test_release_identity_tuple_is_coherent_across_views():
     t = (DOCS / "TRK-STAGE-A-R68-MANAGER-RECORDS.md").read_text()
-    cur, h79, h78, h77, h76, h75, h74, h72, h67 = _sections41(t)
+    cur, h80, h79, h78, h77, h76, h75, h74, h72, h67 = _sections41(t)
     dg = " ".join(str(v) for v in D.REC["DG-18"][0].values())
-    assert _coherence_problems(cur, h79, h78, h77, h76, h75, h74, h72, h67, dg) == []
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) == []
     rj = (ROOT / "tools/r57_row_receipts_13dec.json").read_bytes()
-    cand = (ROOT / "tools/evidence/r80_candidate_receipt.json").read_bytes()
+    cand = (ROOT / "tools/evidence/r81_candidate_receipt.json").read_bytes()
     assert hashlib.sha256(rj).hexdigest() in cur and hashlib.sha256(cand).hexdigest() in cur
     assert json.loads(rj)["runtime_head"] in cur and json.loads(cand)["head"] in cur
-    assert all(hashlib.sha256(rj).hexdigest() not in h for h in (h79, h78, h77, h76, h75, h74, h72, h67))
+    assert all(hashlib.sha256(rj).hexdigest() not in h for h in (h80, h79, h78, h77, h76, h75, h74, h72, h67))
     # the two receipts stay distinct, each with its own scope statement
     assert "holds NO candidate-package test" in cur and "it is not the row receipt" in cur
 
 
 def test_release_identity_coherence_check_can_fail():
     t = (DOCS / "TRK-STAGE-A-R68-MANAGER-RECORDS.md").read_text()
-    cur, h79, h78, h77, h76, h75, h74, h72, h67 = _sections41(t)
+    cur, h80, h79, h78, h77, h76, h75, h74, h72, h67 = _sections41(t)
     dg = " ".join(str(v) for v in D.REC["DG-18"][0].values())
-    assert _coherence_problems(cur + " 7a7522d4", h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # mixed tuple (the R72-L1 defect)
-    assert _coherence_problems(cur + " e30a9d26", h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R72 cell left in the current snapshot
-    assert _coherence_problems(cur, h79, h78, h77, h76, h75, h74, h72, h67, dg + " bbcd84ee") != []          # stale DG-18.1 cell
-    assert _coherence_problems(cur, h79, h78, h77, h76, h75, h74, h72, h67.replace("bbcd84ee", "x"), dg) != []  # R67 tuple edited away
-    assert _coherence_problems(cur, h79, h78, h77, h76, h75, h74, h72.replace("e30a9d26", "x"), h67, dg) != []  # R72 tuple edited away
-    assert _coherence_problems(cur + " b2d8331a", h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R74 cell left in the current snapshot
-    assert _coherence_problems(cur, h79, h78, h77, h76, h75, h74.replace("b2d8331a", "x"), h72, h67, dg) != []  # R74 tuple edited away
-    assert _coherence_problems(cur + " 2efe9d39", h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R75 cell left in the current snapshot
-    assert _coherence_problems(cur, h79, h78, h77, h76, h75.replace("4233def7", "x"), h74, h72, h67, dg) != []  # R75 tuple edited away
-    assert _coherence_problems(cur + " c044f6d9", h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R78 cell left in the current snapshot
-    assert _coherence_problems(cur, h79, h78.replace("338d033b", "x"), h77, h76, h75, h74, h72, h67, dg) != []  # R78 tuple edited away
-    assert _coherence_problems(cur + " 3abc0c69", h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R76 cell left in the current snapshot
-    assert _coherence_problems(cur, h79, h78, h77, h76.replace("93c3adc1", "x"), h75, h74, h72, h67, dg) != []  # R76 tuple edited away
+    assert _coherence_problems(cur + " 7a7522d4", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # mixed tuple (the R72-L1 defect)
+    assert _coherence_problems(cur + " e30a9d26", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R72 cell left in the current snapshot
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74, h72, h67, dg + " bbcd84ee") != []          # stale DG-18.1 cell
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74, h72, h67.replace("bbcd84ee", "x"), dg) != []  # R67 tuple edited away
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74, h72.replace("e30a9d26", "x"), h67, dg) != []  # R72 tuple edited away
+    assert _coherence_problems(cur + " b2d8331a", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R74 cell left in the current snapshot
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74.replace("b2d8331a", "x"), h72, h67, dg) != []  # R74 tuple edited away
+    assert _coherence_problems(cur + " 2efe9d39", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R75 cell left in the current snapshot
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76, h75.replace("4233def7", "x"), h74, h72, h67, dg) != []  # R75 tuple edited away
+    assert _coherence_problems(cur + " c044f6d9", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R78 cell left in the current snapshot
+    assert _coherence_problems(cur, h80, h79, h78.replace("338d033b", "x"), h77, h76, h75, h74, h72, h67, dg) != []  # R78 tuple edited away
+    assert _coherence_problems(cur + " 3abc0c69", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R76 cell left in the current snapshot
+    assert _coherence_problems(cur, h80, h79, h78, h77, h76.replace("93c3adc1", "x"), h75, h74, h72, h67, dg) != []  # R76 tuple edited away
+    assert _coherence_problems(cur + " 644e0b00", h80, h79, h78, h77, h76, h75, h74, h72, h67, dg) != []          # R80 cell left in the current snapshot
+    assert _coherence_problems(cur, h80.replace("4b7e6800", "x"), h79, h78, h77, h76, h75, h74, h72, h67, dg) != []  # R80 tuple edited away
