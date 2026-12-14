@@ -135,13 +135,13 @@
   "tests/trk_stage_a/test_r81_joint_aba.py": "fdd43a4c6a683fe864df50b5ee0a65ed56eb6f8773ce057a1078674f8ca3c047",
   "tests/trk_stage_a/test_r81_typed_program_echo.py": "66fa2da571ab9fd18b5e2ce2661282be88c99a34e2aad8e609c0f40a0204ddc0"
  },
- "head": "f805fd91851d893a2408142d77deb36a90723e15",
+ "head": "0f00603e4cfaebb8e5e9aac50e604f034cb0f0b3",
  "junit_counts": {
   "errors": 0,
   "failures": 0,
   "skipped": 0,
   "tests": 111
  },
- "junit_sha256": "9a2c43a3854046cd0488f014466792f7d6e582ab522f5e19113f38fb1e1706d2",
+ "junit_sha256": "b46f771c3db592beb2bf4dc7ea8f99adcdcd134bbc7c8eea18611aaede832fa9",
  "kind": "R70_CANDIDATE_RECEIPT"
 }
