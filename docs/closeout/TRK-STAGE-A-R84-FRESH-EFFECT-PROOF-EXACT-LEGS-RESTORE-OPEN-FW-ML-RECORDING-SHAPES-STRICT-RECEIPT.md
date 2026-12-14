@@ -29,7 +29,7 @@ BOUND association is administrative; usable evidence needs STRUCTURAL_PASS_CANDI
 `verify_strict` takes every expectation from outside the receipt and returns VERIFIED / INCOMPLETE_OFFLINE / FAILED with exit 0/3/1; historical formats are read only by the explicit legacy functions.
 
 ## 8. Evidence
-Row run, candidate receipt, map, R68 §4.1 (R83 kept whole as 4.1-R83), register 7.39 and the #413/#409 pointers are refreshed in the commit naming runtime head `@@RT@@`, evidence commit `@@E@@` and tree `@@T@@`. Suites and hosted jobs are recorded in R68 §4.1 and the return.
+Row run, candidate receipt, map, R68 §4.1 (R83 kept whole as 4.1-R83), register 7.39 and the #413/#409 pointers are refreshed in the commit naming runtime head `79ebd53b`, evidence commit `ed4b8908` and tree `1ced7dbf`. Suites and hosted jobs are recorded in R68 §4.1 and the return.
 
 ## 9. Remaining owner decisions and next broken edge
 Owner decisions: the real witness source and custody, authorization/pin policy for new views, versioned rights, recording/approval policy, a predictive owner interface relating FW outcomes to model/generation ids, the golden-corpus owner, strict-receipt expectation custody, C1 adoption. Next broken edge: no production caller assembles the Composition or exercises the strict route, and every expectation is still Coder- or Manager-supplied.
