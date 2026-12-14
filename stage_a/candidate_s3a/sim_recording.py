@@ -170,5 +170,7 @@ class SimRecorder:
         _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         _need(self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_PERSIST_NOT_APPROVED")
         if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
-        v, _ = route.evaluate(d)
-        return self.save_derived(ref, version, inst, tf, fid, original_t, wall, v, approvals=approvals, formula_version=fver, source_view=sview)
+        with route.hold():      # R86 ONE serialization order: evaluation and the durable save run under the SAME coordinator every authority mutation takes. A revocation first -> `evaluate` refuses and nothing is saved; the save first -> the revocation waits and lands after the record (history retained; the record means 'valid at the commit instant', and the next evaluation refuses)
+            v, _ = route.evaluate(d)
+            route._proof(d, v)      # the full use proof again immediately before the effect, inside the coordinator
+            return self.save_derived(ref, version, inst, tf, fid, original_t, wall, v, approvals=approvals, formula_version=fver, source_view=sview)

@@ -16,8 +16,14 @@ def evaluate(derived, *, recheck=None, program_bytes, meta, decl, ceiling_ref, c
 
 class SimJointAuthority:
     """DETERMINISTIC SIMULATION joint source (no adopted source exists; Manager 72 decision). ONE in-memory store under ONE lock: `put_*` DETACH (deep copy) what the caller passed, so a later change to the caller's object cannot change the stored artifact; `resolve` returns detached copies of program, ceiling and the sequence read TOGETHER under the lock; the joint version is a hash over the FULL content of both artifacts plus the sequence, so two answers with different content never share a version. Labelled SELF-ASSERTED: nothing here proves the answer true and no cross-authority guarantee is claimed."""
-    def __init__(self): self._p, self._c, self._seq, self._lock = {}, {}, 0, threading.Lock()
+    def __init__(self): self._p, self._c, self._seq, self._lock = {}, {}, 0, threading.RLock()
     def _bump(self): self._seq += 1
+    def hold(self):
+        """R86 the ONE SIM serialization coordinator: every mutation of this authority (program, ceiling, and any rights change routed through `serialized`) takes this same re-entrant lock, so a conditional effect executed under `hold()` is totally ordered against them: the mutation lands entirely BEFORE the effect (the effect's own re-check then refuses, no new effect) or entirely AFTER it (the commit wins; the history is retained and means 'valid at the commit instant'). SCOPE: this process, this authority object, and mutators that use it; an independent production authority is not covered"""
+        return self._lock
+    def serialized(self, fn):
+        """run a state change of a dependency (e.g. a rights evidence version) under the same coordinator"""
+        with self._lock: return fn()
     def put_program(self, art):
         with self._lock: self._p[(art.ref_type, art.target_id)] = copy.deepcopy(art); self._bump()
     def put_ceiling(self, art):
@@ -62,6 +68,10 @@ class SimValueChain:
         if old is not None and old != d.snapshot_hash and not new_view: raise Refusal(str(k), code="SIM_HISTORICAL_VIEW_CHANGED_HELD")     # later admissions changed the selection of a decided view: held, never silently re-selected (no admission timestamp is invented)
         return d
     def freeze(self, d): self.frozen[(d.selected.instrument, d.selected.timeframe, d.query_asof, d.fence)] = d.snapshot_hash
+    def hold(self):
+        h = getattr(self.auth, "hold", None)
+        if not callable(h): raise Refusal("authority", code="SIM_COORDINATOR_NOT_AVAILABLE_HELD")
+        return h()
     def recheck(self, d):
         from ..tracker import sim_value_chain as V
         return V.recheck(self.core, self.adapter.core, d, decoder=self.decoder, rights_port=self.rights, input_names=self.names)

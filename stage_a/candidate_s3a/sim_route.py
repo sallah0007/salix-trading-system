@@ -144,6 +144,9 @@ class SimStrictRoute:
         import struct
         if type(value) is not float: raise Refusal("value", code="SIM_VALUE_NOT_FLOAT")
         return struct.pack(">d", value).hex()
+    def hold(self):
+        """R86: the SIM serialization coordinator (see `SimJointAuthority.hold`): effects that must be ordered against a revocation run under it"""
+        return self.chain.hold()
     def evaluate(self, d):
         v, rep = self.chain.evaluate_strict(d); _, b = self.chain._capture(d)
         self._basis[d.binding_hash] = (repr(b), self._vbits(v)); return v, rep           # the instant of evaluation: basis token and value bits are registered together
@@ -236,7 +239,7 @@ class SimStrictRoute:
             try: pub_now = self._leg_checks(d, value, step, row_hash, snapshot)[1]          # instant: immediately before THIS leg
             except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
             pre = self._stored(k); pre_digest = None if pre is None else _h(_dump(_jx(DF.encode(pre))))
-            intent = SI.SimIntent(k, step, pub_now, sel, lambda: self._leg_checks(d, value, step, row_hash, snapshot))      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
+            intent = SI.SimIntent(k, step, pub_now, sel, lambda: self._leg_checks(d, value, step, row_hash, snapshot), hold=self.chain.hold)      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
             try: o = self.ports["deliver"](k, d, value, snapshot, intent)
             except Refusal as e:
                 if e.code != "NON_DELIVERY": raise                                         # anything else: the leg stays PENDING, a retry may complete it

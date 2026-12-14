@@ -241,7 +241,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 self._held.add(identity); raise
             self._adm_basis[identity] = winner[0] if winner else basis
             return self._adm_basis[identity]
-    def resolve(self, request_id, identity, evaluate, replay_check=None):
+    def resolve(self, request_id, identity, evaluate, replay_check=None, commit_gate=None):
         if type(request_id) is not str or type(identity) is not V.FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: before any held-set / expected-commit lookup
         with self._lock:
             self._check_held(identity)
@@ -251,7 +251,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if type(exp) is not bool: raise Refusal(request_id, code="FINAL_RESOLUTION_EXPECTED_COMMIT_HELD")
                 if exp: raise Refusal(request_id, code="FINAL_RESOLUTION_COMMITTED_RECORD_MISSING")        # an issued package already depends on this final resolution: re-evaluating would silently re-decide
             had_id = identity in self._by_identity; had_rq = (identity.consumer_id, request_id) in self._req_ids
-            out = super().resolve(request_id, identity, evaluate, replay_check)
+            out = super().resolve(request_id, identity, evaluate, replay_check)      # (the in-memory store is provisional here: the DURABLE identity put below is the commit, and the optional gate wraps it)
             def undo():
                 if not had_id: self._by_identity.pop(identity, None)
                 if not had_rq: self._req_ids.pop((identity.consumer_id, request_id), None)
@@ -272,10 +272,15 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                     if type(w) is C.NonDeliveryResolution and w.created_ts is not None and (type(w.created_ts) is not int or not 0 <= w.created_ts <= 2**63 - 1): return False      # a stored reading that is not a valid time is never adopted
                     winner.append(w); return True
                 except Exception: return False
-            try: self._put(k, rec, same_final)
-            except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
-            except Refusal: undo(); self._held.add(identity); raise
-            except BaseException: undo(); raise
+            gated = commit_gate is not None and not had_id      # R86 CONDITIONAL EFFECT (opt-in): a NEW durable final is entered under the supplied coordinator; a replay of an already-held identity writes nothing new and needs none
+            with contextlib.ExitStack() as _x:
+                if gated:
+                    try: _x.enter_context(commit_gate())      # the live fence is re-checked INSIDE the coordinator; a refusal here is a clean pre-commit refusal: nothing was written, the identity is NOT held
+                    except BaseException: undo(); raise
+                try: self._put(k, rec, same_final)
+                except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
+                except Refusal: undo(); self._held.add(identity); raise
+                except BaseException: undo(); raise
             if winner: out = winner[0]; self._by_identity[identity] = copy.deepcopy(out)      # the WINNING write is the one record: its creation reading and policy reference are the ones retained and returned
             rb = _dump({"consumer_id": identity.consumer_id, "request_id": request_id, "identity_key": k}); rk = _req_key(identity.consumer_id, request_id)
             try: self._put(rk, rb)

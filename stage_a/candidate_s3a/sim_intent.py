@@ -12,11 +12,11 @@ _ENTRY_FIELDS = ("feature_id", "instrument_id", "timeframe_id", "materialization
                  "published_projection_hash", "fit_generation_ref", "data_vintage_mode", "available_asof", "visible_at", "source_or_causal_policy_ref", "canonical_transition_ref")
 
 class SimIntent:
-    __slots__ = ("_kind", "_step", "_pub", "_sel", "_live", "_log")
-    def __init__(self, kind, step, published, selectors, live):
+    __slots__ = ("_kind", "_step", "_pub", "_sel", "_live", "_log", "_hold")
+    def __init__(self, kind, step, published, selectors, live, hold=None):
         if type(kind) is not str or kind not in ("FW", "ML") or type(step) is not int or type(step) is bool or step < 0: raise Refusal("intent", code="SIM_INTENT_MALFORMED_HELD")
         if type(selectors) is not dict or set(selectors) != set(_SEL) or not callable(live) or published is None: raise Refusal("intent", code="SIM_INTENT_MALFORMED_HELD")
-        object.__setattr__(self, "_kind", kind); object.__setattr__(self, "_step", step); object.__setattr__(self, "_pub", published); object.__setattr__(self, "_sel", dict(selectors)); object.__setattr__(self, "_live", live); object.__setattr__(self, "_log", [])
+        object.__setattr__(self, "_kind", kind); object.__setattr__(self, "_step", step); object.__setattr__(self, "_pub", published); object.__setattr__(self, "_sel", dict(selectors)); object.__setattr__(self, "_live", live); object.__setattr__(self, "_hold", hold); object.__setattr__(self, "_log", [])
     def __setattr__(self, n, v): raise AttributeError("SimIntent is frozen")
     @property
     def step(self): return self._step
@@ -45,3 +45,13 @@ class SimIntent:
                 if hasattr(e, f) and not self._same(getattr(e, f), getattr(self._pub, f, None)): raise Refusal(f, code="SIM_INTENT_OUTCOME_DIFFERS_HELD:" + f)
             if not hasattr(e, "canonical_transition_ref") or not hasattr(e, "step_index"): raise Refusal("entry", code="SIM_INTENT_OUTCOME_DIFFERS_HELD:shape")
         self._live()
+
+    def commit_gate(self):
+        """R86 CONDITIONAL EFFECT: a context manager the owning final store enters IMMEDIATELY around its durable identity put. It takes the SIM coordinator (the same lock every authority mutation takes), repeats the full live fence INSIDE it, and holds the coordinator until the put returns, so revocation and commit are totally ordered: revocation first -> the live fence refuses and nothing is written; commit first -> the revocation waits and lands after the durable final. Without a coordinator the gate refuses (fail closed)."""
+        import contextlib
+        if self._hold is None: raise Refusal("intent", code="SIM_INTENT_NO_COORDINATOR_HELD")
+        @contextlib.contextmanager
+        def gate():
+            with self._hold():
+                self._log.append("commit_gate"); self._live(); yield
+        return gate()
