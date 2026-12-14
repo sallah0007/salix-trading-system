@@ -67,6 +67,42 @@ def verify_with_limits(receipt, junit, collect, *, expected_head=None, expected_
             if expected_tree is not None and (_git("rev-parse", head + "^{tree}") or b"").decode().strip() != expected_tree: out.append("tree at head differs from the trusted expected tree")
     return out, limits
 def verify(receipt, junit, collect, **kw): return verify_with_limits(receipt, junit, collect, **kw)[0]
+
+# ---- R84 STRICT path: every expectation comes from OUTSIDE the receipt ------------------------------------------------------------------------------------------------
+VERIFIED, INCOMPLETE, FAILED = "VERIFIED", "INCOMPLETE_OFFLINE", "FAILED"
+EXIT = {VERIFIED: 0, FAILED: 1, INCOMPLETE: 3}                       # an offline/incomplete check is NEVER exit 0
+REQUIRED_RECEIPT_KEYS = ("kind", "head", "files", "junit_sha256", "collect_sha256", "junit_counts", "collected", "test_files", "argv")
+def skipped_identities(junit):
+    r = ET.parse(junit).getroot(); out = []
+    for tc in r.iter("testcase"):
+        if tc.find("skipped") is not None: out.append("%s::%s" % (tc.get("classname"), tc.get("name")))
+    return sorted(out)
+def population_digest(ids): return hashlib.sha256("\n".join(sorted(ids)).encode("utf-8")).hexdigest()
+def verify_strict(receipt, junit, collect, *, expected):
+    """-> {"status": VERIFIED | INCOMPLETE_OFFLINE | FAILED, "problems": [...], "limits": [...], "exit": int}. `expected` is supplied OUTSIDE the receipt (a Manager/Owner-held record): {head, tree, test_files, argv, skips, population_sha256, tests}. The receipt's own `test_files`/`argv`/counts are NEVER the reference: a receipt with a popped key, a changed skip with refreshed counts/digests, or a consistently REDUCED population is FAILED. A missing Git object (offline) is INCOMPLETE, never VERIFIED. Historical receipts (no strict keys) are read by `verify_with_limits` explicitly, not here."""
+    out = []
+    need = ("head", "tree", "test_files", "argv", "skips", "population_sha256", "tests")
+    if type(expected) is not dict or any(k not in expected or expected[k] is None for k in need): return {"status": FAILED, "problems": ["expectation incomplete: " + ",".join(k for k in need if type(expected) is not dict or expected.get(k) is None)], "limits": [], "exit": 1}
+    if type(receipt) is not dict: return {"status": FAILED, "problems": ["receipt is not an object"], "limits": [], "exit": 1}
+    miss = [k for k in REQUIRED_RECEIPT_KEYS if k not in receipt]
+    if miss: out.append("receipt lacks required strict keys (a historical format is not accepted on the strict path): " + ",".join(miss))
+    else:
+        probs, limits = verify_with_limits(receipt, junit, collect, expected_head=expected["head"], expected_tree=expected["tree"], git=True); out += probs
+    limits = [] if miss else limits
+    try:
+        coll, _bad = parse_collect(collect); c = counts(junit); sk = skipped_identities(junit)
+        if sorted({i.split("::")[0] for i in coll}) != sorted(expected["test_files"]): out.append("collected source set differs from the EXPECTED test files")
+        if receipt.get("argv") != expected["argv"] or expected["argv"] != R57.expected_argv(sorted(expected["test_files"]), "<junit>"): out.append("recorded command differs from the EXPECTED command")
+        if population_digest(coll) != expected["population_sha256"] or len(coll) != expected["tests"] or c["tests"] != expected["tests"]: out.append("collected population differs from the EXPECTED population")
+        if sk != sorted(expected["skips"]) or c["skipped"] != len(expected["skips"]): out.append("skipped identities differ from the EXPECTED skips")
+    except (OSError, ET.ParseError, KeyError, TypeError) as e: out.append("unreadable evidence: " + type(e).__name__)
+    if receipt.get("head") != expected["head"]: out.append("head differs from the EXPECTED head")
+    status = FAILED if out else (INCOMPLETE if limits else VERIFIED)
+    return {"status": status, "problems": out, "limits": limits, "exit": EXIT[status]}
+
 if __name__ == "__main__":
     if sys.argv[1] == "build": print(json.dumps(build(sys.argv[2], sys.argv[3], sys.argv[4]), indent=1, sort_keys=True))
-    else: print(json.dumps(verify(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4])))
+    elif sys.argv[1] == "verify-strict":                                                       # verify-strict <receipt.json> <junit.xml> <collect.txt> <expected.json>
+        res = verify_strict(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4], expected=json.load(open(sys.argv[5]))); print(json.dumps(res, sort_keys=True)); sys.exit(res["exit"])
+    else:                                                                                      # historical, explicit: prints problems AND limits; exit 1 on problems, 3 when only limits (offline) remain
+        probs, limits = verify_with_limits(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4]); print(json.dumps({"problems": probs, "limits": limits}, sort_keys=True)); sys.exit(1 if probs else 3 if limits else 0)
