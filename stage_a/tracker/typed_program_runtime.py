@@ -108,25 +108,34 @@ def golden_vector_gate(vectors, impl_a, impl_b):
             if type(got[1]) is not type(v["expect"][1]) or got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, v["id"]))
     return (FAIL, why) if why else (PASS, [])
 
+def _typed_bytes(x):
+    """deterministic TYPE-TAGGED encoding of plain vector data (R82): a different type with the same repr (1 vs 1.0 vs True vs '1' vs b'1') or a different container shape never collides; dict keys sorted by their own encoding"""
+    if x is None: return b"N"
+    t = type(x)
+    if t is bool: return b"B1" if x else b"B0"
+    if t is int: return b"I%d;" % x
+    if t is float: return b"F" + __import__("struct").pack(">d", x)
+    if t is str: e = x.encode("utf-8", "surrogatepass"); return b"S%d:" % len(e) + e
+    if t is bytes: return b"Y%d:" % len(x) + x
+    if t is list or t is tuple: return (b"L" if t is list else b"T") + b"%d[" % len(x) + b"".join(_typed_bytes(i) for i in x) + b"]"
+    if t is dict: items = sorted((_typed_bytes(k), _typed_bytes(v)) for k, v in x.items()); return b"D%d{" % len(items) + b"".join(k + v for k, v in items) + b"}"
+    raise TypeError("non-data vector member")
+
 def golden_corpus_evidence(vectors, impl_a, impl_b):
-    """R81 SEPARATE CANDIDATE EVIDENCE (not the governed certificate, whose bytes and digest are unchanged): the gate verdict plus the CORPUS identity it ran over, so two different corpora can no longer hide behind one verdict.
-    `corpus_identity` = domain hash of the canonical vector data (ids, categories, inputs, expectations in the supplied order); `distinct_input_expect_pairs` counts distinct (inputs, expect) pairs and `categories_sharing_one_example` lists categories whose every vector repeats an example another category also uses (five labels over one trivial example). Diagnostic only: it does not fail a gate, award assurance or define what a sufficient corpus is (an unadopted source decision)."""
+    """R81/R82 SEPARATE CANDIDATE EVIDENCE (not the governed certificate, whose bytes and digest are unchanged). The corpus is FROZEN ONCE, before any implementation callback runs; the gate verdict, the identity and every count are computed over that SAME frozen content, so an implementation that mutates the caller's vectors while it runs cannot make the verdict and the identity describe different corpora (R81 defect: verdict over a copy, identity over the later-mutated original). `corpus_identity` is a domain hash of a deterministic TYPE-TAGGED encoding (R81 used repr). An unfreezable corpus keeps the gate's own refusal and has no identity."""
     from ..storage.byte_primitives import domain_hash
-    status, why = golden_vector_gate(vectors, impl_a, impl_b)
+    try: frozen = _vector_copy(vectors)
+    except (TypeError, RuntimeError): frozen = None
+    status, why = golden_vector_gate(vectors if frozen is None else frozen, impl_a, impl_b)
     ev = {"gate_status": status, "gate_reasons": tuple(why), "labels": ("CANDIDATE_EVIDENCE", "NOT_THE_GOVERNED_CERTIFICATE", "NO_ASSURANCE_AWARDED")}
-    try: vs = _vector_copy(vectors)
-    except (TypeError, RuntimeError): vs = None
+    vs = frozen
     if type(vs) not in (list, tuple) or not vs:
         ev.update(corpus_identity=None, vector_count=0, distinct_input_expect_pairs=0, categories_sharing_one_example=()); return ev
-    try: ident = domain_hash("TRK/GOLDEN_CORPUS", repr([(v["id"], v["category"], v["inputs"], v["expect"]) for v in vs]).encode("utf-8"))      # vectors are plain data (`_vector_copy`): repr is deterministic for them
+    try: ident = domain_hash("TRK/GOLDEN_CORPUS_V2", _typed_bytes([(v["id"], v["category"], v["inputs"], v["expect"]) for v in vs]))
     except Exception: ident = None
-    pairs = {}
+    pairs, cats = {}, {}
     for v in vs:
-        try: pairs.setdefault(repr((v["inputs"], v["expect"])), set()).add(v["category"])
-        except Exception: continue
-    cats = {}
-    for v in vs:
-        try: cats.setdefault(v["category"], set()).add(repr((v["inputs"], v["expect"])))
+        try: k = _typed_bytes((v["inputs"], v["expect"])); pairs.setdefault(k, set()).add(v["category"]); cats.setdefault(v["category"], set()).add(k)
         except Exception: continue
     shared = tuple(sorted(c for c, ex in cats.items() if all(len(pairs[e]) > 1 for e in ex)))
     ev.update(corpus_identity=ident, vector_count=len(vs), distinct_input_expect_pairs=len(pairs), categories_sharing_one_example=shared); return ev
