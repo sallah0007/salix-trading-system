@@ -23,8 +23,8 @@ Three kinds of unfinished work are kept apart: **(1) implementation** (code a Co
 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | 4 |
 | NO_EVIDENCE | 9 |
 | OUT_OF_GRAPH_ONLY | 1 |
-| RUNTIME_ENTRY_CALL_SITE | 15 |
-| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 12 |
+| RUNTIME_ENTRY_CALL_SITE | 14 |
+| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 13 |
 
 ## Rows in the Manager assurance/recording lane or with no hold recorded
 
@@ -127,6 +127,7 @@ This static screen includes partial callers, simulation paths and documentary to
 | A07-1 | OUT_OF_GRAPH_ONLY | tools/a07_r47_member_reconcile.py | INPUT/DECISION: per-qualifier confirmation of the R47/R49 readings against D22/D24/D26 &#124; WIRING: a tool outside the runtime graph |
 | A07-2 | DOCUMENTARY_PLUS_CANDIDATE_TOOL | docs/a07/A07_R44_R06_V240_RECORD.md ; docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md ;... | INPUT/DECISION: governed R06 reconciliation and readback; V03 candidate conflicts with the Owner staffing direction; candidate not adopted &#124; WIRING: documents plus an out... |
 | TR-01 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/composer/expression/__init__.py ; stage_a/composer/expression/artifacts.py ; stage... | INPUT/DECISION: D3 normative bytes &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
+| TR-04 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/composer/expression/manifest.py ; stage_a/tracker/accepted_manifest.py ; stage_a/t... | INPUT/DECISION: frozen QuantManifest normative bytes &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | TR-06 | INJECTED_UNBOUND | stage_a/tracker/pipeline.py ; stage_a/tracker/request_classification_source.py | INPUT/DECISION: source-owned mapping from a governed request to its classification; the supplied port is unqualified &#124; WIRING: a port/opt-in constructor exists and no non... |
 | TR-08 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/health/__init__.py ; stage_a/health/adapters.py ; stage_a/health/b0_producer.py ; ... | INPUT/DECISION: D17/D18 &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | TR-09 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/quant_certification.py ; stage_a/tracker/typed_certification.py ; stage_a/... | INPUT/DECISION: Parent V1.2 s3 independence review &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
