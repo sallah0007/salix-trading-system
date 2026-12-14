@@ -18,10 +18,10 @@ class Resolution:
     statuses: Tuple[Tuple[str, str], ...]
 
 def resolve_asof(namespace: str, records, *, mode: str, asof_seq: Optional[int] = None) -> Resolution:
-    if mode not in (AS_KNOWN, EVENTUAL):
+    if type(mode) is not str or mode not in (AS_KNOWN, EVENTUAL):      # R67: exact str, so a str subclass with a permissive __eq__ cannot select a mode
         raise Refusal(str(mode), code="UNKNOWN_QUERY_MODE")
     if mode == AS_KNOWN:
-        if not isinstance(asof_seq, int) or isinstance(asof_seq, bool) or asof_seq < 0:
+        if type(asof_seq) is not int or asof_seq < 0:      # R67: exact int (bool and int subclasses with overridden comparisons refused)
             raise Refusal("AS_KNOWN needs integer asof_seq", code="ASOF_REQUIRED")
         records = [r for r in records if r.seq <= asof_seq]
     elif asof_seq is not None:

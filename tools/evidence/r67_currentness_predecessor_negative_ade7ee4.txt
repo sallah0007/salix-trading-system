@@ -1,0 +1,6 @@
+
+tests/trk_stage_a/test_r67_currentness_exact_types.py:28: AssertionError
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r67_currentness_exact_types.py::test_lying_int_asof_is_refused
+FAILED tests/trk_stage_a/test_r67_currentness_exact_types.py::test_lying_str_mode_is_refused
+2 failed, 2 passed in 0.07s

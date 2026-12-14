@@ -13,13 +13,15 @@ DERIVATION  = CODER_AUTHORED_READING of those documents; pointer existence CODER
 LIMITS      = No governing source was re-opened this pass and no Drive access was used. The candidate pipeline is a replica, not an official Registry implementation. R06 stays coder-reported (its original-bytes test is a CI skip). The previous 19/16/13/7/4/2/1 totals were queue classifications only and are NOT independently established present closure.
 ```
 
-## 14 December 2026 · Typed certification on draft #413
+## SUPERSEDED EVIDENCE · 14 December 2026 · Typed certification on draft #413 (receipt 3a3a2f41)
 
-Current receipt for runtime `3a3a2f41dcb0a66b9fa851ace5ebcb93c5652537`. Across 99 selected files, 1,802 cases yielded 1,801 passes and one R06 originals skip, plus 230 passing subtests. See tools/evidence for collection and JUnit, tools/r57_row_receipts_13dec.json for commands and commit binding, and approval register §7.17 for limits. This supersedes the prior receipt at `1d7f77f26e4bd1e772a37a75c3e4974f1e5388c8`.
+> **SUPERSEDED.** The current receipt is runtime `820c6384667fdad0980e162ac1f163e00b864ec1` (1,864 collected, 1,863 passed, 1 R06 originals skip, 242 passing subtests; `tools/r57_row_receipts_13dec.json`, verified by `python tools/r57_row_receipts.py verify`). The current record is [approval register §7.21](TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md) and, for R67 dispositions, [R67 part dispositions](TRK-STAGE-A-R67-PART-DISPOSITIONS.md). History preserved below; no status is promoted from it.
+
+Former text: receipt for runtime `3a3a2f41dcb0a66b9fa851ace5ebcb93c5652537`. Across 99 selected files, 1,802 cases yielded 1,801 passes and one R06 originals skip, plus 230 passing subtests. See tools/evidence for collection and JUnit, tools/r57_row_receipts_13dec.json for commands and commit binding, and approval register §7.17 for limits. This supersedes the prior receipt at `1d7f77f26e4bd1e772a37a75c3e4974f1e5388c8`.
 
 TR-09 includes the typed modules and verifier with their caller tests. Independent evaluation and real binding still require separate evidence. Earlier summaries below are historical.
 
-## Earlier status mapping and shared responsibilities on draft #413
+## Earlier status mapping and shared responsibilities on draft #413 (SUPERSEDED evidence)
 
 Earlier receipt for runtime `c2ec9442e4a32412ba7a2639792c95792ac7dd1c`. Across 97 selected files, 1,765 cases yielded 1,764 passes and one R06 originals skip. The suite also reported 230 passing subtests. The raw collection, JUnit and commands are in tools/evidence and tools/r57_row_receipts_13dec.json. This supersedes the R62 receipt preserved at `553906c90e6e56c8a7d9f579849d7f105a0fd3ec`. Earlier counts below are historical.
 
