@@ -101,7 +101,9 @@ class PendingRowStore:
         if not ok: raise IntegrityFailure("row field document for %s does not re-encode to the row bytes" % h)
         if pred is not None:
             self.load(pred)                                                     # the predecessor must itself be a committed, re-verified row
-        if self._s.get(row_key(h)) is None: self._s.put_if_absent(claim_key(_claim_of(row, pred)), h.encode("ascii"))      # R74: a slot is claimed ONLY before its row first exists; a row that already exists with a missing claim is never silently re-claimed (no repair policy: the slot may since have been taken by another row)
+        ex = self._s.get(row_key(h))
+        if ex is not None and ex[0] != b: raise IntegrityFailure("row key %s holds different bytes" % h)
+        if ex is None: self._s.put_if_absent(claim_key(_claim_of(row, pred)), h.encode("ascii"))      # R74: a slot is claimed ONLY before its row first exists; a row that already exists with a missing claim is never silently re-claimed (no repair policy: the slot may since have been taken by another row)
         # R74: the acknowledgement is NOT evidence; the claim is judged only by the exact readback below, before ANY dependent write (row bytes, sidecar) or receipt
         self._claim_readback(row, pred, h)
         if not self._s.put_if_absent(row_key(h), b):
