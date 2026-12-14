@@ -84,7 +84,7 @@ class Chain(RR.RowRoute):
         co = self.o[tag][1]; g = co.gateway; self.clock = Clock(FIRST)
         g.final_store = D.DurableFinalResolutionStore(self.a.raws[tag], time_port=self.clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc(); g.legacy_fixture_scope = None
         assert g.legacy_fixture_scope is None
-    def consume(self, tag, n, step, *, snapshot=None, which=("fw", "ml")):
+    def consume(self, tag, n, step, *, snapshot=None, which=("fw", "ml"), pending=True):
         """each consumer call is first made at FIRST (pending: RESOLUTION_BEFORE_SETTLEMENT) and decided at OBS; returns {fw: Binding|exception, ml: row|exception}"""
         fk, co, r0, b, e = self.o[tag]; e = dc.replace(e, expected_projection=self.chain[tag][0][0].published_projection_name); k = dict(binding=b, now=NOW, ref=R("hl-" + n), resolved_at=NOW - 1, tables=GTAB); res = self.res
         calls = {"fw": lambda: co.deliver("fw-" + n, FI("FW", "M-" + n, "XAUUSD", "W" + n), e, I, I, step, FENCE, res, snapshot=snapshot, **k),
@@ -92,8 +92,9 @@ class Chain(RR.RowRoute):
         out = {}
         for w in which:
             self.clock.t = FIRST
-            try: calls[w]()
-            except Refusal as x: assert x.code == "RESOLUTION_BEFORE_SETTLEMENT", x.code
+            if pending:                                                                          # a NEW window is first admitted pending; a REPLAY (pending=False) goes straight to the stored/decided outcome
+                try: calls[w]()
+                except Refusal as x: assert x.code == "RESOLUTION_BEFORE_SETTLEMENT", x.code
             self.clock.t = OBS
             try: out[w] = calls[w]()
             except Exception as x: out[w] = x
