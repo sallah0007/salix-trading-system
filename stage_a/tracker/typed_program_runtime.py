@@ -29,14 +29,18 @@ def certify_step_cover(manifest, *, resolve_step_classes, transition_class_of):
     return PASS, why, cover
 
 def _program(resolver, ref):
-    """(identity32, callable) for `ref` or a Refusal. Same discipline as the invariant resolver: a 32-byte identity, the echoed ref must be the requested one, a pinned target_hash must equal the resolved identity."""
+    """(identity32, callable) for `ref` or a Refusal. Same discipline as the invariant resolver: a 32-byte identity, the echoed ref must be EXACTLY the requested one (types and every field incl. target_hash), a pinned target_hash must equal the resolved identity, and a non-None echoed target_hash must too."""
     try: got = resolver(ref)
     except Exception as e: raise Refusal(type(e).__name__, code="PROGRAM_RESOLVER_RAISED")
     if not (isinstance(got, tuple) and len(got) == 3): raise Refusal("shape", code="PROGRAM_UNRESOLVED_OR_MALFORMED")
     ph, prog, echo = got
     if type(ph) is not bytes or len(ph) != 32 or not callable(prog): raise Refusal("identity", code="PROGRAM_IDENTITY_MALFORMED")
-    if (getattr(echo, "ref_type", None), getattr(echo, "target_id", None), getattr(echo, "target_version", None)) != (ref.ref_type, ref.target_id, ref.target_version): raise Refusal("echo", code="PROGRAM_RESOLVED_REF_MISMATCH")
-    if getattr(ref, "target_hash", None) not in (None, ph): raise Refusal("hash", code="PROGRAM_HASH_MISMATCH")
+    et, ei, ev, eh = (getattr(echo, n, None) for n in ("ref_type", "target_id", "target_version", "target_hash"))           # R81 F05: each echoed attribute is read ONCE (a lying property cannot answer differently the second time)
+    rt, ri, rv, rh = (getattr(ref, n, None) for n in ("ref_type", "target_id", "target_version", "target_hash"))
+    for got_, want_ in ((et, rt), (ei, ri), (ev, rv), (eh, rh)):                                                               # EXACT types and values: an equal bytearray or a str/bytes subclass is not the requested ref
+        if type(got_) is not type(want_) or got_ != want_: raise Refusal("echo", code="PROGRAM_RESOLVED_REF_MISMATCH")
+    if rh is not None and rh != ph: raise Refusal("hash", code="PROGRAM_HASH_MISMATCH")                                      # a PINNED request must equal the resolved identity
+    if eh is not None and eh != ph: raise Refusal("echo hash", code="PROGRAM_ECHO_HASH_DIFFERS_FROM_RESOLVED_IDENTITY")        # R81: a contradictory echoed identity is refused even when the request was unpinned
     return ph, prog
 
 def typed_reference_step(manifest, *, tables, resolve_step_classes, transition_class_of, program_resolver):
@@ -103,3 +107,26 @@ def golden_vector_gate(vectors, impl_a, impl_b):
             except Exception as ex: got = ("RAISED", type(ex).__name__)
             if type(got[1]) is not type(v["expect"][1]) or got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, v["id"]))
     return (FAIL, why) if why else (PASS, [])
+
+def golden_corpus_evidence(vectors, impl_a, impl_b):
+    """R81 SEPARATE CANDIDATE EVIDENCE (not the governed certificate, whose bytes and digest are unchanged): the gate verdict plus the CORPUS identity it ran over, so two different corpora can no longer hide behind one verdict.
+    `corpus_identity` = domain hash of the canonical vector data (ids, categories, inputs, expectations in the supplied order); `distinct_input_expect_pairs` counts distinct (inputs, expect) pairs and `categories_sharing_one_example` lists categories whose every vector repeats an example another category also uses (five labels over one trivial example). Diagnostic only: it does not fail a gate, award assurance or define what a sufficient corpus is (an unadopted source decision)."""
+    from ..storage.byte_primitives import domain_hash
+    status, why = golden_vector_gate(vectors, impl_a, impl_b)
+    ev = {"gate_status": status, "gate_reasons": tuple(why), "labels": ("CANDIDATE_EVIDENCE", "NOT_THE_GOVERNED_CERTIFICATE", "NO_ASSURANCE_AWARDED")}
+    try: vs = _vector_copy(vectors)
+    except (TypeError, RuntimeError): vs = None
+    if type(vs) not in (list, tuple) or not vs:
+        ev.update(corpus_identity=None, vector_count=0, distinct_input_expect_pairs=0, categories_sharing_one_example=()); return ev
+    try: ident = domain_hash("TRK/GOLDEN_CORPUS", repr([(v["id"], v["category"], v["inputs"], v["expect"]) for v in vs]).encode("utf-8"))      # vectors are plain data (`_vector_copy`): repr is deterministic for them
+    except Exception: ident = None
+    pairs = {}
+    for v in vs:
+        try: pairs.setdefault(repr((v["inputs"], v["expect"])), set()).add(v["category"])
+        except Exception: continue
+    cats = {}
+    for v in vs:
+        try: cats.setdefault(v["category"], set()).add(repr((v["inputs"], v["expect"])))
+        except Exception: continue
+    shared = tuple(sorted(c for c, ex in cats.items() if all(len(pairs[e]) > 1 for e in ex)))
+    ev.update(corpus_identity=ident, vector_count=len(vs), distinct_input_expect_pairs=len(pairs), categories_sharing_one_example=shared); return ev
