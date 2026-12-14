@@ -38,10 +38,13 @@ class RouteWorld(_Base):
             """SUPPLIED synthetic owning-path selectors of the consumer request the route is about to make (request id, FinalResolutionIdentity parts, instrument/timeframe ids, fence); the GATEWAY compares them with the actual call"""
             i = W.FI(kind, ("M-" if kind == "FW" else "D-") + n, "XAUUSD", "W" + n)
             return dict(request_id=("fw-" if kind == "FW" else "ml-") + n, consumer_id=i.consumer_id, scope=i.scope, binding_id=i.manifest_or_dataset_binding_id, window_fence_id=i.window_fence_id, instrument_id=I, timeframe_id=I, fence=W.FENCE)
+        def stored_outcome(kind):
+            """read-only owning lookup: the Gateway final store's stored outcome for this window identity (None when none is stored); never evaluates"""
+            return co.gateway.final_store.outcome_for(W.FI(kind, ("M-" if kind == "FW" else "D-") + n, "XAUUSD", "W" + n))
         def row_projection(h): return self.rows.load(h).published_projection_bits
         def replay(kind, d, v, snapshot): return self.consume(tag, n, step, snapshot=snapshot, which=(kind.lower(),), pending=False)[kind.lower()]
         self.ledger = SR.PinLedger(ledger_store or SimulationStore(InMemoryObjectStore()))
-        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay, intent_fields=intent_fields, row_projection=row_projection))
+        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay, intent_fields=intent_fields, row_projection=row_projection, stored_outcome=stored_outcome))
     def go_route(self, steps=((("P1", 110.0, 3.0, 8, 20)),), tag="B"):
         """supplied raw observations -> Core (admit) -> route.derive -> evaluate -> record -> accept -> publish; leaves the world ready for route.use"""
         r = self.make(tag); out = []

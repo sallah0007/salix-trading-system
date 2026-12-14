@@ -170,8 +170,12 @@ def published_row_problems(published, authoritative, derived, value, *, step_ind
 def delivered_entry_problems(entry, published):
     """R83: a delivered entry (FW Binding.entry or ML MLRow.bindings[i].entry) must equal the immutable published row on every identity field, INCLUDING the canonical transition ref; a transition ref from another world's accepted record is a problem even when value, bits and step agree."""
     out = []
+    if entry is None: return ("SIM_DELIVERED_ENTRY_ABSENT",)
+    if type(entry).__name__ != "DeliveredFeatureEntry": return ("SIM_DELIVERED_ENTRY_NOT_THE_DELIVERED_ENTRY_TYPE",)      # R85: exact class of the owning schema object; a look-alike (e.g. a transition-ref-only object) is not a delivered entry
     for f in _PUB_FIELDS:
-        if hasattr(entry, f) and getattr(entry, f) != getattr(published, f, _MISSING): out.append("SIM_DELIVERED_ENTRY_DIFFERS_FROM_PUBLISHED:" + f)
+        if f == "visible_at" and not hasattr(entry, f): continue      # the delivered entry class carries every published field EXCEPT the publication-only `visible_at`
+        if not hasattr(entry, f): out.append("SIM_DELIVERED_ENTRY_FIELD_ABSENT:" + f)      # R85: a partial object (e.g. a transition ref only) is not a delivered published entry
+        elif type(getattr(entry, f)) is not type(getattr(published, f, _MISSING)) or getattr(entry, f) != getattr(published, f, _MISSING): out.append("SIM_DELIVERED_ENTRY_DIFFERS_FROM_PUBLISHED:" + f)
     if not hasattr(entry, "canonical_transition_ref"): out.append("SIM_DELIVERED_ENTRY_HAS_NO_TRANSITION_REF")
     return tuple(out)
 

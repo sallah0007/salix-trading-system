@@ -41,13 +41,20 @@ class T(unittest.TestCase):
         self.assertEqual(code(r.use, d, v, 0, h, snapshot=sn), "SIM_LEG_DURABLE_RECEIPT_MISSING_HELD"); self.assertEqual(r.ledger.get(S.KEY)["state"], "PENDING")
         w, r, (d, v, h) = S.world(); sn = S.snap(w); r.ports["receipt"] = lambda *a: 1                                                                            # truthy but not exactly True
         self.assertEqual(code(r.use, d, v, 0, h, snapshot=sn), "SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")
-    def test_5_exact_terminal_non_delivery_is_distinct_from_none_and_completes_that_leg(self):
+    def test_5_a_bare_non_delivery_refusal_is_not_a_terminal_denial_and_a_real_stored_resolution_is(self):
         w, r, (d, v, h) = S.world(); sn = S.snap(w); orig = r.ports["deliver"]
         def nd(k, *a):
             if k == "ML": raise Refusal("x", code="NON_DELIVERY")
             return orig(k, *a)
-        r.ports["deliver"] = nd; o = r.use(d, v, 0, h, snapshot=sn); self.assertEqual((list(o), r.status["ML"]), (["FW"], "NON_DELIVERY")); self.assertEqual(r.ledger.get(S.KEY)["state"], "DECIDED")
-        self.assertTrue(r.ledger.op_get("op|%s|%s|FW+ML" % (S.KEY, h))["complete"])
+        r.ports["deliver"] = nd                                                                                 # R85: a RAISED NON_DELIVERY with no stored resolution is HELD (R84 accepted it as terminal)
+        self.assertEqual(code(r.use, d, v, 0, h, snapshot=sn), "SIM_NON_DELIVERY_WITHOUT_STORED_RESOLUTION_HELD"); self.assertEqual(r.ledger.get(S.KEY)["state"], "PENDING"); self.assertEqual(r.ledger.op_get("op|%s|%s|FW+ML" % (S.KEY, h))["legs"]["ML"]["state"], "PENDING")
+        import unittest.mock as M                                                                               # a REAL terminal receive-side denial: the owning Gateway stored the Binding, the FW receiver then refuses with NON_DELIVERY
+        w, r, (d, v, h) = S.world(); sn = S.snap(w)
+        with M.patch("stage_a.tracker.row_snapshot.row_snapshot_blockers", lambda s_, e_: ("SIM_BLOCKER",)):
+            o = r.use(d, v, 0, h, snapshot=sn, kinds=("FW",))
+        self.assertEqual((list(o), r.status["FW"]), ([], "NON_DELIVERY")); self.assertEqual(r.ledger.get(S.KEY)["state"], "DECIDED")
+        leg = r.ledger.op_get("op|%s|%s|FW" % (S.KEY, h))["legs"]["FW"]; self.assertEqual((leg["state"], leg["detail"]["reason"], leg["detail"]["stored_type"]), ("NON_DELIVERY", "SIM_BLOCKER", "Binding")); self.assertEqual(len(leg["receipt"]), 64)
+        self.assertEqual(list(r.use(d, v, 0, h, snapshot=sn, kinds=("FW",))), []); self.assertEqual(r.status["FW"], "NON_DELIVERY")          # replay re-reads the stored resolution and matches the saved receipt
     def test_6_partial_retry_second_caller_and_fresh_ledger_object_are_idempotent_and_finals_immutable(self):
         w, r, (d, v, h) = S.world(); sn = S.snap(w); orig = r.ports["deliver"]; boom = {"n": 0}
         def flaky(k, *a):

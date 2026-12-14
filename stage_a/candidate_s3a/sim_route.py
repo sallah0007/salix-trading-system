@@ -13,6 +13,8 @@ import hashlib, json
 from ..errors import Refusal
 from ..tracker import sim_value_chain as V
 from . import sim_intent as SI
+from ..gateway import durable_final_store as DF
+from ..gateway import contracts as G
 
 def _h(x): return hashlib.sha256(x).hexdigest()
 def _k(d): return "%s|%s|%d|%d" % (d.selected.instrument, d.selected.timeframe, d.query_asof, d.fence)
@@ -76,8 +78,14 @@ class PinLedger:
         if got is None: return None
         try: d = json.loads(got[0])
         except ValueError as e: raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD") from e
-        if type(d) is not dict or d.get("op") != opid or type(d.get("legs")) is not dict or any(v.get("state") not in ("PENDING", "DONE", "NON_DELIVERY", "ENTRY_DIFFERS") for v in d["legs"].values() if type(v) is dict) or type(d.get("basis")) is not str:
-            raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD")
+        ok = type(d) is dict and d.get("op") == opid and type(d.get("legs")) is dict and type(d.get("basis")) is str and type(d.get("kinds")) is list and sorted(d["kinds"]) == sorted(d["legs"]) and type(d.get("complete")) is bool
+        if ok:
+            for v in d["legs"].values():
+                if type(v) is not dict or v.get("state") not in ("PENDING", "DONE", "NON_DELIVERY", "ENTRY_DIFFERS") or type(v.get("receipt")) is not str: ok = False; break
+                if v["state"] in ("DONE", "NON_DELIVERY") and not v["receipt"]: ok = False; break                                       # a terminal leg always names its complete receipt
+                if v["state"] == "NON_DELIVERY" and (type(v.get("detail")) is not dict or not v["detail"].get("code")): ok = False; break   # a terminal denial names its type and reason
+        if ok and d["complete"] != all(v["state"] in ("DONE", "NON_DELIVERY") for v in d["legs"].values()): ok = False                     # no phantom completion
+        if not ok: raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD")
         return d
     def op_begin(self, opid, key, binding_hash, row_hash, kinds, basis):
         rec = {"op": opid, "key": key, "binding_hash": binding_hash, "row": row_hash, "kinds": list(kinds), "basis": basis, "legs": {k: {"state": "PENDING", "receipt": ""} for k in kinds}, "complete": False}
@@ -85,12 +93,12 @@ class PinLedger:
         cur = self.op_get(opid)
         if cur is None or (cur["key"], cur["binding_hash"], cur["row"], cur["kinds"]) != (key, binding_hash, row_hash, list(kinds)): raise Refusal(opid, code="SIM_OPERATION_ID_REUSED_FOR_ANOTHER_REQUEST_HELD")
         return cur
-    def op_leg(self, opid, kind, state, receipt=""):
+    def op_leg(self, opid, kind, state, receipt="", detail=None):
         for _ in range(8):
             got = self._s.get(self._ok(opid)); cur = self.op_get(opid); leg = cur["legs"][kind]
-            if leg["state"] in ("DONE", "NON_DELIVERY") and (state, receipt) != (leg["state"], leg["receipt"]): raise Refusal(opid, code="SIM_OPERATION_LEG_IMMUTABLE_HELD")      # a saved final is never rewritten
-            if (leg["state"], leg["receipt"]) == (state, receipt): return cur
-            cur["legs"][kind] = {"state": state, "receipt": receipt}; cur["complete"] = all(v["state"] in ("DONE", "NON_DELIVERY") for v in cur["legs"].values())
+            if leg["state"] in ("DONE", "NON_DELIVERY") and (state, receipt, detail) != (leg["state"], leg["receipt"], leg.get("detail")): raise Refusal(opid, code="SIM_OPERATION_LEG_IMMUTABLE_HELD")      # a saved final is never rewritten
+            if (leg["state"], leg["receipt"], leg.get("detail")) == (state, receipt, detail): return cur
+            cur["legs"][kind] = dict({"state": state, "receipt": receipt}, **({"detail": detail} if detail is not None else {})); cur["complete"] = all(v["state"] in ("DONE", "NON_DELIVERY") for v in cur["legs"].values())
             if self._s.put_if_match(self._ok(opid), _dump(cur), got[1]): return cur
         raise Refusal(opid, code="SIM_OPERATION_STATE_RACE_HELD")
 
@@ -100,12 +108,19 @@ def _exact_kinds(kinds):
     k = tuple(kinds)
     if not k or any(type(x) is not str or x not in ("FW", "ML") for x in k) or len(set(k)) != len(k): raise Refusal("kinds", code="SIM_STRICT_KINDS_NOT_EXACT_SELECTION_HELD")
     return k
-def _receipt_hash(kind, entry): return _h(("%s|%s|%s|%s" % (kind, entry.published_projection_bits.hex(), entry.step_index, getattr(entry, "canonical_transition_ref", None))).encode("utf-8"))
+def _jx(x):
+    if isinstance(x, bytes): return {"hex": x.hex()}
+    if isinstance(x, dict): return {k: _jx(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)): return [_jx(v) for v in x]
+    return x
+def _receipt_id(kind, sel, stored, denial=None):
+    """the COMPLETE immutable receipt identity of one leg: the consumer, the request/window selectors, and the owning store's own canonical encoding of the STORED final outcome (every field incl. the entry's step, bits and transition ref), plus the exact denial type and reason for a terminal denial. Never a repr, never partial bits."""
+    return _h(_dump({"kind": kind, "sel": _jx(sel), "outcome": _jx(DF.encode(stored)), "denial": denial}))
 
 class SimStrictRoute:
     """VALIDITY INSTANT (synthetic, defined here): a fresh effect is valid at instant I iff, at I, (a) the pinned members + rights recheck passes, (b) `chain.evaluate_strict` re-evaluates the ACTUAL program bytes to the SAME float bits (a revoked/changed program, ceiling, joint generation/sequence, rights version, decoder or pin refuses), (c) the coherent basis token equals the one registered when the value was evaluated, (d) the snapshot relation and the authoritative published-row comparison hold. I is taken at: evaluation (`evaluate`), row commit (`record`), accept, publish, and IMMEDIATELY BEFORE EACH fresh FW/ML leg in `use`. Between a check and the owning module's own durable write no cross-authority transaction exists: the route can only fence (check immediately before, compare the concrete entry after, hold the operation instead of completing it); a final already written is immutable and is never undone."""
     def __init__(self, chain, ledger, ports):
-        need = ("commit_row", "accept_row", "publish_row", "published", "deliver", "intent_fields")
+        need = ("commit_row", "accept_row", "publish_row", "published", "deliver", "intent_fields", "stored_outcome")
         if not all(callable(ports.get(n)) for n in need): raise Refusal("ports", code="SIM_ROUTE_PORTS_INCOMPLETE_HELD")
         if getattr(chain, "strict", False) is not True: raise Refusal("chain", code="SIM_ROUTE_CHAIN_NOT_STRICT_HELD")          # the route only runs on a chain that builds the coherent versioned use basis
         self.chain, self.ledger, self.ports = chain, ledger, dict(ports); self._basis = {}; self.status = {}; self._proj = {}; self._rowreg = {}
@@ -158,8 +173,38 @@ class SimStrictRoute:
         bad = V.published_row_problems(pub, auth, d, value, step_index=step, program_digest=self.chain.pd, row=row, projection_bits=None if reg is None else reg[1])
         if bad: raise Refusal(bad[0], code="SIM_STRICT_PUBLISHED_ROW_REFUSED:" + bad[0])
         return basis, pub
+    def _port(self, name):
+        f = self.ports.get(name)
+        if not callable(f): raise Refusal(name, code="SIM_ROUTE_PORT_MISSING_HELD")
+        return f
+    def _stored(self, k):
+        try: return self._port("stored_outcome")(k)
+        except Refusal: raise
+        except Exception as e: raise Refusal(k, code="SIM_STORED_OUTCOME_READ_FAILED_HELD") from e
+    @staticmethod
+    def _bindings(k, o):
+        if k == "FW":
+            if type(o) is not G.Binding: raise Refusal(k, code="SIM_LEG_RECEIPT_MISSING_HELD")
+            return (o,)
+        bs = getattr(o, "bindings", None)
+        if getattr(o, "included", None) is not True or type(bs) not in (tuple, list) or len(bs) != 1 or type(bs[0]) is not G.Binding: raise Refusal(k, code="SIM_LEG_RECEIPT_MISSING_HELD")
+        return tuple(bs)
+    @staticmethod
+    def _denial_problems(k, stored, reason, sel, step, snapshot):
+        if type(stored) is G.NonDeliveryResolution:
+            if stored.reason != reason: return "reason"
+            for f, g in (("consumer_id", "consumer_id"), ("scope", "scope"), ("manifest_or_dataset_binding_id", "binding_id"), ("window_fence_id", "window_fence_id")):
+                if getattr(stored, f, None) is not None and getattr(stored, f) != sel[g]: return f
+            if stored.step_index is not None and stored.step_index != step: return "step_index"
+        elif type(stored) is G.Binding and k == "FW":                                       # a Binding the Gateway issued but the FW receiver refused: the ONLY receive-side denial of the owning path is the row-snapshot blockers, RECOMPUTED here from the owning function and required equal to the stated reason
+            from ..tracker.row_snapshot import row_snapshot_blockers
+            bl = row_snapshot_blockers(snapshot, stored.entry)
+            if not bl or ",".join(bl) != reason: return "reason"
+        else: return "type"
+        return ""
     def use(self, d, value, step, row_hash, *, snapshot, kinds=("FW", "ML"), operation=None):
         """every check BEFORE the first consumer call and again before EACH fresh leg; -> {kind: outcome}; `self.status[kind]` in FRESH / REPLAY_CURRENT / REPLAY_STALE / NON_DELIVERY. Completion (the view pin DECIDED) is marked only when EVERY requested leg has an exact durable receipt (port `receipt`) or an exact terminal NON_DELIVERY."""
+        self.status = {}                                                                    # status is PER INVOCATION: a refused call never leaves the previous call's labels behind
         kinds = _exact_kinds(kinds)
         if snapshot is None: raise Refusal("snapshot", code="SIM_STRICT_SNAPSHOT_REQUIRED_HELD")
         if operation is not None and (type(operation) is not str or not operation): raise Refusal("operation", code="SIM_STRICT_OPERATION_ID_MALFORMED_HELD")
@@ -176,26 +221,35 @@ class SimStrictRoute:
         elif basis is not None and old["basis"] != basis and need_fresh: raise Refusal(opid, code="SIM_STRICT_FRESH_EFFECT_HELD:SIM_USE_BASIS_MOVED_SINCE_OPERATION_START")
         out = {}; self.status = {}
         for k in kinds:
-            leg = old["legs"][k]
-            if leg["state"] in ("DONE", "NON_DELIVERY"):                                  # immutable saved final: replayed, identified, never new eligibility
+            leg = old["legs"][k]; sel = self._port("intent_fields")(k)
+            if leg["state"] in ("DONE", "NON_DELIVERY"):                                  # immutable saved final: re-read from the OWNING store (read-only, never evaluated) and compared with the COMPLETE saved receipt identity
+                stored = self._stored(k)
+                if stored is None or _receipt_id(k, sel, stored, leg.get("detail")) != leg["receipt"]: raise Refusal(k, code="SIM_REPLAY_RECEIPT_MISSING_OR_DIFFERENT_HELD")      # nothing is exposed
                 self.status[k] = "NON_DELIVERY" if leg["state"] == "NON_DELIVERY" else ("REPLAY_CURRENT" if fresh_err is None else "REPLAY_STALE")
-                if callable(self.ports.get("replay")): out[k] = self.ports["replay"](k, d, value, snapshot)
+                if leg["state"] == "DONE": out[k] = stored
                 continue
-            try: self._leg_checks(d, value, step, row_hash, snapshot)                      # instant: immediately before THIS fresh leg
+            try: pub_now = self._leg_checks(d, value, step, row_hash, snapshot)[1]          # instant: immediately before THIS leg
             except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
-            try: pub_now = self._leg_checks(d, value, step, row_hash, snapshot)[1]; sel = self.ports["intent_fields"](k)
-            except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
+            pre = self._stored(k); pre_digest = None if pre is None else _h(_dump(_jx(DF.encode(pre))))
             intent = SI.SimIntent(k, step, pub_now, sel, lambda: self._leg_checks(d, value, step, row_hash, snapshot))      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
             try: o = self.ports["deliver"](k, d, value, snapshot, intent)
             except Refusal as e:
-                if e.code == "NON_DELIVERY": old = self.ledger.op_leg(opid, k, "NON_DELIVERY", "NON_DELIVERY"); self.status[k] = "NON_DELIVERY"; continue      # exact terminal denial
-                raise                                                                      # anything else: the leg stays PENDING, a retry may complete it
-            entry = getattr(o, "entry", None) if k == "FW" else (tuple(b.entry for b in getattr(o, "bindings", ())) or (None,))[0]
-            if entry is None: raise Refusal(k, code="SIM_LEG_RECEIPT_MISSING_HELD")          # None / empty is not a delivery and not a terminal denial
-            p = V.delivered_entry_problems(entry, pub)
-            if p: self.ledger.op_leg(opid, k, "ENTRY_DIFFERS", ""); raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])                  # DETECTION only (the enforcement point is the intent inside the Gateway writer): the op is NOT completed
+                if e.code != "NON_DELIVERY": raise                                         # anything else: the leg stays PENDING, a retry may complete it
+                stored = self._stored(k); reason = e.detail if type(getattr(e, "detail", None)) is str else ""
+                if stored is None or not reason: raise Refusal(k, code="SIM_NON_DELIVERY_WITHOUT_STORED_RESOLUTION_HELD") from e      # a bare refusal is not a terminal denial: the owning store must durably hold the resolution
+                bad = self._denial_problems(k, stored, reason, sel, step, snapshot)
+                if bad: raise Refusal(k, code="SIM_NON_DELIVERY_RESOLUTION_DIFFERS_HELD:" + bad) from e
+                denial = {"code": "NON_DELIVERY", "reason": reason, "stored_type": type(stored).__name__}
+                old = self.ledger.op_leg(opid, k, "NON_DELIVERY", _receipt_id(k, sel, stored, denial), denial); self.status[k] = "NON_DELIVERY"; continue
+            bs = self._bindings(k, o)                                                      # EXACT multiplicity: FW one Binding; ML an included row with exactly one Binding
+            for b in bs:
+                p = V.delivered_entry_problems(getattr(b, "entry", None), pub_now)
+                if p: self.ledger.op_leg(opid, k, "ENTRY_DIFFERS", ""); raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])      # DETECTION only (the enforcement point is the intent inside the Gateway writer): the op is NOT completed
+            stored = self._stored(k)
+            if stored is None or DF.encode(stored) != DF.encode(bs[0]): raise Refusal(k, code="SIM_LEG_STORED_OUTCOME_DIFFERS_HELD")      # the returned object IS the owning store's durable final
+            if pre is not None and pre_digest != _h(_dump(_jx(DF.encode(stored)))): raise Refusal(k, code="SIM_LEG_SAVED_FINAL_REWRITTEN_HELD")
             rp = self.ports.get("receipt")
-            if not callable(rp) or rp(k, d, o) is not True: raise Refusal(k, code="SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")                                  # exact authoritative durable receipt, never inferred
-            old = self.ledger.op_leg(opid, k, "DONE", _receipt_hash(k, entry)); out[k] = o; self.status[k] = "FRESH"
+            if not callable(rp) or rp(k, d, o) is not True: raise Refusal(k, code="SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")                                  # additional owning receipt port (must be exactly True); never sufficient alone
+            old = self.ledger.op_leg(opid, k, "DONE", _receipt_id(k, sel, stored)); out[k] = o; self.status[k] = "FRESH" if pre is None else ("REPLAY_CURRENT")      # a final that already existed is a replay of the saved decision, not a fresh one
         if old["complete"]: self.ledger.decided(key)
         return out
