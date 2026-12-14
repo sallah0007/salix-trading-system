@@ -34,9 +34,9 @@ Proposed RECORD 1 (home designation only), alternatives and consequences:
 |---|---|---|
 | commit | `d7fa352eb07582db2f5b5f8f08b20a82cb562c21` (draft #413) | `git rev-parse` on the pushed branch head |
 | tree | `03c8db1d5ded4cb60f2fdf7efbb67a34d45f7e96` | `git rev-parse HEAD^{tree}` |
-| receipt runtime head | `7a7522d4aac35b832f62b12f2dfc9d02a3794a24` | `tools/r57_row_receipts_13dec.json` field `runtime_head` |
+| receipt runtime head | `35bb904481b18973855d87737fcf4bf7667b2434` | `tools/r57_row_receipts_13dec.json` field `runtime_head` |
 | candidate code tables | `stage_a/schema/candidate_code_tables.py`, sha256 `41d420d3a4edbe2d32ee3f035b49f9cf4dbab00efea28a48ee3b01a69cc80717` | `sha256sum` (the digest is re-checked by the R68 test) |
-| receipt JSON | sha256 `bbcd84ee856444fec433c36bd44813507c134cedcdd64396310944be15dc4477` | `sha256sum tools/r57_row_receipts_13dec.json` (re-checked by the R68 test) |
+| receipt JSON | sha256 `a39f8ac1fc3c54a619f72f3697fce5b2466bd790f21526c644e1aff4c6a62b2e` | `sha256sum tools/r57_row_receipts_13dec.json` (re-checked by the R68 test) |
 | hosted run | 49227545998, jobs 151443441390 and 151443441702, each 5747 passed, 1 skipped, 605 subtests | Manager-verified at the raw logs (R67 review) |
 Later documentation-only commits change the commit and tree but not the receipt, the code tables or the runtime head; the object is therefore recorded with the exact commit it was read at. Recorded-by and recorded-at are the recording Manager's facts. The object is not a governing wire object (0 hits for "release identity" in searched sources): it names inputs only.
 
