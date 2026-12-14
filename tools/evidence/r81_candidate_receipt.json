@@ -123,6 +123,7 @@
   "stage_a/candidate_s3a/codec.py": "89adec75c77d6475d65707f29bc78aee042b27ded9ded1198426eb9166f98304",
   "stage_a/candidate_s3a/profile.py": "d0575b9861b3fab47c13461dca49ba01a3949437db7918d4db5dab6f91128574",
   "stage_a/candidate_s3a/scalar.py": "a529db498b906a9dd45fed84da80e4a926451b2a092ec91f7527a7b6b91ec64b",
+  "stage_a/candidate_s3a/sim_chain.py": "30773a8cbe6c06a994b30f48c49ba14e354678e447695298d0ecb3c7784557fd",
   "stage_a/candidate_s3a/specs.py": "5c434af3f6975aff794415eb0e4ff8070cb6129ad0000dc1e46c60f871908258",
   "tests/trk_stage_a/r70_fixtures.py": "d2c14f1ba2d1020dd879d988fc6ce25b1f6f867a5520680b26e568c529f7738d",
   "tests/trk_stage_a/test_r70_candidate_adapter.py": "1c1b7567975fa45579781a6c3f2ba5f555f9e0433f568d36a9d1eeacf837c227",
@@ -131,16 +132,16 @@
   "tests/trk_stage_a/test_r76_wire_declaration.py": "d5f75183337f99add6420d7570e4038d1b60f5f6beedb96f47a25bc5ab4751ac",
   "tests/trk_stage_a/test_r79_binding_snapshots.py": "a1dbf589f35b46da3783e2bf4246aeaf7caa3903e388a1ba74d1a3f9aa2f378f",
   "tests/trk_stage_a/test_r80_joint_snapshot.py": "6e2b0d7c66a8a848fc70e24fc0962d7011b87d60d1ad2c5805144f36458cc229",
-  "tests/trk_stage_a/test_r81_joint_aba.py": "d32458f8818768efcf031c8083a88e7eff02b8c1d499a6bf65e83bb7a75d1346",
+  "tests/trk_stage_a/test_r81_joint_aba.py": "fdd43a4c6a683fe864df50b5ee0a65ed56eb6f8773ce057a1078674f8ca3c047",
   "tests/trk_stage_a/test_r81_typed_program_echo.py": "66fa2da571ab9fd18b5e2ce2661282be88c99a34e2aad8e609c0f40a0204ddc0"
  },
- "head": "89227b0612aa6656f3eaf7171d88e53a51fd3f40",
+ "head": "f805fd91851d893a2408142d77deb36a90723e15",
  "junit_counts": {
   "errors": 0,
-  "failures": 1,
+  "failures": 0,
   "skipped": 0,
   "tests": 111
  },
- "junit_sha256": "ef0437575caff27473c1ac73fcecedb60c650cc6a65bbb46e1b06a037cbf431a",
+ "junit_sha256": "9a2c43a3854046cd0488f014466792f7d6e582ab522f5e19113f38fb1e1706d2",
  "kind": "R70_CANDIDATE_RECEIPT"
 }
