@@ -5,6 +5,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import r70_fixtures as X
 from stage_a.errors import Refusal, IntegrityFailure, UnknownCommit
 from stage_a.candidate_s3a import codec as C, specs as S, scalar as Z, adapter as A, profile as P
+from stage_a.schema import encoding as E
 from stage_a.storage.object_store import InMemoryObjectStore
 from stage_a.storage.file_object_store import FileObjectStore
 from stage_a.gateway import v038 as V
@@ -26,7 +27,7 @@ def bind(pl, ie, idd, h1=None, **kw):
 def test_end_to_end_synthetic_delivery_and_h1_h2_agreement():
     pl = plane(); ie = pl.put_event(ev()); idd = pl.put_daily(dy())
     d = bind(pl, [ie], idd, producer=producer)
-    assert d.governed is False and "OPERATIONALLY_UNQUALIFIED" in d.labels and d.used_event_ids == ("ev1-1",)
+    assert d.governed is False and "OPERATIONALLY_UNQUALIFIED" in d.labels and d.used_event_ids == ("ev1-1",) and d.used_event_hashes == (ev()["EVENT_RECORD_HASH"],)
     assert d.h2_digest == C.digest(S.H2, X.h2(), CTX)                                    # the bound H2 equals the independently written fixture H2
     h1 = C.decode(S.H1, C.encode(S.H1, X.h1(), CTX), CTX)
     V.check_h1_h2_agree(h1, d.h2_record)
@@ -84,7 +85,7 @@ def test_daily_correction_target_scope_and_day_and_resolver_cases():
     assert code(pl.put_daily, dy(did="d4", CORRECTS_DAILY_EVENT_STATE_ID="day-1", GOVERNED_DAY="2026-01-09"), corrects=i1) == "DAILY_CORRECTION_OTHER_SCOPE_OR_DAY"
     assert code(pl.put_daily, dy(did="d5", CORRECTS_DAILY_EVENT_STATE_ID="zzz"), corrects=i1) == "DAILY_CORRECTION_ID_DIFFERS_FROM_TARGET"
     ie = pl.put_event(ev())
-    assert pl.resolver("REQUIRED", i1, [ie], 100, None, "SNAPSHOT_FENCE")["used_event_refs"] == ["ev1-1"]
+    assert pl.resolver("REQUIRED", i1, [ie], 100, None, "SNAPSHOT_FENCE")["used_event_refs"] == [ev()["EVENT_RECORD_HASH"]]
     assert code(pl.resolver, "REQUIRED", i1, [ie], 25, None, "SNAPSHOT_FENCE") == "REQUIRED_CONTEXT_FAIL_CLOSED"          # daily ISSUED_AT 30 is not before the fence 25: not joinable, never a quiet day
     pn = plane(); inone = pn.put_daily(dy(did="dn", EVENT_PRESENCE_STATE="NO_EVENT_RECORDED")); ien = pn.put_event(ev(eid="evn"))
     assert code(pn.resolver, "REQUIRED", inone, [ien], 100, None, "SNAPSHOT_FENCE") == "DAILY_PRESENCE_CONTRADICTS_EVENTS"      # existing resolver rule through the candidate plane
@@ -176,3 +177,82 @@ def test_candidate_default_isolation():
     from stage_a.schema import candidate_code_tables as T
     assert "PACKAGE_CLASS" not in T.candidate_tables().enums and "REASON_CODE" not in T.candidate_tables().enums and P.candidate_tables().admitted_source is None
     assert Z.OPCODES and DC.CEILING_KEYS == tuple(X.SYN_CEIL)
+
+# ---- R71 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+def rev2(e1, **kw):
+    r = X.event(seq=2, payload=0x56); r.update({"REVISION_AVAILABLE_AT": 150, "PUBLICLY_AVAILABLE_AT": 150, "SALIX_RECEIVED_AT": 151, "AVAILABLE_ASOF": 151, "ACTUAL_PUBLICLY_AVAILABLE_AT": 150, "ACTUAL_SALIX_RECEIVED_AT": 151,
+                                                "ACTUAL_AVAILABLE_ASOF": 151, "SUPERSEDES_REF": A.opaque_of_hash(e1["EVENT_RECORD_HASH"])}); r.update(kw); return C.seal(S.EVENT, r, CTX)
+def test_h2_binds_the_EXACT_selected_stored_record_across_a_revision_history_and_a_cold_restart():
+    """M3: revisions share EVENT_RECORD_ID; the H2 reference is the selected record's EVENT_RECORD_HASH, so it resolves to that immutable record and never to a later revision of the same logical event."""
+    with tempfile.TemporaryDirectory() as td:
+        pl = plane(FileObjectStore(td)); e1 = ev(); e2 = rev2(e1); i1 = pl.put_event(e1); i2 = pl.put_event(e2); idd = pl.put_daily(dy())
+        assert e1["EVENT_RECORD_ID"] == e2["EVENT_RECORD_ID"] and e1["EVENT_RECORD_HASH"] != e2["EVENT_RECORD_HASH"]
+        cold = plane(FileObjectStore(td))                                                                              # new plane, new store handle: no shared state
+        def go(pl_, ident, asof): return pl_.bind_h2(X.h1() | {"ELIGIBILITY_AS_OF_T": asof}, requirement="REQUIRED", daily_ident=idd, event_idents=[ident], window_start=1000, window_end=2000, producer=producer)
+        d1 = go(cold, i1, 100)                                                                                          # cutoff before rev2 is available: rev1
+        assert d1.used_event_hashes == (e1["EVENT_RECORD_HASH"],) and d1.used_event_ids == ("ev1-1",) and d1.h2_record["EVENT_RECORD_REFS"] == [A.opaque_of_hash(e1["EVENT_RECORD_HASH"])]
+        d2 = go(cold, i2, 200)                                                                                          # cutoff after: rev2, a DIFFERENT exact record under the SAME logical id
+        assert d2.used_event_hashes == (e2["EVENT_RECORD_HASH"],) and d2.used_event_ids == ("ev1-1",) and d2.h2_digest != d1.h2_digest
+        for d, e in ((d1, e1), (d2, e2)):
+            for h, lid in zip(d.used_event_hashes, d.used_event_ids):
+                got = cold.store.get("EVENT:" + h); assert got == C.decode(S.EVENT, C.encode(S.EVENT, e, CTX), CTX) and got["EVENT_RECORD_ID"] == lid          # every bound ref resolves to the selected stored record
+        assert cold.resolver("REQUIRED", idd, [i1, i2], 200, None, "SNAPSHOT_FENCE")["verdict"] == "MULTIPLE_CANDIDATES"       # existing resolver, unchanged: two revisions supplied together are not silently reduced by logical id
+        assert go(cold, i1, 200).used_event_hashes == (e1["EVENT_RECORD_HASH"],)      # the supplied identity is honoured as given: a later revision of the same logical id is NOT substituted
+    assert code(lambda: C.encode(S.H2, X.h2() | {"EVENT_RECORD_REFS": [X.opaque("6576312d31")]}, CTX)) == "CAND_H2_EVENT_REF_NOT_A_RECORD_HASH"            # a logical id is no longer an acceptable reference form
+def test_generic_object_persistence_one_frozen_basis_readback_retry_restart_and_kind_profile_enforcement():
+    OBJ = [(S.OBSERVATION, X.observation()), (S.FINAL_IDENTITY, X.final_identity()), (S.SNAPSHOT, X.snapshot()), (S.H1, X.h1()), (S.H2, X.h2())]
+    pl = plane()
+    for o, r in OBJ:
+        c = C.canonical(o, r, CTX); d = pl.put_object(o, r)
+        assert d == c.digest and pl.put_object(o, r) == d and pl.get_object(o, d) == c.record
+        k = "cand-s3a/%s/%s" % (o.kind, d); assert pl.raw.get(k)[0] == A._envelope(3, c.bytes) == E.byte_string(P.PROFILE_ID.encode()) + b"\x03" + c.bytes      # exactly the validated bytes
+    assert pl.get_object(S.H1, "0" * 64) is None and code(pl.get_object, S.H1, "xyz") == "CAND_DIGEST_SHAPE" and code(pl.get_object, S.H1, "A" * 64) == "CAND_DIGEST_SHAPE"
+    assert code(pl.put_object, S.EVENT, ev()) == "CAND_USE_THE_FACT_PATH" and code(pl.put_object, S.DAILY, dy()) == "CAND_USE_THE_FACT_PATH"
+    class D(dict): pass
+    assert code(pl.put_object, S.OBSERVATION, D(X.observation())) == "CAND_NOT_PLAIN_DATA"
+    r = X.observation(); d = pl.put_object(S.OBSERVATION, r); r["instrument"] = "CHANGED"; assert pl.get_object(S.OBSERVATION, d)["instrument"] == "XAUUSD"      # later mutation of the caller's record cannot reach the stored object
+    # uncertain commit: dropped write, lost ack; exact retry is idempotent and the object is then readable
+    for flag in ("drop_next_write", "lose_ack_on_next_write"):
+        raw = InMemoryObjectStore(); p = plane(raw); setattr(raw, flag, True); snap = X.snapshot() | {"tracker_snapshot_id": "retry-" + flag}
+        try: p.put_object(S.SNAPSHOT, snap); assert False, "an uncertain commit must propagate"
+        except UnknownCommit: pass
+        dg = C.digest(S.SNAPSHOT, snap, CTX); landed = raw.get("cand-s3a/TRACKER_SNAPSHOT_MANIFEST/" + dg) is not None
+        assert landed == (flag == "lose_ack_on_next_write")
+        assert p.put_object(S.SNAPSHOT, snap) == dg and p.get_object(S.SNAPSHOT, dg)["tracker_snapshot_id"] == "retry-" + flag and len(raw.list_prefix("cand-s3a/")) == 1
+    with tempfile.TemporaryDirectory() as td:                                                                         # restart over a directory
+        a = plane(FileObjectStore(td)); dg = a.put_object(S.H1, X.h1()); b = plane(FileObjectStore(td)); assert b.get_object(S.H1, dg) == C.canonical(S.H1, X.h1(), CTX).record and b.put_object(S.H1, X.h1()) == dg
+    # kind and profile enforcement on read
+    k = "cand-s3a/%s/%s" % (S.OBSERVATION.kind, d); body = pl.raw.get(k)[0][len(A._envelope(3, b"")):]
+    for env, want in ((A._envelope(1, body), "CAND_ENVELOPE_KIND_MISMATCH"), (A._envelope(2, body), "CAND_ENVELOPE_KIND_MISMATCH"), (E.byte_string(P.PRIOR_PROFILE_IDS[0].encode()) + b"\x03" + body, "CAND_ENVELOPE_PROFILE_MISMATCH"),
+                      (b"\x00\x00\x00\x00\x03" + body, "CAND_ENVELOPE_PROFILE_MISMATCH"), (A._envelope(3, body)[:-1], "CAND_TRUNCATED")):
+        px = plane(); px.raw.put_if_absent(k, env); assert code(px.get_object, S.OBSERVATION, d) == want, want
+    pe = plane(); e = ev(); ie = pe.put_event(e); fk = [x for x in pe.raw.list_prefix("event-context/fact/")][0]; fb, fe = pe.raw.get(fk)
+    body_ev = fb[len(A._envelope(1, b"")):]; pe.raw.put_if_match(fk, A._envelope(3, body_ev), fe); assert code(pe.store.get, ie) == "CAND_ENVELOPE_KIND_UNKNOWN"      # a generic-object envelope is not a fact
+    pe.raw.put_if_match(fk, A._envelope(2, body_ev), pe.raw.get(fk)[1]); assert code(pe.store.get, ie) is not None                                                # a DAILY-kind envelope over EVENT bytes does not decode
+    # same key, different bytes: integrity failure; a write that does not read back is an integrity failure
+    px = plane(); dg = C.digest(S.OBSERVATION, X.observation(), CTX); px.raw.put_if_absent("cand-s3a/OBSERVATION/" + dg, A._envelope(3, b"other")); assert code(px.put_object, S.OBSERVATION, X.observation()) == "INTEGRITY_FAILURE"
+    class Lossy(InMemoryObjectStore):
+        def get(self, key): return None if key.startswith("cand-s3a/") else super().get(key)
+    class Swap(InMemoryObjectStore):
+        def get(self, key):
+            v = super().get(key); return v if v is None or not key.startswith("cand-s3a/") else (v[0][:-1] + bytes([v[0][-1] ^ 1]), v[1])
+    for cls in (Lossy, Swap): assert code(plane(cls()).put_object, S.OBSERVATION, X.observation()) == "INTEGRITY_FAILURE", cls
+def test_snapshot_key_uniqueness_agrees_across_table_codec_and_the_existing_registry_adapter():
+    ok = X.snapshot(); assert A.registry_snapshot(C.canonical(S.SNAPSHOT, ok, CTX).record).timeframe_watermarks == (("H4", 70), ("M5", 80))
+    dupk = ok | {"timeframe_watermarks": [{"timeframe": "M5", "watermark": 80}, {"timeframe": "M5", "watermark": 70}]}
+    assert code(C.canonical, S.SNAPSHOT, dupk, CTX) == "CAND_LIST_DUPLICATE_KEY"                                         # the candidate codec refuses
+    from stage_a.tracker.registry_semantics import TrackerSnapshotManifest
+    d = dict(ok); d["external_enrichment_ids"] = tuple(ok["external_enrichment_ids"]); d["timeframe_watermarks"] = (("M5", 80), ("M5", 70))
+    assert code(lambda: TrackerSnapshotManifest(**d).validate()) == "SNAPSHOT_TIMEFRAME_WATERMARKS_REQUIRED"             # the EXISTING Registry class refuses the same input: both layers agree on key cardinality
+    assert code(C.canonical, S.SNAPSHOT, ok | {"instrument_id": "bad id"}, CTX) == "CAND_BAD_TOKEN"
+def test_scalar_entry_points_use_one_detached_basis():
+    class D(dict): pass
+    assert code(Z.encode_program, D({"inputs": [], "nodes": [], "output": "o", "fit_refs": []})) == "CAND_NOT_PLAIN_DATA"
+    p = {"inputs": ["x"], "nodes": [{"id": "n1", "op": "input", "name": "x"}, {"id": "n2", "op": "neg", "args": ["n1"]}], "output": "n2", "fit_refs": []}
+    b = Z.encode_program(p); prog, dg = Z.program_digest_of_bytes(b); assert dg == Z.program_digest(p) and prog == Z.decode_program(b)
+    p["nodes"][0]["name"] = "CHANGED"; assert Z.encode_program({"inputs": ["x"], "nodes": [{"id": "n1", "op": "input", "name": "x"}, {"id": "n2", "op": "neg", "args": ["n1"]}], "output": "n2", "fit_refs": []}) == b
+    meta = dict(META); m = Z.to_manifest(prog, meta); meta["feature_id"] = "changed"; assert m.data["feature_id"] == "f1"
+    assert code(Z.program_digest_of_bytes, b + b"\x00") == "CAND_TRAILING_BYTES" and code(Z.program_digest_of_bytes, bytearray(b)) == "CAND_INPUT_NOT_BYTES"
+    r = run(); assert r["program_digest"] == hashlib_sha(PB)
+def hashlib_sha(pb):
+    import hashlib; return hashlib.sha256(E.byte_string(Z.DOMAIN) + pb).hexdigest()

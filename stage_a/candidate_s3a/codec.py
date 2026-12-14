@@ -15,6 +15,23 @@ _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 def _bad(detail, code): raise Refusal(str(detail)[:80], code=code)
 
+_MAX_DEPTH = 16
+def freeze(v, _d=0):
+    """R71 (M1): ONE exact detached plain snapshot of caller data. Only exact dict (str keys) / list / tuple / str / int / None are accepted (no subclasses, bool, float, bytes or objects that could change between reads);
+    dict/list are rebuilt, so later mutation of the caller's object cannot reach any value used after this call. A depth bound makes cycles refuse."""
+    if _d > _MAX_DEPTH: _bad("depth", "CAND_NOT_PLAIN_DATA")
+    t = type(v)
+    if t is str or t is int or v is None: return v
+    if t is dict:
+        if any(type(k) is not str for k in v): _bad("key", "CAND_NOT_PLAIN_DATA")
+        return {k: freeze(x, _d + 1) for k, x in list(v.items())}
+    if t is list or t is tuple: return [freeze(x, _d + 1) for x in list(v)]
+    _bad(t.__name__, "CAND_NOT_PLAIN_DATA")
+
+# R71 (M4): the table's UINT8 tags (not ENUM UINT16): scope_kind and TAGGED_VALUE value_kind
+SCOPE_KINDS = {"INSTRUMENT": 1, "MARKET": 2, "CONTEXT": 3}
+VALUE_KINDS = {"BINARY64_BITS": 1, "BYTE_STRING": 2}
+
 class Reader:
     def __init__(self, b):
         if type(b) is not bytes: _bad(type(b).__name__, "CAND_INPUT_NOT_BYTES")
@@ -31,7 +48,14 @@ class Reader:
 class Ctx:
     """Codec parameters: code tables (provisional) and the CLOSED VOCABULARY sets supplied by the caller. Absent set => every use refuses (no default set exists)."""
     def __init__(self, tables, vocab=None):
-        self.tables, self.vocab = tables, {k: frozenset(v) for k, v in (vocab or {}).items()}
+        # R71 (M1): private immutable copies; later mutation of the caller's tables/sets cannot change this codec's behaviour
+        self.tables = E.CodeTables(enums={n: dict(t) for n, t in tables.enums.items()}, ref_types=dict(tables.ref_types), admitted_source=tables.admitted_source)
+        self.vocab = {}
+        for k, v in (vocab or {}).items():
+            members = frozenset(v)
+            if type(k) is not str or any(type(m) is not str or not _TOKEN64.fullmatch(m) for m in members): _bad(str(k), "CAND_VOCABULARY_CONFIG_NOT_TOKEN64")
+            self.vocab[k] = members
+        tables = self.tables
         self._rev = {n: {c: s for s, c in t.items()} for n, t in tables.enums.items()}
         self._rrev = {c: n for n, c in tables.ref_types.items()}
 
@@ -43,9 +67,10 @@ def voc(name): return ("voc", name)
 def ref(family): return ("ref", family)
 def opq(lo=1, hi=512): return ("opq", lo, hi)
 def opt(s): return ("opt", s)
-def lst(s, order="asc", lo=0): return ("lst", s, order, lo)
+def lst(s, order="asc", lo=0, key=None): return ("lst", s, order, lo, key)      # key = name of a struct element field whose RAW bytes order and uniquify the list (R71 M2)
 def st(*fields): return ("st", tuple(fields))
 def tag(enum_name, family): return ("tag", enum_name, family)
+def pgroup(*fields): return ("pgroup", tuple(fields))      # ONE presence byte for a group of optional fields that are all present or all absent (R71 M4)
 def F(name, spec): return (name, spec)
 
 def _text_bytes(v, lo, hi, name):
@@ -63,6 +88,16 @@ def _hexany(v, name):
 def _exact_int(v, name):
     if type(v) is not int: _bad(name, "CAND_NOT_EXACT_INT")
     return v
+
+def _st_names(spec):
+    out = []
+    for fn, fs in spec[1]: out += [g for g, _ in fs[1]] if fs[0] == "pgroup" else [fn]
+    return out
+def _key_bytes(spec, x, name):
+    """Raw bytes of the keyed field of a struct element (text only); the element itself was already validated by enc."""
+    kv = x.get(spec[4]) if type(x) is dict else None
+    if type(kv) is not str: _bad(name, "CAND_LIST_KEY_NOT_TEXT")
+    return kv.encode("utf-8")
 
 def enc(spec, v, ctx, name="?"):
     k = spec[0]
@@ -94,6 +129,7 @@ def enc(spec, v, ctx, name="?"):
         s = ctx.vocab.get(spec[1])
         if s is None: _bad("%s: no closed set supplied" % spec[1], "CAND_VOCABULARY_NOT_SUPPLIED")
         _text_bytes(v, 1, 64, name)
+        if not _TOKEN64.fullmatch(v): _bad(name, "CAND_BAD_TOKEN")
         if v not in s: _bad("%s=%r" % (spec[1], v), "CAND_VOCABULARY_VALUE_UNKNOWN")
         return E.byte_string(v.encode("utf-8"))
     if k == "ref": return _enc_ref(spec[1], v, ctx, name)
@@ -108,16 +144,26 @@ def enc(spec, v, ctx, name="?"):
         encs = [enc(spec[1], x, ctx, "%s[]" % name) for x in v]
         if len(encs) < spec[3]: _bad("%s count %d" % (name, len(encs)), "CAND_LIST_TOO_SHORT")
         if spec[2] == "asc":
-            if len(set(encs)) != len(encs): _bad(name, "CAND_LIST_DUPLICATE")
-            encs.sort()
+            if spec[4] is not None:
+                keys = [_key_bytes(spec, x, name) for x in v]
+                if len(set(keys)) != len(keys): _bad(name, "CAND_LIST_DUPLICATE_KEY")
+                encs = [e for _, e in sorted(zip(keys, encs))]
+            else:
+                if len(set(encs)) != len(encs): _bad(name, "CAND_LIST_DUPLICATE")
+                encs.sort()
         return E.u32(len(encs)) + b"".join(encs)
     if k == "st":
         if type(v) is not dict: _bad(name, "CAND_NOT_A_RECORD")
-        names = [f[0] for f in spec[1]]
+        names = _st_names(spec)
         extra = sorted(set(v) - set(names))
         if extra: _bad(",".join(map(str, extra)), "CAND_UNKNOWN_FIELD")
         out = b""
         for fn, fs in spec[1]:
+            if fs[0] == "pgroup":
+                vals = [v.get(g) for g, _ in fs[1]]
+                if all(x is None for x in vals): out += b"\x00"; continue
+                if any(x is None for x in vals): _bad("%s.%s" % (name, fn), "CAND_COVERAGE_BASIS_APPLICABILITY_GROUP_INCOMPLETE")
+                out += b"\x01" + b"".join(enc(gs, x, ctx, "%s.%s" % (name, g)) for (g, gs), x in zip(fs[1], vals)); continue
             val = v.get(fn)
             if val is None and fs[0] != "opt": _bad("%s.%s" % (name, fn), "CAND_REQUIRED_FIELD_MISSING")
             out += enc(fs, val, ctx, "%s.%s" % (name, fn))
@@ -131,15 +177,18 @@ def enc(spec, v, ctx, name="?"):
     if k == "tval":
         if type(v) is not dict or "value_kind" not in v: _bad(name, "CAND_TVALUE_SHAPE")
         kind = v["value_kind"]
-        if kind == "BINARY64_BITS" and set(v) == {"value_kind", "bits_hex"}: return E.enum(ctx.tables, "VALUE_KIND", kind) + enc(F64, v["bits_hex"], ctx, name)
+        if type(kind) is not str: _bad(name, "CAND_NOT_EXACT_STR")
+        if kind == "BINARY64_BITS" and set(v) == {"value_kind", "bits_hex"}: return E.u8(VALUE_KINDS[kind]) + enc(F64, v["bits_hex"], ctx, name)
         if kind == "BYTE_STRING" and set(v) == {"value_kind", "value_hex"}:
             h = v["value_hex"]
             if type(h) is not str or not _HEX.fullmatch(h) or not 1 <= len(h) // 2 <= 256: _bad(name, "CAND_BOUND")
-            return E.enum(ctx.tables, "VALUE_KIND", kind) + E.byte_string(bytes.fromhex(h))
+            return E.u8(VALUE_KINDS[kind]) + E.byte_string(bytes.fromhex(h))
         _bad(str(kind), "CAND_TVALUE_SHAPE")
     if k == "scope":
         if type(v) is not dict or set(v) != {"scope_kind", "value"}: _bad(name, "CAND_SCOPE_SHAPE")
-        return enc(enum("SCOPE_KIND"), v["scope_kind"], ctx, name) + enc(txt(1, 256), v["value"], ctx, name)
+        sk = v["scope_kind"]
+        if type(sk) is not str or sk not in SCOPE_KINDS: _bad(str(sk)[:40], "CAND_SCOPE_KIND_UNKNOWN")
+        return E.u8(SCOPE_KINDS[sk]) + enc(txt(1, 256), v["value"], ctx, name)
     _bad(k, "CAND_SPEC_UNKNOWN")
 
 def _enc_ref(family, v, ctx, name):
@@ -159,7 +208,7 @@ def dec(spec, r, ctx, name="?"):
         raw = r.take(n)
         try: v = raw.decode("utf-8")
         except UnicodeDecodeError: _bad(name, "CAND_BAD_UTF8")
-        if k == "tok" and not _TOKEN64.fullmatch(v): _bad(name, "CAND_BAD_TOKEN")
+        if k in ("tok", "voc") and not _TOKEN64.fullmatch(v): _bad(name, "CAND_BAD_TOKEN")
         if k == "day": enc(DAY, v, ctx, name)
         if k == "voc":
             s = ctx.vocab.get(spec[1])
@@ -202,22 +251,35 @@ def dec(spec, r, ctx, name="?"):
         for _ in range(n):
             a = r.i; out.append(dec(spec[1], r, ctx, "%s[]" % name)); e = r.b[a:r.i]
             if spec[2] == "asc":
+                e = _key_bytes(spec, out[-1], name) if spec[4] is not None else e
                 if prev is not None and e <= prev: _bad(name, "CAND_LIST_NOT_ASCENDING_OR_DUPLICATE")
                 prev = e
         return out
-    if k == "st": return {fn: dec(fs, r, ctx, "%s.%s" % (name, fn)) for fn, fs in spec[1]}
+    if k == "st":
+        out = {}
+        for fn, fs in spec[1]:
+            if fs[0] == "pgroup":
+                p = r.u(1)
+                if p not in (0, 1): _bad("%s.%s presence byte %d" % (name, fn, p), "CAND_BAD_PRESENCE_BYTE")
+                for g, gs in fs[1]: out[g] = dec(gs, r, ctx, "%s.%s" % (name, g)) if p else None
+            else: out[fn] = dec(fs, r, ctx, "%s.%s" % (name, fn))
+        return out
     if k == "tag":
         t = r.u(1)
         if t == 1: return {"enum": dec(enum(spec[1]), r, ctx, name)}
         if t == 2: return {"ref": _dec_ref(spec[2], r, ctx, name)}
         _bad("tag %d" % t, "CAND_TAGGED_SHAPE")
     if k == "tval":
-        kind = dec(enum("VALUE_KIND"), r, ctx, name)
+        c = r.u(1); kind = {v: k for k, v in VALUE_KINDS.items()}.get(c)
+        if kind is None: _bad("value_kind %d" % c, "CAND_TVALUE_SHAPE")
         if kind == "BINARY64_BITS": return {"value_kind": kind, "bits_hex": dec(F64, r, ctx, name)}
         n = r.u(4)
         if not 1 <= n <= 256: _bad(name, "CAND_BOUND")
         return {"value_kind": kind, "value_hex": r.take(n).hex()}
-    if k == "scope": return {"scope_kind": dec(enum("SCOPE_KIND"), r, ctx, name), "value": dec(txt(1, 256), r, ctx, name)}
+    if k == "scope":
+        c = r.u(1); sk = {v: k for k, v in SCOPE_KINDS.items()}.get(c)
+        if sk is None: _bad("scope_kind %d" % c, "CAND_SCOPE_KIND_UNKNOWN")
+        return {"scope_kind": sk, "value": dec(txt(1, 256), r, ctx, name)}
     _bad(k, "CAND_SPEC_UNKNOWN")
 
 def _dec_ref(family, r, ctx, name):
@@ -241,49 +303,71 @@ class Obj:
     @property
     def domain(self): return P.domain(self.kind)
 
-def _record_bytes(obj, rec, ctx, with_hash):
-    if type(rec) is not dict: _bad(type(rec).__name__, "CAND_NOT_A_RECORD")
-    extra = sorted(set(rec) - {n for n, _ in obj.fields})
+def _parts(obj, snap, ctx, with_hash=True):
+    """Field encodings in table order from an ALREADY FROZEN snapshot: the single traversal every later step (bytes, preimage, hash, L1) uses (R71 M1)."""
+    if type(snap) is not dict: _bad(type(snap).__name__, "CAND_NOT_A_RECORD")
+    extra = sorted(set(snap) - {n for n, _ in obj.fields})
     if extra: _bad(",".join(map(str, extra)), "CAND_UNKNOWN_FIELD")
     fields = obj.fields if with_hash or obj.self_hash is None else obj.fields[:-1]
-    out = b""
+    out = []
     for fn, fs in fields:
-        val = rec.get(fn)
+        val = snap.get(fn)
         if val is None and fs[0] != "opt": _bad("%s.%s" % (obj.kind, fn), "CAND_REQUIRED_FIELD_MISSING")
-        out += enc(fs, val, ctx, fn)
+        out.append(enc(fs, val, ctx, fn))
     return out
+
+def _hash_of_preimage_parts(obj, parts): return hashlib.sha256(E.byte_string(obj.domain) + b"".join(parts)).hexdigest()
 
 def preimage(obj, rec, ctx):
     """hash preimage = BYTE_STRING(domain) + record bytes of every field EXCEPT the self-hash field."""
-    return E.byte_string(obj.domain) + _record_bytes(obj, rec, ctx, False)
+    return E.byte_string(obj.domain) + b"".join(_parts(obj, freeze(rec), ctx, False))
 
-def compute_hash(obj, rec, ctx): return hashlib.sha256(preimage(obj, rec, ctx)).hexdigest()
+def compute_hash(obj, rec, ctx): return _hash_of_preimage_parts(obj, _parts(obj, freeze(rec), ctx, False))
 
 def seal(obj, rec, ctx):
     """Producer helper for self-hash objects: returns a NEW dict with the self-hash set (refuses if one is present and differs)."""
     if obj.self_hash is None: _bad(obj.kind, "CAND_OBJECT_HAS_NO_SELF_HASH")
-    r = dict(rec); h = compute_hash(obj, {k: v for k, v in r.items() if k != obj.self_hash}, ctx)
-    if r.get(obj.self_hash) not in (None, h): _bad(obj.kind, "CAND_SELF_HASH_DISAGREES_WITH_CONTENT")
-    r[obj.self_hash] = h; return r
+    snap = freeze(rec); given = snap.pop(obj.self_hash, None)
+    h = _hash_of_preimage_parts(obj, _parts(obj, snap, ctx, False))
+    if given not in (None, h): _bad(obj.kind, "CAND_SELF_HASH_DISAGREES_WITH_CONTENT")
+    snap[obj.self_hash] = h; return snap
+
+class Canon:
+    """Result of `canonical`: the validated record bytes, the decoded (fresh, detached, canonical-form) record and the candidate identity digest, all from ONE frozen basis."""
+    __slots__ = ("bytes", "record", "digest")
+    def __init__(self, b, record, digest): self.bytes, self.record, self.digest = b, record, digest
+
+def canonical(obj, rec, ctx):
+    """ONE path: freeze the caller's record once; encode once; verify the self-hash from those exact bytes; run L1; then decode the SAME bytes (which re-verifies hash, L1 and the canonical round trip) and take the identity digest from those bytes.
+    The caller's object is never read again after `freeze`. A self-hash object must already carry the CORRECT hash (use `seal`)."""
+    snap = freeze(rec)
+    parts = _parts(obj, snap, ctx, True); b = b"".join(parts)
+    if obj.self_hash is not None and snap[obj.self_hash] != _hash_of_preimage_parts(obj, parts[:-1]): _bad(obj.kind, "CAND_SELF_HASH_DISAGREES_WITH_CONTENT")
+    if obj.l1 is not None: obj.l1({fn: snap.get(fn) for fn, _ in obj.fields}, ctx)      # L1 always sees every field (None = absent optional)
+    rec2 = decode(obj, b, ctx)
+    return Canon(b, rec2, rec2[obj.self_hash] if obj.self_hash is not None else hashlib.sha256(E.byte_string(obj.domain) + b).hexdigest())
 
 def encode(obj, rec, ctx):
-    """Canonical record bytes. L0 + L1 run here; a self-hash object must already carry the CORRECT hash (use `seal`)."""
-    b = _record_bytes(obj, rec, ctx, True)
-    if obj.self_hash is not None and rec[obj.self_hash] != compute_hash(obj, rec, ctx): _bad(obj.kind, "CAND_SELF_HASH_DISAGREES_WITH_CONTENT")
-    if obj.l1 is not None: obj.l1({fn: rec.get(fn) for fn, _ in obj.fields}, ctx)      # L1 always sees every field (None = absent optional)
-    return b
+    """Canonical record bytes (L0 + L1)."""
+    return canonical(obj, rec, ctx).bytes
 
 def decode(obj, b, ctx):
     r = Reader(b)
-    rec = {fn: dec(fs, r, ctx, fn) for fn, fs in obj.fields}
+    rec, hash_off = {}, None
+    for fn, fs in obj.fields:
+        if fn == obj.self_hash: hash_off = r.i
+        rec[fn] = dec(fs, r, ctx, fn)
     r.end()
-    if obj.self_hash is not None:
-        if rec[obj.self_hash] != compute_hash(obj, rec, ctx): _bad(obj.kind, "CAND_SELF_HASH_DISAGREES_WITH_CONTENT")
+    if obj.self_hash is not None and rec[obj.self_hash] != hashlib.sha256(E.byte_string(obj.domain) + b[:hash_off]).hexdigest(): _bad(obj.kind, "CAND_SELF_HASH_DISAGREES_WITH_CONTENT")
     if obj.l1 is not None: obj.l1(rec, ctx)
-    if _record_bytes(obj, rec, ctx, True) != b: _bad(obj.kind, "CAND_NOT_CANONICAL_ROUND_TRIP")
+    if b"".join(_parts(obj, rec, ctx, True)) != b: _bad(obj.kind, "CAND_NOT_CANONICAL_ROUND_TRIP")
     return rec
 
 def digest(obj, rec, ctx):
     """Candidate identity digest. Self-hash objects: the stored hash. Others: sha256(domain-prefixed record bytes). NEVER a governed identity."""
-    if obj.self_hash is not None: return rec[obj.self_hash]
-    return hashlib.sha256(E.byte_string(obj.domain) + encode(obj, rec, ctx)).hexdigest()
+    return canonical(obj, rec, ctx).digest
+
+def digest_of_bytes(obj, b, ctx):
+    """Decode-verify exactly these record bytes and return (record, digest) derived from them (no re-encoding of a caller object)."""
+    rec = decode(obj, b, ctx)
+    return rec, (rec[obj.self_hash] if obj.self_hash is not None else hashlib.sha256(E.byte_string(obj.domain) + b).hexdigest())

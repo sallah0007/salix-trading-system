@@ -16,14 +16,14 @@ def code(f, *a, **k):
 def sealed(o, r): return C.seal(o, r, CTX) if o.self_hash else r
 OBJS = {"OBSERVATION": (S.OBSERVATION, X.observation), "FINAL": (S.FINAL_IDENTITY, X.final_identity), "SNAPSHOT": (S.SNAPSHOT, X.snapshot), "H1": (S.H1, X.h1), "H2": (S.H2, X.h2),
         "EVENT": (S.EVENT, X.event), "DAILY": (S.DAILY, X.daily)}
-GOLDEN = {   # (record length, sha256(record bytes), candidate digest)
-"OBSERVATION": (97, "51fc50d2ae1d7a656a33e28bf1806cd547299bc01cd4f8a74daade3b29e0e8ce", "738f46361403a1d7d62b1468f5a6c6789c79e15e7f8691313f3209188d374f81"),
-"FINAL": (26, "c6fa8b0be941c16d95279cba5049b5074b515f4aa0141b78818e1378dbae9be1", "c153f5b211a25405660c75c4b63c600ca44ac52924eb38be55b67b0665563ceb"),
-"SNAPSHOT": (228, "4396d9e62d3206a895c92e7b7eb4189d6d2482d7ea27b84de646a96085a727e6", "49e935a3e663f4870c56f8316254475f059226b91b68ba35305866a373e6607f"),
-"H1": (439, "2e0a957db6e8eff5e24ce025d77a889fbcb8d57b88911cf0201f1874df1aa54a", "eb7daf230fe7abb03be4e7fc7d580c8d2be248d8835ad16f189d3e9b5cb33947"),
-"H2": (200, "64506546ef0279f639764852fdd0cb27cca10acc9465b254045bf7f24f7f72d2", "9774f65bff65097ddfed4a4950c473832e2ee6d75770ad292bd5483671b9285c"),
-"EVENT": (419, "c89cb71f850dd6e94efb8b151d5af102187c37d4ae99eddd307da362cf1611af", "aac5d4d0549fc4d666677b8999b3f3055486f9910c0c7177db200c05556f653e"),
-"DAILY": (177, "aa1c2c5fbe5f15f01dcfd2deba886628d279a67fc8c22302930eae8ee2ac21df", "05eed9062cb2565f974e6dbc709a30f9c59a4e2b59f117f2d2b3735f55e44b09")}
+GOLDEN = {   # (record length, sha256(record bytes), candidate digest) under profile V2. R71 re-froze these ONCE (V1 -> V2: grouped presence byte, UINT8 tags, new domain, H2 refs = 32-byte hashes); CODER_AUTHORED_EXECUTION
+"OBSERVATION": (97, "51fc50d2ae1d7a656a33e28bf1806cd547299bc01cd4f8a74daade3b29e0e8ce", "29e5808d074f13b6ec99cfd06fd14883b1cbb42ef72e5b3e737169e307c6e795"),
+"FINAL": (26, "c6fa8b0be941c16d95279cba5049b5074b515f4aa0141b78818e1378dbae9be1", "6988f8104d6f015316f5a7e39996ef0a151c69be416fd8e08a630f22e5b86ff6"),
+"SNAPSHOT": (228, "4396d9e62d3206a895c92e7b7eb4189d6d2482d7ea27b84de646a96085a727e6", "0d0a67310fe5d9e1c8e59b7ea6569faf6d9634d65a6a18603fd3bdb895de461a"),
+"H1": (438, "6108dd85635bd89ffc65d5265910450547caef8e5778ceb0c50ccb97d8569af0", "587cb288ff456c4f546765b3b9c770f4b5e3bfcf11c2b6bab5ba36d48f56568b"),
+"H2": (226, "412cb4ff7b1a859e85e4bd7355ec1013509bf1536fcfd90b01bce5bc5028ec20", "09618f58cf7613efcb8e896fd552969ca6d478de3ab52e202d58a65ac76d281a"),
+"EVENT": (417, "2a2738e86cc6acc3c6ac0c0e12e8829b9a29ba9e34bb63e83378f888e403a850", "e0ff8ca6d85eeb3382ce98fec46e18e3ed9bffd16f44361824242a934e0c1510"),
+"DAILY": (175, "0613c2343f70489bc6ba9097e33772294ae12692e47566d7dc1ad078ed40d0e3", "a2590b0ede5e2a03191fc289e6f90bc18349111d0da5b1ebd8a65ea1f8adb741")}
 PROG = {"inputs": ["x", "y"], "nodes": [{"id": "nx", "op": "input", "name": "x"}, {"id": "ny", "op": "input", "name": "y"}, {"id": "c0", "op": "const", "value": "0000000000000000"},
         {"id": "gt1", "op": "gt", "args": ["nx", "c0"]}, {"id": "dv", "op": "div", "args": ["ny", "nx"]}, {"id": "out", "op": "select", "args": ["gt1", "dv", "c0"]}], "output": "out", "fit_refs": []}
 
@@ -34,7 +34,7 @@ def test_fixed_expected_bytes_and_digests_per_object():
         dd = C.decode(o, b, CTX); assert C.encode(o, dd, CTX) == b and C.decode(o, C.encode(o, dd, CTX), CTX) == dd and set(dd) == {n for n, _ in o.fields}
 def test_program_fixed_bytes_and_digest():
     b = Z.encode_program(PROG)
-    assert (len(b), hashlib.sha256(b).hexdigest(), Z.program_digest(PROG)) == (184, "abcac3fcd4676100ac60d9478f204199b0c830159b81fc3d65ded319aac6bdd8", "e4f323b6f66fde2a482d95743a5e357094f4f4dd427e593dd287177c9090abb1".replace("95743a5e", "95743a5e"))
+    assert (len(b), hashlib.sha256(b).hexdigest(), Z.program_digest(PROG)) == (184, "9832fcfd139b9e2fb0077cdcc978a5d0123c825f181eb6da302f68af9c6edb64", "2ed9711c5001d31b2f4406c1fe61f95e380dab6461783dd20a5f03ff512711cd")
 def test_final_identity_bytes_hand_derived_without_the_codec():
     """method: UINT32 length + UTF-8 per BYTE_STRING; one presence byte 0x00 for the absent optional id; fields in table order (consumer_id, binding id, scope, window_fence_id)."""
     def bs(t): return len(t.encode()).to_bytes(4, "big") + t.encode()
@@ -114,7 +114,7 @@ def test_structure_truncation_trailing_and_presence_bytes():
     huge = C.enc(C.txt(1, 256), "a", CTX); assert code(C.decode, S.SNAPSHOT, b"\xff\xff\xff\xff" + huge, CTX) in ("CAND_BOUND", "CAND_TRUNCATED")
     assert code(C.decode, S.H1, C.encode(S.H1, X.h1(), CTX)[:200] , CTX) == "CAND_TRUNCATED"
     assert code(C.encode, S.OBSERVATION, dict(X.observation(), extra=1), CTX) == "CAND_UNKNOWN_FIELD" and code(C.encode, S.OBSERVATION, {k: v for k, v in X.observation().items() if k != "timeframe"}, CTX) == "CAND_REQUIRED_FIELD_MISSING"
-    assert code(C.encode, S.OBSERVATION, dict(X.observation(), utc_time=True), CTX) == "CAND_NOT_EXACT_INT" and code(C.encode, S.OBSERVATION, dict(X.observation(), instrument="a b"), CTX) == "CAND_BAD_TOKEN"
+    assert code(C.encode, S.OBSERVATION, dict(X.observation(), utc_time=True), CTX) == "CAND_NOT_PLAIN_DATA" and code(C.encode, S.OBSERVATION, dict(X.observation(), instrument="a b"), CTX) == "CAND_BAD_TOKEN"
     assert code(C.encode, S.OBSERVATION, dict(X.observation(), bar_identity=""), CTX) == "CAND_BOUND"
 def test_ref_structure_is_the_annex_ref_and_target_version_hash_differences_change_bytes():
     r = X.h1(); fld = C.enc(C.ref("TEMPORAL_CONTRACT_REF"), r["TEMPORAL_CONTRACT_ID"], CTX)
@@ -134,7 +134,7 @@ def test_detached_input_encode_does_not_mutate_and_decode_returns_fresh_objects(
     h = X.h1(); b1 = C.encode(S.H1, h, CTX); h["COVERAGE_BASIS"]["SOURCE_SET"].append("zzz"); assert C.encode(S.H1, X.h1(), CTX) == b1
 def test_profile_manifest_covers_all_decisions_and_domains_are_not_governed_strings():
     assert all("D-S3A-%02d" % i in P.CHOICES for i in range(1, 28))
-    assert P.profile_digest() == "5c150026a3ce0f65c113b5f6055f9d675c99bdbbf3b560e8651175565a622000" and "SALIX_R57" not in P.PROFILE_ID and S.EVENT.domain.startswith(b"SALIX_R70_CANDIDATE")
+    assert P.profile_digest() == "94508d9065dbe344362a6273811fff0848e0951796efeb3aeab146ea822153be" and "SALIX_R57" not in P.PROFILE_ID and S.EVENT.domain.startswith(b"SALIX_R71_CANDIDATE") and P.PRIOR_PROFILE_IDS == ("SALIX_R70_CANDIDATE_S3A_PROFILE_V1",)
     r57 = hashlib.sha256(E.byte_string(b"SALIX_R57_FINAL_RESOLUTION_IDENTITY_V1") + C.encode(S.FINAL_IDENTITY, X.final_identity(), CTX)).hexdigest()
     assert r57 != C.digest(S.FINAL_IDENTITY, X.final_identity(), CTX)                                         # never equal to the R69-proposed governed-looking domain
 # ---- scalar program codec ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -155,3 +155,85 @@ def test_program_round_trip_order_independence_and_refusals():
     assert code(Z.decode_program, b.replace(gt, E.version_id("gt1") + b"\x09\x01\x00\x0d")) == "CAND_PROGRAM_NODE_KIND_UNKNOWN"
     assert code(Z.decode_program, b[:-1]) == "CAND_TRUNCATED" and code(Z.decode_program, b + b"\x00") == "CAND_TRAILING_BYTES"
     assert [Z.OPCODES[i] for i in range(1, 16)] == ["add", "sub", "mul", "div", "neg", "abs", "sqrt", "min", "max", "lt", "le", "ge", "gt", "eq_canonical", "select"]
+
+# ---- R71: manually laid-out positive byte fixtures (struct/int.to_bytes only; NO candidate code is used to build an expected value) --------------------------------------------------------
+def bs(t): t = t.encode(); return len(t).to_bytes(4, "big") + t                 # BYTE_STRING / VERSION_ID: UINT32 length + UTF-8
+def i64(n): return n.to_bytes(8, "big", signed=True)
+def u32(n): return n.to_bytes(4, "big")
+CB1 = {"SOURCE_SET": ["a"], "EVENT_CLASSES": ["c"], "APPLICABILITY_MAP_ID": "m", "APPLICABILITY_MAP_VERSION": "v", "WINDOW_START": 1, "WINDOW_END": 2, "VINTAGE_BASIS": "x"}
+def test_coverage_basis_struct_has_ONE_grouped_presence_byte_hand_laid():
+    """derivation: LIST (UINT32 count, elements) SOURCE_SET; LIST EVENT_CLASSES; ONE presence byte then (map id BYTE_STRING, map version VERSION_ID) as a group; WINDOW_START INT64; WINDOW_END INT64; VINTAGE_BASIS BYTE_STRING."""
+    head = u32(1) + bs("a") + u32(1) + bs("c")
+    present = head + b"\x01" + bs("m") + bs("v") + i64(1) + i64(2) + bs("x")
+    absent = head + b"\x00" + i64(1) + i64(2) + bs("x")
+    assert present.hex() == "00000001" "0000000161" "00000001" "0000000163" "01" "000000016d" "0000000176" "0000000000000001" "0000000000000002" "0000000178"
+    assert C.enc(S.COVERAGE_BASIS, CB1, CTX) == present and len(present) == 50
+    nb = dict(CB1, APPLICABILITY_MAP_ID=None, APPLICABILITY_MAP_VERSION=None)
+    assert C.enc(S.COVERAGE_BASIS, nb, CTX) == absent and len(absent) == 40
+    assert C.dec(S.COVERAGE_BASIS, C.Reader(present), CTX) == CB1 and C.dec(S.COVERAGE_BASIS, C.Reader(absent), CTX) == nb
+    for half in (dict(CB1, APPLICABILITY_MAP_VERSION=None), dict(CB1, APPLICABILITY_MAP_ID=None)): assert code(C.enc, S.COVERAGE_BASIS, half, CTX) == "CAND_COVERAGE_BASIS_APPLICABILITY_GROUP_INCOMPLETE"
+    bad = head + b"\x02" + i64(1) + i64(2) + bs("x"); assert code(C.dec, S.COVERAGE_BASIS, C.Reader(bad), CTX) == "CAND_BAD_PRESENCE_BYTE"
+    two_byte_v1 = head + b"\x01" + bs("m") + b"\x01" + bs("v") + i64(1) + i64(2) + bs("x")      # the V1 layout (two presence bytes) is NOT readable under V2
+    assert code(C.dec, S.COVERAGE_BASIS, C.Reader(two_byte_v1), CTX) is not None
+def test_scope_and_value_kind_tags_are_UINT8_hand_laid():
+    for name, n in (("INSTRUMENT", 1), ("MARKET", 2), ("CONTEXT", 3)):
+        e = bytes([n]) + bs("EUR"); assert C.enc(C.SCOPE, {"scope_kind": name, "value": "EUR"}, CTX) == e and len(e) == 8
+        assert C.dec(C.SCOPE, C.Reader(e), CTX) == {"scope_kind": name, "value": "EUR"}
+    assert code(C.dec, C.SCOPE, C.Reader(b"\x00\x01" + bs("EUR")), CTX) == "CAND_SCOPE_KIND_UNKNOWN" and code(C.dec, C.SCOPE, C.Reader(b"\x04" + bs("EUR")), CTX) == "CAND_SCOPE_KIND_UNKNOWN"
+    assert code(C.enc, C.SCOPE, {"scope_kind": "OTHER", "value": "x"}, CTX) == "CAND_SCOPE_KIND_UNKNOWN"
+    bits = bytes.fromhex("3ff0000000000000")
+    assert C.enc(C.TVAL, {"value_kind": "BINARY64_BITS", "bits_hex": bits.hex()}, CTX) == b"\x01" + bits
+    assert C.enc(C.TVAL, {"value_kind": "BYTE_STRING", "value_hex": "abcd"}, CTX) == b"\x02" + u32(2) + b"\xab\xcd"
+    assert C.dec(C.TVAL, C.Reader(b"\x02" + u32(2) + b"\xab\xcd"), CTX) == {"value_kind": "BYTE_STRING", "value_hex": "abcd"}
+    assert code(C.dec, C.TVAL, C.Reader(b"\x00\x01" + bits), CTX) == "CAND_TVALUE_SHAPE" and code(C.dec, C.TVAL, C.Reader(b"\x03" + bits), CTX) == "CAND_TVALUE_SHAPE"
+    ev = C.encode(S.EVENT, sealed(S.EVENT, X.event()), CTX); sc = bytes([1]) + bs("XAUUSD"); assert ev.count(sc) == 1                  # INSTRUMENT scope inside the Event record is the 7-byte-tag form
+def test_keyed_lists_are_ordered_and_unique_by_RAW_KEY_not_by_whole_element_hand_laid():
+    """timeframe keys 'H12' and 'M5': RAW key order is H12 < M5 (0x48 < 0x4d) while whole-element order (UINT32 length prefix first) would put M5 (length 2) before H12 (length 3)."""
+    w = [{"timeframe": "M5", "watermark": 7}, {"timeframe": "H12", "watermark": 5}]
+    raw_key_order = u32(2) + bs("H12") + i64(5) + bs("M5") + i64(7); element_order = u32(2) + bs("M5") + i64(7) + bs("H12") + i64(5)
+    spec = S.SNAPSHOT.fields[-1][1]
+    assert C.enc(spec, w, CTX, "w") == raw_key_order != element_order
+    assert C.dec(spec, C.Reader(raw_key_order), CTX) == [{"timeframe": "H12", "watermark": 5}, {"timeframe": "M5", "watermark": 7}]
+    assert code(C.dec, spec, C.Reader(element_order), CTX) == "CAND_LIST_NOT_ASCENDING_OR_DUPLICATE"
+    same_key = u32(2) + bs("M5") + i64(1) + bs("M5") + i64(2); assert code(C.dec, spec, C.Reader(same_key), CTX) == "CAND_LIST_NOT_ASCENDING_OR_DUPLICATE"      # equal key, different watermark: NOT a distinct element
+    assert code(C.enc, spec, [{"timeframe": "M5", "watermark": 1}, {"timeframe": "M5", "watermark": 2}], CTX, "w") == "CAND_LIST_DUPLICATE_KEY"
+    assert code(C.encode, S.SNAPSHOT, dict(X.snapshot(), timeframe_watermarks=[{"timeframe": "M5", "watermark": 1}, {"timeframe": "M5", "watermark": 2}]), CTX) == "CAND_LIST_DUPLICATE_KEY"
+    assert code(S._snap_l1, dict(X.snapshot(), timeframe_watermarks=[{"timeframe": "M5", "watermark": 1}, {"timeframe": "M5", "watermark": 2}]), CTX) == "CAND_SNAPSHOT_TIMEFRAME_KEY_NOT_UNIQUE"      # the L1 boundary states it too
+    assert code(C.encode, S.SNAPSHOT, dict(X.snapshot(), instrument_id="not a token"), CTX) == "CAND_BAD_TOKEN" and code(C.encode, S.SNAPSHOT, dict(X.snapshot(), timeframe_or_event_class="x" * 65), CTX) == "CAND_BOUND"
+    assert code(C.encode, S.SNAPSHOT, dict(X.snapshot(), timeframe_watermarks=[{"timeframe": "bad tf", "watermark": 1}]), CTX) == "CAND_BAD_TOKEN"
+    # the other keyed list in this batch: scalar nodes (key = node id), fit_refs (key = generation)
+    p = {"inputs": ["x"], "nodes": [{"id": "b", "op": "input", "name": "x"}, {"id": "aa", "op": "neg", "args": ["b"]}], "output": "aa", "fit_refs": []}
+    pb = Z.encode_program(p); assert pb.index(bs("aa")) < pb.index(bs("b" )) and Z.decode_program(pb)["nodes"][0]["id"] == "aa"          # raw id order: 'aa' before 'b' (whole-element order would put 'b' first)
+    q = {"inputs": ["x"], "nodes": [{"id": "n1", "op": "input", "name": "x"}, {"id": "n2", "op": "neg", "args": ["n1"]}], "output": "n2", "fit_refs": []}
+    qb = Z.encode_program(q); dup = qb.replace(bs("n2"), bs("n1"), 1)
+    assert code(Z.decode_program, dup) == "CAND_LIST_NOT_ASCENDING_OR_DUPLICATE"                                                           # two nodes with id n1 and different content
+    assert code(Z.encode_program, dict(q, nodes=q["nodes"] + [{"id": "n1", "op": "neg", "args": ["n1"]}])) == "CAND_PROGRAM_DUPLICATE_NODE_ID"
+    assert code(Z.encode_program, dict(q, fit_refs=[{"generation": 1, "ref_hash": X.hx(32, 1)}, {"generation": 1, "ref_hash": X.hx(32, 2)}])) == "CAND_LIST_DUPLICATE"
+def test_vocabulary_values_and_configured_members_must_match_TOKEN64():
+    spec = C.voc("QUALITY_STATE")
+    assert code(C.dec, spec, C.Reader(bs("-x")), CTX) == "CAND_BAD_TOKEN" and code(C.dec, spec, C.Reader(bs("a" * 65)), CTX) == "CAND_BOUND" and C.dec(spec, C.Reader(bs("SYN_Q_OK")), CTX) == "SYN_Q_OK"
+    assert code(C.enc, spec, "SYN_Q_OK", CTX) is None
+    for member in ("bad value", "-lead", "", "x" * 65, 7):
+        assert code(C.Ctx, P.candidate_tables(), {"QUALITY_STATE": {member}}) == "CAND_VOCABULARY_CONFIG_NOT_TOKEN64", member
+def test_one_frozen_basis_plain_data_only_and_configuration_is_snapshotted():
+    class D(dict): pass
+    class S2(str): pass
+    for bad in (D(X.observation()), dict(X.observation(), instrument=S2("XAUUSD")), dict(X.observation(), utc_time=True), dict(X.observation(), utc_time=1.0), dict(X.observation(), instrument=b"XAUUSD"), dict(X.observation(), schema_version=object())):
+        assert code(C.canonical, S.OBSERVATION, bad, CTX) == "CAND_NOT_PLAIN_DATA", bad
+    cyc = X.observation(); cyc["self"] = cyc; assert code(C.canonical, S.OBSERVATION, cyc, CTX) == "CAND_NOT_PLAIN_DATA"
+    r = sealed(S.EVENT, X.event()); c = C.canonical(S.EVENT, r, CTX)
+    assert c.bytes == C.encode(S.EVENT, r, CTX) and c.digest == C.digest(S.EVENT, r, CTX) == r["EVENT_RECORD_HASH"] and c.record == C.decode(S.EVENT, c.bytes, CTX) and c.record is not r
+    h = X.h1(); c = C.canonical(S.H1, h, CTX); assert c.digest == hashlib.sha256(E.byte_string(S.H1.domain) + c.bytes).hexdigest()           # the digest is over the SAME bytes returned
+    assert C.digest_of_bytes(S.H1, c.bytes, CTX) == (c.record, c.digest)
+    h["COVERAGE_BASIS"]["SOURCE_SET"].append("zzz"); c.record["COVERAGE_BASIS"]["SOURCE_SET"].append("yyy"); assert C.canonical(S.H1, X.h1(), CTX).bytes == c.bytes          # neither side shares structure with the other
+    assert code(C.digest_of_bytes, S.H1, c.bytes + b"\x00", CTX) == "CAND_TRAILING_BYTES" and code(C.digest_of_bytes, S.H1, bytearray(c.bytes), CTX) == "CAND_INPUT_NOT_BYTES"
+    # configuration: mutating the caller's tables / vocabulary AFTER constructing the Ctx changes nothing
+    tabs = P.candidate_tables(X.SYN_ENUMS); voc_set = {"SYN_Q_OK"}; vocab = dict(X.SYN_VOCAB, QUALITY_STATE=voc_set); cx = C.Ctx(tabs, vocab)
+    before = C.encode(S.H1, X.h1(), cx); b2 = C.encode(S.EVENT, C.seal(S.EVENT, X.event(), cx), cx)
+    tabs.enums["PACKAGE_CLASS"]["FW_PACKAGE"] = 9; tabs.enums["ISSUER"].clear(); tabs.ref_types["REASON_REF"] = 999; voc_set.add("SYN_Q_NEW"); vocab["CAUSAL_AVAILABILITY"] = {"other"}
+    assert C.encode(S.H1, X.h1(), cx) == before and C.encode(S.EVENT, C.seal(S.EVENT, X.event(), cx), cx) == b2
+    assert code(C.seal, S.EVENT, X.event() | {"QUALITY_STATE": "SYN_Q_NEW"}, cx) == "CAND_VOCABULARY_VALUE_UNKNOWN"
+def test_version_identity_is_V2_and_V1_bytes_are_refused_not_reinterpreted():
+    assert P.PROFILE_ID.endswith("_V2") and P.PROFILE_ID != P.PRIOR_PROFILE_IDS[0]
+    v1_domain = E.byte_string(b"SALIX_R70_CANDIDATE_S3A_PROFILE_V1/FINAL_RESOLUTION_IDENTITY") + C.encode(S.FINAL_IDENTITY, X.final_identity(), CTX)
+    assert hashlib.sha256(v1_domain).hexdigest() == "c153f5b211a25405660c75c4b63c600ca44ac52924eb38be55b67b0665563ceb" != C.digest(S.FINAL_IDENTITY, X.final_identity(), CTX)      # the independently verified V1 FINAL digest is a different identity

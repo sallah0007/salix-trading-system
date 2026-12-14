@@ -29,3 +29,8 @@ def test_unmapped_reference_fields_are_exactly_the_labelled_opaque_fields_in_the
             if sp[0] == "lst" and sp[1][0] == "opq": opaque_fields.add((o.kind, fn))
     names = {n.split(".", 1)[1].replace("[]", "").split(".")[0] for n in unmapped}
     assert {fn for _, fn in opaque_fields} <= names | {"EVENT_RECORD_REFS", "REVISION_CORRECTION_LINEAGE"} and names - {"RESOLUTION_VISIBILITY_WATERMARK"} <= {fn for _, fn in opaque_fields}
+
+def test_r71_dispositions_profile_v2_and_historical_status_are_stated():
+    d = read("docs/closeout/TRK-STAGE-A-R70-CANDIDATE-BUILD.md")
+    for k in ("R70-M1", "R70-M2", "R70-M3", "R70-M4", "SALIX_R71_CANDIDATE_S3A_PROFILE_V2", "RUNTIME-BOUND", "CAND_ENVELOPE_PROFILE_MISMATCH", "Remaining engineering list"): assert k in d, k
+    assert "7.26" in read("docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md") and "R71" in read("docs/closeout/TRK-STAGE-A-R69-S3A-BYTE-TABLE.md")

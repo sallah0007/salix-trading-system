@@ -4,14 +4,14 @@ from ..errors import Refusal
 from ..gateway import v038 as V
 from ..context import news_hub_v2 as N
 from . import codec as C
-from .codec import F, txt, TOK, VER, TS, U8, U64, H, ID, TVAL, DAY, SCOPE, enum, voc, ref, opq, opt, lst, st, tag
+from .codec import F, txt, TOK, VER, TS, U8, U64, H, ID, TVAL, DAY, SCOPE, enum, voc, ref, opq, opt, lst, st, tag, pgroup
 
 def _bad(d, c): raise Refusal(str(d)[:80], code=c)
 
 COVERAGE_BASIS = st(F("SOURCE_SET", lst(txt(1, 128), "asc", 1)), F("EVENT_CLASSES", lst(txt(1, 128), "asc", 1)),
-                    F("APPLICABILITY_MAP_ID", opt(txt(1, 128))), F("APPLICABILITY_MAP_VERSION", opt(VER)),
+                    F("APPLICABILITY", pgroup(F("APPLICABILITY_MAP_ID", txt(1, 128)), F("APPLICABILITY_MAP_VERSION", VER))),
                     F("WINDOW_START", TS), F("WINDOW_END", TS), F("VINTAGE_BASIS", txt(1, 128)))
-# NOTE on the struct encoding: the two applicability fields each carry their own presence byte (R69 3.8 says "presence byte then (id, version)" as one group); the group rule is enforced at L1.
+# R71 (M4): ONE presence byte for the (APPLICABILITY_MAP_ID, APPLICABILITY_MAP_VERSION) group, as R69 3.8 states; the record keeps the two flat keys; a half-present group refuses at L0 and again at L1.
 def cb_l1(cb, where):
     if (cb["APPLICABILITY_MAP_ID"] is None) != (cb["APPLICABILITY_MAP_VERSION"] is None): _bad(where, "CAND_COVERAGE_BASIS_APPLICABILITY_GROUP_INCOMPLETE")
     if not cb["WINDOW_START"] < cb["WINDOW_END"]: _bad(where, "CAND_COVERAGE_BASIS_WINDOW_NOT_START_BEFORE_END")      # D-S3A-11: end exclusive
@@ -26,14 +26,16 @@ FINAL_IDENTITY = C.Obj("FINAL_RESOLUTION_IDENTITY", [F("consumer_id", txt(1, 128
 # ---- 3.3 TrackerSnapshotManifest ---------------------------------------------------------------------------------------------------------------------------------------
 def _snap_l1(r, ctx):
     if r["query_asof"] > r["snapshot_fence_ts"]: _bad("query_asof", "CAND_SNAPSHOT_QUERY_ASOF_AFTER_FENCE")
+    tfs = [w["timeframe"] for w in r["timeframe_watermarks"]]
+    if len(set(tfs)) != len(tfs): _bad("timeframe_watermarks", "CAND_SNAPSHOT_TIMEFRAME_KEY_NOT_UNIQUE")      # R71 (M2): KEY uniqueness (Registry p102), not whole-element uniqueness
     for w in r["timeframe_watermarks"]:
         if w["watermark"] > r["snapshot_fence_ts"]: _bad(w["timeframe"], "CAND_SNAPSHOT_WATERMARK_AFTER_FENCE")
 _T256 = txt(1, 256)
-SNAPSHOT = C.Obj("TRACKER_SNAPSHOT_MANIFEST", [F(n, _T256) for n in ("tracker_snapshot_id", "instrument_id", "timeframe_or_event_class", "canonical_bar_or_event_identity", "broker_server_time_identity",
+SNAPSHOT = C.Obj("TRACKER_SNAPSHOT_MANIFEST", [F("tracker_snapshot_id", _T256), F("instrument_id", TOK), F("timeframe_or_event_class", TOK)] + [F(n, _T256) for n in ("canonical_bar_or_event_identity", "broker_server_time_identity",
         "utc_identity", "broker_utc_rule_version", "source_provider_identity", "raw_source_version", "tracker_schema_calculation_family_version", "data_quality_missingness_staleness",
         "creation_effective_available_asof_identities")] +
         [F("data_vintage_mode", enum("DATA_VINTAGE_MODE")), F("external_enrichment_ids", lst(_T256, "asc", 0)), F("fence_read_boundary_identity", _T256), F("query_asof", TS), F("snapshot_fence_ts", TS),
-         F("timeframe_watermarks", lst(st(F("timeframe", TOK), F("watermark", TS)), "asc", 1))], l1=_snap_l1)
+         F("timeframe_watermarks", lst(st(F("timeframe", TOK), F("watermark", TS)), "asc", 1, key="timeframe"))], l1=_snap_l1)
 # ---- 3.4 H1 ------------------------------------------------------------------------------------------------------------------------------------------------------------------
 def _h1_l1(r, ctx):
     V.check_h1(r, decision_window=False)          # REUSED: presence, ISSUER, PACKAGE_CLASS (class 3 refused), consumer/package mismatch, ML requirement, conditional groups, COVERAGE_BASIS rule
@@ -57,6 +59,7 @@ def _h2_l1(r, ctx):
     V.check_h2(r)                                  # REUSED: required presence, EVENT_RECORD_REFS list, applicability group, COVERAGE_STATE vocabulary, degraded/prior-coverage reference rules
     cb_l1(r["COVERAGE_BASIS"], "H2.COVERAGE_BASIS")
     if not r["REQUESTED_WINDOW_START"] < r["REQUESTED_WINDOW_END"]: _bad("window", "CAND_H2_WINDOW_NOT_START_BEFORE_END")
+    if any(len(x["candidate_opaque_hex"]) != 64 for x in r["EVENT_RECORD_REFS"]): _bad("EVENT_RECORD_REFS", "CAND_H2_EVENT_REF_NOT_A_RECORD_HASH")      # R71 (M3): each ref is the exact 32-byte EVENT_RECORD_HASH of the selected stored record
 H2 = C.Obj("H2_CONTEXT_BINDING", [
     F("CONSUMER_BINDING_ID", txt(1, 256)), F("CONTEXT_REQUIREMENT_CLASS", enum("CONTEXT_REQUIREMENT_CLASS")), F("SOURCE_AVAILABILITY_STATE", enum("SOURCE_AVAILABILITY_STATE")),
     F("COVERAGE_STATE", enum("COVERAGE_STATE")), F("EVENT_PRESENCE_STATE", enum("EVENT_PRESENCE_STATE")), F("COVERAGE_BASIS", COVERAGE_BASIS),

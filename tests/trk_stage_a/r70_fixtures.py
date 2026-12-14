@@ -28,9 +28,12 @@ def h1(ctx_group=True):
     if ctx_group: r.update({"CONTEXT_REQUIREMENT_CLASS": "REQUIRED", "SOURCE_AVAILABILITY_STATE": "AVAILABLE", "COVERAGE_STATE": "COMPLETE", "EVENT_PRESENCE_STATE": "EVENTS_PRESENT", "COVERAGE_BASIS": copy.deepcopy(CB),
                             "APPLICABILITY_MAP_ID": "map-1", "APPLICABILITY_MAP_VERSION": "v1"})
     return r
+def event_ref_hash():
+    """R71 (M3): H2 refs are the EVENT_RECORD_HASH of the exact stored record: the sealed fixture event's hash (the codec's seal; cross-checked against the stored record in the adapter tests)."""
+    return C.seal(S.EVENT, event(), ctx())["EVENT_RECORD_HASH"]
 def h2():
     return {"CONSUMER_BINDING_ID": "cbid-1", "CONTEXT_REQUIREMENT_CLASS": "REQUIRED", "SOURCE_AVAILABILITY_STATE": "AVAILABLE", "COVERAGE_STATE": "COMPLETE", "EVENT_PRESENCE_STATE": "EVENTS_PRESENT",
-            "COVERAGE_BASIS": copy.deepcopy(CB), "REQUESTED_WINDOW_START": 1000, "REQUESTED_WINDOW_END": 2000, "EVENT_RECORD_REFS": [opaque("6576312d31")], "APPLICABILITY_MAP_ID": "map-1", "APPLICABILITY_MAP_VERSION": "v1",
+            "COVERAGE_BASIS": copy.deepcopy(CB), "REQUESTED_WINDOW_START": 1000, "REQUESTED_WINDOW_END": 2000, "EVENT_RECORD_REFS": [opaque(event_ref_hash())], "APPLICABILITY_MAP_ID": "map-1", "APPLICABILITY_MAP_VERSION": "v1",
             "AVAILABLE_ASOF": 100, "CONTEXT_PACKAGE_ID": "ctxpkg-1", "CONTEXT_PACKAGE_HASH": hx(32, 0x33), "CONTEXT_OMISSIONS_REASON_CODES": []}
 def event(eid="ev1-1", seq=1, payload=0x55, actual=True):
     r = {"EVENT_RECORD_ID": eid, "EVENT_CLASS": "cls-1", "SOURCE_ID": "src-a", "PROVIDER_ID": "prov-1", "SOURCE_VERSION": "sv-1", "SOURCE_CONTRACT_VERSION": "scv-1", "CONTEXT_SCOPE": {"scope_kind": "INSTRUMENT", "value": "XAUUSD"},

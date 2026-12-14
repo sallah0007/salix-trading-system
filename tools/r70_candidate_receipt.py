@@ -13,7 +13,7 @@ def counts(junit):
     r = ET.parse(junit).getroot(); s = r if r.tag == "testsuite" else r.find("testsuite")
     return {k: int(s.get(k, 0)) for k in ("tests", "failures", "errors", "skipped")}
 def build(head, junit, collect):
-    return {"kind": "R70_CANDIDATE_RECEIPT", "derivation_class": "CODER_AUTHORED_EXECUTION", "covers": "candidate S-3a package and its own tests ONLY; not the R57 row receipts", "head": head,
+    return {"kind": "R70_CANDIDATE_RECEIPT", "derivation_class": "CODER_AUTHORED_EXECUTION", "covers": "candidate S-3a package and its own tests ONLY; not the R57 row receipts", "head": head, "binding": "RUNTIME_BOUND: the tests were EXECUTED at `head`; every covered file is digest-pinned, so a later head whose covered files hash identically is covered-file-identical, NOT re-executed there (hosted CI covers a later final tree separately)",
             "files": {p: sha(p) for p in files()}, "junit_sha256": sha(junit), "collect_sha256": sha(collect), "junit_counts": counts(junit),
             "collected": sorted(l.strip() for l in open(collect) if "::" in l)}
 def verify(receipt, junit, collect):

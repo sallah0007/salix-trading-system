@@ -31,14 +31,18 @@ def _node_bytes(n):
     return out + E.u8(KIND_OPERATOR) + b"\x01" + E.u16(CODE_OF[op]) + E.u32(len(n["args"])) + b"".join(E.version_id(a) for a in n["args"]) + b"\x00" + b"\x00"
 
 def encode_program(prog):
-    """Canonical bytes: OUTPUT_MODE 1, STATE_SCHEMA absent, inputs ascending, nodes ascending by node bytes, output id, fit refs ascending. Order-independent input (inputs/nodes/fit_refs are sorted here)."""
-    if type(prog) is not dict or set(prog) != {"inputs", "nodes", "output", "fit_refs"}: _bad("program", "CAND_PROGRAM_SHAPE")
+    """Canonical bytes: OUTPUT_MODE 1, STATE_SCHEMA absent, inputs ascending (whole element encoding), nodes ascending by RAW node-id bytes and unique by id, output id, fit refs ascending by generation.
+    Order-independent input (inputs/nodes/fit_refs are sorted here). R71: the caller's program is frozen ONCE into a plain snapshot and every later step reads only that snapshot."""
+    prog = C.freeze(prog)
+    if type(prog) is not dict or set(prog) != {"inputs", "nodes", "output", "fit_refs"} or any(type(prog[k]) is not list for k in ("inputs", "nodes", "fit_refs")): _bad("program", "CAND_PROGRAM_SHAPE")
     ins = sorted(E.version_id(i) for i in prog["inputs"])
     if len(set(ins)) != len(ins): _bad("inputs", "CAND_LIST_DUPLICATE")
-    nodes = sorted(_node_bytes(n) for n in prog["nodes"])
-    if len(nodes) < 1 or len(set(nodes)) != len(nodes): _bad("nodes", "CAND_PROGRAM_NODES")
-    ids = [x["id"] for x in prog["nodes"]]
-    if len(set(ids)) != len(ids): _bad("nodes", "CAND_PROGRAM_DUPLICATE_NODE_ID")
+    pairs = []
+    for n in prog["nodes"]:
+        nb = _node_bytes(n); pairs.append((n["id"].encode("utf-8"), nb))
+    if len(pairs) < 1: _bad("nodes", "CAND_PROGRAM_NODES")
+    if len({k for k, _ in pairs}) != len(pairs): _bad("nodes", "CAND_PROGRAM_DUPLICATE_NODE_ID")      # R71 (M2): key (node id) uniqueness, not whole-element
+    nodes = [nb for _, nb in sorted(pairs)]
     fits = []
     for f in prog["fit_refs"]:
         if type(f) is not dict or set(f) != {"generation", "ref_hash"} or type(f["generation"]) is not int or f["generation"] < 1: _bad("fit_refs", "CAND_PROGRAM_FIT_REF")
@@ -52,12 +56,12 @@ def decode_program(b):
     if r.u(1) != 1: _bad("OUTPUT_MODE", "CAND_PROGRAM_OUTPUT_MODE_REFUSED")          # 2 reserved for STATE_OUTPUTS (S-3b)
     if r.u(1) != 0: _bad("STATE_SCHEMA", "CAND_PROGRAM_STATE_SCHEMA_REFUSED")
     ver = C.VER
-    def lst(fn, name):
+    def lst(fn, name, keyf=None):
         n = r.u(4)
         if n > r.remaining(): _bad(name, "CAND_TRUNCATED")
         out, prev = [], None
         for _ in range(n):
-            a = r.i; out.append(fn()); e = r.b[a:r.i]
+            a = r.i; out.append(fn()); e = r.b[a:r.i] if keyf is None else keyf(out[-1])
             if prev is not None and e <= prev: _bad(name, "CAND_LIST_NOT_ASCENDING_OR_DUPLICATE")
             prev = e
         return out
@@ -82,7 +86,7 @@ def decode_program(b):
             return {"id": nid, "op": OPCODES[code], "args": args}
         if nargs: _bad(nid, "CAND_PROGRAM_ARITY")
         return {"id": nid, "op": "input", "name": name} if kind == KIND_INPUT else {"id": nid, "op": "const", "value": cv}
-    nodes = lst(node, "nodes")
+    nodes = lst(node, "nodes", lambda x: x["id"].encode("utf-8"))      # raw node-id bytes, strictly ascending (=> unique ids)
     out = C.dec(ver, r, None, "output")
     fits = []; n = r.u(4); prev = None
     if n > r.remaining(): _bad("fit_refs", "CAND_TRUNCATED")
@@ -96,10 +100,14 @@ def decode_program(b):
     return prog
 
 def program_digest(prog): return hashlib.sha256(E.byte_string(DOMAIN) + encode_program(prog)).hexdigest()      # candidate digest, never a governed program identity
+def program_digest_of_bytes(b):
+    """(program, digest) derived from exactly these bytes: decode verifies the canonical round trip, so the digest is over the caller's verified bytes (no second encoding of a caller object)."""
+    prog = decode_program(b); return prog, hashlib.sha256(E.byte_string(DOMAIN) + b).hexdigest()
 
 def to_manifest(prog, meta):
     """Existing Manifest validation (acyclic, reachable, typing, declared inputs == used) over the decoded program plus caller-supplied identity metadata and DERIVED declarations."""
     from ..composer.expression.capability import extract_opcodes, required_capabilities
+    prog, meta = C.freeze(prog), C.freeze(meta)      # R71: one detached snapshot of both inputs
     d = {"schema": SCHEMA_ID, "feature_id": meta["feature_id"], "feature_version": meta["feature_version"], "instrument": meta["instrument"], "timeframe": meta["timeframe"],
          "inputs": list(prog["inputs"]), "nodes": [dict(n) for n in prog["nodes"]], "output": prog["output"], "fit_refs": list(prog["fit_refs"]), "declared_opcodes": [], "declared_capabilities": []}
     probe = Manifest(__import__("stage_a.composer.expression.schema", fromlist=["x"]).validate_manifest({**d}))

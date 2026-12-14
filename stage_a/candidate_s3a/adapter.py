@@ -14,16 +14,20 @@ from ..gateway.context_delivery import bind_event_context
 from ..schema import encoding as E
 from . import profile as P, codec as C, specs as S, scalar as Z
 
-KIND_EVENT, KIND_DAILY = 1, 2
+KIND_EVENT, KIND_DAILY, KIND_OBJECT = 1, 2, 3
 STATUS = {"BUILT_CANDIDATE": True, "SYNTHETICALLY_INTEGRATED": True, "GOVERNED_NOT_ADOPTED": True, "OPERATIONALLY_UNQUALIFIED": True}
 STAGE_RESEARCH_FIELDS = ("CONSUMER_STAGE", "STAGE_ADVANCE_EVENT_REF", "RESEARCH_FAMILY_REFERENCE", "FAMILY_LEDGER_STATE_REF")      # carried, never interpreted (D-S3A-08)
 def _bad(d, c): raise Refusal(str(d)[:80], code=c)
 
 def _envelope(kind, rec_bytes): return E.byte_string(P.PROFILE_ID.encode("ascii")) + E.u8(kind) + rec_bytes
-def _open(b):
+def _open(b, expect_kind=None):
+    """Strict envelope reader: exact bytes, the V2 profile id (any other profile, including V1, refuses), and - when given - the EXPECTED kind (R71 M1)."""
+    if type(b) is not bytes: _bad(type(b).__name__, "CAND_INPUT_NOT_BYTES")
     r = C.Reader(b); n = r.u(4)
-    if r.take(n) != P.PROFILE_ID.encode("ascii"): _bad("profile", "CAND_ENVELOPE_PROFILE_MISMATCH")
-    return r.u(1), b[r.i:]
+    if n > 256 or r.take(n) != P.PROFILE_ID.encode("ascii"): _bad("profile", "CAND_ENVELOPE_PROFILE_MISMATCH")
+    k = r.u(1)
+    if expect_kind is not None and k != expect_kind: _bad("kind %d, expected %d" % (k, expect_kind), "CAND_ENVELOPE_KIND_MISMATCH")
+    return k, b[r.i:]
 def _is_daily(f): return type(f) is dict and "RECORD_HASH" in f
 def _is_event(f): return type(f) is dict and "EVENT_RECORD_HASH" in f
 def identity_of(f):
@@ -36,6 +40,7 @@ def opaque_of_text(t): return {"candidate_opaque_hex": t.encode("utf-8").hex()}
 @dataclass(frozen=True)
 class CandidateDelivery:
     h2_record: dict; h2_bytes: bytes; h2_digest: str; used_event_ids: tuple
+    used_event_hashes: tuple = ()      # R71 (M3): the exact EVENT_RECORD_HASH values the H2 refs carry, in H2 list order; used_event_ids above are the DESCRIPTIVE logical ids of the same records
     governed: bool = False; synthetic_producer: bool = True
     labels: tuple = ("SYNTHETICALLY_INTEGRATED", "GOVERNED_NOT_ADOPTED", "OPERATIONALLY_UNQUALIFIED")
 
@@ -53,7 +58,7 @@ class CandidatePlane:
         kind, body = _open(bytes(b))
         if kind == KIND_EVENT: return C.decode(S.EVENT, body, self.ctx)
         if kind == KIND_DAILY: return C.decode(S.DAILY, body, self.ctx)
-        _bad("kind %d" % kind, "CAND_ENVELOPE_KIND_UNKNOWN")
+        _bad("kind %d is not a fact kind" % kind, "CAND_ENVELOPE_KIND_UNKNOWN")
     def _columns(self, f): return {"event_context_identity": identity_of(f), "kind": "EVENT" if _is_event(f) else "DAILY"}
     def _semantic(self, probe):
         """Semantic-use port (the store's contract: detached probe, success = None). Single-record legality only; L2 checks need a cutoff and run in `resolver`."""
@@ -102,7 +107,7 @@ class CandidatePlane:
             if pb[k] != db[k]: _bad(k, "PRIOR_COVERAGE_BASIS_DIFFERS")
         return prior["ISSUED_AT"]
     # -- writes (L2 BEFORE the store write) ------------------------------------------------------------------------------------------------------------------------------
-    def _norm(self, obj, rec): return C.decode(obj, C.encode(obj, rec, self.ctx), self.ctx)      # L0/L1 + canonical form (list order) BEFORE any L2 comparison
+    def _norm(self, obj, rec): return C.canonical(obj, rec, self.ctx).record      # ONE frozen basis: L0/L1 + canonical form (list order) as a fresh detached record, BEFORE any L2 comparison
     def put_event(self, ev):
         ev = self._norm(S.EVENT, ev); self.verify_event_lineage(ev); return self.store.put(ev)
     def put_daily(self, d, corrects=None):
@@ -141,12 +146,18 @@ class CandidatePlane:
         r = N.resolve_context(requirement, view, events, decision_cutoff, governed_revision_rule, cutoff_kind)
         r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
         r["daily_context"] = {k: view.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")}
-        r["used_event_refs"] = sorted(str(e.get("EVENT_ID") or e.get("EVENT_RECORD_ID")) for e in r["events"]); return r
+        # R71 (M3): the binder's references are the EXACT stored records selected at the cutoff (EVENT_RECORD_HASH), never the logical id (revisions share EVENT_RECORD_ID); the existing default resolver is unchanged
+        sel = []
+        for e in r["events"]:
+            h = e.get("EVENT_RECORD_HASH"); stored = self.store.get("EVENT:" + h) if type(h) is str else None
+            if stored is None or stored != e: _bad(str(h)[:16], "CAND_SELECTED_EVENT_DOES_NOT_RESOLVE_TO_A_STORED_RECORD")
+            sel.append((h, e["EVENT_RECORD_ID"]))
+        r["used_event_refs"] = sorted(h for h, _ in sel); r["used_event_logical_ids"] = {h: i for h, i in sel}; return r
     # -- candidate H2 delivery ----------------------------------------------------------------------------------------------------------------------------------------------------
     def bind_h2(self, h1, *, requirement, daily_ident, event_idents, window_start, window_end, producer=None):
         """H1 (candidate record) -> existing `bind_event_context` -> candidate H2 record. Refuses (delivery UNQUALIFIED) when: an H1 stage/research prerequisite is present (uninterpreted, D-S3A-08); the requested
         window is not inside the daily coverage window (L2); no producer for CONTEXT_PACKAGE_ID/HASH and omissions is supplied (the governed producer does not exist; a synthetic one is test-only)."""
-        h1 = C.decode(S.H1, C.encode(S.H1, h1, self.ctx), self.ctx)        # L0/L1 + canonical normalisation (list order) before any agreement comparison
+        h1 = C.canonical(S.H1, h1, self.ctx).record        # one frozen basis: L0/L1 + canonical normalisation (list order) before any agreement comparison
         present = [k for k in STAGE_RESEARCH_FIELDS if h1.get(k) is not None]
         if present: _bad(",".join(present), "CAND_DELIVERY_UNQUALIFIED_UNINTERPRETED_PREREQUISITE")
         daily = self.store.get_for_semantic_use(daily_ident) if requirement != "NOT_REQUESTED" else None
@@ -158,40 +169,51 @@ class CandidatePlane:
         if producer is None: _bad("CONTEXT_PACKAGE_ID/HASH + omissions", "CAND_H2_PRODUCER_MISSING_DELIVERY_UNQUALIFIED")
         g = dict(res["h2"]); extra = producer(dict(g))
         if type(extra) is not dict or set(extra) != {"CONTEXT_PACKAGE_ID", "CONTEXT_PACKAGE_HASH", "CONTEXT_OMISSIONS_REASON_CODES"}: _bad("producer", "CAND_H2_PRODUCER_RESULT_INVALID")
-        g["EVENT_RECORD_REFS"] = [opaque_of_text(i) for i in g["EVENT_RECORD_REFS"]]
+        g["EVENT_RECORD_REFS"] = [opaque_of_hash(h) for h in g["EVENT_RECORD_REFS"]]
         for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"): g.setdefault(k, None)
         g.update(extra)
-        b = C.encode(S.H2, g, self.ctx); back = C.decode(S.H2, b, self.ctx)
+        c = C.canonical(S.H2, g, self.ctx); back = c.record
         V.check_h1_h2_agree(h1, back)                                  # EXISTING agreement check over the candidate H2
-        return CandidateDelivery(back, b, C.digest(S.H2, back, self.ctx), tuple(bytes.fromhex(r["candidate_opaque_hex"]).decode("utf-8") for r in back["EVENT_RECORD_REFS"]))
+        hs, ids = [], []
+        for x in back["EVENT_RECORD_REFS"]:
+            h = x["candidate_opaque_hex"]; stored = self.store.get("EVENT:" + h)      # each bound ref must resolve to the exact stored record (cold-restart safe: the store is the only state)
+            if stored is None or stored["EVENT_RECORD_HASH"] != h: _bad(h[:16], "CAND_H2_REF_DOES_NOT_RESOLVE")
+            hs.append(h); ids.append(stored["EVENT_RECORD_ID"])
+        return CandidateDelivery(back, c.bytes, c.digest, tuple(ids), tuple(hs))
     # -- candidate object persistence (non-event objects) ---------------------------------------------------------------------------------------------------------
     def put_object(self, obj, rec):
-        b = _envelope(3, C.encode(obj, rec, self.ctx)); d = C.digest(obj, rec, self.ctx); k = "cand-s3a/%s/%s" % (obj.kind, d)
-        if not self.raw.put_if_absent(k, b):
-            got = self.raw.get(k)
-            if got is None or got[0] != b: raise IntegrityFailure("candidate object identity bound to different bytes")
-        return d
+        """Generic (non-fact) candidate object. ONE frozen basis (R71 M1): `canonical` freezes the caller's record once and returns the validated bytes and the digest derived from those same bytes; the envelope,
+        key and write use only those. The existing store conventions hold: put_if_absent; an uncertain commit (UnknownCommit) propagates and the EXACT retry is idempotent; the same key with different bytes is an
+        IntegrityFailure; a successful write is READ BACK and must equal the written bytes. Event and Daily records are facts and go through put_event/put_daily."""
+        if obj.kind in (S.EVENT.kind, S.DAILY.kind): _bad(obj.kind, "CAND_USE_THE_FACT_PATH")
+        c = C.canonical(obj, rec, self.ctx); b = _envelope(KIND_OBJECT, c.bytes); k = "cand-s3a/%s/%s" % (obj.kind, c.digest)
+        self.raw.put_if_absent(k, b)
+        got = self.raw.get(k)
+        if got is None or got[0] != b: raise IntegrityFailure("candidate object identity bound to different bytes or not readable after write")
+        return c.digest
     def get_object(self, obj, d):
+        if type(d) is not str or len(d) != 64 or d != d.lower() or any(ch not in "0123456789abcdef" for ch in d): _bad("digest", "CAND_DIGEST_SHAPE")
         got = self.raw.get("cand-s3a/%s/%s" % (obj.kind, d))
         if got is None: return None
-        kind, body = _open(got[0]); rec = C.decode(obj, body, self.ctx)
-        if C.digest(obj, rec, self.ctx) != d: raise IntegrityFailure("stored candidate object does not match its digest key")
+        kind, body = _open(got[0], KIND_OBJECT)
+        rec, dd = C.digest_of_bytes(obj, body, self.ctx)
+        if dd != d: raise IntegrityFailure("stored candidate object does not match its digest key")
         return rec
 
 # ---- adapters into existing records --------------------------------------------------------------------------------------------------------------------------------------------
 def typed_h1(rec, decision_window=False):
     from ..gateway.h1_record import TypedH1
-    return TypedH1(rec, decision_window)
+    return TypedH1(C.freeze(rec), decision_window)
 def final_identity(rec):
-    return V.FinalResolutionIdentity(rec["consumer_id"], rec["manifest_or_dataset_binding_id"], rec["scope"], rec["window_fence_id"])
+    rec = C.freeze(rec); return V.FinalResolutionIdentity(rec["consumer_id"], rec["manifest_or_dataset_binding_id"], rec["scope"], rec["window_fence_id"])
 def registry_snapshot(rec):
     from ..tracker.registry_semantics import TrackerSnapshotManifest
-    d = dict(rec); d["external_enrichment_ids"] = tuple(rec["external_enrichment_ids"]); d["timeframe_watermarks"] = tuple((w["timeframe"], w["watermark"]) for w in rec["timeframe_watermarks"])
+    rec = C.freeze(rec); d = dict(rec); d["external_enrichment_ids"] = tuple(rec["external_enrichment_ids"]); d["timeframe_watermarks"] = tuple((w["timeframe"], w["watermark"]) for w in rec["timeframe_watermarks"])
     return TrackerSnapshotManifest(**d).validate()
 
 def run_candidate_program(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted=None):
     """bytes -> decode -> EXISTING Manifest validation -> candidate certification (candidate counting + EXISTING capability checks + compatibility gate) -> EXISTING evaluator."""
     from ..composer.expression.evaluator import evaluate
-    prog = Z.decode_program(program_bytes); m = Z.to_manifest(prog, meta)
+    prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
     rep = Z.certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted)
-    return {"values": evaluate(m, series), "count_report": rep, "program_digest": Z.program_digest(prog), "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED")}
+    return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED")}
