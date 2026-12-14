@@ -171,6 +171,13 @@ EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r84_recording_s
 EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/candidate_s3a/sim_golden.py", "stage_a/composer/expression/sqe_opset.py", "stage_a/composer/expression/typed_shapes.py", "tests/trk_stage_a/test_r84_typed_assurance.py"])
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r84_c1_proof_fence.py")
 EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r84_receipt_strict.py")
+# R85: operation intent enforced inside the Gateway writer + durable receipts/replay, strict reopen + head verification, recording route identity/durable-first, freeze-once calculation assurance + 14-case VEC, FW->ML ownership (persisted issuance), SimRoot state root, C1 recompute model, strict receipt shapes (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_intent.py", "stage_a/candidate_s3a/sim_route.py", "tests/trk_stage_a/test_r85_route_intent.py", "tests/trk_stage_a/test_r85_receipts_replay.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/candidate_s3a/sim_root.py", "stage_a/candidate_s3a/sim_restore.py", "tests/trk_stage_a/test_r85_strict_open.py", "tests/trk_stage_a/test_r85_root.py"])
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r85_recording_race.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r85_calc_evidence.py", "stage_a/tracker/typed_certification.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r85_c1_recompute.py")
+EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r85_receipt_shapes.py")
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
