@@ -135,6 +135,9 @@ EXTRA_PATHS.setdefault("TR-11", []).extend(["stage_a/ops/read_model.py", "stage_
 EXTRA_PATHS.setdefault("TR-04", []).extend(["tests/trk_stage_a/test_r74_runtime_repairs.py", "tests/trk_stage_a/test_r75_upgrade_compat.py"])       # R74: exact pending-row claim readback
 EXTRA_PATHS.setdefault("TR-11", []).append("tests/trk_stage_a/test_r74_runtime_repairs.py")       # R74: read-model detach and catch-up invalidation
 EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/tracker/row_acceptance.py", "stage_a/tracker/verification/row_step_verifier.py", "stage_a/tracker/typed_profile.py", "tests/trk_stage_a/test_r74_runtime_repairs.py", "tests/trk_stage_a/test_r75_upgrade_compat.py", "tests/trk_stage_a/test_r76_upgrade_timing.py", "tests/trk_stage_a/test_r78_c1_ordering_controls.py", "tests/trk_stage_a/test_r79_c1_interruption_controls.py"])      # R74/R75/R76 (timing): stored-row evidence binding and single typed expression
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r80_s0_observation_composition.py", "tests/trk_stage_a/test_r80_s3_rehearsal.py"])      # R80: S0 isolated synthetic composition and S3 raw-to-both-receipts rehearsal (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py")      # R80: C1 design-only strict-settlement controls
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r80_s2_section27_and_cadence.py")      # R80: S2 s27 classification and cadence examples (synthetic)
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
