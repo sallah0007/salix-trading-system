@@ -128,8 +128,9 @@ class Chain:
     def consume(self, tag, n, step, *, snapshot=None, which=("fw", "ml"), pending=True, intent=None):
         """each consumer call is first made at FIRST (pending: RESOLUTION_BEFORE_SETTLEMENT) and decided at OBS; returns {fw: Binding|exception, ml: row|exception}"""
         fk, co, r0, b, e = self.o[tag]; e = dc.replace(e, expected_projection=self.chain[tag][0][0].published_projection_name); k = dict(binding=b, now=NOW, ref=R("hl-" + n), resolved_at=NOW - 1, tables=GTAB); res = self.res
-        calls = {"fw": lambda: co.deliver("fw-" + n, FI("FW", "M-" + n, "XAUUSD", "W" + n), e, I, I, step, FENCE, res, snapshot=snapshot, intent=intent, **k),
-                 "ml": lambda: co.deliver_ml("ml-" + n, FI("ML", "D-" + n, "XAUUSD", "W" + n), e, I, I, step, FENCE, res, row_id="row-" + n, generation_ref=R("gen"), vintage_mode="ORIGINAL_AS_OBSERVED", omissions=NONE_, exclusion_reason=lambda x: ("ENUM", "REASON", "R81"), intent=intent, **k)}
+        h1 = getattr(self, "h1", None) or {}      # R87: OPTIONAL per-consumer H1 carriers forwarded through Composition (omitted: the former call exactly)
+        calls = {"fw": lambda: co.deliver("fw-" + n, FI("FW", "M-" + n, "XAUUSD", "W" + n), e, I, I, step, FENCE, res, snapshot=snapshot, intent=intent, **({"consumer_h1": h1["FW"]} if "FW" in h1 else {}), **k),
+                 "ml": lambda: co.deliver_ml("ml-" + n, FI("ML", "D-" + n, "XAUUSD", "W" + n), e, I, I, step, FENCE, res, row_id="row-" + n, generation_ref=R("gen"), vintage_mode="ORIGINAL_AS_OBSERVED", omissions=NONE_, exclusion_reason=lambda x: ("ENUM", "REASON", "R81"), intent=intent, **({"consumer_h1": h1["ML"]} if "ML" in h1 else {}), **k)}
         out = {}
         for w in which:
             self.clock.t = FIRST

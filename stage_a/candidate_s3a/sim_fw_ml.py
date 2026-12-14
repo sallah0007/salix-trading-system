@@ -151,3 +151,18 @@ class SimAugmentedAdapter:
         ev = self.resolve(manifest_id, aug, as_of=as_of)
         if not callable(readback): raise Refusal("readback", code="SIM_AUG_RELATION_READBACK_MISSING_HELD")
         return dict(readback=readback, expected_upstream=(ev.model_id, ev.generation_id))
+
+
+def h1_carrier(kind, request_id, identity, entry, fence, *, authority_class=None, resolved_at=0):
+    """R87 SYNTHETIC H1 carrier built from the ACTUAL request: its request id, the exact identity (consumer, manifest/dataset binding id, scope, window), the entry's feature id/version, the eligibility fence and the pinned health resolution time - NOT placeholder strings. Every digest field is a SHA-256 over those actual values (a SIM derivation, not an adopted governed hash). `authority_class` is the ML generation authority class ('ML_FW_AUGMENTED' | 'ML_STANDALONE'); FW carries none. Returns a plain dict for `consumer_h1=`."""
+    import hashlib as _h
+    if kind not in ("FW", "ML") or (kind == "FW") != (authority_class is None) or authority_class not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal(kind, code="SIM_H1_CARRIER_ARGUMENTS_HELD")
+    d8 = lambda *p: _h.sha256("|".join(map(str, p)).encode("utf-8")).hexdigest()
+    base = (identity.consumer_id, identity.manifest_or_dataset_binding_id, identity.scope, identity.window_fence_id, request_id, entry.feature_id, entry.feature_version, fence)
+    h = {"CONSUMER_BINDING_ID": "CB-" + d8(*base)[:16], "CONSUMER_ID": kind, "TARGET_CONSUMER": kind, "REQUEST_ID": request_id, "BOUND_PAYLOAD_OR_PACKAGE_ID": "PKG-" + d8("pkg", *base)[:16], "PACKAGE_HASH": d8("package", *base), "PACKAGE_CLASS": kind + "_PACKAGE",
+         "PURPOSE": "SIM_" + kind, "TEMPORAL_CONTRACT_ID": "TC-" + d8("tc", fence)[:12], "SOURCE_VINTAGE_CAUSAL_POLICY_ID": "SVC-" + d8("svc", fence)[:12], "RESOLVER_POLICY_ID": "RP-" + d8("rp", kind)[:12], "FINAL_PACKAGE_HASH": d8("final", *base), "BOUND_HEALTH_RESOLUTION_REF": "HR-" + d8("hr", *base)[:12],
+         "BOUND_FEATURE_IDS_AND_VERSIONS": [[_s(entry.feature_id), _s(entry.feature_version)]], "ELIGIBILITY_AS_OF_T": fence, "OMISSIONS_EXCLUSIONS_REASON_CODES": [], "CREATED_TS": resolved_at, "ISSUER": "TRACKER_CONSUMER_GATEWAY", "BOUND_HEALTH_RESOLVED_AT": resolved_at, "RESOLUTION_VISIBILITY_WATERMARK": resolved_at,
+         "MANIFEST_OR_DATASET_BINDING_ID": identity.manifest_or_dataset_binding_id}
+    if kind == "ML": h.update(ML_MANIFEST_CLASS="OFFICIAL_ML_TRAINING_MANIFEST", GENERATION_AUTHORITY_CLASS=authority_class)
+    return h
+def _s(x): return x.decode("latin-1") if isinstance(x, (bytes, bytearray)) else str(x)

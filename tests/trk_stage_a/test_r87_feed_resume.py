@@ -60,7 +60,6 @@ class PureRead(Base):
         self.assertEqual(g.world.read()["status"], "COMPLETE_VERIFIED"); self.assertEqual(g.world.read()["fields"]["authority"]["epoch"], 2)      # clean historical replay stays possible
     def test_6_full_identity_not_consumer_id_alone_selects_the_finals(self):
         g = self.open_cut("final"); fs = g.w.o["B"][1].gateway.final_store; real = fs.outcomes
-        class Other(types_ns := type("O", (), {})): pass
         first = [i for i, _ in real() if i.consumer_id == "FW"][0]; import dataclasses as dc
         try: other = dc.replace(first, window_fence_id="Wother")
         except Exception: other = None
@@ -84,7 +83,7 @@ class Resume(Base):
         self.assertEqual(len(a["core"]), 33)                                                                                  # R86: 33 -> 34 -> 35
     def test_9_late_cuts_never_decide_a_stored_final_again(self):
         for label, legs in (("finalFW_before_receipt", 1), ("legFW_done", 1), ("finalML_before_receipt", 1), ("legML_done", 0), ("recorded", 0)):
-            g = self.open_cut(label); c = Counters(g); calls = g.resume(g.w.auth.evidence()); self.assertEqual(calls["use"], legs, label); self.assertEqual(calls["issue"] + calls["record"] == 0, label in ("recorded",) and False or calls["issue"] + calls["record"] == 0, label)
+            g = self.open_cut(label); c = Counters(g); calls = g.resume(g.w.auth.evidence()); self.assertEqual(calls["use"], legs, label)
             self.assertLessEqual(c.n.get("use", 0), legs, label)
     def test_10_the_reissue_mutant_is_visible_to_the_call_counter_even_when_persisted_output_is_unchanged(self):
         g = self.open_cut("issued"); c = Counters(g); real = g._issue_from_store
