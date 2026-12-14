@@ -60,9 +60,9 @@ class Cuts(unittest.TestCase):
         g = self.open_cut("issued"); op = g.r.ledger.op_get(F.OP); d = g.r.pinned_view(op["key"]); b = copy.deepcopy(g.images())
         self.assertEqual(code(g.r.rehydrate, d, "0" * 64, 1, F.OP), "SIM_REHYDRATE_OPERATION_DIFFERS_HELD"); self.assertEqual(code(g.r.rehydrate, d, op["row"], 0, F.OP), "SIM_REHYDRATE_STEP_DIFFERS_HELD"); self.assertEqual(code(g.r.rehydrate, d, op["row"], 1, "nope"), "SIM_REHYDRATE_OPERATION_DIFFERS_HELD")
         self.assertEqual(g.images(), b); self.assertEqual(g.r.rehydrate(d, op["row"], 1, F.OP), 993.0)
-    def test_10_the_unconnected_fw_to_ml_edge_is_typed_and_its_cause_is_the_composition_signature(self):
-        self.assertNotIn("consumer_h1", inspect.signature(CO.Composition.deliver_ml).parameters); self.assertNotIn("consumer_h1", inspect.signature(CO.Composition.deliver).parameters)      # stage_a/tracker/composition.py:454/474: an H1-bearing request cannot be issued through the assembled Composition
-        self.assertEqual(self.full["fw_ml_edge"], "SIM_FEED_ML_LEG_HAS_NO_H1_HELD")
+    def test_10_composition_now_forwards_an_optional_h1_and_the_default_feed_edge_reports_it_typed(self):
+        for fn in (CO.Composition.deliver, CO.Composition.deliver_ml): self.assertEqual(inspect.signature(fn).parameters["consumer_h1"].default, None)      # R87: optional, omitted = the former call
+        self.assertEqual(self.full["fw_ml_edge"], "H1_PRESENT")                                                          # the default Feed supplies no per-request H1 carrier here; the connected path is test_r87_fw_ml_connected
 
 class Inputs(unittest.TestCase):
     def test_11_alternate_equal_output_inputs_have_equal_bits_but_different_lineage_and_wrong_step_missing_snapshot_are_refused(self):
