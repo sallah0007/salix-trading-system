@@ -39,7 +39,7 @@ class SimRoot:
         def compose(stores):
             out = {}
             for n, img in stores.items():
-                s = InMemoryObjectStore(); s._d = {k: (v, 1) for k, v in img.items()}; out[n] = s      # etag 1 for restored records
+                out[n] = R.restore_store(dict(img))      # R87: the one checked restore factory (distinct fresh etags)
             return SimRoot(namespace, out)
         return compose
     @classmethod

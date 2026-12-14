@@ -29,7 +29,7 @@ TRANS = {("ledger", "sim-route/pin/"): R.pin_transition_ok, ("ledger", "sim-rout
 def _h(b): return hashlib.sha256(b).hexdigest()
 def _refuse_admit(*a): raise Refusal("raw admission", code="SIM_FEED_RECORDING_MUST_NOT_ADMIT_HELD")
 def _mk(img):
-    s = InMemoryObjectStore(); s._d = {k: (v, 1) for k, v in img.items()}; return s
+    return R.restore_store(dict(img))
 def _entry_bits(b): return (b.entry if hasattr(b, "entry") else b.bindings[0].entry)
 
 def _fixtures():

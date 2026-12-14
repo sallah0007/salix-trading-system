@@ -66,6 +66,19 @@ class RestoredCut:
         """re-verify, then hand out fresh mutable copies of the EXACT verified bytes (the one exclusive opener; later mutation of the copy never affects this cut)"""
         self.verified(); return {n: dict(self._images[n]) for n in self._images}
 
+import itertools as _it, threading as _th
+_GEN = _it.count(1); _GEN_LOCK = _th.Lock()
+GEN_SHIFT = 24      # R87: every restored store takes a fresh generation band above anything an earlier handle could hold
+
+def restore_store(img):
+    """R87 THE ONE CHECKED RESTORE FACTORY for a detached image {key: bytes}: returns an InMemoryObjectStore whose records carry DISTINCT etags from a fresh, never-reused generation band and whose counter is seeded to the maximum, so (a) the first replace can never mint the etag a restored record already holds (R86 stale conditional replacement: a paused writer's put_if_match matched a version-1 record after a second writer also wrote 'version 1') and (b) a handle (key, etag) obtained from ANY earlier store object (the original world or an earlier reopen in this process) never matches a restored record. Raises on a non-bytes entry or on more than 2**GEN_SHIFT records."""
+    from ..storage.object_store import InMemoryObjectStore
+    if type(img) is not dict or len(img) >= (1 << GEN_SHIFT) or not all(type(k) is str and type(v) is bytes for k, v in img.items()): _refuse("CAND_RESTORE_FACTORY_INPUT_INVALID_HELD")
+    with _GEN_LOCK: g = next(_GEN)
+    base = g << GEN_SHIFT; s = InMemoryObjectStore(); n = 0
+    for k in sorted(img): n += 1; s._d[k] = (img[k], base + n)
+    s._etag = base + n; return s
+
 _MINT = object()
 
 def inmemory_reader(store):
