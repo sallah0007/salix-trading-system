@@ -58,22 +58,32 @@ class SimRecorder:
         return None
     @staticmethod
     def _adigest(content): return hashlib.sha256(json.dumps(content, sort_keys=True, default=repr).encode("utf-8")).hexdigest()
-    def _audit_check(self, aid, content):
-        """R85: the approval-id -> content digest lives in the DURABLE audit store (when supplied): a fresh service refuses an id reused with different content"""
-        if self._astore is None: return
-        try: got = self._astore.get("sim-recording/audit/" + hashlib.sha256(aid.encode("utf-8")).hexdigest())
+    @staticmethod
+    def _akey(aid): return "sim-recording/audit/" + hashlib.sha256(aid.encode("utf-8")).hexdigest()
+    def _peek(self, aid, content):
+        """read-only: REUSED when the id is already claimed with other content (so a loser claims nothing)"""
+        if self._astore is None:
+            got = self.audit.get(aid); _need(got is None or self._adigest(got[0]) == self._adigest(content), aid, "SIM_RECORDING_APPROVAL_ID_REUSED"); return
+        try: cur = self._astore.get(self._akey(aid))
         except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
-        _need(got is None or got[0].decode("ascii") == self._adigest(content), aid, "SIM_RECORDING_APPROVAL_ID_REUSED")
-    def _audit_put(self, aid, content):
-        if self._astore is None: return
-        try: self._astore.put_if_absent("sim-recording/audit/" + hashlib.sha256(aid.encode("utf-8")).hexdigest(), self._adigest(content).encode("ascii"))
+        _need(cur is None or cur[0] == self._adigest(content).encode("ascii"), aid, "SIM_RECORDING_APPROVAL_ID_REUSED")
+    def _claim(self, aid, content):
+        """R86: CLAIM an approval id FIRST, atomically (put_if_absent) in the durable audit store with the digest of its exact use. -> True when this call owns/continues the claim; REUSED when another content holds it (a corrupt claim never matches). Without an audit store only the local table applies."""
+        dg = self._adigest(content)
+        if self._astore is None:
+            got = self.audit.get(aid); _need(got is None or self._adigest(got[0]) == dg, aid, "SIM_RECORDING_APPROVAL_ID_REUSED"); return
+        try:
+            won = self._astore.put_if_absent(self._akey(aid), dg.encode("ascii"))
+            cur = None if won else self._astore.get(self._akey(aid))
         except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_WRITE_FAILED_HELD") from e
+        if not won:
+            if cur is None: raise Refusal(aid, code="SIM_RECORDING_STORE_WRITE_FAILED_HELD")
+            _need(cur[0] == dg.encode("ascii"), aid, "SIM_RECORDING_APPROVAL_ID_REUSED")
     def _once(self, a, content, run):
-        self._audit_check(a.approval_id, content)
+        self._claim(a.approval_id, content)
         got = self.audit.get(a.approval_id)
-        if got is not None:
-            _need(got[0] == content, a.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED"); return got[1]                 # idempotent retry: the first result, no second effect
-        res = run(); self._audit_put(a.approval_id, content); self.audit[a.approval_id] = (content, res); return res
+        if got is not None: return got[1]                                                                             # idempotent retry: the first result, no second effect
+        res = run(); self.audit[a.approval_id] = (content, res); return res
     # ---- effects ----
     def record_raw(self, ref, version, inst, tf, bar, original_t, wall, *, approvals=()):
         """raw admission of one bar; needs NO calculate/persist approval"""
@@ -97,16 +107,19 @@ class SimRecorder:
         """automatic saving of a derived formula: BOTH approvals (calculate AND persist), each bound to the exact time or period, formula version and source view; a PAUSED time additionally needs a PAUSE_OVERRIDE; IMMUTABLE per (instrument, timeframe, formula, original time): an identical retry returns the ORIGINAL result, a different value (or approval content) at the same key is refused with the original untouched (`SIM_RECORDING_DERIVED_CONFLICT_HELD`)"""
         p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=formula_version, source_view=source_view)
         value = self._value(value)
-        _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, **kw) is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
+        ca = self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, **kw); _need(ca is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         pa = self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, formula, **kw); _need(pa is not None, formula, "SIM_RECORDING_PERSIST_NOT_APPROVED")
         if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
         key = (inst, tf, formula, original_t); content = ("DERIVED", ref, version, inst, tf, formula, formula_version, source_view, original_t, wall, struct.pack(">d", float(value)).hex())
-        seen = self.audit.get(pa.approval_id); _need(seen is None or seen[0] == content, pa.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED"); self._audit_check(pa.approval_id, content)
+        self._peek(pa.approval_id, content)                                                                           # an id already used for OTHER content is REUSED (before any conflict question)
         old = self._get_derived(key)
+        grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)      # the CALCULATE id is bound to its GRANT (a period grant legitimately serves many times)
         if old is not None:
-            _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD"); return (old[0], old[1])                  # the original result is returned, nothing is written
+            _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD")                                    # a different value at the key: the original stands
+            self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant); return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
+        self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant)      # R86: claims FIRST (atomic), derived write second: a loser leaves nothing
         def run():
-            res = self._persist(key, value, wall, content)                                   # R85: DURABLE FIRST; the local cache and the audit entry are published only after durable success, and always with the DURABLE winner's result
+            res = self._persist(key, value, wall, content)                                   # DURABLE FIRST; the local cache is published only after durable success, always with the DURABLE winner's result
             self.derived[key] = res; self._contents[key] = content; return res
         return self._once(pa, content, run)
     @staticmethod
@@ -121,16 +134,21 @@ class SimRecorder:
         try: raw = self._store.get(_dkey(key))
         except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
         if raw is None: return None
-        try: d = json.loads(raw[0]); v = struct.unpack(">d", bytes.fromhex(d["bits"]))[0]; return (v, d["wall"], tuple(d["content"]))
+        try:
+            d = json.loads(raw[0]); content = tuple(d["content"]); v = struct.unpack(">d", bytes.fromhex(d["bits"]))[0]
+            if d["digest"] != self._ddigest(content, d["bits"], d["wall"]) or content[-1] != d["bits"] or content[-2] != d["wall"] or type(d["wall"]) is not int: raise ValueError("record does not bind its own content")      # R86: content, bits and wall are bound BEFORE exposure
+            return (v, d["wall"], content)
         except (ValueError, KeyError, TypeError, struct.error) as e: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_RECORD_MALFORMED_HELD") from e
     def _get_derived(self, key):
         cur = self._read_derived(key)                                                          # R85: the DURABLE record is authoritative when a store exists (a stale local cache never answers over the store)
         if cur is not None: self.derived[key] = (cur[0], cur[1]); self._contents[key] = cur[2]; return cur
         if self._store is None and key in self.derived: return (self.derived[key][0], self.derived[key][1], self._contents[key])
         return None
+    @staticmethod
+    def _ddigest(content, bits, wall): return hashlib.sha256(json.dumps([list(content), bits, wall], sort_keys=True, default=repr).encode("utf-8")).hexdigest()
     def _persist(self, key, value, wall, content):
         if self._store is None: return (value, wall)
-        body = json.dumps({"bits": struct.pack(">d", float(value)).hex(), "wall": wall, "content": list(content)}, sort_keys=True).encode("utf-8")
+        bits = struct.pack(">d", float(value)).hex(); body = json.dumps({"bits": bits, "wall": wall, "content": list(content), "digest": self._ddigest(content, bits, wall)}, sort_keys=True).encode("utf-8")
         try: won = self._store.put_if_absent(_dkey(key), body)
         except Refusal: raise
         except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_WRITE_FAILED_HELD") from e      # unknown commit state: nothing is cached; a retry re-reads the durable record first
