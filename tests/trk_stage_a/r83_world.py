@@ -31,11 +31,15 @@ class RouteWorld(_Base):
             o = self.consume(tag, n, step, snapshot=snapshot, which=(kind.lower(),), pending=pending)[kind.lower()]
             if isinstance(o, Exception): raise o
             return o
+        def receipt(kind, d, o):
+            rid = ("fw-" if kind == "FW" else "ml-") + n; fs = co.gateway.final_store; e = o.entry if kind == "FW" else o.bindings[0].entry
+            return any(getattr(so, "request_id", None) == rid and so.entry.published_projection_bits == e.published_projection_bits and so.entry.canonical_transition_ref == e.canonical_transition_ref for _, so in fs.outcomes())
+        def replay(kind, d, v, snapshot): return self.consume(tag, n, step, snapshot=snapshot, which=(kind.lower(),), pending=False)[kind.lower()]
         self.ledger = SR.PinLedger(ledger_store or SimulationStore(InMemoryObjectStore()))
-        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver))
+        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay))
     def go_route(self, steps=((("P1", 110.0, 3.0, 8, 20)),), tag="B"):
         """supplied raw observations -> Core (admit) -> route.derive -> evaluate -> record -> accept -> publish; leaves the world ready for route.use"""
         r = self.make(tag); out = []
         for i, (bar, x, y, av, fence) in enumerate(steps):
-            self.admit(bar, x, y, av); self.admit("P4", 1.0, 1.0, 5, "H4"); d = r.derive(fence); v, _ = r.evaluate(d); h = r.record(i, d, v); r.ports["accept_row"](h); r.ports["publish_row"](h); out.append((d, v, h))
+            self.admit(bar, x, y, av); self.admit("P4", 1.0, 1.0, 5, "H4"); d = r.derive(fence); v, _ = r.evaluate(d); h = r.record(i, d, v); r.accept(d, v, h); r.publish(d, v, h); out.append((d, v, h))
         self.o[tag][1]._gf = lambda proj, c=self.c, rw=self.a.raws[tag]: RR._gw(proj, c, rw); self.res = self.o[tag][1].recover_publication(self.o[tag][0]); self.wire(tag); return r, out

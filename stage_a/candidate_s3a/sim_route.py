@@ -46,64 +46,141 @@ class PinLedger:
             if cur is None or cur["state"] != "DECIDED": raise Refusal(key, code="SIM_PIN_STATE_RACE_HELD")
             return cur
         return new
-    def authorize_new_view(self, key, new_binding_hash, audit_id, reason):
-        """explicit, auditable, separate: records (does not apply) the authorization; the old pin and every earlier decision stay as evidence. An audit id may be used once (a repeat with the SAME content is idempotent; different content is refused)."""
+    def authorize_new_view(self, key, new_binding_hash, audit_id, reason, *, purpose="", scope="", operation=""):
+        """explicit, auditable, separate: records (does not apply) the authorization of ONE new view for ONE operation; the old pin and every earlier decision stay as evidence. The record binds subject (key), old and new binding, audit id, purpose, scope and operation; an audit id may be used once (same content = idempotent; any different content = `SIM_VIEW_AUTHORIZATION_AUDIT_ID_REUSED`)."""
         cur = self.get(key)
         if cur is None: raise Refusal(key, code="SIM_NO_DECIDED_VIEW_TO_REPLACE")
-        if not (type(audit_id) is str and audit_id and type(reason) is str and reason): raise Refusal(key, code="SIM_VIEW_AUTHORIZATION_FIELDS_MALFORMED")
-        rec = {"key": key, "from": cur["binding_hash"], "to": new_binding_hash, "reason": reason}
+        if not all(type(x) is str for x in (audit_id, reason, purpose, scope, operation)) or not audit_id or not reason or not purpose or not scope or not operation: raise Refusal(key, code="SIM_VIEW_AUTHORIZATION_FIELDS_MALFORMED")
+        rec = {"key": key, "from": cur["binding_hash"], "to": new_binding_hash, "reason": reason, "audit_id": audit_id, "purpose": purpose, "scope": scope, "operation": operation}
         ak = "sim-route/auth/%s/%s" % (_h(key.encode("utf-8")), _h(audit_id.encode("utf-8")))
         if self._s.put_if_absent(ak, _dump(rec)): return rec
         got = self._s.get(ak)
         if got is None or json.loads(got[0]) != rec: raise Refusal(audit_id, code="SIM_VIEW_AUTHORIZATION_AUDIT_ID_REUSED")
         return rec
-    def authorized(self, key, old_hash, new_hash):
-        pre = "sim-route/auth/%s/" % _h(key.encode("utf-8"))
-        for k in self._s.list_prefix(pre):
-            got = self._s.get(k)
-            try: d = json.loads(got[0])
-            except (ValueError, TypeError): raise Refusal(k, code="SIM_VIEW_AUTHORIZATION_MALFORMED_HELD")
-            if type(d) is dict and d.get("from") == old_hash and d.get("to") == new_hash and d.get("key") == key: return True
-        return False
+    def authorization(self, key, old_hash, new_hash, audit):
+        """the ONE record the caller names (exact audit id + purpose + scope + operation) or a typed refusal: another id, another operation, another binding or a malformed record never selects a new view"""
+        if type(audit) is not dict or set(audit) != {"audit_id", "purpose", "scope", "operation"} or not all(type(v) is str and v for v in audit.values()): raise Refusal("audit", code="SIM_VIEW_AUTHORIZATION_NOT_MATCHED_HELD")
+        got = self._s.get("sim-route/auth/%s/%s" % (_h(key.encode("utf-8")), _h(audit["audit_id"].encode("utf-8"))))
+        if got is None: raise Refusal(audit["audit_id"], code="SIM_VIEW_AUTHORIZATION_NOT_MATCHED_HELD")
+        try: d = json.loads(got[0])
+        except (ValueError, TypeError) as e: raise Refusal(key, code="SIM_VIEW_AUTHORIZATION_MALFORMED_HELD") from e
+        want = {"key": key, "from": old_hash, "to": new_hash, "audit_id": audit["audit_id"], "purpose": audit["purpose"], "scope": audit["scope"], "operation": audit["operation"]}
+        if type(d) is not dict or any(d.get(k) != v for k, v in want.items()): raise Refusal(audit["audit_id"], code="SIM_VIEW_AUTHORIZATION_NOT_MATCHED_HELD")
+        return d
+    # ---- per-operation completion (separate from the view pin) ----
+    @staticmethod
+    def _ok(opid): return "sim-route/op/" + _h(opid.encode("utf-8"))
+    def op_get(self, opid):
+        got = self._s.get(self._ok(opid))
+        if got is None: return None
+        try: d = json.loads(got[0])
+        except ValueError as e: raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD") from e
+        if type(d) is not dict or d.get("op") != opid or type(d.get("legs")) is not dict or any(v.get("state") not in ("PENDING", "DONE", "NON_DELIVERY", "ENTRY_DIFFERS") for v in d["legs"].values() if type(v) is dict) or type(d.get("basis")) is not str:
+            raise Refusal(opid, code="SIM_OPERATION_RECORD_MALFORMED_HELD")
+        return d
+    def op_begin(self, opid, key, binding_hash, row_hash, kinds, basis):
+        rec = {"op": opid, "key": key, "binding_hash": binding_hash, "row": row_hash, "kinds": list(kinds), "basis": basis, "legs": {k: {"state": "PENDING", "receipt": ""} for k in kinds}, "complete": False}
+        if self._s.put_if_absent(self._ok(opid), _dump(rec)): return rec
+        cur = self.op_get(opid)
+        if cur is None or (cur["key"], cur["binding_hash"], cur["row"], cur["kinds"]) != (key, binding_hash, row_hash, list(kinds)): raise Refusal(opid, code="SIM_OPERATION_ID_REUSED_FOR_ANOTHER_REQUEST_HELD")
+        return cur
+    def op_leg(self, opid, kind, state, receipt=""):
+        for _ in range(8):
+            got = self._s.get(self._ok(opid)); cur = self.op_get(opid); leg = cur["legs"][kind]
+            if leg["state"] in ("DONE", "NON_DELIVERY") and (state, receipt) != (leg["state"], leg["receipt"]): raise Refusal(opid, code="SIM_OPERATION_LEG_IMMUTABLE_HELD")      # a saved final is never rewritten
+            if (leg["state"], leg["receipt"]) == (state, receipt): return cur
+            cur["legs"][kind] = {"state": state, "receipt": receipt}; cur["complete"] = all(v["state"] in ("DONE", "NON_DELIVERY") for v in cur["legs"].values())
+            if self._s.put_if_match(self._ok(opid), _dump(cur), got[1]): return cur
+        raise Refusal(opid, code="SIM_OPERATION_STATE_RACE_HELD")
+
+def _exact_kinds(kinds):
+    """ONE nonempty exact selection, snapshotted once: a tuple/list of unique exact `str` from FW/ML; an iterator, set, str, empty or duplicate selection is a typed refusal BEFORE any effect"""
+    if type(kinds) not in (tuple, list): raise Refusal("kinds", code="SIM_STRICT_KINDS_NOT_EXACT_SELECTION_HELD")
+    k = tuple(kinds)
+    if not k or any(type(x) is not str or x not in ("FW", "ML") for x in k) or len(set(k)) != len(k): raise Refusal("kinds", code="SIM_STRICT_KINDS_NOT_EXACT_SELECTION_HELD")
+    return k
+def _receipt_hash(kind, entry): return _h(("%s|%s|%s|%s" % (kind, entry.published_projection_bits.hex(), entry.step_index, getattr(entry, "canonical_transition_ref", None))).encode("utf-8"))
 
 class SimStrictRoute:
+    """VALIDITY INSTANT (synthetic, defined here): a fresh effect is valid at instant I iff, at I, (a) the pinned members + rights recheck passes, (b) `chain.evaluate_strict` re-evaluates the ACTUAL program bytes to the SAME float bits (a revoked/changed program, ceiling, joint generation/sequence, rights version, decoder or pin refuses), (c) the coherent basis token equals the one registered when the value was evaluated, (d) the snapshot relation and the authoritative published-row comparison hold. I is taken at: evaluation (`evaluate`), row commit (`record`), accept, publish, and IMMEDIATELY BEFORE EACH fresh FW/ML leg in `use`. Between a check and the owning module's own durable write no cross-authority transaction exists: the route can only fence (check immediately before, compare the concrete entry after, hold the operation instead of completing it); a final already written is immutable and is never undone."""
     def __init__(self, chain, ledger, ports):
         need = ("commit_row", "accept_row", "publish_row", "published", "deliver")
         if not all(callable(ports.get(n)) for n in need): raise Refusal("ports", code="SIM_ROUTE_PORTS_INCOMPLETE_HELD")
         if getattr(chain, "strict", False) is not True: raise Refusal("chain", code="SIM_ROUTE_CHAIN_NOT_STRICT_HELD")          # the route only runs on a chain that builds the coherent versioned use basis
-        self.chain, self.ledger, self.ports = chain, ledger, dict(ports)
+        self.chain, self.ledger, self.ports = chain, ledger, dict(ports); self._basis = {}; self.status = {}
     # -- derivation: a decided view is re-derived from its PINNED members, never re-selected --
     def derive(self, fence, asof=None, tf="H1", instrument="XAUUSD", new_view_audit=None):
         d = self.chain.derive(fence, asof, tf, instrument, new_view=True)           # the chain's in-memory guard is not the authority here: the persisted ledger is
         key = _k(d); cur = self.ledger.get(key)
-        if cur is None: return d
-        if cur["binding_hash"] == d.binding_hash: return d
-        if new_view_audit is not None and self.ledger.authorized(key, cur["binding_hash"], d.binding_hash): return d      # an explicitly authorized NEW view is a separate derivation; the old decision is untouched
+        if cur is None or cur["binding_hash"] == d.binding_hash: return d
+        if new_view_audit is not None:
+            self.ledger.authorization(key, cur["binding_hash"], d.binding_hash, new_view_audit); return d      # an explicitly authorized NEW view (exact id, purpose, scope, operation, bindings) is a separate derivation; the old decision is untouched
         pin, i = V.parse_pin_id(cur["pin"].encode("utf-8")); old = V.rederive_pinned(self.chain.core, self.chain.adapter.core, pin, decoder=self.chain.decoder, rights_port=self.chain.rights, input_names=self.chain.names)
         if old.binding_hash != cur["binding_hash"]: raise Refusal(key, code="SIM_DECIDED_VIEW_CHANGED_HELD")
         return old                                                                   # late evidence never changes a decided view
+    @staticmethod
+    def _vbits(value):
+        import struct
+        if type(value) is not float: raise Refusal("value", code="SIM_VALUE_NOT_FLOAT")
+        return struct.pack(">d", value).hex()
     def evaluate(self, d):
-        return self.chain.evaluate_strict(d)
+        v, rep = self.chain.evaluate_strict(d); _, b = self.chain._capture(d)
+        self._basis[d.binding_hash] = (repr(b), self._vbits(v)); return v, rep           # the instant of evaluation: basis token and value bits are registered together
+    def _proof(self, d, value):
+        """(a)-(c) above; -> the basis token. Raises the owning refusal (e.g. CAND_BOUND_ARTIFACT_REVOKED) or SIM_USE_BASIS_*"""
+        reg = self._basis.get(d.binding_hash)
+        if reg is None: raise Refusal("basis", code="SIM_USE_BASIS_NOT_REGISTERED_HELD")
+        self.chain.recheck(d); v2, _ = self.chain.evaluate_strict(d); _, b = self.chain._capture(d)
+        if self._vbits(v2) != reg[1] or self._vbits(value) != reg[1]: raise Refusal("value", code="SIM_USE_VALUE_BITS_DIFFER_HELD")
+        if repr(b) != reg[0]: raise Refusal("basis", code="SIM_USE_BASIS_MOVED_HELD")
+        return reg[0]
     def record(self, step, d, value):
-        self.chain.recheck(d)                                                         # rights/members re-asked immediately before the first durable write
-        return self.ports["commit_row"](step, d, value)
-    def use(self, d, value, step, row_hash, *, snapshot, kinds=("FW", "ML")):
-        """every check BEFORE the first consumer call; -> {kind: outcome}"""
-        if snapshot is None: raise Refusal("snapshot", code="SIM_STRICT_SNAPSHOT_REQUIRED_HELD")
-        if not kinds or any(k not in ("FW", "ML") for k in kinds): raise Refusal("kinds", code="SIM_STRICT_CONSUMER_KIND_UNKNOWN_HELD")
-        self.chain.recheck(d)                                                         # pinned members + rights, before any use
-        key = _k(d); cur = self.ledger.get(key)
-        if cur is not None and cur["binding_hash"] != d.binding_hash: raise Refusal(key, code="SIM_DECIDED_VIEW_CHANGED_HELD")
-        self.chain.snapshot_guard(snapshot, d)
+        self._proof(d, value); return self.ports["commit_row"](step, d, value)          # instant: row commit
+    def accept(self, d, value, row_hash):
+        self._proof(d, value); return self.ports["accept_row"](row_hash)                 # instant: accept
+    def publish(self, d, value, row_hash):
+        self._proof(d, value); return self.ports["publish_row"](row_hash)                # instant: publish
+    def _leg_checks(self, d, value, step, row_hash, snapshot):
+        basis = self._proof(d, value); self.chain.snapshot_guard(snapshot, d)
         pub, auth, row = self.ports["published"](row_hash)
         bad = V.published_row_problems(pub, auth, d, value, step_index=step, program_digest=self.chain.pd, row=row)
         if bad: raise Refusal(bad[0], code="SIM_STRICT_PUBLISHED_ROW_REFUSED:" + bad[0])
-        self.ledger.pin(key, d.binding_hash, V.pin_id(d, 0).decode("utf-8"))      # first writer wins BEFORE the first decision
-        out = {}
-        for k in kinds: out[k] = self.ports["deliver"](k, d, value, snapshot)
-        for k, o in out.items():
-            for e in (getattr(o, "entry", None),) if k == "FW" else tuple(b.entry for b in getattr(o, "bindings", ())):
-                if e is not None:
-                    p = V.delivered_entry_problems(e, pub)
-                    if p: raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])          # detection after the fact (the durable decision exists): labelled, not enforcement
-        self.ledger.decided(key); return out
+        return basis, pub
+    def use(self, d, value, step, row_hash, *, snapshot, kinds=("FW", "ML"), operation=None):
+        """every check BEFORE the first consumer call and again before EACH fresh leg; -> {kind: outcome}; `self.status[kind]` in FRESH / REPLAY_CURRENT / REPLAY_STALE / NON_DELIVERY. Completion (the view pin DECIDED) is marked only when EVERY requested leg has an exact durable receipt (port `receipt`) or an exact terminal NON_DELIVERY."""
+        kinds = _exact_kinds(kinds)
+        if snapshot is None: raise Refusal("snapshot", code="SIM_STRICT_SNAPSHOT_REQUIRED_HELD")
+        if operation is not None and (type(operation) is not str or not operation): raise Refusal("operation", code="SIM_STRICT_OPERATION_ID_MALFORMED_HELD")
+        key = _k(d); cur = self.ledger.get(key)
+        if cur is not None and cur["binding_hash"] != d.binding_hash: raise Refusal(key, code="SIM_DECIDED_VIEW_CHANGED_HELD")
+        opid = operation or "op|%s|%s|%s" % (key, row_hash, "+".join(kinds)); old = self.ledger.op_get(opid); fresh_err = None; basis = None
+        try: basis, pub = self._leg_checks(d, value, step, row_hash, snapshot)
+        except Refusal as e: fresh_err = e
+        need_fresh = old is None or any(old["legs"].get(k, {"state": "PENDING"})["state"] not in ("DONE", "NON_DELIVERY") for k in kinds)
+        if need_fresh and fresh_err is not None: raise Refusal(fresh_err.args[0] if fresh_err.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + fresh_err.code) from fresh_err      # NO new effect on an invalid basis; saved finals stay as they are
+        if old is None:
+            self.ledger.pin(key, d.binding_hash, V.pin_id(d, 0).decode("utf-8")); old = self.ledger.op_begin(opid, key, d.binding_hash, row_hash, kinds, basis)       # first writer wins BEFORE the first decision
+        elif (old["key"], old["binding_hash"], old["row"], old["kinds"]) != (key, d.binding_hash, row_hash, list(kinds)): raise Refusal(opid, code="SIM_OPERATION_ID_REUSED_FOR_ANOTHER_REQUEST_HELD")
+        elif basis is not None and old["basis"] != basis and need_fresh: raise Refusal(opid, code="SIM_STRICT_FRESH_EFFECT_HELD:SIM_USE_BASIS_MOVED_SINCE_OPERATION_START")
+        out = {}; self.status = {}
+        for k in kinds:
+            leg = old["legs"][k]
+            if leg["state"] in ("DONE", "NON_DELIVERY"):                                  # immutable saved final: replayed, identified, never new eligibility
+                self.status[k] = "NON_DELIVERY" if leg["state"] == "NON_DELIVERY" else ("REPLAY_CURRENT" if fresh_err is None else "REPLAY_STALE")
+                if callable(self.ports.get("replay")): out[k] = self.ports["replay"](k, d, value, snapshot)
+                continue
+            try: self._leg_checks(d, value, step, row_hash, snapshot)                      # instant: immediately before THIS fresh leg
+            except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
+            try: o = self.ports["deliver"](k, d, value, snapshot)
+            except Refusal as e:
+                if e.code == "NON_DELIVERY": old = self.ledger.op_leg(opid, k, "NON_DELIVERY", "NON_DELIVERY"); self.status[k] = "NON_DELIVERY"; continue      # exact terminal denial
+                raise                                                                      # anything else: the leg stays PENDING, a retry may complete it
+            entry = getattr(o, "entry", None) if k == "FW" else (tuple(b.entry for b in getattr(o, "bindings", ())) or (None,))[0]
+            if entry is None: raise Refusal(k, code="SIM_LEG_RECEIPT_MISSING_HELD")          # None / empty is not a delivery and not a terminal denial
+            p = V.delivered_entry_problems(entry, pub)
+            if p: self.ledger.op_leg(opid, k, "ENTRY_DIFFERS", ""); raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])                  # detection after the fact: the op is NOT completed
+            rp = self.ports.get("receipt")
+            if not callable(rp) or rp(k, d, o) is not True: raise Refusal(k, code="SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")                                  # exact authoritative durable receipt, never inferred
+            old = self.ledger.op_leg(opid, k, "DONE", _receipt_hash(k, entry)); out[k] = o; self.status[k] = "FRESH"
+        if old["complete"]: self.ledger.decided(key)
+        return out
