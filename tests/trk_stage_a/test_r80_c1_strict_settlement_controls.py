@@ -1,4 +1,4 @@
-"""R80 D-C1 (DESIGN AND CONFORMANCE ONLY; nothing in stage_a changed; no runtime trigger, adoption, exemption or policy change): the R79 interruption controls reproduced on the STRICT SETTLEMENT route with the legacy request-id shortcut OFF (default gateway, `set_settlement_authority(SettlementPolicy(S, lag))`, a governed clock). Synthetic fixture values, NOT official: first admission 54, fence 60, settlement delay 2, certified lag 1, observation 62 (Manager's example values; the health `now` is a separate input held at 20 because the rig's recovery evidence is dated there). Each window is admitted at 54 (pending, RESOLUTION_BEFORE_SETTLEMENT) and decided at 62.
+"""R81 NOTE: harness repaired (final-store recover after wire; exact denial; replay test_7). R80 D-C1 (DESIGN AND CONFORMANCE ONLY; nothing in stage_a changed; no runtime trigger, adoption, exemption or policy change): the R79 interruption controls reproduced on the STRICT SETTLEMENT route with the legacy request-id shortcut OFF (default gateway, `set_settlement_authority(SettlementPolicy(S, lag))`, a governed clock). Synthetic fixture values, NOT official: first admission 54, fence 60, settlement delay 2, certified lag 1, observation 62 (Manager's example values; the health `now` is a separate input held at 20 because the rig's recovery evidence is dated there). Each window is admitted at 54 (pending, RESOLUTION_BEFORE_SETTLEMENT) and decided at 62.
 Adds: repeated restart, the Manager's suppressed-late-requirement control (proves why the REQUIREMENT must never be fenced by the verification token), unrelated-subject over-blocking, immutable replay, and three EXPECTED-FAILURE specification tests for the proposed C1-B read (they fail today by design; a pass later flips them to 'unexpected success'). SIM; CODER_AUTHORED_EXECUTION."""
 import dataclasses, unittest
 from stage_a.errors import Refusal
@@ -14,7 +14,7 @@ class Strict(C.Cut):
     def setUp(self): super().setUp(); self.wire()
     def wire(self, tag="B"):
         co = self.o[tag][1]; g = co.gateway; self.clock = Clock(FIRST)
-        g.final_store = D.DurableFinalResolutionStore(self.a.raws[tag], time_port=self.clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc(); g.legacy_fixture_scope = None                    # the rig's gateway is scoped as a PRE_REV1 legacy fixture; turn the shortcut OFF
+        g.final_store = D.DurableFinalResolutionStore(self.a.raws[tag], time_port=self.clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc(); g.legacy_fixture_scope = None; self.recovered = g.final_store.recover()      # R81 harness repair (Manager evidence): the replacement store must RECOVER the durable decisions once, or a replay of an earlier window is an INTEGRITY_FAILURE of the harness, not of the runtime                    # the rig's gateway is scoped as a PRE_REV1 legacy fixture; turn the shortcut OFF
         self.assertIsNone(g.legacy_fixture_scope)                                                          # the legacy request-id shortcut is OFF (default)
     def restart(self, tag="B"):
         r = super().restart(tag); self.wire(tag); return r
@@ -34,7 +34,7 @@ class Strict(C.Cut):
     def sdelivered(self, n, step=0):
         fw, ml = self.sdeliver("B", n, step); self.assertIsInstance(fw, G.Binding, fw); self.assertTrue(ml.included)
     def sdenied(self, n, step=0):
-        fw, ml = self.sdeliver("B", n, step); self.assertNotIsInstance(fw, G.Binding); self.assertFalse(getattr(ml, "included", False))
+        fw, ml = self.sdeliver("B", n, step); self.assertIsInstance(fw, Refusal, fw); self.assertEqual(fw.code, "NON_DELIVERY"); self.assertFalse(ml.included, ml)      # R81: EXACT denial (FW NON_DELIVERY, ML excluded), never any exception
     def sfw(self, n, step=0): return self.sdeliver("B", n, step)
 
     # ---- the interruption controls on the strict route -------------------------------------------------
@@ -83,6 +83,13 @@ class Strict(C.Cut):
         c.require_coverage("OTHER/SCOPE/feature/1", "ROWS"); c.request_reverification("OTHER/SCOPE/feature/1", "ROW_PUBLISHED"); self.sdelivered("e1")      # another subject key held: this one is not over-blocked
         c, k = self.cut("after"); self.sdenied("e2")                                                         # now this subject is held for NEW windows
         fw1, ml1 = self.sdeliver("B", "e0", 0); self.assertIsInstance(fw1, G.Binding); self.assertEqual(fw1, fw0)                                    # the SAME window request returns the immutable earlier outcome
+    def test_7_immutable_replay_after_cut_and_restart_is_exact_and_a_blank_store_is_a_harness_integrity_failure(self):
+        c, k = self.start(); orig = self.sdeliver("B", "old", 0); self.assertIsInstance(orig[0], G.Binding); self.assertTrue(orig[1].included)
+        self.cut("after"); self.restart(); self.assertEqual(self.recovered, 2)                                    # both durable decisions (FW and ML) were recovered
+        replay = self.sdeliver("B", "old", 0); self.assertEqual(replay[0], orig[0]); self.assertEqual(replay[1], orig[1])      # EXACT replay of the earlier outcomes, unchanged by the held state
+        self.sdenied("fresh1", 0)                                                                                  # fresh ids are denied after cut-after (exact reasons)
+        g = self.o["B"][1].gateway; g.final_store = D.DurableFinalResolutionStore(self.a.raws["B"], time_port=self.clock)        # CONTROL: the harness defect (no recover)
+        blank = self.sdeliver("B", "old", 0); self.assertEqual(type(blank[0]).__name__, "IntegrityFailure"); self.assertIn("INTEGRITY_FAILURE", str(blank[0]))
     # ---- specification tests for the PROPOSED C1-B read (expected to fail today) ------------------------
     def spec(self, f, gap=True):
         """a SPECIFICATION of the proposed C1-B read: it must FAIL today where `gap` (a route-specific expected failure) and PASS where the current behaviour already holds; a pass where a gap is expected means the gap CLOSED and this test must be flipped"""

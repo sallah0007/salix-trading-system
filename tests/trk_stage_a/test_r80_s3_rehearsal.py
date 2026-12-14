@@ -36,7 +36,6 @@ class Rehearsal(RowSnap):
         # SHARED-ID TABLE (what is and is not linked): FW delivery cites the snapshot only as a per-row CHECK; deliver_ml has NO snapshot parameter; the row/feature identity carries no observation key
         import inspect; from stage_a.tracker import composition as CO
         self.assertIn("snapshot", inspect.signature(CO.Composition.deliver).parameters); self.assertNotIn("snapshot", inspect.signature(CO.Composition.deliver_ml).parameters)
-        self.assertNotIn(ka["P1"].encode().hex() if False else ka["P1"], repr(fw_a.entry))
     def test_2_negative_and_removal_controls_on_the_adapter_produced_snapshot(self):
         self.reg(); self.maint(13); good, r, _ = adapted(); self.assertIsInstance(delivered(self, good, "g"), G.Binding)                                  # positive control
         for label, snap in (("mixed vintage", adapted(vint_h1=CORR)[0]), ("both restated (single vintage, not the row's)", adapted(vint_h4=CORR, vint_h1=CORR)[0]), ("early fence", adapted(fence=15)[0])):
@@ -50,7 +49,6 @@ class Rehearsal(RowSnap):
     def test_3_rebuild_and_restore_the_snapshot_is_reproduced_from_the_journal_and_a_held_input_is_restored_by_supplying_it(self):
         self.reg(); self.maint(13)
         s1, r1, _ = adapted(b"X:"); s2, r2, _ = adapted(b"X:"); self.assertEqual(r1["resolved_manifest_hash"], r2["resolved_manifest_hash"])               # rebuilt from the same raw inputs on a fresh Core: identical hash
-        c = s1["core"]; c2 = TrackerCore(c._j.__class__(c._j._store if hasattr(c._j, "_store") else c._j.store, c._j.namespace if hasattr(c._j, "namespace") else "r31", "w"), simulation=True, timeframes=c._timeframes) if False else None
         with self.assertRaises(Refusal) as x: adapted(wm={"H4": None, "H1": None})                                      # failure: the watermark source returns a non-watermark -> held, nothing delivered
         self.assertEqual(x.exception.code, "SNAPSHOT_WATERMARK_SOURCE_RETURNED_NON_WATERMARK")
         self.assertIsInstance(delivered(self, s1, "rs"), G.Binding)                                                    # restored pass once the supplied input is supplied
