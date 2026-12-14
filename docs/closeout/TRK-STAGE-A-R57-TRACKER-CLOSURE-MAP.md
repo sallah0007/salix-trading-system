@@ -31,7 +31,7 @@ B21 retains the R60 evidence and adds warm parent retry, nested publication and 
 
 ## 2. How to read the table (separate columns, no mutually exclusive class)
 | Column | Meaning | Not meant |
-|---|---|---|
+|---|---|---|---|---|---|---|---|---|
 | FINISH-TRACE disposition | the current per-row disposition recorded by FINISH-TRACE at its pinned blob (VERIFIED_AT_SCOPE, FIXED_THIS_PASS, BLOCKED_EXTERNAL, MANAGER_OR_OWNER_ACT, OPEN_SEMANTIC_GAPS_PORTS_ONLY, SOURCE_DEFERRED_DECISION_REQUIRED) | acceptance; VERIFIED_AT_SCOPE is not closure |
 | Candidate subparts | `YES` code and tests exist at the row's own scope; `PORTS_ONLY` implemented ports and synthetic doubles only (**not** the missing scheduler, resolver or policy behind them); `CANDIDATE_ONLY` a candidate subpart exists but FINISH-TRACE holds the row on a decision, act or input; `UNPOINTED` the queue records no pointer (D12); `NONE` no code | qualified, wired to a production caller, or accepted |
 | Holds (S, O, M, W) | S source or Spec decision missing; O operational instance, provider or qualification; M Manager recording, assurance or derivation; W Owner appointment or policy. **A row may carry several** | a decision about any hold |
@@ -48,8 +48,8 @@ Implemented and held categories **overlap by design**: a row can be `YES` for it
 - **Inventory and pointer evidence versus governed closure.** Every count above is **inventory and pointer evidence**: it counts rows of the 62-row inventory by what the pointers and FINISH-TRACE show, and is not a count of finished work. `YES` means code and tests exist **at the row's own candidate or replica scope**; `PORTS_ONLY` means implemented ports and synthetic doubles, **not** completion of the missing scheduler, resolver or policy. **No row of the 62 is governed-closed by this document**: governed closure needs the holds cleared and the Manager acts below, and no document, merge or hosted result confers it.
 
 ## 4. Corrections to the previous map (each reconciled once against FINISH-TRACE and HEAD)
-| Row | Previous map | Reconciled |
-|---|---|---|
+| Row | FINISH-TRACE disposition | Candidate subparts | Code at HEAD | Tests at HEAD | Holds | Missing input or decision | Role | Next dependency |
+|---|---|---|---|---|---|---|---|---|
 | B04 | FIXED_THIS_PASS | YES | stage_a/tracker/quant_intake_adapter.py | tests/trk_stage_a/test_r57_b04_admission_battery.py | S | Spec approval of the battery content as normative (R54_DECISION_PACK is a Coder proposal, not adopted) | Spec function | S3-4 |
 | B08 | FIXED_THIS_PASS | YES | stage_a/tracker/duplicate_advisory.py | tests/trk_stage_a/test_r57_d16_b08.py | S | detector policy home; what hashes into the exact governed identity beyond the supplied subject; semantic similarity stays NOT_IMPLEMENTED_ADVISORY_ONLY | Research/Registry function | S3-4 |
 | D16 | FIXED_THIS_PASS | YES | stage_a/gateway/settlement_certification.py | tests/trk_stage_a/test_r57_d16_b08.py; tests/trk_stage_a/test_r57_d16_gateway_certified.py | O M W | measured SETTLEMENT_DELAY, certified maximum visibility lag, unit, clock domain, certifier/evidence reference; no production caller wires either policy form | Manager/Owner with the Time function | S3-5 |
@@ -127,7 +127,7 @@ The CSV also records two rows' own cautions: D1 (install point recorded by the M
 ## 6. Step 2 / Registry items outside the 62 rows
 "Official" means the Registry as governed by its frozen sources; **the candidate pipeline and replica are not that**. Columns follow section 2 (candidate subparts and holds are separate).
 | Item | Candidate subparts | Pointers at HEAD | Holds | Missing input or decision | Next dependency |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|
 | R7 s1-6 lifecycle invariants in the isolated replica | YES (replica scope; R7 s9 is classification, not permission) | `tracker_component/claims.py`, `lifecycle.py`, `projection.py`; `test_r57_ws1_lifecycle_sweep.py`, `mutation_sweep_r57_ws1.py`, `test_r57_terminal_order_semantics.py`; `TRK-STAGE-A-R57-COMPLETION-PASS.md` | none for the replica | official behaviour needs the sources of section 8 | - |
 | D-A interpretation (i): acceptance/reuse carries the consumed-claim consequence with the exact canonical result reference | recorded by the Manager (2026-12-11) | `TRK-STAGE-A-R57-FINAL-DISPOSITION-CONSUME-DECISION-PACKET.md`, `CONSUMED-CONSEQUENCE-PROPOSAL.md` (shape superseded) | none | none | - |
 | D-E: `authorizes` reads false for an audit-only (accepted) or review-paused order | YES | `tracker_component/claims.py`; `test_r57_terminal_order_semantics.py`, `test_r57_consume_reference_characterization.py` | none | none | - |
@@ -158,7 +158,7 @@ The CSV also records two rows' own cautions: D1 (install point recorded by the M
 The dependency-ordered plan, the deduplicated decision register (D-1 to D-16, with the external and Manager acts) and the proposed segments are in `TRK-STAGE-A-R57-TRACKER-COMPLETION-PLAN.md`; this table stays the row-level inventory.
 A proposal is **not** a source decision: a row is "(b) source-adjudicable" only where a reviewed source text decides the point and the Manager would be adjudicating a reading, not choosing policy. Source locations are cited by Drive ID and section and paraphrased.
 | Class | Item | Rows | Concrete recommended wording or action | Source location | Decider |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|
 | (a) code within existing authority | **[SUPERSEDED 13 Dec as a blanket claim: see the register, sections 7.4 and 7.6; genuine source/decision dependencies below are retained]** **none unblocked.** The remaining-work map finds no source-supported Stage A code left without inventing policy. Registry Batch 1 (section 9) **was authorized by the Manager at the revision 8 decision as an isolated, non-authoritative synthetic candidate and is implemented at that scope** (the earlier "not authorized, do not start" wording is superseded); Batch 2, D-B/D-C coupling and the SPENT relabel are **not** authorized and stay held | candidate maintenance and review corrections only; every further code step is a named segment in `TRK-STAGE-A-R57-TRACKER-COMPLETION-PLAN.md` section 5, each needing a specific release | `TRK-STAGE-A-R57-REMAINING-WORK-MAP.md` section (a) | - |
 | (a) | separated-handler missing order/subject | C-1 limit | stays a **named boundary**; no replica recovery protocol and no relaxed check | spec 3.3a, `test_r57_recovery_replay_controls.py` | Manager |
 | (b) source-adjudicable | official NEW/REUSE is one conditional effect or it refuses | Registry package | record: "an official identity-issuing or reuse effect must evaluate its mutable dependencies at one linearization point or refuse; a two-step spend-then-accept is not an official effect" (the candidate ownership and atomicity contract, which corrects the earlier "append that names expected heads", is spec 2.2 and plan D-1) | R7 `17s4MY6_7gPX4KmTqdDqLq4zkFEPYTYPi` s2 (mutable dependencies HEAD-ordered or atomically fenced, otherwise dependent effects refuse) | Manager |
