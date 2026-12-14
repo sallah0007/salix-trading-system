@@ -19,6 +19,24 @@ def _dec(b, code):
     except Exception: raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
     if not isinstance(o, dict): raise Refusal(code, code="DURABLE_ISSUE_RECORD_CORRUPT")
     return o
+def _record_map(rows):
+    """Decode a list of feature keys without losing duplicates or type distinctions."""
+    if type(rows) is not list:
+        raise ValueError("expected feature rows")
+    result = {}
+    for row in rows:
+        if type(row) is not list or len(row) != 3:
+            raise ValueError("invalid feature row")
+        feature, version, value = row
+        if type(feature) is not str or not feature or type(version) is not int or type(value) is not str or not value:
+            raise ValueError("invalid feature row")
+        key = (feature, version)
+        if key in result:
+            raise ValueError("duplicate feature key")
+        result[key] = value
+    return result
+
+
 def _exact_subs(keys, sub_ids):
     """R59: the sub-request map names the manifest's features by their EXACT key types and maps them to exact str ids: (feature, True) / (feature, 1.0) is not (feature, 1) (Python's `==` and hash accept both, the persisted record and the readback do not)."""
     if type(sub_ids) is not dict or len(sub_ids) != len(keys): return False
@@ -156,11 +174,20 @@ class ResponseIssuer:
         out = set()
         for subs in self._durable_membership().values(): out.update(subs)
         return frozenset(out)
-    def _durable_membership(self):
+    def _durable_membership(self, recovering=None):
         """R60: {parent request id -> frozenset of its sub request ids} over EVERY durable `issue/package/*` record, each validated as in `issued_sub_request_ids` (malformed => DURABLE_ISSUE_RECORD_CORRUPT). A store that cannot be listed or read is a HOLD (`RESPONSE_ISSUE_DURABLE_MEMBERSHIP_UNAVAILABLE_HELD`), never an empty membership."""
         if self._dur is None: raise Refusal("durable", code="RESPONSE_ISSUE_DURABLE_STORE_NOT_SUPPLIED_HELD")
         out = {}
-        try: ks = list(self._dur.list_prefix("issue/package/"))
+        prefix = "issue/package/"
+        try:
+            listed = self._dur.list_prefix(prefix)
+            if type(listed) is not list:
+                raise ValueError("expected ObjectStore list")
+            ks = listed.copy()
+            if any(type(key) is not str or not key.startswith(prefix) or key == prefix for key in ks):
+                raise ValueError("invalid issue key")
+            if len(set(ks)) != len(ks):
+                raise ValueError("duplicate issue key")
         except Refusal: raise
         except Exception as e: raise Refusal(type(e).__name__, code="RESPONSE_ISSUE_DURABLE_MEMBERSHIP_UNAVAILABLE_HELD") from e
         for k in ks:
@@ -182,21 +209,37 @@ class ResponseIssuer:
                 out[rid] = frozenset(e[2] for e in subs)
             except Refusal: raise
             except Exception: raise Refusal(k, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        # A listing cannot prove the absence of an unknown record. It must
+        # at least agree with every record already observed by this issuer.
+        known = {pid: frozenset(st[3].values()) for pid, st in self._issued.copy().items()}
+        if recovering is not None:
+            pid, children = recovering
+            if out.get(pid) != children:
+                raise Refusal(pid, code="RESPONSE_ISSUE_DURABLE_MEMBERSHIP_UNAVAILABLE_HELD")
+        for pid, children in known.items():
+            if out.get(pid) != children:
+                raise Refusal(pid, code="RESPONSE_ISSUE_DURABLE_MEMBERSHIP_UNAVAILABLE_HELD")
         return out
-    def _owners(self, ids):
+
+    def _owners(self, ids, recovering=None):
         """R60: for each id, the set of issued PARENTS that own it as their own id or as a sub-request id, from THREE sources: this issuer's cache, the registry's sub binding and (when a durable store is supplied) every durable record. Without a durable store the answer is process-local only (named limit)."""
         own = {x: set() for x in ids}
         def add(pid, subs):
             for x in ({pid} | set(subs)) & own.keys(): own[x].add(pid)
-        for pid, st in tuple(self._issued.items()): add(pid, st[3].values())      # R61: snapshots, never the live dictionaries (a concurrent bind_sub / issue must not raise an untyped RuntimeError)
-        for sid, pid in self._r.parent_bindings().items():
-            if sid in own: own[sid].add(pid)
+        for pid, st in self._issued.copy().items(): add(pid, st[3].values())
+        with self._r._roles:
+            for sid in own:
+                if sid in self._r._m:
+                    own[sid].add(sid)
+                if sid in self._r._parent:
+                    own[sid].add(self._r._parent[sid])
         if self._dur is not None:
-            for pid, subs in self._durable_membership().items(): add(pid, subs)
+            for pid, subs in self._durable_membership(recovering).items(): add(pid, subs)
         return own
-    def _check_ownership(self, request_id, sub_ids):
+    def _check_ownership(self, request_id, sub_ids, *, recovering=False):
         """R60: every id this parent uses (its own and each sub) must be owned by NO other parent, in the cache, the registry binding or any durable record, BEFORE a package, durable record or consumer effect."""
-        own = self._owners({request_id} | set(sub_ids))
+        children = frozenset(sub_ids)
+        own = self._owners({request_id} | children, (request_id, children) if recovering else None)
         for x, ps in own.items():
             if ps - {request_id}: raise Refusal(str(x), code="CONSUMER_RESPONSE_SUB_REQUEST_IN_MORE_THAN_ONE_PARENT")
     def bound_to(self, gateway):
@@ -361,7 +404,7 @@ class ResponseIssuer:
             if isinstance(o, G.Binding):
                 dh = _hex(o.delivered_feature_hash)
                 if not dh: raise Refusal(repr(k), code="RESPONSE_ISSUE_DELIVERED_HASH_MISSING")
-                if self._r._fk(o.entry) != k: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_IS_NOT_THE_REQUESTED_FEATURE")
+                if not exact_equal(self._r._fk(o.entry), k): raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_IS_NOT_THE_REQUESTED_FEATURE")
                 feats.append((k[0], k[1], self._formula(o.entry), self._s(k[0], k[1]))); pins[k] = o; dhs[k] = dh; ents.append((k, o.entry))
             elif isinstance(o, G.NonDeliveryResolution):
                 if not o.reason: raise Refusal(repr(k), code="RESPONSE_ISSUE_OMISSION_REASON_MISSING")
@@ -409,11 +452,14 @@ class ResponseIssuer:
             check = rec.pop("check"); body_ok = check == self._h(rec)
             if not body_ok or rec["request_id"] != request_id: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
             m = _manifest_dec(rec["manifest"]); pkg = CR.ResponsePackage(**{k: _t(v) for k, v in rec["package"].items()})
-            subs = {(a, b): c for a, b, c in rec["sub_ids"]}; dhs = {(a, b): c for a, b, c in rec["delivered"]}
+            subs = _record_map(rec["sub_ids"])
+            dhs = _record_map(rec["delivered"])
+            if set(dhs) != {f[:2] for f in pkg.features}:
+                raise ValueError("delivery population")
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
         self._need_full(m, request_id); m.validate(label_access_classes=self._la, missingness_behaviors=self._mb, require_full=self._full(m), raw_semantic_kinds=self._fs.raw_semantic_kinds if self._full(m) else None)
-        self._check_ownership(request_id, subs.values())      # R60: a recovered record whose ids are ALSO owned by another parent (a pre-existing conflict in the durable history) is refused before any registry/issued effect
+        self._check_ownership(request_id, subs.values(), recovering=True)      # R60: a recovered record whose ids are ALSO owned by another parent (a pre-existing conflict in the durable history) is refused before any registry/issued effect
         pins = {}
         for k, sub in subs.items():
             o = self._outcome(sub, m.consumer)
@@ -429,7 +475,7 @@ class ResponseIssuer:
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
-        self._r.register(request_id, m)                                                  # last step: refuses on a conflicting ALREADY registered manifest (never overwritten)
+        self._r._register_roles(request_id, m, subs.values())
         if _ed is not None: self._era_disc[request_id] = _copy.deepcopy(_ed)
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
     def retrieve_committed(self, request_id):
@@ -442,7 +488,10 @@ class ResponseIssuer:
             check = rec.pop("check")
             if check != self._h(rec) or rec["request_id"] != request_id: raise ValueError
             m = _manifest_dec(rec["manifest"]); pkg = CR.ResponsePackage(**{k: _t(v) for k, v in rec["package"].items()})
-            subs = {(a, b): c for a, b, c in rec["sub_ids"]}; keys = {tuple(e[:2]) for e in m.features}
+            subs = _record_map(rec["sub_ids"])
+            if set(_record_map(rec["delivered"])) != {f[:2] for f in pkg.features}:
+                raise ValueError("delivery population")
+            keys = {tuple(e[:2]) for e in m.features}
             if pkg.package_hash != self._h(self._c(pkg)) or (pkg.request_policy, pkg.instrument, tuple(sorted(pkg.timeframes))) != (m.policy, m.instrument, tuple(sorted(m.timeframes))): raise ValueError
             if {tuple(e[:2]) for e in pkg.features} | {tuple(e[:2]) for e in pkg.omissions} != keys or set(subs) != keys: raise ValueError
             mk = rec.get("governed_resolver_policy")

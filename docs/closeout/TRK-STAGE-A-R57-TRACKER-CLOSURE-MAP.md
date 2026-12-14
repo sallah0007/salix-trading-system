@@ -13,7 +13,13 @@ DERIVATION  = CODER_AUTHORED_READING of those documents; pointer existence CODER
 LIMITS      = No governing source was re-opened this pass and no Drive access was used. The candidate pipeline is a replica, not an official Registry implementation. R06 stays coder-reported (its original-bytes test is a CI skip). The previous 19/16/13/7/4/2/1 totals were queue classifications only and are NOT independently established present closure.
 ```
 
-## 14 December 2026 draft request-correlation evidence
+## 14 December 2026 recovery follow-up on draft #413
+
+The active receipt covers runtime 82bb1981041cc43e16d4fe07c857f14b740df771. The 93 pointed files yielded 1,744 distinct cases, 1,743 passes and one skip for the R06 originals. The 223 extra passed subtests remain unattributed. The Manager verified the raw reports against the test blobs and runtime digest using the same selective checkout method and release versions described below. Historical reports remain available at commit d0c8cb9edfb9f8d44911789209409b08b16f6e3d.
+
+B21 now checks restoration of child roles with the original parent, direct-child conflicts at FW and ML callers, malformed listings and typed delivery evidence. A list missing a known record holds recovery or reuse. A provider that omits an unknown record is still outside the guarantee. Cold window resolution before recovery, provider qualification and cross-process serialization remain separate limits. The patch author has exercised these synthetic paths. Independent review is pending. No row disposition or hold changed.
+
+## Superseded 14 December 2026 draft request-correlation evidence
 
 The Manager ran the 93 test files pointed to by this map on runtime commit `444886e5934299855bfcbb9855dbf2c522b64377`. The raw collection and JUnit report under `tools/evidence/r57_row_receipts_13dec.*` match the command, runtime digest and test blobs in `tools/r57_row_receipts_13dec.json`. The filenames retain their original dates. Of 1,735 distinct cases, 1,734 passed and the R06 originals case skipped. The suite reported 223 further passed subtests without individual case records. Counts overlap across rows. The run used a selective Git checkout, CPython 3.12.16 and pytest 9.1.1 from release sources with version metadata supplied from release tags. This is implementation evidence from the patch author. Independent review and integrated testing remain open.
 
