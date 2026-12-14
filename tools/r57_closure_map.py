@@ -184,6 +184,10 @@ EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r86_feed.py")
 EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r86_recording_integrity.py")
 EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r86_calc_controls.py"])
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r86_c1_real_core.py")
+# R87: durable authority + restore factory + journal chain + pure read/resume + connected FW->ML consume + C1 four-route controls (SIM, opt-in; no runtime adoption)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_authority.py", "stage_a/candidate_s3a/sim_restore.py", "tests/trk_stage_a/test_r87_restore_factory.py", "tests/trk_stage_a/test_r87_journal_chain.py", "tests/trk_stage_a/test_r87_authority.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r87_feed_resume.py", "tests/trk_stage_a/test_r87_fw_ml_connected.py", "tests/trk_stage_a/test_r87_feed_matrix.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r87_c1_four_routes.py")
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
