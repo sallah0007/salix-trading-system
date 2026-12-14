@@ -93,7 +93,22 @@ def certify_typed_manifest(typed_hash, manifest, ports):
             bound = [getattr(x, "manifest_hash", None) for x in (a, b)]
             if any(x is None for x in bound): put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", HELD, "IMPLEMENTATION_NOT_DECLARED_BOUND_TO_A_MANIFEST_HASH")
             elif any(type(x) is not str or x != typed_hash for x in bound): put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", FAIL, "IMPLEMENTATION_BOUND_TO_ANOTHER_MANIFEST")        # 'same frozen manifest/programs/inputs'
-            else: s, w = golden_vector_gate(vec, a, b); put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", s, ";".join(w))
+            else:
+                ca, cb = getattr(a, "__code__", None), getattr(b, "__code__", None); moved = []
+                if not callable(a) or not callable(b) or a is b or ca is None or cb is None or ca is cb: s, w = golden_vector_gate(vec, a, b)      # the gate's own HELD for non-distinct / missing implementations, unchanged
+                else:
+                    def _still():      # R85: the binding is checked at EVERY actual invocation (before and after), never only once at the start: an implementation whose binding is changed by the other (or by itself) while the gate runs is not bound to this manifest
+                        for x in (a, b):
+                            if type(getattr(x, "manifest_hash", None)) is not str or x.manifest_hash != typed_hash: moved.append(1)
+                    def ga(i):
+                        _still(); r = a(i); _still(); return r
+                    def gb(i):
+                        _still(); r = b(i); _still(); return r
+                    s, w = golden_vector_gate(vec, ga, gb)
+                    if moved: s, w = FAIL, list(w) + ["IMPLEMENTATION_BINDING_CHANGED_DURING_CALLS"]
+                    _still()
+                    if moved and s != FAIL: s, w = FAIL, list(w) + ["IMPLEMENTATION_BINDING_CHANGED_DURING_CALLS"]
+                put("GOLDEN_VECTORS_TWO_IMPLEMENTATIONS_BIT_EXACT", s, ";".join(w))
     status = FAIL if any(c[1] == FAIL for c in ck) else HELD if any(c[1] == HELD for c in ck) else PASS
     h = domain_hash(DOMAIN, canonical_bytes({"typed_manifest_hash": typed_hash, "status": status, "checks": [list(c) for c in ck]}))
     return TypedCertification(status, tuple(ck), typed_hash, h)
