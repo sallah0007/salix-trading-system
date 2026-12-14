@@ -1,0 +1,9 @@
+E       AssertionError: <re.Match object; span=(9876, 9882), match='closes'> is not None : []
+
+tests/trk_stage_a/test_r63_decision_packet.py:77: AssertionError
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r63_decision_packet.py::R66Tokens::test_contradictory_no_hold_plus_a_lane
+FAILED tests/trk_stage_a/test_r63_decision_packet.py::R66Tokens::test_doubled_lane_token
+FAILED tests/trk_stage_a/test_r63_decision_packet.py::R66Tokens::test_repeated_no_hold_token
+FAILED tests/trk_stage_a/test_r63_decision_packet.py::R66NoAutomaticClosure::test_no_group_text_or_document_claims_that_a_decision_closes_rows
+4 failed, 20 passed in 0.18s

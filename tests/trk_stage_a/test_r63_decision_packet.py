@@ -56,4 +56,24 @@ class Mutations(unittest.TestCase):
     def test_kind_counts_and_parts_are_what_the_document_says(self):
         import collections; c = collections.Counter(g["kind"] for g in P.GROUPS); self.assertEqual((c["SPEC"], c["MANAGER"], c["OWNER"], c["EXTERNAL"]), (14, 2, 1, 1)); self.assertEqual(len(P.GROUPS), 18)
         t = P.render(); self.assertIn("| SPEC | 14 |", t); self.assertIn("| MANAGER | 2 |", t); self.assertIn("does NOT close a row", t); self.assertIn("whole-Drive currentness is not claimed", t)
+class R66Tokens(unittest.TestCase):
+    """R66: lane TOKENS are checked before any set conversion. Reproduced on R65: D8 `NO_HOLD_RECORDED+SOURCE_OR_SPEC_DECISION`, a doubled Spec lane and a repeated B05 no-hold token all returned []."""
+    def edit(self, row, lanes): return [dict(r, lanes_13dec=lanes) if r["row"] == row else r for r in P.load()]
+    def has(self, prefix, rows): self.assertTrue(any(p.startswith(prefix) for p in P.check(rows=rows)), (prefix, P.check(rows=rows)[:4]))
+    def test_contradictory_no_hold_plus_a_lane(self):
+        lanes = [r["lanes_13dec"] for r in P.load() if r["row"] == "D8"][0]; self.assertNotIn("NO_HOLD_RECORDED", lanes)
+        self.has("LANE_CONTRADICTORY D8", self.edit("D8", "NO_HOLD_RECORDED+" + lanes)); self.has("LANE_CONTRADICTORY D8", self.edit("D8", lanes + "+NO_HOLD_RECORDED"))
+    def test_doubled_lane_token(self):
+        l = [r["lanes_13dec"] for r in P.load() if r["row"] == "B01"][0]; first = l.split("+")[0]
+        self.has("LANE_TOKEN_REPEATED B01", self.edit("B01", l + "+" + first)); self.has("LANE_TOKEN_REPEATED B01", self.edit("B01", "SOURCE_OR_SPEC_DECISION+SOURCE_OR_SPEC_DECISION"))
+    def test_repeated_no_hold_token(self):
+        self.assertEqual([r["lanes_13dec"] for r in P.load() if r["row"] == "B05"], ["NO_HOLD_RECORDED"]); self.has("LANE_TOKEN_REPEATED B05", self.edit("B05", "NO_HOLD_RECORDED+NO_HOLD_RECORDED"))
+    def test_empty_and_unknown_tokens_and_the_clean_map_stays_clean(self):
+        self.has("LANE_UNKNOWN B01", self.edit("B01", "")); self.has("LANE_UNKNOWN B01", self.edit("B01", "SOURCE_OR_SPEC_DECISION++OWNER_POLICY_OR_APPOINTMENT")); self.assertEqual(P.check(), [])
+class R66NoAutomaticClosure(unittest.TestCase):
+    def test_no_group_text_or_document_claims_that_a_decision_closes_rows(self):
+        import re
+        txt = P.render().replace("does NOT close a row", "")
+        self.assertIsNone(re.search(r"\bcloses\b|\bcloses?\s+(four|three|two|all|the)\s+rows\b|\bresolves\s+(the\s+)?rows\b", txt, re.I), re.findall(r".{40}\bcloses\b.{30}", txt))
+        d = {g["id"]: g for g in P.GROUPS}["DG-01"]; self.assertNotIn("Either closes", d["rec"]); self.assertIn("before it can be closed", d["rec"])
 if __name__ == "__main__": unittest.main()

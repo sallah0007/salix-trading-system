@@ -92,7 +92,7 @@ A map label proves neither a gap nor readiness. Each row below names its code an
 - **Independently answerable parts (4):** numeric ENUM codes; REF_TYPE table; opcode and capability-class codes; program byte grammar
 - **Affected rows:** B06, B07, D3, TR-01
 - **What the code does meanwhile:** `stage_a/schema/candidate_code_tables.py` carries PROVISIONAL tables; production binding refuses (README non-conformant notice).
-- **Recommendation (Coder finding):** Adopt the candidate tables as version 1, append-only, by one recorded Spec decision with its golden vectors; or supply the real tables. Either closes four rows.
+- **Recommendation (Coder finding):** Adopt the candidate tables as version 1, append-only, by one recorded Spec decision with its golden vectors; or supply the real tables. Either would supply the input for B06, B07, D3 and TR-01; each row still needs its own binding, caller, tests and regenerated map evidence before it can be closed.
 - **Would unblock:** Binding candidate_code_tables to the typed-program path (B06/B07/D3/TR-01) without changing hashes later.
 
 ### DG-02 (SPEC; SUPPLIED_PARTIAL)

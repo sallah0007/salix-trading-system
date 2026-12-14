@@ -28,7 +28,7 @@ GROUPS = (
          question="Which numeric ENUM / REF_TYPE / opcode / capability-class codes and which program byte grammar are normative for Annex-conformant objects?",
          source="BP section 5.2 ProgramArtifact names PROGRAM_CAPABILITY_CLASS and OPCODE_SET_USED and requires independent opcode extraction with exact equality; the Composer/Registry review text requires append-only enum codes. No numeric value, REF_TYPE table or byte grammar found (REF_TYPE 0, byte grammar 0, type tag 0, tag assignment 0, numeric assignment 0 across BP/MX/CR/HO/D22/QC/RG). R64 direct reading: TA section I defines ENUM and REF_TYPE only as a 'closed numeric code under schema version' (UINT16 big-endian) with no assignment; BP12 section 29.8 and TA V1.1 list the SQE_OPSET_V1_1 operators by NAME only (admitted scalar, comparison/control, elementwise, FIXED_SUM/FIXED_DOT; LOG/EXP/POW not admitted). The names are implemented as reference semantics (`composer/expression/sqe_opset.py`, `opcodes.py`); the numeric table is the missing input.",
          now="`stage_a/schema/candidate_code_tables.py` carries PROVISIONAL tables; production binding refuses (README non-conformant notice).",
-         rec="Adopt the candidate tables as version 1, append-only, by one recorded Spec decision with its golden vectors; or supply the real tables. Either closes four rows.",
+         rec="Adopt the candidate tables as version 1, append-only, by one recorded Spec decision with its golden vectors; or supply the real tables. Either would supply the input for B06, B07, D3 and TR-01; each row still needs its own binding, caller, tests and regenerated map evidence before it can be closed.",
          unblocks="Binding candidate_code_tables to the typed-program path (B06/B07/D3/TR-01) without changing hashes later."),
     dict(id="DG-02", owner='Schema/Spec owner decides; Manager records', parts=('observation layout', 'FINAL_RESOLUTION layout', 'PACKAGE layout', 'Event/Context layout'), kind="SPEC", status="SUPPLIED_PARTIAL", rows=("B01", "D13", "TR-03", "TR-12"),
          question="What are the byte layouts for the Gateway-side observation, FINAL_RESOLUTION, PACKAGE, Event and Context objects (the D13 layouts; the Annex primitives and quant-object hash orders are supplied)?",
@@ -129,6 +129,13 @@ def check(rows=None, groups=GROUPS, no_input=NO_INPUT, queue=None):
     if len(set(queue)) != len(queue): bad.append("QUEUE_DUPLICATE_ROWS")
     if set(mids) != set(queue): bad.append("MAP_NOT_THE_QUEUE missing=%s extra=%s" % (sorted(set(queue) - set(mids)), sorted(set(mids) - set(queue))))
     ids = {r["row"]: r for r in rows}
+    toks = {}          # R66: lane TOKENS are validated BEFORE any set conversion (a doubled or contradictory label must not collapse into a valid-looking set)
+    for x, r in ids.items():
+        t = r["lanes_13dec"].split("+")
+        if not all(l in LANE_SET for l in t): bad.append("LANE_UNKNOWN %s %s" % (x, sorted({l for l in t if l not in LANE_SET}))); continue
+        if len(set(t)) != len(t): bad.append("LANE_TOKEN_REPEATED %s %s" % (x, r["lanes_13dec"])); continue
+        if "NO_HOLD_RECORDED" in t and len(t) != 1: bad.append("LANE_CONTRADICTORY %s %s" % (x, r["lanes_13dec"])); continue
+        toks[x] = t
     gids = [g.get("id") for g in groups]
     if len(set(gids)) != len(gids) or not all(type(x) is str and x for x in gids): bad.append("GROUP_IDS_NOT_UNIQUE_STRINGS")
     if type(no_input) is not tuple or len(set(no_input)) != len(no_input) or not all(type(x) is str for x in no_input): bad.append("NO_INPUT_MALFORMED")
@@ -146,15 +153,15 @@ def check(rows=None, groups=GROUPS, no_input=NO_INPUT, queue=None):
         for x in dict.fromkeys(rr):
             if x not in ids: bad.append("UNKNOWN_ROW %s in %s" % (x, gid)); continue
             seen[x].append(g)
-            if g.get("kind") in KIND_LANE and KIND_LANE[g["kind"]] not in ids[x]["lanes_13dec"].split("+"): bad.append("UNJUSTIFIED_MEMBERSHIP %s in %s (%s)" % (x, gid, g["kind"]))
+            if g.get("kind") in KIND_LANE and KIND_LANE[g["kind"]] not in toks.get(x, ids[x]["lanes_13dec"].split("+")): bad.append("UNJUSTIFIED_MEMBERSHIP %s in %s (%s)" % (x, gid, g["kind"]))
     for x in no_input:
         if x not in ids: bad.append("UNKNOWN_ROW %s in NO_INPUT" % x)
         if x in seen: bad.append("NO_INPUT_ROW_ALSO_GROUPED %s" % x)
-    exact_no_input = {x for x, r in ids.items() if set(r["lanes_13dec"].split("+")) == {"NO_HOLD_RECORDED"}}
+    exact_no_input = {x for x, t in toks.items() if t == ["NO_HOLD_RECORDED"]}
     if set(no_input) != exact_no_input: bad.append("NO_INPUT_SET_DIFFERS_FROM_MAP expected=%s got=%s" % (sorted(exact_no_input), sorted(no_input)))
     for x, r in ids.items():
-        lanes = set(r["lanes_13dec"].split("+"))
-        if not lanes <= LANE_SET: bad.append("LANE_UNKNOWN %s %s" % (x, sorted(lanes - LANE_SET)))
+        if x not in toks: continue          # already reported above
+        lanes = set(toks[x])
         if x in no_input: continue
         if x not in seen: bad.append("ROW_NOT_ACCOUNTED %s" % x); continue
         kinds = {KIND_LANE[g["kind"]] for g in seen[x] if g.get("kind") in KIND_LANE}
