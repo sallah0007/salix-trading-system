@@ -28,7 +28,7 @@ def accept_build_start(claims, order_id, build_request: dict) -> dict:
             continue
         if k not in build_request: raise Refusal(k, code="COMPOSER_BUILD_OMITS_ORDER_CONSTRAINT")
         if not _same(build_request[k], cons[k]): raise Refusal(k, code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")
-    if "REQUEST_SCHEMA_VERSION" in cons:                                   # R81 F03: the schema version the order PINNED at creation. Compared only when the order bound it (a legacy order that never stored it creates no key) and only when the build request RESTATES it (existing build requests that do not restate it are unchanged: it is not in BUILD_BOUND); a contradicting restatement is refused before any effect
+    if "REQUEST_SCHEMA_VERSION" in cons:       # R81 F03: schema version pinned by the order at creation; compared only when the order bound it and the build input restates it (legacy orders unchanged)
         if "REQUEST_SCHEMA_VERSION" in build_request and not _same(build_request["REQUEST_SCHEMA_VERSION"], cons["REQUEST_SCHEMA_VERSION"]): raise Refusal("REQUEST_SCHEMA_VERSION", code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")
     stored = sorted(k for k in cons if local_family(k))                    # the actual APPLICABLE local contract, in whatever plain / FW_LOCAL: / ML_LOCAL: shape it was stored
     for k in stored:

@@ -23,8 +23,8 @@ Three kinds of unfinished work are kept apart: **(1) implementation** (code a Co
 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | 4 |
 | NO_EVIDENCE | 9 |
 | OUT_OF_GRAPH_ONLY | 1 |
-| RUNTIME_ENTRY_CALL_SITE | 14 |
-| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 13 |
+| RUNTIME_ENTRY_CALL_SITE | 13 |
+| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 14 |
 
 ## Rows in the Manager assurance/recording lane or with no hold recorded
 
@@ -48,7 +48,7 @@ Includes shared responsibilities. The table abbreviates the dependencies recorde
 | A07-2 | MANAGER_ASSURANCE_OR_RECORDING | DOCUMENTARY_PLUS_CANDIDATE_TOOL | INPUT/DECISION: governed R06 reconciliation and readback; V03 candidate conflicts with the Owner staffing direction; candidate not adopted &#124; WIRING: d... |
 | A07-4 | MANAGER_ASSURANCE_OR_RECORDING | NO_EVIDENCE | INPUT/DECISION: QC34 ALERT(HOLD) decision &#124; WIRING: no code pointer exists, so there is nothing to wire |
 | TR-02 | MANAGER_ASSURANCE_OR_RECORDING+OWNER_POLICY_OR_APPOINTMENT | RUNTIME_ENTRY_CALL_SITE | INPUT/DECISION: D1/D2 admission &#124; WIRING: a static call site under an entry that production does not bind (PRODUCTION_BINDING) |
-| TR-05 | MANAGER_ASSURANCE_OR_RECORDING | RUNTIME_ENTRY_CALL_SITE | INPUT/DECISION: Composer producer (later); package/report and seven-field admission upstream not re-read &#124; WIRING: a static call site under an entry t... |
+| TR-05 | MANAGER_ASSURANCE_OR_RECORDING | RUNTIME_ENTRY_CALL_SITE_PARTIAL | INPUT/DECISION: Composer producer (later); package/report and seven-field admission upstream not re-read &#124; WIRING: some modules have a static call sit... |
 | TR-09 | MANAGER_ASSURANCE_OR_RECORDING | RUNTIME_ENTRY_CALL_SITE_PARTIAL | INPUT/DECISION: Parent V1.2 s3 independence review &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | TR-10 | NO_HOLD_RECORDED | RUNTIME_ENTRY_CALL_SITE_PARTIAL | INPUT/DECISION: none (mapping recorded) &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | TR-15 | NO_HOLD_RECORDED | RUNTIME_ENTRY_CALL_SITE | INPUT/DECISION: none: no cross-instrument consumer exists; confirm LATER &#124; WIRING: a static call site under an entry that production does not bind (PR... |
@@ -97,7 +97,7 @@ This static screen includes partial callers, simulation paths and documentary to
 
 | Row | Caller class | Code paths | Dependency (map text) |
 | --- | --- | --- | --- |
-| B01 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py | INPUT/DECISION: per-object wire layout of the observation (D13); then wire admit_observation into the pipeline &#124; WIRING: every symbol the row names has NO call of that na... |
+| B01 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py ; stage_a/tracker/sim_value_chain.py | INPUT/DECISION: per-object wire layout of the observation (D13); then wire admit_observation into the pipeline &#124; WIRING: every symbol the row names has NO call of that na... |
 | B02 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/core/time_family.py ; stage_a/tracker/snapshot_carrier.py | INPUT/DECISION: watermark source and registry/calendar instance; resolve_and_bind has no caller outside tests &#124; WIRING: some modules have a static call site under an unbo... |
 | B03 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/registry_semantics.py ; stage_a/tracker/snapshot_binding.py ; stage_a/trac... | INPUT/DECISION: seven held snapshot field instances and manifest bytes (carried as explicit held inputs, authoritative=False) &#124; WIRING: some modules have a static call si... |
 | B05 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py ; stage_a/tracker/epoch_reresolution.py | INPUT/DECISION: none outstanding: Owner reservation recorded 8 Dec from frozen Master s6; any irreversible downgrade stays unapproved &#124; WIRING: every symbol the row names... |
@@ -128,6 +128,7 @@ This static screen includes partial callers, simulation paths and documentary to
 | A07-2 | DOCUMENTARY_PLUS_CANDIDATE_TOOL | docs/a07/A07_R44_R06_V240_RECORD.md ; docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md ;... | INPUT/DECISION: governed R06 reconciliation and readback; V03 candidate conflicts with the Owner staffing direction; candidate not adopted &#124; WIRING: documents plus an out... |
 | TR-01 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/composer/expression/__init__.py ; stage_a/composer/expression/artifacts.py ; stage... | INPUT/DECISION: D3 normative bytes &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | TR-04 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/composer/expression/manifest.py ; stage_a/tracker/accepted_manifest.py ; stage_a/t... | INPUT/DECISION: frozen QuantManifest normative bytes &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
+| TR-05 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/composer/build_gate.py ; stage_a/composer/request_record.py ; stage_a/tracker/buil... | INPUT/DECISION: Composer producer (later); package/report and seven-field admission upstream not re-read &#124; WIRING: some modules have a static call site under an unbound e... |
 | TR-06 | INJECTED_UNBOUND | stage_a/tracker/pipeline.py ; stage_a/tracker/request_classification_source.py | INPUT/DECISION: source-owned mapping from a governed request to its classification; the supplied port is unqualified &#124; WIRING: a port/opt-in constructor exists and no non... |
 | TR-08 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/health/__init__.py ; stage_a/health/adapters.py ; stage_a/health/b0_producer.py ; ... | INPUT/DECISION: D17/D18 &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
 | TR-09 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/tracker/quant_certification.py ; stage_a/tracker/typed_certification.py ; stage_a/... | INPUT/DECISION: Parent V1.2 s3 independence review &#124; WIRING: some modules have a static call site under an unbound entry; the others have none |
