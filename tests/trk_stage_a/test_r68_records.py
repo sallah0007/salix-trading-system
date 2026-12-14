@@ -66,3 +66,55 @@ def test_spec_keeps_the_required_clauses():
 def test_r67_material_marks_superseded_text():
     t = (DOCS / "TRK-STAGE-A-R67-DECISION-MATERIAL.md").read_text()
     assert "R68 CORRECTION" in t and t.count("SUPERSEDED by R68") == 4
+
+
+# R73: the release-identity tuple must be coherent across its coupled views (drift/consistency only).
+_HEX40 = re.compile(r"\b[0-9a-f]{40}\b")
+_HEX64 = re.compile(r"\b[0-9a-f]{64}\b")
+_R67 = ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998", "b595bdd1")
+
+
+def _sections41(t):
+    cur = t.split("### 4.1 ", 1)[1].split("#### 4.1-H", 1)[0]
+    hist = t.split("#### 4.1-H", 1)[1].split("### 4.2", 1)[0]
+    return cur, hist
+
+
+def _coherence_problems(cur, hist, dg):
+    out = []
+    for v in _R67:
+        if v in cur: out.append("R67 value %s inside the current snapshot" % v)
+    for v in ("7a7522d4", "bbcd84ee", "49227545998"):
+        if v in dg: out.append("R67 value %s inside DG-18.1" % v)
+    if not all(v in hist for v in ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998")):
+        out.append("historical section lost its own tuple")
+    for h in set(_HEX64.findall(dg)) | set(_HEX40.findall(dg)):
+        if h not in cur: out.append("DG-18.1 identity %s is not in the current snapshot" % h[:8])
+    for h in ("41a1b33ba8c44a23678c8b4e42b7e132b6be53bd", "7c83bca52eacc0bc0c264189c23e5abb706675ad", "8f5ee969e79e23361347a6dd3c711ad7838f8091"):
+        if h not in cur or h not in dg: out.append("identity %s must be in both views" % h[:8])
+    for need in ("49252045271", "e30a9d26", "98b02bba", "41d420d3"):
+        if need not in cur or need not in dg: out.append("%s must be in both views" % need)
+    return out
+
+
+def test_release_identity_tuple_is_coherent_across_views():
+    t = (DOCS / "TRK-STAGE-A-R68-MANAGER-RECORDS.md").read_text()
+    cur, hist = _sections41(t)
+    dg = " ".join(str(v) for v in D.REC["DG-18"][0].values())
+    assert _coherence_problems(cur, hist, dg) == []
+    rj = (ROOT / "tools/r57_row_receipts_13dec.json").read_bytes()
+    cand = (ROOT / "tools/evidence/r72_candidate_receipt.json").read_bytes()
+    assert hashlib.sha256(rj).hexdigest() in cur and hashlib.sha256(cand).hexdigest() in cur
+    assert json.loads(rj)["runtime_head"] in cur and json.loads(cand)["head"] in cur
+    assert hashlib.sha256(rj).hexdigest() not in hist
+    # the two receipts stay distinct, each with its own scope statement
+    assert "does not cover the candidate" in cur and "it is not the row receipt" in cur
+
+
+def test_release_identity_coherence_check_can_fail():
+    t = (DOCS / "TRK-STAGE-A-R68-MANAGER-RECORDS.md").read_text()
+    cur, hist = _sections41(t)
+    dg = " ".join(str(v) for v in D.REC["DG-18"][0].values())
+    assert _coherence_problems(cur + " 7a7522d4", hist, dg) != []          # mixed tuple (the R72-L1 defect)
+    assert _coherence_problems(cur, hist, dg + " bbcd84ee") != []          # stale DG-18.1 cell
+    assert _coherence_problems(cur, hist.replace("bbcd84ee", "x"), dg) != []  # historical tuple edited away

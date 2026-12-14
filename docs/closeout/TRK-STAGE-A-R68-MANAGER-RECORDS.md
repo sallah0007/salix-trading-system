@@ -29,16 +29,31 @@ Proposed RECORD 1 (home designation only), alternatives and consequences:
 
 ## 4. DG-18 (P-18a..j): populated records
 
-### 4.1 P-18a release-identity inputs (repository facts at the head named; each is checkable)
+### 4.1 P-18a release-identity inputs: reviewed snapshot of R72 at commit 41a1b33b (fixed, dated 14 December 2026)
+One coherent tuple, every cell read at the same commit. It names inputs only; it is a Coder reading (CODER_AUTHORED_READING for repository facts, CODER_AUTHORED_EXECUTION for the receipts' test runs) and the hosted-run row is the Manager's own raw-log check (R72 review), carried here as a Manager claim. The documentation commit that carries this section is LATER than the commit named and is not named here; it changes the commit and tree but, being documentation only, not the receipts, the code tables or the runtime head. Re-read the tuple at the commit you are citing.
 | Item | Value | How to reproduce |
 |---|---|---|
-| commit | `d7fa352eb07582db2f5b5f8f08b20a82cb562c21` (draft #413) | `git rev-parse` on the pushed branch head |
-| tree | `03c8db1d5ded4cb60f2fdf7efbb67a34d45f7e96` | `git rev-parse HEAD^{tree}` |
-| receipt runtime head | `8f5ee969e79e23361347a6dd3c711ad7838f8091` | `tools/r57_row_receipts_13dec.json` field `runtime_head` |
-| candidate code tables | `stage_a/schema/candidate_code_tables.py`, sha256 `41d420d3a4edbe2d32ee3f035b49f9cf4dbab00efea28a48ee3b01a69cc80717` | `sha256sum` (the digest is re-checked by the R68 test) |
-| receipt JSON | sha256 `e30a9d26a1f67b4c393138b75185a72032561e11690a6b70e7990b780424772c` | `sha256sum tools/r57_row_receipts_13dec.json` (re-checked by the R68 test) |
+| commit (R72 final head, draft #413) | `41a1b33ba8c44a23678c8b4e42b7e132b6be53bd` | `git rev-parse` on that commit |
+| tree | `7c83bca52eacc0bc0c264189c23e5abb706675ad` | `git rev-parse 41a1b33b^{tree}` |
+| hosted run | 49252045271, jobs 151524307161 (CPython 3.12) and 151524307646 (3.13), each 5807 passed, 1 skipped, 605 subtests, on exact head 41a1b33b | Manager-verified at the raw logs (R72 review); the run belongs to 41a1b33b only |
+| candidate code tables | `stage_a/schema/candidate_code_tables.py`, sha256 `41d420d3a4edbe2d32ee3f035b49f9cf4dbab00efea28a48ee3b01a69cc80717` | `sha256sum` (unchanged since R67; re-checked by the R68 test) |
+| row receipt (R57) | `tools/r57_row_receipts_13dec.json`, sha256 `e30a9d26a1f67b4c393138b75185a72032561e11690a6b70e7990b780424772c`, runtime head `8f5ee969e79e23361347a6dd3c711ad7838f8091`, code digest `969ea921f19133af07473b0e75fb60decd0b8de5bf336cb2708139460b101426` | `sha256sum` and field `runtime_head`; `python tools/r57_row_receipts.py verify` |
+| row receipt scope | the pointed set of 62 rows / 59 parts: 1,876 collected, 1,875 passed, 1 R06 originals skip, 242 passing subtests not attributable to a file; the code digest covers ALL of `stage_a/**`; it holds NO candidate test and does not cover the candidate | receipt fields `collected`, `totals`, `unlisted_passed_subtests`, `code_digest` |
+| candidate receipt | `tools/evidence/r72_candidate_receipt.json`, sha256 `98b02bba6e92708c8712270e76a65dc9e9f45f7d2eb94bbaa016b10ad9ad81c0`, runtime head `8f5ee969e79e23361347a6dd3c711ad7838f8091`, JUnit sha256 `6ee8cc990a217688503a564324dc33f929e0e268c0d1ae3f525be4e1d2766641`, collection sha256 `131a5b8a2296cab61ed6255c2564ae0fb11b2005d95c6a3e843e7519148a03d1` | `sha256sum`; `python tools/r70_candidate_receipt.py verify` |
+| candidate receipt scope | the candidate S-3a package (10 covered files, 46 tests: codec 20, adapter 21, docs 5; 0 failures, 0 errors, 0 skips) ONLY; RUNTIME-BOUND: executed at `8f5ee969`, covered files digest-identical at 41a1b33b, not re-executed there; it is not the row receipt | receipt fields `binding`, `covers`, `files`, `junit_counts` |
+| runtime vs final head | 8f5ee969 to 41a1b33b changes no candidate source or test; it adds the R72 candidate receipt files, the regenerated R57 row receipt and its evidence files, regenerated closure-map, symbol-trace and row-audit rows, and the pins of this document | `git diff 8f5ee969 41a1b33b --stat` |
+
+#### 4.1-H Historical R67 tuple (SUPERSEDED as current; kept as its own evidence, not edited cell by cell)
+Every value below belongs together at R67 and nowhere else. The R67 receipt bytes no longer exist in the working tree (the receipt file was regenerated at R70, R71 and R72 because its code digest covers all of `stage_a/`); they exist at their own ref.
+| Item | R67 value | How to reproduce |
+|---|---|---|
+| commit / tree | `d7fa352eb07582db2f5b5f8f08b20a82cb562c21` / `03c8db1d5ded4cb60f2fdf7efbb67a34d45f7e96` | `git rev-parse d7fa352e` and `d7fa352e^{tree}` |
+| row receipt at that ref | runtime head `7a7522d4aac35b832f62b12f2dfc9d02a3794a24`, sha256 `bbcd84ee856444fec433c36bd44813507c134cedcdd64396310944be15dc4477`, code digest `b595bdd1153ca3f21207b358a1c115aa7002fb13417a4724fc3c7bc997f80da9` (1,876 collected, 1,875 passed, 1 skipped) | `git show d7fa352e:tools/r57_row_receipts_13dec.json \| sha256sum` |
+| candidate code tables | the same sha256 as the current snapshot (`41d420d3a4edbe2d32ee3f035b49f9cf4dbab00efea28a48ee3b01a69cc80717`) | `git show d7fa352e:stage_a/schema/candidate_code_tables.py \| sha256sum` |
 | hosted run | 49227545998, jobs 151443441390 and 151443441702, each 5747 passed, 1 skipped, 605 subtests | Manager-verified at the raw logs (R67 review) |
-Later documentation-only commits change the commit and tree but not the receipt, the code tables or the runtime head; the object is therefore recorded with the exact commit it was read at. Recorded-by and recorded-at are the recording Manager's facts. The object is not a governing wire object (0 hits for "release identity" in searched sources): it names inputs only.
+The R67 statement that later documentation-only commits leave the receipt unchanged was true for R68 and R69 only. It does not hold across R70 to R72, which changed `stage_a/` and therefore regenerated the row receipt; use 4.1 for the current reading.
+
+The object is not a governing wire object (0 hits for "release identity" in searched sources): it names inputs only. Recorded-by and recorded-at are the recording Manager's facts.
 
 ### 4.2 Dispositions with current source-backed state, proposed record and alternatives
 | Part | Current state (evidence) | Proposed record (non-operative) | Alternative |
