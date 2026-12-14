@@ -90,7 +90,9 @@ def test_a_store_that_acknowledges_but_drops_the_claim_gets_no_receipt_and_no_de
     s = DroppingStore(); rows = RS.PendingRowStore(s, T); s0, js, rows0, out, a = rig(); row = out[0][0]
     assert code(rows.commit, row) == "PENDING_ROW_CLAIM_MISSING"
     assert s.get(RS.row_key(hashlib.sha256(__import__("stage_a.schema.objects", fromlist=["x"]).row_content_bytes(T, row)).hexdigest())) is None      # no row bytes were written after the lost claim
-    other = dc.replace(row, state_tuple=_i_enc({"acc": 9.0, "vec": [9.0, 18.0]})); assert code(rows.commit, other) == "PENDING_ROW_CLAIM_MISSING"       # a different origin is not accepted after a restart either
+    fresh = RS.PendingRowStore(s, T)                                                       # restart: a FRESH store wrapper over the SAME storage (R75: the R74 version of this test reused the same wrapper)
+    assert code(fresh.commit, row) == "PENDING_ROW_CLAIM_MISSING"
+    other = dc.replace(row, state_tuple=_i_enc({"acc": 9.0, "vec": [9.0, 18.0]})); assert code(fresh.commit, other) == "PENDING_ROW_CLAIM_MISSING"       # a different origin is not accepted through the fresh wrapper either
 
 def test_missing_conflicting_or_corrupt_claim_is_refused_on_commit_load_and_receipt_without_overwrite():
     s, js, rows, out, a = rig(); h0, h1 = out[0][1].row_hash, out[1][1].row_hash

@@ -132,9 +132,9 @@ EXTRA_PATHS.setdefault("TR-14", []).extend([
 EXTRA_PATHS.setdefault("TR-04", []).extend(["stage_a/tracker/typed_manifest_store.py", "stage_a/tracker/materialization/row_store.py", "tests/trk_stage_a/test_r66_typed_manifest_snapshot.py", "tests/trk_stage_a/test_r66_row_store_snapshot.py", "tests/trk_stage_a/mutation_sweep_r66_snapshots.py"])
 EXTRA_PATHS.setdefault("TR-08", []).extend(["tests/trk_stage_a/test_r66_b0_profile_single_read.py", "tests/trk_stage_a/test_r56_b0_profile_seam.py"])
 EXTRA_PATHS.setdefault("TR-11", []).extend(["stage_a/ops/read_model.py", "stage_a/currentness.py", "tests/trk_stage_a/test_r67_read_model_exact_types.py", "tests/trk_stage_a/test_r67_currentness_exact_types.py", "tests/trk_stage_a/test_r56_read_model_basis.py"])      # R67: projection gate and as-of resolution exact-type repairs
-EXTRA_PATHS.setdefault("TR-04", []).append("tests/trk_stage_a/test_r74_runtime_repairs.py")       # R74: exact pending-row claim readback
+EXTRA_PATHS.setdefault("TR-04", []).extend(["tests/trk_stage_a/test_r74_runtime_repairs.py", "tests/trk_stage_a/test_r75_upgrade_compat.py"])       # R74: exact pending-row claim readback
 EXTRA_PATHS.setdefault("TR-11", []).append("tests/trk_stage_a/test_r74_runtime_repairs.py")       # R74: read-model detach and catch-up invalidation
-EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/tracker/row_acceptance.py", "stage_a/tracker/verification/row_step_verifier.py", "stage_a/tracker/typed_profile.py", "tests/trk_stage_a/test_r74_runtime_repairs.py"])      # R74: stored-row evidence binding and single typed expression
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/tracker/row_acceptance.py", "stage_a/tracker/verification/row_step_verifier.py", "stage_a/tracker/typed_profile.py", "tests/trk_stage_a/test_r74_runtime_repairs.py", "tests/trk_stage_a/test_r75_upgrade_compat.py"])      # R74/R75: stored-row evidence binding and single typed expression
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
