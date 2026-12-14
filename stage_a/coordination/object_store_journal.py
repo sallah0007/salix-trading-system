@@ -112,8 +112,10 @@ class ObjectStoreJournal:
                 raise IntegrityFailure("HEAD references missing record %s/%s" % (self._ns, s))
             try:
                 r = json.loads(got[0].decode("ascii"))
-                r["seq"], r["record_hash"], r["prev_hash"], r["kind"], r["body_json"], r["epoch"]          # R82: the shape the verification below reads
-            except (ValueError, UnicodeDecodeError, KeyError, TypeError) as e:                            # R82: a malformed PERSISTED record is an integrity failure with the cause kept; valid bytes and every other path are unchanged
+                if type(r) is not dict: raise TypeError("record is not an object")
+                f = (r["seq"], r["prev_hash"], r["kind"], r["body_json"], r["record_hash"], r["epoch"])          # R82/R83: the shape the verification below reads
+                if not (type(f[0]) is int and type(f[5]) is int and all(type(x) is str for x in f[1:5])): raise TypeError("record field types")          # R83: exact types (a bool or null epoch is malformed, not a raw TypeError later)
+            except (ValueError, UnicodeDecodeError, KeyError, TypeError) as e:                            # a malformed PERSISTED record is an integrity failure with the cause kept; valid bytes and every other path are unchanged
                 raise IntegrityFailure("malformed persisted record at %s/%s" % (self._ns, s)) from e
             if r["seq"] != s or r["record_hash"] != h or \
                record_hash(r["seq"], r["prev_hash"], r["kind"], r["body_json"]) != h:

@@ -83,7 +83,7 @@ class Full(_Base):
         n, e = reopen_with(lambda i: i[2].pop(ck[1])); self.assertIsInstance(e, IntegrityFailure); self.assertIn("HEAD references missing record", str(e))
         n, e = reopen_with(lambda i: i[0].pop("SIMULATION/head/XAUUSD/H4/base7")); self.assertEqual(e.code, "COMPOSITION_RECOVERY_NO_ACCEPTED_RECORD:NO_ACCEPTED_RECORD")                              # missing feature head: typed refusal
         n, e = reopen_with(lambda i: i[0].__setitem__("SIMULATION/head/XAUUSD/H4/base7", (b"{bad", i[0]["SIMULATION/head/XAUUSD/H4/base7"][1]))); self.assertIsInstance(e, IntegrityFailure)
-        fk0 = sorted(self.img_out[1])[0]; n, e = reopen_with(lambda i: corrupt(i, 1, fk0)); self.assertEqual(type(e).__name__, "JSONDecodeError")        # REPORTED GAP: an outcome record body is still an UNTYPED parse error (not in the commissioned narrow normalization)
+        fk0 = sorted(self.img_out[1])[0]; n, e = reopen_with(lambda i: corrupt(i, 1, fk0)); self.assertIsInstance(e, IntegrityFailure); self.assertIsNotNone(e.__cause__)        # R83: the R82 REPORTED GAP is closed: the outcome record body is now a TYPED IntegrityFailure with the cause kept
         n, e = reopen_with(lambda i: i[1].pop(sorted(k for k in i[1] if "final-resolution/id/" in k)[0])); self.assertIsInstance(e, IntegrityFailure)                                              # one decision's identity record removed: typed
         # old prefix: a CONSISTENT earlier image reopens cleanly; only an independent witness (the original's size / head) shows it is old
         n = RO.reopen(w, self.img_pub, type(self)); self.assertEqual(n.o["B"][1].gateway.final_store.recover(), 0)           # clean, no error, zero decisions: indistinguishable from "nothing was decided yet"
