@@ -137,15 +137,17 @@ def rights_basis(derived, rights_port):
     ev = _rights(rights_port, derived.selected, derived.query_asof)
     return (ev.state, ev.effective_at, ev.evidence_id, ev.scope, ev.version)
 
-def consumed_row_problems(entry, derived, value, *, step_index, program_digest, row):
+def consumed_row_problems(entry, derived, value, *, step_index, program_digest, row, projection_bits=None):
     """EXTERNAL bridge (the public consumer signatures carry no derivation): checks that a delivered entry (FW Binding.entry or ML Binding.entry) AND the stored row it came from are the row derived from THIS pinned derivation: projection bits equal the big-endian double of the value, step index, availability, and the row's cited input
     hash equals `derived.input_hash(program_digest, bits)` (so a wrong program digest, input, sealed member or pin is a problem). The canonical transition ref is carried as evidence (`transition_ref`) but its derivation from the row is NOT independently checked here."""
     out = []
     if type(derived) is not Derived: return ("SIM_DERIVED_NOT_EXACT_TYPE",)
     if type(value) is not float: return ("SIM_VALUE_NOT_FLOAT",)
     bits = struct.pack(">d", value)
-    if entry.published_projection_bits != bits: out.append("SIM_DELIVERED_PROJECTION_DIFFERS_FROM_DERIVED_VALUE")
-    if row.published_projection_bits != bits: out.append("SIM_ROW_PROJECTION_DIFFERS_FROM_DERIVED_VALUE")
+    pbits = bits if projection_bits is None else projection_bits           # R85: DEFAULT = the historical equality of the projection with the formula value; an AUTHORIZED distinct projection (a cumulative state projection) is bound by the caller from the ACTUAL committed row and compared exactly - the two quantities are never silently forced equal
+    if projection_bits is not None and type(projection_bits) is not bytes: return ("SIM_PROJECTION_BITS_NOT_BYTES",)
+    if entry.published_projection_bits != pbits: out.append("SIM_DELIVERED_PROJECTION_DIFFERS_FROM_DERIVED_VALUE")
+    if row.published_projection_bits != pbits: out.append("SIM_ROW_PROJECTION_DIFFERS_FROM_DERIVED_VALUE")
     if entry.step_index != step_index or row.step_index != step_index: out.append("SIM_DELIVERED_STEP_DIFFERS")
     if entry.available_asof is not None and entry.available_asof < derived.selected.available_asof: out.append("SIM_DELIVERED_AVAILABLE_BEFORE_OBSERVATION")
     want = derived.input_hash(program_digest, bits); rid = pin_id(derived, step_index)
@@ -156,13 +158,13 @@ def consumed_row_problems(entry, derived, value, *, step_index, program_digest, 
 _PUB_FIELDS = ("feature_id", "instrument_id", "timeframe_id", "materialization_version", "step_index", "event_time", "logical_encoding_version", "published_projection_name", "published_projection_bits",
                "published_projection_hash", "fit_generation_ref", "data_vintage_mode", "available_asof", "visible_at", "source_or_causal_policy_ref", "canonical_transition_ref")
 
-def published_row_problems(published, authoritative, derived, value, *, step_index, program_digest, row):
+def published_row_problems(published, authoritative, derived, value, *, step_index, program_digest, row, projection_bits=None):
     """R83: BEFORE a durable consumer decision, the ACTUAL immutable published row (from the publication path's own records) is compared with (a) the row inputs the publication path re-derives from the committed row and its ACCEPTED record (`RowPublication.authoritative_inputs`, never a caller-supplied pair) and (b) THIS chain's pinned derivation and value: identity, name, bits, step, vintage, availability, canonical transition ref (type, record id, version and verified transition hash) and the exact input binding. -> tuple of problem codes (empty = consistent)."""
     out = []
     if published is None: return ("SIM_PUBLISHED_ROW_NOT_FOUND",)
     for f in _PUB_FIELDS:
         if getattr(published, f, _MISSING) != getattr(authoritative, f, _MISSING): out.append("SIM_PUBLISHED_ROW_DIFFERS_FROM_ACCEPTED_RECORD:" + f)
-    out.extend(consumed_row_problems(published, derived, value, step_index=step_index, program_digest=program_digest, row=row))
+    out.extend(consumed_row_problems(published, derived, value, step_index=step_index, program_digest=program_digest, row=row, projection_bits=projection_bits))
     return tuple(out)
 
 def delivered_entry_problems(entry, published):

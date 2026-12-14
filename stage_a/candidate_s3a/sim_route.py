@@ -12,6 +12,7 @@ LIMITS: ports are supplied; the route proves consistency of the SIM records it i
 import hashlib, json
 from ..errors import Refusal
 from ..tracker import sim_value_chain as V
+from . import sim_intent as SI
 
 def _h(x): return hashlib.sha256(x).hexdigest()
 def _k(d): return "%s|%s|%d|%d" % (d.selected.instrument, d.selected.timeframe, d.query_asof, d.fence)
@@ -104,10 +105,10 @@ def _receipt_hash(kind, entry): return _h(("%s|%s|%s|%s" % (kind, entry.publishe
 class SimStrictRoute:
     """VALIDITY INSTANT (synthetic, defined here): a fresh effect is valid at instant I iff, at I, (a) the pinned members + rights recheck passes, (b) `chain.evaluate_strict` re-evaluates the ACTUAL program bytes to the SAME float bits (a revoked/changed program, ceiling, joint generation/sequence, rights version, decoder or pin refuses), (c) the coherent basis token equals the one registered when the value was evaluated, (d) the snapshot relation and the authoritative published-row comparison hold. I is taken at: evaluation (`evaluate`), row commit (`record`), accept, publish, and IMMEDIATELY BEFORE EACH fresh FW/ML leg in `use`. Between a check and the owning module's own durable write no cross-authority transaction exists: the route can only fence (check immediately before, compare the concrete entry after, hold the operation instead of completing it); a final already written is immutable and is never undone."""
     def __init__(self, chain, ledger, ports):
-        need = ("commit_row", "accept_row", "publish_row", "published", "deliver")
+        need = ("commit_row", "accept_row", "publish_row", "published", "deliver", "intent_fields")
         if not all(callable(ports.get(n)) for n in need): raise Refusal("ports", code="SIM_ROUTE_PORTS_INCOMPLETE_HELD")
         if getattr(chain, "strict", False) is not True: raise Refusal("chain", code="SIM_ROUTE_CHAIN_NOT_STRICT_HELD")          # the route only runs on a chain that builds the coherent versioned use basis
-        self.chain, self.ledger, self.ports = chain, ledger, dict(ports); self._basis = {}; self.status = {}
+        self.chain, self.ledger, self.ports = chain, ledger, dict(ports); self._basis = {}; self.status = {}; self._proj = {}; self._rowreg = {}
     # -- derivation: a decided view is re-derived from its PINNED members, never re-selected --
     def derive(self, fence, asof=None, tf="H1", instrument="XAUUSD", new_view_audit=None):
         d = self.chain.derive(fence, asof, tf, instrument, new_view=True)           # the chain's in-memory guard is not the authority here: the persisted ledger is
@@ -135,15 +136,26 @@ class SimStrictRoute:
         if repr(b) != reg[0]: raise Refusal("basis", code="SIM_USE_BASIS_MOVED_HELD")
         return reg[0]
     def record(self, step, d, value):
-        self._proof(d, value); return self.ports["commit_row"](step, d, value)          # instant: row commit
+        self._proof(d, value); h = self.ports["commit_row"](step, d, value)          # instant: row commit
+        self._rowreg[h] = (d.binding_hash, step)                                       # R85: THIS row hash was committed for THIS derivation at THIS step; accept/publish/use of the row for another derivation is held
+        rp = self.ports.get("row_projection")
+        if callable(rp):
+            bits = rp(h)                                                                  # R85: the ACTUAL committed row's projection (a cumulative state projection may differ from the raw formula value); registered as its own quantity, never forced equal to the value
+            if type(bits) is not bytes: raise Refusal("projection", code="SIM_ROW_PROJECTION_NOT_BYTES_HELD")
+            self._proj[h] = (step, bits)
+        return h
+    def _row_is_for(self, d, row_hash, step=None):
+        reg = self._rowreg.get(row_hash)
+        if reg is None or reg[0] != d.binding_hash or (step is not None and reg[1] != step): raise Refusal("row", code="SIM_ROW_NOT_RECORDED_FOR_THIS_DERIVATION_HELD")
     def accept(self, d, value, row_hash):
-        self._proof(d, value); return self.ports["accept_row"](row_hash)                 # instant: accept
+        self._proof(d, value); self._row_is_for(d, row_hash); return self.ports["accept_row"](row_hash)                 # instant: accept
     def publish(self, d, value, row_hash):
-        self._proof(d, value); return self.ports["publish_row"](row_hash)                # instant: publish
+        self._proof(d, value); self._row_is_for(d, row_hash); return self.ports["publish_row"](row_hash)                # instant: publish
     def _leg_checks(self, d, value, step, row_hash, snapshot):
         basis = self._proof(d, value); self.chain.snapshot_guard(snapshot, d)
         pub, auth, row = self.ports["published"](row_hash)
-        bad = V.published_row_problems(pub, auth, d, value, step_index=step, program_digest=self.chain.pd, row=row)
+        reg = self._proj.get(row_hash)
+        bad = V.published_row_problems(pub, auth, d, value, step_index=step, program_digest=self.chain.pd, row=row, projection_bits=None if reg is None else reg[1])
         if bad: raise Refusal(bad[0], code="SIM_STRICT_PUBLISHED_ROW_REFUSED:" + bad[0])
         return basis, pub
     def use(self, d, value, step, row_hash, *, snapshot, kinds=("FW", "ML"), operation=None):
@@ -171,14 +183,17 @@ class SimStrictRoute:
                 continue
             try: self._leg_checks(d, value, step, row_hash, snapshot)                      # instant: immediately before THIS fresh leg
             except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
-            try: o = self.ports["deliver"](k, d, value, snapshot)
+            try: pub_now = self._leg_checks(d, value, step, row_hash, snapshot)[1]; sel = self.ports["intent_fields"](k)
+            except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
+            intent = SI.SimIntent(k, step, pub_now, sel, lambda: self._leg_checks(d, value, step, row_hash, snapshot))      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
+            try: o = self.ports["deliver"](k, d, value, snapshot, intent)
             except Refusal as e:
                 if e.code == "NON_DELIVERY": old = self.ledger.op_leg(opid, k, "NON_DELIVERY", "NON_DELIVERY"); self.status[k] = "NON_DELIVERY"; continue      # exact terminal denial
                 raise                                                                      # anything else: the leg stays PENDING, a retry may complete it
             entry = getattr(o, "entry", None) if k == "FW" else (tuple(b.entry for b in getattr(o, "bindings", ())) or (None,))[0]
             if entry is None: raise Refusal(k, code="SIM_LEG_RECEIPT_MISSING_HELD")          # None / empty is not a delivery and not a terminal denial
             p = V.delivered_entry_problems(entry, pub)
-            if p: self.ledger.op_leg(opid, k, "ENTRY_DIFFERS", ""); raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])                  # detection after the fact: the op is NOT completed
+            if p: self.ledger.op_leg(opid, k, "ENTRY_DIFFERS", ""); raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])                  # DETECTION only (the enforcement point is the intent inside the Gateway writer): the op is NOT completed
             rp = self.ports.get("receipt")
             if not callable(rp) or rp(k, d, o) is not True: raise Refusal(k, code="SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")                                  # exact authoritative durable receipt, never inferred
             old = self.ledger.op_leg(opid, k, "DONE", _receipt_hash(k, entry)); out[k] = o; self.status[k] = "FRESH"
