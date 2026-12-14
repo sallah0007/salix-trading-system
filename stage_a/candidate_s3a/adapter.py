@@ -1,0 +1,197 @@
+"""R70 CANDIDATE-ONLY composition/adapter path. NOT wired into any default composition; nothing here enables a blocked delivery, adopts a decision or qualifies anything.
+It drives EXISTING components with candidate-coded objects: `EventContextStore` (object-store port, semantic-use port), `gateway.context_delivery.bind_event_context`, `gateway.v038.check_h1_h2_agree`,
+`gateway.h1_record.TypedH1`, `gateway.v038.FinalResolutionIdentity`, `tracker.registry_semantics.TrackerSnapshotManifest`, `context.news_hub_v2.resolve_context`, and the Composer Manifest/evaluator/capability checks.
+Layers: L0/L1 = codec.py/specs.py (single record). L2 = THIS module, through explicit lookups into the store (event lineage V-E5, prior-coverage lookup/containment/issue time, correction targets).
+A SYNTHETIC producer (supplied by a test) can exercise H2; it is not the missing governed producer. Status labels: BUILT_CANDIDATE (the codecs), SYNTHETICALLY_INTEGRATED (this path under test fixtures),
+GOVERNED_NOT_ADOPTED (every choice), OPERATIONALLY_UNQUALIFIED (always)."""
+import hashlib
+from dataclasses import dataclass
+from ..errors import Refusal, IntegrityFailure
+from ..context import news_hub_v2 as N
+from ..context.event_context_store import EventContextStore, FACT
+from ..gateway import v038 as V
+from ..gateway.context_delivery import bind_event_context
+from ..schema import encoding as E
+from . import profile as P, codec as C, specs as S, scalar as Z
+
+KIND_EVENT, KIND_DAILY = 1, 2
+STATUS = {"BUILT_CANDIDATE": True, "SYNTHETICALLY_INTEGRATED": True, "GOVERNED_NOT_ADOPTED": True, "OPERATIONALLY_UNQUALIFIED": True}
+STAGE_RESEARCH_FIELDS = ("CONSUMER_STAGE", "STAGE_ADVANCE_EVENT_REF", "RESEARCH_FAMILY_REFERENCE", "FAMILY_LEDGER_STATE_REF")      # carried, never interpreted (D-S3A-08)
+def _bad(d, c): raise Refusal(str(d)[:80], code=c)
+
+def _envelope(kind, rec_bytes): return E.byte_string(P.PROFILE_ID.encode("ascii")) + E.u8(kind) + rec_bytes
+def _open(b):
+    r = C.Reader(b); n = r.u(4)
+    if r.take(n) != P.PROFILE_ID.encode("ascii"): _bad("profile", "CAND_ENVELOPE_PROFILE_MISMATCH")
+    return r.u(1), b[r.i:]
+def _is_daily(f): return type(f) is dict and "RECORD_HASH" in f
+def _is_event(f): return type(f) is dict and "EVENT_RECORD_HASH" in f
+def identity_of(f):
+    if _is_event(f): return "EVENT:" + f["EVENT_RECORD_HASH"]
+    if _is_daily(f): return "DAILY:" + f["RECORD_HASH"]
+    _bad("fact", "CAND_FACT_KIND_UNKNOWN")
+def opaque_of_hash(h): return {"candidate_opaque_hex": h}                                  # candidate convention: a SUPERSEDES_REF / PRIOR_COVERAGE_OBJECT_REF is the raw 32-byte record hash
+def opaque_of_text(t): return {"candidate_opaque_hex": t.encode("utf-8").hex()}
+
+@dataclass(frozen=True)
+class CandidateDelivery:
+    h2_record: dict; h2_bytes: bytes; h2_digest: str; used_event_ids: tuple
+    governed: bool = False; synthetic_producer: bool = True
+    labels: tuple = ("SYNTHETICALLY_INTEGRATED", "GOVERNED_NOT_ADOPTED", "OPERATIONALLY_UNQUALIFIED")
+
+class CandidatePlane:
+    """One Event/Context plane over an ObjectStore. No cached state beyond the store: a fresh instance over the same object store sees exactly the same facts (restart-safe)."""
+    def __init__(self, objstore, ctx):
+        self.raw, self.ctx = objstore, ctx
+        self.store = EventContextStore(objstore, encode=self._encode, decode=self._decode, identity_of=identity_of, columns_of=self._columns, semantic_validator=self._semantic)
+    # -- codec port for the existing store (facts are the plain-dict records) ---------------------------------------------------------------------------------------------
+    def _encode(self, f):
+        if _is_event(f): return _envelope(KIND_EVENT, C.encode(S.EVENT, f, self.ctx))
+        if _is_daily(f): return _envelope(KIND_DAILY, C.encode(S.DAILY, f, self.ctx))
+        _bad("fact", "CAND_FACT_KIND_UNKNOWN")
+    def _decode(self, b):
+        kind, body = _open(bytes(b))
+        if kind == KIND_EVENT: return C.decode(S.EVENT, body, self.ctx)
+        if kind == KIND_DAILY: return C.decode(S.DAILY, body, self.ctx)
+        _bad("kind %d" % kind, "CAND_ENVELOPE_KIND_UNKNOWN")
+    def _columns(self, f): return {"event_context_identity": identity_of(f), "kind": "EVENT" if _is_event(f) else "DAILY"}
+    def _semantic(self, probe):
+        """Semantic-use port (the store's contract: detached probe, success = None). Single-record legality only; L2 checks need a cutoff and run in `resolver`."""
+        if _is_event(probe): N.check_event_record(probe)
+        elif _is_daily(probe): S._daily_l1(probe, self.ctx)
+        else: _bad("fact", "CAND_FACT_KIND_UNKNOWN")
+        return None
+    # -- scanning (no cache) ------------------------------------------------------------------------------------------------------------------------------------------------
+    def _all(self):
+        out = []
+        for k in sorted(self.raw.list_prefix(FACT)):
+            g = self.raw.get(k)
+            if g is not None: out.append(self._decode(g[0]))
+        return out
+    def events_by_id(self, eid): return [f for f in self._all() if _is_event(f) and f["EVENT_RECORD_ID"] == eid]
+    # -- L2: event lineage (V-E5) --------------------------------------------------------------------------------------------------------------------------------------------
+    def verify_event_lineage(self, ev):
+        """Contextual (needs stored records). Predecessor lookup is by EVENT_RECORD_HASH; the stored predecessor was re-verified against its own hash when read (codec decode)."""
+        others = [f for f in self.events_by_id(ev["EVENT_RECORD_ID"]) if f["EVENT_RECORD_HASH"] != ev["EVENT_RECORD_HASH"]]
+        sup = ev["SUPERSEDES_REF"]
+        if sup is None:
+            if any(f["REVISION_SEQ"] < ev["REVISION_SEQ"] for f in others): _bad(ev["EVENT_RECORD_ID"], "EVENT_LINEAGE_UNDECLARED_PREDECESSOR")        # a first record must have no earlier record under its id
+            return
+        h = sup["candidate_opaque_hex"]
+        if len(h) != 64: _bad("SUPERSEDES_REF", "EVENT_LINEAGE_REF_NOT_A_RECORD_HASH")
+        pred = self.store.get("EVENT:" + h)
+        if pred is None: _bad(h[:16], "EVENT_LINEAGE_PREDECESSOR_ABSENT")
+        if pred["EVENT_RECORD_ID"] != ev["EVENT_RECORD_ID"]: _bad("EVENT_RECORD_ID", "EVENT_LINEAGE_PREDECESSOR_OTHER_EVENT")
+        if not pred["REVISION_SEQ"] < ev["REVISION_SEQ"]: _bad("REVISION_SEQ", "EVENT_LINEAGE_SEQUENCE_NOT_INCREASING")
+    # -- L2: prior coverage ---------------------------------------------------------------------------------------------------------------------------------------------------
+    def verify_prior_coverage(self, daily):
+        """Lookup + containment of the referenced prior immutable coverage object. Returns the prior object's ISSUED_AT (derived from the OBJECT, never from the record being checked); the cutoff comparison is done
+        by the existing `check_dimensions` through the resolver view. CANDIDATE rules beyond the source's 'fully contains the requested window': prior must be COMPLETE, same scope and day, and equal in every
+        non-window COVERAGE_BASIS component (the basis is defined as that product); labelled candidate limitations."""
+        ref = daily["PRIOR_COVERAGE_OBJECT_REF"]
+        if ref is None: _bad("PRIOR_COVERAGE_OBJECT_REF", "UNAVAILABLE_COMPLETE_INVALID")
+        h = ref["candidate_opaque_hex"]
+        if len(h) != 64 or h == daily["RECORD_HASH"]: _bad("PRIOR_COVERAGE_OBJECT_REF", "PRIOR_COVERAGE_REF_NOT_ANOTHER_RECORD_HASH")
+        prior = self.store.get("DAILY:" + h)
+        if prior is None: _bad(h[:16], "PRIOR_COVERAGE_OBJECT_ABSENT")
+        pb, db = prior["COVERAGE_BASIS"], daily["COVERAGE_BASIS"]
+        if prior["COVERAGE_STATE"] != "COMPLETE": _bad("prior", "PRIOR_COVERAGE_NOT_COMPLETE")
+        if prior["GOVERNED_SCOPE"] != daily["GOVERNED_SCOPE"] or prior["GOVERNED_DAY"] != daily["GOVERNED_DAY"]: _bad("prior", "PRIOR_COVERAGE_OTHER_SCOPE_OR_DAY")
+        if not (pb["WINDOW_START"] <= db["WINDOW_START"] and db["WINDOW_END"] <= pb["WINDOW_END"]): _bad("window", "PRIOR_COVERAGE_DOES_NOT_CONTAIN_WINDOW")
+        for k in ("SOURCE_SET", "EVENT_CLASSES", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "VINTAGE_BASIS"):
+            if pb[k] != db[k]: _bad(k, "PRIOR_COVERAGE_BASIS_DIFFERS")
+        return prior["ISSUED_AT"]
+    # -- writes (L2 BEFORE the store write) ------------------------------------------------------------------------------------------------------------------------------
+    def _norm(self, obj, rec): return C.decode(obj, C.encode(obj, rec, self.ctx), self.ctx)      # L0/L1 + canonical form (list order) BEFORE any L2 comparison
+    def put_event(self, ev):
+        ev = self._norm(S.EVENT, ev); self.verify_event_lineage(ev); return self.store.put(ev)
+    def put_daily(self, d, corrects=None):
+        d = self._norm(S.DAILY, d)
+        if corrects is not None:
+            tgt = self.store.get(corrects)
+            if tgt is None or not _is_daily(tgt): _bad(str(corrects), "EVENT_CONTEXT_CORRECTION_TARGET_UNKNOWN")
+            if tgt["GOVERNED_SCOPE"] != d["GOVERNED_SCOPE"] or tgt["GOVERNED_DAY"] != d["GOVERNED_DAY"]: _bad("correction", "DAILY_CORRECTION_OTHER_SCOPE_OR_DAY")
+            if d["CORRECTS_DAILY_EVENT_STATE_ID"] != tgt["DAILY_EVENT_STATE_ID"]: _bad("CORRECTS_DAILY_EVENT_STATE_ID", "DAILY_CORRECTION_ID_DIFFERS_FROM_TARGET")
+        elif d["CORRECTS_DAILY_EVENT_STATE_ID"] is not None: _bad("CORRECTS_DAILY_EVENT_STATE_ID", "DAILY_CORRECTS_WITHOUT_TARGET")
+        if d["SOURCE_AVAILABILITY_STATE"] == "UNAVAILABLE" and d["COVERAGE_STATE"] == "COMPLETE": self.verify_prior_coverage(d)
+        return self.store.put(d, corrects=corrects)
+    # -- resolver port for the EXISTING bind_event_context -----------------------------------------------------------------------------------------------------------
+    def _daily_view(self, daily):
+        """The record plus the keys the EXISTING resolver reads: applicability map lifted out of COVERAGE_BASIS (it is part of the basis in the candidate layout) and, for UNAVAILABLE+COMPLETE, the
+        prior object's ISSUED_AT derived by lookup (`verify_prior_coverage`). A fresh dict; the stored fact is untouched."""
+        v = dict(daily); cb = daily["COVERAGE_BASIS"]
+        v["APPLICABILITY_MAP_ID"], v["APPLICABILITY_MAP_VERSION"] = cb["APPLICABILITY_MAP_ID"], cb["APPLICABILITY_MAP_VERSION"]
+        if daily["SOURCE_AVAILABILITY_STATE"] == "UNAVAILABLE" and daily["COVERAGE_STATE"] == "COMPLETE": v["PRIOR_COVERAGE_ISSUED_AT"] = self.verify_prior_coverage(daily)
+        return v
+    def resolver(self, requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind):
+        if requirement == "NOT_REQUESTED": return N.resolve_context(requirement, None, [], decision_cutoff, governed_revision_rule, cutoff_kind)
+        if not self.store.semantic_port_bound: _bad("semantic port", "EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT")
+        if not isinstance(event_idents, (list, tuple)) or any(not (isinstance(i, str) and i) for i in event_idents) or len(set(event_idents)) != len(event_idents) or not (isinstance(daily_ident, str) and daily_ident):
+            _bad("idents", "CONTEXT_IDENTS_INVALID")
+        def one(i):
+            f = self.store.get_for_semantic_use(i)
+            if f is None: _bad(i, "CONTEXT_NAMED_FACT_ABSENT")
+            return f
+        daily = one(daily_ident)
+        if not _is_daily(daily): _bad(daily_ident, "CONTEXT_FACT_NOT_A_DAILY_RECORD")
+        events = [one(i) for i in event_idents]
+        if any(not _is_event(e) for e in events): _bad("events", "CONTEXT_FACT_NOT_AN_EVENT_RECORD")
+        for e in events: self.verify_event_lineage(e)
+        view = self._daily_view(daily)
+        r = N.resolve_context(requirement, view, events, decision_cutoff, governed_revision_rule, cutoff_kind)
+        r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
+        r["daily_context"] = {k: view.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")}
+        r["used_event_refs"] = sorted(str(e.get("EVENT_ID") or e.get("EVENT_RECORD_ID")) for e in r["events"]); return r
+    # -- candidate H2 delivery ----------------------------------------------------------------------------------------------------------------------------------------------------
+    def bind_h2(self, h1, *, requirement, daily_ident, event_idents, window_start, window_end, producer=None):
+        """H1 (candidate record) -> existing `bind_event_context` -> candidate H2 record. Refuses (delivery UNQUALIFIED) when: an H1 stage/research prerequisite is present (uninterpreted, D-S3A-08); the requested
+        window is not inside the daily coverage window (L2); no producer for CONTEXT_PACKAGE_ID/HASH and omissions is supplied (the governed producer does not exist; a synthetic one is test-only)."""
+        h1 = C.decode(S.H1, C.encode(S.H1, h1, self.ctx), self.ctx)        # L0/L1 + canonical normalisation (list order) before any agreement comparison
+        present = [k for k in STAGE_RESEARCH_FIELDS if h1.get(k) is not None]
+        if present: _bad(",".join(present), "CAND_DELIVERY_UNQUALIFIED_UNINTERPRETED_PREREQUISITE")
+        daily = self.store.get_for_semantic_use(daily_ident) if requirement != "NOT_REQUESTED" else None
+        if daily is not None:
+            cb = daily["COVERAGE_BASIS"]
+            if not (cb["WINDOW_START"] <= window_start and window_end <= cb["WINDOW_END"]): _bad("window", "CAND_H2_WINDOW_OUTSIDE_DAILY_COVERAGE")
+        res = bind_event_context(self.resolver, h1, requirement=requirement, daily_ident=daily_ident, event_idents=list(event_idents), window_start=window_start, window_end=window_end)
+        if res["h2"] is None: return res
+        if producer is None: _bad("CONTEXT_PACKAGE_ID/HASH + omissions", "CAND_H2_PRODUCER_MISSING_DELIVERY_UNQUALIFIED")
+        g = dict(res["h2"]); extra = producer(dict(g))
+        if type(extra) is not dict or set(extra) != {"CONTEXT_PACKAGE_ID", "CONTEXT_PACKAGE_HASH", "CONTEXT_OMISSIONS_REASON_CODES"}: _bad("producer", "CAND_H2_PRODUCER_RESULT_INVALID")
+        g["EVENT_RECORD_REFS"] = [opaque_of_text(i) for i in g["EVENT_RECORD_REFS"]]
+        for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"): g.setdefault(k, None)
+        g.update(extra)
+        b = C.encode(S.H2, g, self.ctx); back = C.decode(S.H2, b, self.ctx)
+        V.check_h1_h2_agree(h1, back)                                  # EXISTING agreement check over the candidate H2
+        return CandidateDelivery(back, b, C.digest(S.H2, back, self.ctx), tuple(bytes.fromhex(r["candidate_opaque_hex"]).decode("utf-8") for r in back["EVENT_RECORD_REFS"]))
+    # -- candidate object persistence (non-event objects) ---------------------------------------------------------------------------------------------------------
+    def put_object(self, obj, rec):
+        b = _envelope(3, C.encode(obj, rec, self.ctx)); d = C.digest(obj, rec, self.ctx); k = "cand-s3a/%s/%s" % (obj.kind, d)
+        if not self.raw.put_if_absent(k, b):
+            got = self.raw.get(k)
+            if got is None or got[0] != b: raise IntegrityFailure("candidate object identity bound to different bytes")
+        return d
+    def get_object(self, obj, d):
+        got = self.raw.get("cand-s3a/%s/%s" % (obj.kind, d))
+        if got is None: return None
+        kind, body = _open(got[0]); rec = C.decode(obj, body, self.ctx)
+        if C.digest(obj, rec, self.ctx) != d: raise IntegrityFailure("stored candidate object does not match its digest key")
+        return rec
+
+# ---- adapters into existing records --------------------------------------------------------------------------------------------------------------------------------------------
+def typed_h1(rec, decision_window=False):
+    from ..gateway.h1_record import TypedH1
+    return TypedH1(rec, decision_window)
+def final_identity(rec):
+    return V.FinalResolutionIdentity(rec["consumer_id"], rec["manifest_or_dataset_binding_id"], rec["scope"], rec["window_fence_id"])
+def registry_snapshot(rec):
+    from ..tracker.registry_semantics import TrackerSnapshotManifest
+    d = dict(rec); d["external_enrichment_ids"] = tuple(rec["external_enrichment_ids"]); d["timeframe_watermarks"] = tuple((w["timeframe"], w["watermark"]) for w in rec["timeframe_watermarks"])
+    return TrackerSnapshotManifest(**d).validate()
+
+def run_candidate_program(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted=None):
+    """bytes -> decode -> EXISTING Manifest validation -> candidate certification (candidate counting + EXISTING capability checks + compatibility gate) -> EXISTING evaluator."""
+    from ..composer.expression.evaluator import evaluate
+    prog = Z.decode_program(program_bytes); m = Z.to_manifest(prog, meta)
+    rep = Z.certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted)
+    return {"values": evaluate(m, series), "count_report": rep, "program_digest": Z.program_digest(prog), "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED")}
