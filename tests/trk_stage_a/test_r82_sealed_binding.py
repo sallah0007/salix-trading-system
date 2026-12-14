@@ -77,3 +77,10 @@ class T(Sealed, unittest.TestCase):
             r = real(**kw); w.admit("P1", 4242.0, 3.0, 8); return r                                                                                          # an ambiguity is admitted AFTER the snapshot is sealed and BEFORE the payload is read
         ad.resolve = resolve
         self.assertEqual(code(lambda: V.derive_inputs(w.obs, ad, instrument="XAUUSD", timeframe="H1", query_asof=20, fence=20, held_inputs=W.HI, decoder=W.decoder, rights_port=W.rights_allowed, input_names=("x", "y"))), "SIM_OBSERVATION_NOT_USABLE")
+
+    def test_10_rights_evidence_for_another_scope_or_that_changes_over_time_is_refused_at_every_fresh_use(self):
+        w = mk(110., 3.); d = w.derive()
+        w.rights = lambda *a: V.RightsEvidence("ALLOWED", 0, "ev", ("EURUSD", "H1")); self.assertEqual(code(lambda: w.evaluate(d)), "SIM_RIGHTS_WRONG_SCOPE"); self.assertEqual(code(lambda: w.derive()), "SIM_RIGHTS_WRONG_SCOPE")
+        w.rights = lambda *a: V.RightsEvidence("ALLOWED", 0, "ev", ("XAUUSD", "H1")); self.assertEqual(w.evaluate(w.derive())[0], 113.0)                            # positive: the right scope
+        w.rights = lambda *a: V.RightsEvidence("ALLOWED", 0, "ev-2", ("XAUUSD", "H1")); self.assertEqual(code(lambda: w.evaluate(d)), "SIM_DERIVED_DIFFERS_FROM_PINNED_RECHECK")   # a DIFFERENT evidence id than the one the derivation was pinned to is a change, refused at recheck
+        w.rights = lambda *a: V.RightsEvidence("DENIED", 0, "ev", ("XAUUSD", "H1")); self.assertEqual(code(lambda: w.evaluate(d)), "SIM_RIGHTS_DENIED")

@@ -14,7 +14,7 @@ RIGHTS_STATES = ("ALLOWED", "DENIED", "REVOKED")
 @dataclass(frozen=True)
 class RightsEvidence:
     """SUPPLIED per-observation rights evidence (no rights field exists in the Core's observation facts: unadopted). `effective_at` is when the evidence became effective; evidence effective AFTER the decision as-of never makes an earlier decision eligible."""
-    state: str; effective_at: int; evidence_id: str
+    state: str; effective_at: int; evidence_id: str; scope: tuple = None      # R82: optional (instrument, timeframe) the evidence is FOR; when given it must equal the selected observation's
 
 @dataclass(frozen=True)
 class Selected:
@@ -33,7 +33,7 @@ class Derived:
 
 def _binding(d_sel, inputs, mh, bsh, cid, query_asof, fence, rights, source, decoder_id, required=()):
     return domain_hash("TRK/SIM_DERIVED_BINDING", repr((mh, bsh, d_sel.key, cid, d_sel.payload_digest, d_sel.available_asof, d_sel.vintage, d_sel.instrument, d_sel.timeframe, d_sel.bar_identity, query_asof, fence,
-                                                         tuple((n, struct.pack(">d", v)) for n, v in inputs), (rights.state, rights.effective_at, rights.evidence_id), source, decoder_id, tuple(required))).encode())
+                                                         tuple((n, struct.pack(">d", v)) for n, v in inputs), (rights.state, rights.effective_at, rights.evidence_id, rights.scope), source, decoder_id, tuple(required))).encode())
 
 def _decoder_id(decoder): return "%s.%s" % (getattr(decoder, "__module__", "?"), getattr(decoder, "__qualname__", "?"))
 
@@ -69,6 +69,7 @@ def _rights(rights_port, sel, query_asof):
     try: ev = rights_port(sel.key, dict(sel.facts), sel.available_asof, query_asof)
     except Exception as e: raise Refusal(type(e).__name__, code="SIM_RIGHTS_EVIDENCE_CALLBACK_RAISED") from e          # an unreadable authority is never "allowed"
     if type(ev) is not RightsEvidence or ev.state not in RIGHTS_STATES or type(ev.effective_at) is not int or type(ev.evidence_id) is not str or not ev.evidence_id: raise Refusal("rights", code="SIM_RIGHTS_EVIDENCE_MALFORMED")
+    if ev.scope is not None and ev.scope != (sel.instrument, sel.timeframe): raise Refusal(str(ev.scope), code="SIM_RIGHTS_WRONG_SCOPE")
     if ev.state != "ALLOWED": raise Refusal(ev.state, code="SIM_RIGHTS_" + ev.state)
     if ev.effective_at > query_asof: raise Refusal(str(ev.effective_at), code="SIM_RIGHTS_NOT_YET_EFFECTIVE")             # no retroactive eligibility
     return ev
