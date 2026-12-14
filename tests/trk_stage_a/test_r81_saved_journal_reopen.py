@@ -49,8 +49,9 @@ class Reopen(_Base):
         gap = copy.deepcopy(self.img_out[2]); del gap[keys[0]]                                                                           # remove the FIRST record, keep the later one
         with self.assertRaises(IntegrityFailure) as g: TrackerCore(ObjectStoreJournal(reopen_store(gap), ns, "reopen"), simulation=True, timeframes=W.REG()).observations_for("XAUUSD")
         bad = copy.deepcopy(self.img_out[2]); data, etag = bad[keys[-1]]; bad[keys[-1]] = (data[:-2] + (b"zz" if data[-2:] != b"zz" else b"yy"), etag)
-        with self.assertRaises(json.JSONDecodeError) as b: TrackerCore(ObjectStoreJournal(reopen_store(bad), ns, "reopen"), simulation=True, timeframes=W.REG()).observations_for("XAUUSD")
-        # OBSERVED (reported): a corrupted record body surfaces as an UNTYPED json.JSONDecodeError from the journal read, not as a typed IntegrityFailure: it is detected (nothing is returned) but not classified
+        with self.assertRaises(IntegrityFailure) as b: TrackerCore(ObjectStoreJournal(reopen_store(bad), ns, "reopen"), simulation=True, timeframes=W.REG()).observations_for("XAUUSD")
+        # R82 (supersedes the R81 observation): a corrupted record body is now a TYPED IntegrityFailure whose __cause__ is the original parse error; R81 reported an untyped json.JSONDecodeError
+        self.assertIsInstance(b.exception.__cause__, json.JSONDecodeError); self.assertIn("malformed persisted record", str(b.exception))
         self.assertIn("missing record", str(g.exception)); self.assertEqual((digest(w.a.rig.store._i._d), digest(w.a.raws["B"]._d), digest(w.c._j._s._i._d)), self.orig)
     def test_4_a_decision_record_removed_from_the_final_store_copy_is_detected_by_recover_or_leaves_a_consistent_smaller_set(self):
         w = self.world(); s = InMemoryObjectStore(); s._d = copy.deepcopy(self.img_out[1]); ids = sorted(k for k in s._d if k.startswith("final-resolution/id/")); self.assertEqual(len(ids), 2)

@@ -110,7 +110,11 @@ class ObjectStoreJournal:
             got = self._s.get(journal_key(self._ns, s, h))
             if got is None:
                 raise IntegrityFailure("HEAD references missing record %s/%s" % (self._ns, s))
-            r = json.loads(got[0].decode("ascii"))
+            try:
+                r = json.loads(got[0].decode("ascii"))
+                r["seq"], r["record_hash"], r["prev_hash"], r["kind"], r["body_json"], r["epoch"]          # R82: the shape the verification below reads
+            except (ValueError, UnicodeDecodeError, KeyError, TypeError) as e:                            # R82: a malformed PERSISTED record is an integrity failure with the cause kept; valid bytes and every other path are unchanged
+                raise IntegrityFailure("malformed persisted record at %s/%s" % (self._ns, s)) from e
             if r["seq"] != s or r["record_hash"] != h or \
                record_hash(r["seq"], r["prev_hash"], r["kind"], r["body_json"]) != h:
                 raise IntegrityFailure("record hash mismatch at %s/%s" % (self._ns, s))
