@@ -5,6 +5,7 @@ import unittest
 from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G
 from .test_r56_step1_batch103_composition_admission_order import Rig103, FENCE, S, LAG, DUE
+from ._strict_default import strict_governed_default  # noqa: F401
 
 class CompositionCertificationGap(unittest.TestCase):
     def go(self, rg, which, rid, n): return getattr(rg, which)(rid, n)

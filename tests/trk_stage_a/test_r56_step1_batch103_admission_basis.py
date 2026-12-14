@@ -5,6 +5,7 @@ import json, threading, dataclasses, pytest
 from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G, v038 as V, durable_final_store as D
 from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, Clock, cc, F, S, LAG, T, CONS
+from ._strict_default import strict_governed_default  # noqa: F401
 
 def _adm_key(w): return [k for k in w.raw._d if k.startswith("final-resolution/adm/")][0]
 def _other(w, s_, lag, recover=True):
