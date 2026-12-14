@@ -52,7 +52,7 @@ class T(unittest.TestCase):
     def test_5_synthetic_profile_raw_calculate_and_persist_are_three_separate_things(self):
         w = W(); ev = lambda: 7.5
         self.assertEqual(w.rec("a10", 10), "NEW")                                                                                                                                # raw admission needs neither derived approval
-        c, p = ap("CALCULATE", None, "C-1", "F1"), ap("PERSIST_DERIVED", None, "P-1", "F1")
+        c, p = ap("CALCULATE", 10, "C-1", "F1"), ap("PERSIST_DERIVED", 10, "P-1", "F1")
         self.refused(w, "SIM_RECORDING_CALCULATE_NOT_APPROVED", w.r.save_derived, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F1", 10, 10, 7.5, approvals=(p,))
         self.refused(w, "SIM_RECORDING_PERSIST_NOT_APPROVED", w.r.save_derived, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F1", 10, 10, 7.5, approvals=(c,))                                  # calculating is not persisting
         self.assertEqual(w.r.calculate("POLICY-SIM-1", 1, "XAUUSD", "H1", "F1", 10, 10, ev, approvals=(c,)), 7.5); self.assertEqual(w.r.derived, {})                                 # on-demand calculation is ephemeral
