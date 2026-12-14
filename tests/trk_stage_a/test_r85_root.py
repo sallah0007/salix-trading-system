@@ -43,7 +43,7 @@ class Root(unittest.TestCase):
         self.assertEqual(code(ra.save_derived, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, 6.0, approvals=(c2, p2)), "SIM_RECORDING_DERIVED_CONFLICT_HELD")        # new approvals, different bytes: the stored winner stands
     def test_4_the_persisted_issuance_survives_reopen_and_a_second_issuance_is_refused(self):
         w = World(); w.full(); a = reopen(w); got = a.issuer().lookup("fw-req", "ret1"); self.assertEqual(got.result.model_id, "MODEL-A")
-        self.assertEqual(code(a.issuer().issue, F.result(w.ret, w.aug, model_id="MODEL-X"), rebind=w.aug.gateway_rebind), "SIM_AUG_PREDICTIVE_RESULT_IMMUTABLE_HELD")
+        self.assertEqual(code(a.issuer().issue, F.result(w.ret, w.aug, model_id="MODEL-X"), rebind=w.aug.gateway_rebind, fw_binding=F.FWB[0]), "SIM_AUG_PREDICTIVE_RESULT_IMMUTABLE_HELD")
         ev = F.adapter(w.gw, w.desk, a.issuer()).resolve("ml", w.aug, as_of=F.AS_OF); self.assertEqual((ev.model_id, ev.generation_id), ("MODEL-A", "GEN-A"))
     def test_5_cuts_before_and_after_each_save_recover_only_when_current_and_the_chain_continues_idempotently(self):
         w = World(); w.pin(); w.fw(); latest = w.cuts[-1][0]                                                                                         # crash AFTER the FW issuance, BEFORE the recording save

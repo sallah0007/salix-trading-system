@@ -25,6 +25,15 @@ def binding_digest(b):
     """exact content digest of a Gateway-issued Binding (type-preserving canonical encoding; an in-place edit of the issued object changes it)"""
     return hashlib.sha256(_dump(DF.encode(b))).hexdigest()
 
+def derive_feature_ref(fw_binding):
+    """R86 SYNTHETIC reference carrier (none exists in the repository): the upstream FEATURE reference DERIVED from the ACTUAL Gateway-issued FW Binding (feature id, feature version, quant manifest hash); never taken from a result"""
+    e = fw_binding.entry
+    return Ref("SIM_FEATURE", bytes(e.feature_id), str(e.feature_version).encode("utf-8"), hashlib.sha256(_dump(["F", bytes(e.feature_id).hex(), str(e.feature_version), bytes(e.quant_manifest_hash).hex()])).digest())
+def derive_window_ref(fw_identity, fw_binding):
+    """R86 SYNTHETIC reference carrier: the upstream WINDOW reference DERIVED from the FW final identity (scope, window fence) and the issued entry (instrument, timeframe, step, event time)"""
+    e = fw_binding.entry
+    return Ref("SIM_WINDOW", str(fw_identity.window_fence_id).encode("utf-8"), str(e.step_index).encode("ascii"), hashlib.sha256(_dump(["W", fw_identity.consumer_id, fw_identity.manifest_or_dataset_binding_id, fw_identity.scope, fw_identity.window_fence_id, bytes(e.instrument_id).hex(), bytes(e.timeframe_id).hex(), e.step_index, e.event_time])).digest())
+
 @dataclasses.dataclass(frozen=True)
 class PredictiveResult:
     """the SYNTHETIC predictive result of ONE FW return (the named stand-in for the missing predictive owner; it carries NO authority until a `SimPredictiveIssuer` has PERSISTED it)"""
@@ -46,7 +55,7 @@ class PredictiveResult:
 
 @dataclasses.dataclass(frozen=True)
 class IssuedPredictive:
-    result: PredictiveResult; issuance_id: str; rebind_digest: str
+    result: PredictiveResult; issuance_id: str; rebind_digest: str; fw_digest: str = ""
 
 class SimPredictiveIssuer:
     """SIM stand-in for the (absent) predictive owner: ISSUES one immutable predictive result per FW return and PERSISTS it in the supplied durable object store (put-if-absent), so a fresh adapter or a restart sees the SAME first issuance and a second different issuance refuses. It also records the digest of the Gateway-issued ML rebind it was issued against."""
@@ -55,9 +64,9 @@ class SimPredictiveIssuer:
         self._st = store
     @staticmethod
     def _key(return_id): return "SIMULATION/predictive/" + hashlib.sha256(return_id.encode()).hexdigest()
-    def issue(self, result, *, rebind):
-        if not isinstance(result, PredictiveResult) or not isinstance(rebind, Binding): raise Refusal("issue", code="SIM_AUG_PREDICTIVE_RESULT_MALFORMED_HELD")
-        body = _dump({"result": result.to_json(), "rebind_digest": binding_digest(rebind)})
+    def issue(self, result, *, rebind, fw_binding):
+        if not isinstance(result, PredictiveResult) or not isinstance(rebind, Binding) or not isinstance(fw_binding, Binding): raise Refusal("issue", code="SIM_AUG_PREDICTIVE_RESULT_MALFORMED_HELD")
+        body = _dump({"result": result.to_json(), "rebind_digest": binding_digest(rebind), "fw_digest": binding_digest(fw_binding)})
         try:
             self._st.put_if_absent(self._key(result.return_id), body)      # first writer wins; the winner is read back below
             got = self._st.get(self._key(result.return_id))
@@ -73,7 +82,7 @@ class SimPredictiveIssuer:
         except Exception as e: raise Refusal(return_id, code="SIM_AUG_PREDICTIVE_RESULT_MALFORMED_HELD") from e
         r = PredictiveResult.from_json(j["result"])
         if r.fw_request_id != fw_request_id or r.return_id != return_id: raise Refusal(return_id, code="SIM_AUG_PREDICTIVE_RESULT_FOR_ANOTHER_RETURN_HELD")
-        return IssuedPredictive(r, hashlib.sha256(got[0]).hexdigest(), j["rebind_digest"])
+        return IssuedPredictive(r, hashlib.sha256(got[0]).hexdigest(), j["rebind_digest"], j.get("fw_digest", ""))
     def is_persisted(self, issued):
         if not isinstance(issued, IssuedPredictive): return False
         try: got = self._st.get(self._key(issued.result.return_id))
@@ -126,9 +135,15 @@ class SimAugmentedAdapter:
         r = got.result
         if (r.fw_request_id, r.return_id, r.ml_manifest_id) != (ret.fw_request_id, ret.return_id, manifest_id): raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_RESULT_FOR_ANOTHER_RETURN_HELD")
         if binding_digest(issued_b) != got.rebind_digest: raise Refusal(manifest_id, code="SIM_AUG_REBIND_CONTENT_DIFFERS_FROM_ISSUANCE_HELD")        # an in-place edit (step / row / payload) of the issued Binding is caught
+        fw_b = self._g.outcome(ret.fw_request_id, "FW"); fs = getattr(self._g, "final_store", None); fw_id = fs.identity_of("FW", ret.fw_request_id) if fs is not None and hasattr(fs, "identity_of") else None
+        if fw_id is None: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_IDENTITY_UNAVAILABLE_HELD")                  # unsourced: held, never assumed
+        if binding_digest(fw_b) != got.fw_digest: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_BINDING_CONTENT_DIFFERS_FROM_ISSUANCE_HELD")
+        if r.upstream_feature_ref != derive_feature_ref(fw_b): raise Refusal(ret.return_id, code="SIM_AUG_FEATURE_REF_NOT_DERIVED_FROM_THE_FW_BINDING_HELD")
+        if r.window_ref != derive_window_ref(fw_id, fw_b): raise Refusal(ret.return_id, code="SIM_AUG_WINDOW_REF_NOT_DERIVED_FROM_THE_FW_BINDING_HELD")
         if r.lineage_ref != ret.lineage_ref or r.lineage_ref != aug.fw_lineage_ref: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_LINEAGE_DIFFERS_HELD")
         for n in REFS:
             if getattr(r, n) != getattr(aug, "fw_generation_identity_ref" if n == "generation_identity_ref" else n): raise Refusal(n, code="SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD")
+        if r.eligible_from < fw_b.entry.event_time: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_ELIGIBLE_BEFORE_THE_FW_EVENT_HELD")      # a prediction cannot be eligible before the FW event it is derived from
         if r.eligible_from > as_of: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD")
         return AugmentedEvidence(manifest_id, ret.return_id, ret.fw_request_id, r.model_id, r.generation_id, r.output_hash, cur.lane, got.issuance_id)
     def upstream_relation(self, manifest_id, aug, readback, *, as_of=None):

@@ -35,11 +35,14 @@ def rig(structural="pass", cls=AUGCLS, associate=True):
 def result(ret, aug, **k):
     ob = k.pop("output_bytes", b"synthetic-output-1"); import hashlib
     d = dict(fw_request_id=ret.fw_request_id, return_id=ret.return_id, ml_manifest_id="ml", model_id="MODEL-A", generation_id="GEN-A", output_hash=hashlib.sha256(ob).hexdigest(), output_bytes=ob, lineage_ref=aug.fw_lineage_ref, uncertainty_ref=aug.uncertainty_ref, ood_ref=aug.ood_ref,
-             dependency_interval_ref=aug.dependency_interval_ref, generation_identity_ref=aug.fw_generation_identity_ref, research_exposure_ref=aug.research_exposure_ref, support_ref=aug.support_ref, upstream_feature_ref=B.R("feat"), window_ref=B.R("win"), eligible_from=5); d.update(k); return X.PredictiveResult(**d)
+             dependency_interval_ref=aug.dependency_interval_ref, generation_identity_ref=aug.fw_generation_identity_ref, research_exposure_ref=aug.research_exposure_ref, support_ref=aug.support_ref, upstream_feature_ref=X.derive_feature_ref(FWB[0]), window_ref=X.derive_window_ref(FWID[0], FWB[0]), eligible_from=10); d.update(k); return X.PredictiveResult(**d)
 def issuer(store=None): return X.SimPredictiveIssuer(store if store is not None else InMemoryObjectStore())
-def issued(iss, gw, ret, aug, **k): return iss.issue(result(ret, aug, **k), rebind=aug.gateway_rebind)
+FWB, FWID = [None], [None]
+def issued(iss, gw, ret, aug, **k):
+    FWB[0] = gw.outcome("fw-req", "FW"); FWID[0] = gw.final_store.identity_of("FW", "fw-req")
+    return iss.issue(result(ret, aug, **k), rebind=aug.gateway_rebind, fw_binding=FWB[0])
 def adapter(gw, desk, iss): return X.SimAugmentedAdapter(desk, desk._od, gw, iss)
-AS_OF = 9
+AS_OF = 12
 
 class Bridge(unittest.TestCase):
     def test_1_baseline_bound_association_is_administrative_for_every_structural_status(self):
@@ -73,10 +76,10 @@ class Bridge(unittest.TestCase):
             gw, g, desk, ret, aug, ml, out = rig(); iss = issuer(); issued(iss, gw, ret, aug, **k); self.assertEqual(code(adapter(gw, desk, iss).resolve, "ml", aug, as_of=AS_OF), c, k)
     def test_5_the_first_issuance_is_immutable_persisted_and_seen_by_fresh_adapters_and_a_restart(self):
         gw, g, desk, ret, aug, ml, out = rig(); store = InMemoryObjectStore(); i1 = issuer(store); issued(i1, gw, ret, aug)
-        self.assertEqual(code(i1.issue, result(ret, aug, model_id="MODEL-X"), rebind=aug.gateway_rebind), "SIM_AUG_PREDICTIVE_RESULT_IMMUTABLE_HELD")                       # REPRODUCED R84: fresh adapters accepted MODEL-A then MODEL-X; now the second issuance refuses
+        self.assertEqual(code(i1.issue, result(ret, aug, model_id="MODEL-X"), rebind=aug.gateway_rebind, fw_binding=FWB[0]), "SIM_AUG_PREDICTIVE_RESULT_IMMUTABLE_HELD")                       # REPRODUCED R84: fresh adapters accepted MODEL-A then MODEL-X; now the second issuance refuses
         for _ in range(2):
             fresh = adapter(gw, desk, issuer(store)); ev = fresh.resolve("ml", aug, as_of=AS_OF); self.assertEqual((ev.model_id, ev.generation_id), ("MODEL-A", "GEN-A"))           # a fresh adapter AND a fresh issuer over the same durable store
-        self.assertEqual(code(issuer().issue, result(ret, aug), rebind=gw.outcome("fw-req", "FW")), None)                                                           # a DIFFERENT store is a different world: its own first issuance
+        self.assertEqual(code(issuer().issue, result(ret, aug), rebind=aug.gateway_rebind, fw_binding=FWB[0]), None)                                                           # a DIFFERENT store is a different world: its own first issuance
         self.assertEqual(code(adapter(gw, desk, issuer()).resolve, "ml", aug, as_of=AS_OF), "SIM_AUG_PREDICTIVE_RESULT_MISSING_HELD")
     def test_6_a_standalone_generation_class_is_never_augmented_evidence(self):
         gw, g, desk, ret, aug, ml, out = rig(cls="ML_STANDALONE"); self.assertEqual(desk.result_for("ml").association, "BOUND")                                       # REPRODUCED R84: BOUND under ML_STANDALONE
@@ -92,8 +95,8 @@ class Bridge(unittest.TestCase):
         self.assertEqual(code(a.resolve, "ml", other, as_of=AS_OF), "SIM_AUG_REBIND_NOT_THE_GATEWAY_ISSUED_ONE_HELD")                                                  # a look-alike Binding is not the issued object
         self.assertEqual(code(a.resolve, "ml", dataclasses.replace(aug, gateway_rebind=gw.outcome("fw-req", "FW")), as_of=AS_OF), "SIM_AUG_REBIND_NOT_THE_GATEWAY_ISSUED_ONE_HELD")
     def test_8_causal_eligibility_is_checked_against_a_supplied_as_of(self):
-        gw, g, desk, ret, aug, ml, out = rig(); iss = issuer(); issued(iss, gw, ret, aug, eligible_from=5); a = adapter(gw, desk, iss)
-        self.assertEqual(code(a.resolve, "ml", aug), "SIM_AUG_CAUSAL_AS_OF_NOT_SUPPLIED_HELD"); self.assertEqual(code(a.resolve, "ml", aug, as_of=4), "SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD"); self.assertTrue(a.resolve("ml", aug, as_of=5).usable_for_simulation)
+        gw, g, desk, ret, aug, ml, out = rig(); iss = issuer(); issued(iss, gw, ret, aug, eligible_from=11); a = adapter(gw, desk, iss)
+        self.assertEqual(code(a.resolve, "ml", aug), "SIM_AUG_CAUSAL_AS_OF_NOT_SUPPLIED_HELD"); self.assertEqual(code(a.resolve, "ml", aug, as_of=10), "SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD"); self.assertTrue(a.resolve("ml", aug, as_of=11).usable_for_simulation)
     def test_9_unknown_rebind_unverified_association_and_unissued_delivery_hold_and_the_owning_lookup_is_public(self):
         t = A.Augmented("test_positive_return_recorded_then_rebind_verified_against_the_issued_binding_and_immutable_and_association_is_HELD"); gw, g, desk, ret, aug, ml = t.rig(issue_fw=False)
         a = adapter(gw, desk, issuer()); self.assertEqual(code(a.resolve, "ml", aug, as_of=AS_OF), "SIM_AUG_REBIND_NOT_VERIFIED_HELD")                                    # nothing recorded
