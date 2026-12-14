@@ -23,9 +23,9 @@ def _need(ok, why, code):
     if not ok: raise Refusal(why, code=code)
 
 class SimRecorder:
-    def __init__(self, admit, policies, rights, derived_store=None):
+    def __init__(self, admit, policies, rights, derived_store=None, audit_store=None):
         _need(callable(admit) and callable(rights) and type(policies) is dict, "ports", "SIM_RECORDING_PORTS_INCOMPLETE_HELD")
-        self._admit, self._pol, self._rights = admit, dict(policies), rights; self.audit = {}; self.derived = {}; self._contents = {}; self._records = {}; self._store = derived_store      # optional durable store (get / put_if_absent): a fresh recorder over it reads the ORIGINAL results
+        self._admit, self._pol, self._rights = admit, dict(policies), rights; self.audit = {}; self.derived = {}; self._contents = {}; self._records = {}; self._store = derived_store; self._astore = audit_store      # optional durable store (get / put_if_absent): a fresh recorder over it reads the ORIGINAL results
     # ---- checks (no effect) ----
     def _policy(self, ref, version):
         _need(type(ref) is str and ref, "policy ref", "SIM_RECORDING_POLICY_MISSING_HELD")
@@ -56,11 +56,24 @@ class SimRecorder:
             elif original_t is not None and a.original_time != original_t: continue
             return a
         return None
+    @staticmethod
+    def _adigest(content): return hashlib.sha256(json.dumps(content, sort_keys=True, default=repr).encode("utf-8")).hexdigest()
+    def _audit_check(self, aid, content):
+        """R85: the approval-id -> content digest lives in the DURABLE audit store (when supplied): a fresh service refuses an id reused with different content"""
+        if self._astore is None: return
+        try: got = self._astore.get("sim-recording/audit/" + hashlib.sha256(aid.encode("utf-8")).hexdigest())
+        except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+        _need(got is None or got[0].decode("ascii") == self._adigest(content), aid, "SIM_RECORDING_APPROVAL_ID_REUSED")
+    def _audit_put(self, aid, content):
+        if self._astore is None: return
+        try: self._astore.put_if_absent("sim-recording/audit/" + hashlib.sha256(aid.encode("utf-8")).hexdigest(), self._adigest(content).encode("ascii"))
+        except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_WRITE_FAILED_HELD") from e
     def _once(self, a, content, run):
+        self._audit_check(a.approval_id, content)
         got = self.audit.get(a.approval_id)
         if got is not None:
             _need(got[0] == content, a.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED"); return got[1]                 # idempotent retry: the first result, no second effect
-        res = run(); self.audit[a.approval_id] = (content, res); return res
+        res = run(); self._audit_put(a.approval_id, content); self.audit[a.approval_id] = (content, res); return res
     # ---- effects ----
     def record_raw(self, ref, version, inst, tf, bar, original_t, wall, *, approvals=()):
         """raw admission of one bar; needs NO calculate/persist approval"""
@@ -88,7 +101,7 @@ class SimRecorder:
         pa = self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, formula, **kw); _need(pa is not None, formula, "SIM_RECORDING_PERSIST_NOT_APPROVED")
         if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
         key = (inst, tf, formula, original_t); content = ("DERIVED", ref, version, inst, tf, formula, formula_version, source_view, original_t, wall, struct.pack(">d", float(value)).hex())
-        seen = self.audit.get(pa.approval_id); _need(seen is None or seen[0] == content, pa.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED")
+        seen = self.audit.get(pa.approval_id); _need(seen is None or seen[0] == content, pa.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED"); self._audit_check(pa.approval_id, content)
         old = self._get_derived(key)
         if old is not None:
             _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD"); return (old[0], old[1])                  # the original result is returned, nothing is written
