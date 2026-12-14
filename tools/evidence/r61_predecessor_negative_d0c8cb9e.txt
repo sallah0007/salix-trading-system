@@ -1,0 +1,7 @@
+R61 predecessor negative: tests/trk_stage_a/test_r61_review_of_413.py (sha256 0b1f22bc9a60a3d2ef1561f3cf045699724ee5f95ee563e935da0e2d94b0ed41) run UNCHANGED against the candidate as delivered, d0c8cb9edfb9f8d44911789209409b08b16f6e3d (a detached git worktree; CODER_AUTHORED_EXECUTION)
+command: python -B -m pytest tests/trk_stage_a/test_r61_review_of_413.py -q -p no:cacheprovider -rf   (Python 3.13.18, pytest 9.1.1)
+result: 3 failed in 0.87s
+failing-before test ids:
+FAILED tests/trk_stage_a/test_r61_review_of_413.py::test_owner_reads_survive_a_concurrent_cache_insert
+FAILED tests/trk_stage_a/test_r61_review_of_413.py::test_owner_reads_survive_a_concurrent_sub_binding
+FAILED tests/trk_stage_a/test_r61_review_of_413.py::test_the_registry_snapshot_is_detached_and_genuine_ownership_is_unchanged
