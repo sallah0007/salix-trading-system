@@ -114,7 +114,7 @@ EXTRA_PATHS["B21"].extend([
     "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py",
     "tests/trk_stage_a/test_r59_manager_correlation.py",
     "tests/trk_stage_a/test_r61_review_of_413.py",
-    "tests/trk_stage_a/mutation_sweep_r61_review_413.py",
+    "tests/trk_stage_a/mutation_sweep_r61_review_413.py", "tests/trk_stage_a/mutation_sweep_r62_exact_widths.py", "tests/trk_stage_a/test_r62_remaining_by_owner.py",
 ])
 EXTRA_PATHS["TR-13"].extend([
     "stage_a/gateway/consumer_request.py",

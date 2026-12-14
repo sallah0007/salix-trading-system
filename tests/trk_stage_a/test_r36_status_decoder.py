@@ -17,6 +17,10 @@ class Rec:
 class Decoder(unittest.TestCase):
     def test_spec_is_required_whole_and_nothing_is_defaulted(self):
         for bad in ({}, dict(SPEC, status_map={}), dict(SPEC, status_map={"CUR": "NOT_A_STATUS"}), dict(SPEC, mv=("a", "b")), dict(SPEC, bytes_fields={"zzz": 16}), {k: v for k, v in SPEC.items() if k != "status_field"}, dict(SPEC, extra=1)): self.assertEqual(code(make_decoder, bad), "STATUS_MAPPING_SPEC_INVALID")
+    def test_a_bool_width_is_not_an_integer_width(self):
+        """R62: `True` is an int to `isinstance`; as a declared width it silently meant 1 byte. Widths are exact positive ints. Valid widths still decode."""
+        for w in (True, False, 0, -1, 16.0, "16", None): self.assertEqual(code(make_decoder, dict(SPEC, bytes_fields={"fid": w, "instr": 16, "tf": 16})), "STATUS_MAPPING_SPEC_INVALID", w)
+        self.assertIsNotNone(make_decoder(dict(SPEC, bytes_fields={"fid": 16, "instr": 16, "tf": 16})))
     def test_mapped_record_decodes_other_kinds_are_not_status_and_misfits_refuse(self):
         d = make_decoder(SPEC); f = d(Rec("STATUS_X", body())); self.assertEqual((f.mv, f.status, f.sequence), ((B.I, "f1", B.I, B.I, "m1"), C.CURRENT, 1)); self.assertIsNone(d(Rec("OTHER", body())))
         for o, c in ((dict(fid="ab"), "STATUS_RECORD_ID_WIDTH"), (dict(fid="zz" * 16), "STATUS_RECORD_ID_NOT_HEX"), (dict(st="PUBLISHABLE"), "STATUS_RECORD_STATUS_UNMAPPED"), (dict(st=None), "STATUS_RECORD_STATUS_UNMAPPED"), (dict(seq=True), "STATUS_RECORD_NUMBERS_INVALID"), (dict(corr=0), "STATUS_RECORD_NUMBERS_INVALID"), (dict(fver=""), "STATUS_RECORD_FIELD_INVALID")):

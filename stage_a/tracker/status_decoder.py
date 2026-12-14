@@ -9,7 +9,7 @@ _KEYS = {"record_kind", "mv", "bytes_fields", "status_field", "status_map", "seq
 def make_decoder(spec: dict):
     if not (isinstance(spec, dict) and set(spec) <= _KEYS and _KEYS - {"designation_field"} <= set(spec)): raise Refusal("spec", code="STATUS_MAPPING_SPEC_INVALID")
     mv, bf, sm = spec["mv"], spec["bytes_fields"], spec["status_map"]
-    if not (isinstance(mv, tuple) and len(mv) == 5 and all(isinstance(x, str) and x for x in mv) and len(set(mv)) == 5 and isinstance(bf, dict) and all(isinstance(w, int) and w > 0 for w in bf.values()) and set(bf) <= set(mv)
+    if not (isinstance(mv, tuple) and len(mv) == 5 and all(isinstance(x, str) and x for x in mv) and len(set(mv)) == 5 and isinstance(bf, dict) and all(type(w) is int and w > 0 for w in bf.values()) and set(bf) <= set(mv)
             and isinstance(sm, dict) and sm and all(isinstance(k, str) and v in ALL for k, v in sm.items()) and all(isinstance(spec[k], str) and spec[k] for k in _KEYS - {"mv", "bytes_fields", "status_map", "designation_field"})):
         raise Refusal("spec", code="STATUS_MAPPING_SPEC_INVALID")
     def decode(rec):
