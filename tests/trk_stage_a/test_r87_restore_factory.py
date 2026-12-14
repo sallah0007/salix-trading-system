@@ -53,7 +53,7 @@ class StaleReplace(unittest.TestCase):
 
 class Factory(unittest.TestCase):
     def test_5_every_role_and_both_constructors_seed_distinct_fresh_etags(self):
-        for role in F.ROLES7:
+        for role in F.ROLES:
             img = {"a/1": b"1", "a/2": b"2", "b/3": b"3"}
             for make in (R.restore_store, F._mk):
                 s = make(dict(img)); tags = [v[1] for v in s._d.values()]
