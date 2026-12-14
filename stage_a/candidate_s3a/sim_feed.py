@@ -40,7 +40,7 @@ def _fixtures():
 
 class Feed:
     """the seven-role world; `new()` builds from scratch, `compose()` rebuilds over detached image copies"""
-    def __init__(self): self.w = None; self.r = None; self.cuts = []
+    def __init__(self, steps=STEPS): self.w = None; self.r = None; self.cuts = []; self.steps = steps; self.values = []
     def stores(self):
         w = self.w
         return {"rows": w.a.rig.store._i, "outcomes": w.a.raws["B"], "core": w.c._j._s._i, "ledger": self.ledger_store, "audit": self.audit_store, "derived": self.derived_store, "issuer": self.issuer_store}
@@ -51,8 +51,8 @@ class Feed:
         prior = self.cuts[-1] if self.cuts else None
         wit = self.witness("W-" + label, prior=prior[1] if prior else None, prior_bytes=prior[2] if prior else None); self.cuts.append((label, wit, copy.deepcopy(self.images()))); return wit
     @classmethod
-    def new(cls):
-        f = cls(); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store = (InMemoryObjectStore() for _ in range(4))
+    def new(cls, steps=STEPS):
+        f = cls(steps); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store = (InMemoryObjectStore() for _ in range(4))
         f.r = w.make("B", ledger_store=f.ledger_store); f.rec = f._recorder(); return f
     def _recorder(self): return REC.SimRecorder(_refuse_admit, {RP.POL.ref: RP.POL}, lambda i, t, at: True, derived_store=self.derived_store, audit_store=self.audit_store)
     def _approvals(self, d):
@@ -61,8 +61,8 @@ class Feed:
     def run(self, stages=None):
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
         w, r = self.w, self.r; st = stages or (lambda label: None); out = []
-        for i, (bar, x, y, av, fence) in enumerate(STEPS):
-            w.admit(bar, x, y, av); w.admit("P4", 1.0, 1.0, 5, "H4"); st("admitted%d" % i); d = r.derive(fence); st("derived%d" % i); v, _ = r.evaluate(d)
+        for i, (bar, x, y, av, fence) in enumerate(self.steps):
+            w.admit(bar, x, y, av); w.admit("P4", 1.0, 1.0, 5, "H4"); st("admitted%d" % i); d = r.derive(fence); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); self.sn = sn
@@ -88,7 +88,7 @@ class Feed:
         return "H1_PRESENT" if isinstance(last, dict) and last.get("H1") else "SIM_FEED_ML_LEG_HAS_NO_H1_HELD"
     def issue(self):
         """SYNTHETIC predictive issuance bound to the ACTUAL assembled FW and ML Bindings of this history (the refs are DERIVED from them, never a supplied pair). The ML leg of THIS assembly carries NO H1 (`Composition.deliver_ml` has no `consumer_h1` parameter), so the augmented adapter cannot lawfully resolve it: the typed edge is recorded, not hidden"""
-        fs, ident = self._fw_ids(); fwb, mlb = self.out["FW"], self.out["ML"].bindings[0]; ref = lambda n: FM.Ref("SIM_FEED", n.encode(), b"v", hashlib.sha256(n.encode() + FM.binding_digest(fwb).encode()).digest())
+        fs, ident = self._fw_ids(); fwb = self.out["FW"]; mlb = self.out["ML"].bindings[0] if hasattr(self.out["ML"], "bindings") else self.out["ML"]; ref = lambda n: FM.Ref("SIM_FEED", n.encode(), b"v", hashlib.sha256(n.encode() + FM.binding_digest(fwb).encode()).digest())
         ob = b"synthetic-predictive-output-r86"
         pr = FM.PredictiveResult("fw-a", "ret-r86", "ml", "MODEL-R86", "GEN-R86", hashlib.sha256(ob).hexdigest(), ref("lineage"), ref("uncertainty"), ref("ood"), ref("interval"), ref("generation"), ref("exposure"), ref("support"),
                                  output_bytes=ob, upstream_feature_ref=FM.derive_feature_ref(fwb), window_ref=FM.derive_window_ref(ident["FW"], fwb), eligible_from=fwb.entry.event_time + 1)
@@ -96,7 +96,7 @@ class Feed:
     def report(self):
         fs, ident = self._fw_ids()
         rep = {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": _h(json.dumps(sorted((k, _h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())},
-               "status": self.status, "value": self.v, "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
+               "status": self.status, "value": self.v, "values": self.values, "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
                "finals": sorted("%s|%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id, _h(repr(i).encode())[:12]) for i, _ in fs.outcomes()),
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(OP)["legs"].items()}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
@@ -107,14 +107,26 @@ class Feed:
         j2 = ObjectStoreJournal(SimulationStore(cs), "rv", "reopen"); j2.acquire_epoch(); c2 = TrackerCore(j2, simulation=True, timeframes=A.REG())
         sj = ObjectStoreJournal(rig2.store, "SIMPUB-%s-B" % fk.scope.instrument, "w"); sj.acquire_epoch()
         path = SP.SimulationPublicationPath(rig2.store, rig2.journals.journal(fk.namespace()), sj, A.SPEC)
-        co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gr(proj, c2, raws), upstream={})
+        co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
         n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
         n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.Time(20), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = A.SC.SimJointAuthority(); n.auth.put_program(A.B79.art()); n.auth.put_ceiling(A.B79.cart())
-        n.rights = lambda key, ff, av, asof: A.V.RightsEvidence("ALLOWED", 0, "rights-syn-1", None, 1); n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.chain = {}; n.hashes = []
+        n.rights = lambda key, ff, av, asof: A.V.RightsEvidence("ALLOWED", 0, "rights-syn-1", None, 1); n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
+        hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}      # the committed rows are READ from the rows role by their durable keys
         n.wire("B"); n.o["B"][1].gateway.final_store.recover()
         f.ledger_store, f.audit_store, f.derived_store, f.issuer_store = (_mk(images[x]) for x in ("ledger", "audit", "derived", "issuer"))
         f.r = n.make("B", ledger_store=f.ledger_store); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
+    def resume(self):
+        """RECOVER BY EXACT DURABLE IDENTITY after a cut at or after the first consumer effect (the saved operation exists): the pinned view, the saved operation and the stored finals are re-read; only what is NOT durable is completed (a missing leg, the recording, the issuance); a leg whose final is stored is NEVER re-decided and the recorder/issuer return their durable winners. Cuts BEFORE the first consumer effect are NOT resumable here (see the R86 document: a naive re-run double-effects or forks)"""
+        w, r = self.w, self.r; op = r.ledger.op_get(OP)
+        if op is None: raise Refusal(OP, code="SIM_FEED_NO_DURABLE_OPERATION_TO_RESUME_HELD")
+        d = r.pinned_view(op["key"]); v = r.rehydrate(d, op["row"], 1, OP); self.d, self.v, self.h = d, v, op["row"]; sn = MX.snap(w, SNAP)
+        self.out = r.use(d, v, 1, op["row"], snapshot=sn, kinds=("FW", "ML"), operation=OP); self.status = dict(r.status)
+        fid, approvals = self._approvals(d); self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals)
+        got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", "ret-r86")
+        if got is None: self.issue()
+        else: self.issued = got; self.fw_ml_edge = self._ml_h1()
+        return self.out
     def replay(self):
         """READ-ONLY replay by EXACT durable identity: the DECIDED view re-derived from its pins, the saved operation, both stored finals, the recorder's durable winner, the stored issuance. Returns (images unchanged, images before)"""
         w, r = self.w, self.r; before = copy.deepcopy(self.images()); op = r.ledger.op_get(OP); h = op["row"]; d = r.pinned_view(op["key"]); v = r.rehydrate(d, h, 1, OP)
