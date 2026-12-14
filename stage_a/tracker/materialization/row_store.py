@@ -81,6 +81,16 @@ class PendingRowStore:
         if ih.hex() != h: raise IntegrityFailure("independent row hash disagrees with producer hash for %s" % h)
         return b, h
 
+    def _claim_readback(self, row, pred, h):
+        """R74: exact claim readback. The claim for this row's slot (one successor per predecessor; one origin per profile identity) must be present and hold EXACTLY this row's hash. Missing (a lost or dropped claim) = PENDING_ROW_CLAIM_MISSING; a well-formed different hash = PENDING_ROW_FORK; any other content = PENDING_ROW_CLAIM_CORRUPT. Nothing is overwritten and no repair is attempted: the store provider's promise (a claim, once acknowledged, stays readable and unique) was not kept, which this layer can only report."""
+        got = self._s.get(claim_key(_claim_of(row, pred)))
+        if got is None: raise Refusal(h, code="PENDING_ROW_CLAIM_MISSING")
+        v = got[0] if isinstance(got, tuple) and got else None
+        if type(v) is not bytes: raise Refusal(h, code="PENDING_ROW_CLAIM_CORRUPT")
+        if v == h.encode("ascii"): return
+        ok = len(v) == 64 and all(c in b"0123456789abcdef" for c in v)
+        raise Refusal(h, code="PENDING_ROW_FORK" if ok else "PENDING_ROW_CLAIM_CORRUPT")
+
     def commit(self, row) -> RowReceipt:
         row = snapshot_row(row)                                                 # R66: the caller's row is read ONCE; everything below uses this detached copy
         b, h = self._verified_bytes(row)
@@ -91,10 +101,9 @@ class PendingRowStore:
         if not ok: raise IntegrityFailure("row field document for %s does not re-encode to the row bytes" % h)
         if pred is not None:
             self.load(pred)                                                     # the predecessor must itself be a committed, re-verified row
-        claim = claim_key(_claim_of(row, pred))
-        if not self._s.put_if_absent(claim, h.encode("ascii")):
-            got = self._s.get(claim)
-            if got is None or got[0] != h.encode("ascii"): raise Refusal(h, code="PENDING_ROW_FORK")
+        if self._s.get(row_key(h)) is None: self._s.put_if_absent(claim_key(_claim_of(row, pred)), h.encode("ascii"))      # R74: a slot is claimed ONLY before its row first exists; a row that already exists with a missing claim is never silently re-claimed (no repair policy: the slot may since have been taken by another row)
+        # R74: the acknowledgement is NOT evidence; the claim is judged only by the exact readback below, before ANY dependent write (row bytes, sidecar) or receipt
+        self._claim_readback(row, pred, h)
         if not self._s.put_if_absent(row_key(h), b):
             got = self._s.get(row_key(h))
             if got is None or got[0] != b: raise IntegrityFailure("row key %s holds different bytes" % h)
@@ -113,6 +122,7 @@ class PendingRowStore:
         except Exception as e: raise IntegrityFailure("row field document unreadable for %s" % h) from e
         b, h2 = self._verified_bytes(row)
         if h2 != h or b != got[0]: raise IntegrityFailure("row field document does not re-encode to the stored bytes for %s" % h)
+        self._claim_readback(row, None if row.predecessor_row_hash is None else row.predecessor_row_hash.hex(), h)      # R74: a row is "committed" only while its slot claim reads back as exactly this row (predecessor and receipt paths load through here)
         return row
 
     def receipt_for(self, h):

@@ -1,4 +1,4 @@
-"""E-05: explicit rebuildable read-model projections. NON-CANONICAL: no row grants authority by presence; every projected row carries the canonical object/transition REF + hash it was rebuilt from; `rebuild` drops and recreates the projections EXCLUSIVELY from supplied canonical artifacts.
+"""E-05: explicit rebuildable read-model projections. NON-CANONICAL (R74: a NON-AUTHORITATIVE projection; "caught up" is a proof about the last successful rebuild only, any later state-changing write voids it, and snapshot/get return detached copies): no row grants authority by presence; every projected row carries the canonical object/transition REF + hash it was rebuilt from; `rebuild` drops and recreates the projections EXCLUSIVELY from supplied canonical artifacts.
 `TABLES` is the logical table list of Build Plan E-05 (PK + index columns). `ddl()` renders PostgreSQL DDL TEXT only - nothing here connects to or deploys a database. An in-memory backend is provided for rebuild/refusal tests."""
 from ..errors import Refusal
 TABLES = {
@@ -39,10 +39,11 @@ class ReadModel:
         if type(row) is not dict or type(table) is not str or set(row) != need or not all(type(k) is str and type(v) is str and v for k, v in row.items()): raise Refusal(table, code="READ_MODEL_ROW_MALFORMED")      # R67: exact types; a str/dict subclass is not stored as a projection value      # a row without canonical ref+hash is refused
         k = tuple(row[c] for c in pk); old = self._t[table].get(k)
         if old is not None and old != row and (old["canonical_ref"], old["canonical_hash"]) != (row["canonical_ref"], row["canonical_hash"]): raise Refusal(str(k), code="READ_MODEL_ROW_PROVENANCE_CONFLICT")
-        self._t[table][k] = dict(row)
+        if old is not None and old == row: return                                                       # R74: an exact idempotent replay changes nothing and keeps the caught-up proof
+        self._t[table][k] = dict(row); self._built_from_head = None                                      # R74: ANY state-changing write (fresh key, or same key with the same provenance but different content such as a stale status) voids the proof of catch-up until a successful rebuild
     def get(self, table: str, *key):
         r = self._t[table].get(tuple(key)); return None if r is None else ProjectedRow(r)
-    def snapshot(self): return {t: dict(sorted(rows.items())) for t, rows in self._t.items()}
+    def snapshot(self): return {t: {k: dict(r) for k, r in sorted(rows.items())} for t, rows in self._t.items()}      # R74: nested rows are detached copies; mutating a snapshot can never change a stored projection row
     def rebuild(self, canonical_rows, built_from_head=None):
         """canonical_rows: iterable of (table, row) DERIVED FROM canonical artifacts/journal by the caller. Drops every projection first; a failure part-way leaves the model EMPTY (fail closed), never half-old."""
         self._t = {t: {} for t in TABLES}; self._built_from_head = None

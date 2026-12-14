@@ -14,6 +14,7 @@ ROW_STEP_PROFILE = frozenset(("schema_well_formed", "row_hash_recomputed", "pred
                               "successor_state_equals_reference", "projection_equals_reference", "schema_identity_registry_bound", "invariants_evaluated"))
 HELD_CHECKS = frozenset(("schema_identity_registry_bound", "invariants_evaluated"))      # a False here means the evidence is UNAVAILABLE (INSUFFICIENT_EVIDENCE), not that a rule failed
 INPUT_VALUE_HASH_LIMIT = "INPUT_VALUE_HASH_RULE_NOT_DEFINED_BINDING_BY_DECLARED_REF_HASH_ONLY"
+def _hash_ok(h): return type(h) is str and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 def _snap(x):
     """Own deep snapshot of plain data (dict/list/tuple/str/int/float/bool/bytes/None); anything else is carried by reference (rows are frozen; refs are frozen)."""
     if isinstance(x, dict): return {k: _snap(v) for k, v in x.items()}
@@ -59,11 +60,12 @@ def _norm(x):
 _IDENT = ("feature_id", "feature_version", "quant_manifest_hash", "instrument_id", "timeframe_id", "materialization_version", "state_schema_version",
           "logical_encoding_version", "arithmetic_contract_version")
 
-def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None, typed_projection=None, gate_dependency_check=None):
+def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode, resolve_inputs, input_symbols, recompute_row_hash, expect_row_hash, schema_registry=None, invariant_resolver=None, typed_manifest_check=None, typed_certification=None, typed_projection=None, gate_dependency_check=None, requested_expression=None):
     schema = _snap(schema); input_symbols = _snap(input_symbols)      # R53: snapshot what is validated; a supplied port can never change it afterwards
     checks, reasons = [], []
     subject = {"row_content_hash": str(expect_row_hash), "state_tuple_sha256": hashlib.sha256(getattr(row, "state_tuple", b"") if isinstance(getattr(row, "state_tuple", b""), bytes) else b"").hexdigest(),
-               "predecessor_row_hash": "" if getattr(row, "predecessor_row_hash", None) is None else row.predecessor_row_hash.hex(), "input_binding_limit": INPUT_VALUE_HASH_LIMIT}
+               "predecessor_row_hash": "" if getattr(row, "predecessor_row_hash", None) is None else row.predecessor_row_hash.hex(), "input_binding_limit": INPUT_VALUE_HASH_LIMIT,
+               "published_projection_bits": (lambda v: v.hex() if type(v) is bytes else "")(getattr(row, "published_projection_bits", None)), "step_index": (lambda v: str(v) if type(v) is int else "")(getattr(row, "step_index", None))}      # R74: the result also names the row's projection bits and step index so a consumer can bind it to the STORED row
     def chk(name, ok, why=""):
         checks.append((name, bool(ok)))
         if not ok: reasons.append("%s%s" % (name, (":" + why) if why else ""))
@@ -87,26 +89,42 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
     chk("schema_identity_registry_bound", reg_ok)
     try: rh = recompute_row_hash(row)
     except Exception as e: rh = None; reasons.append("row_hash_port:%s" % type(e).__name__)
-    if not chk("row_hash_recomputed", rh == expect_row_hash): pad(); return done(FAIL)
-    typed_decl = None; th_a = None
+    if not chk("row_hash_recomputed", _hash_ok(rh) and _hash_ok(expect_row_hash) and rh == expect_row_hash): pad(); return done(FAIL)          # R74: exact lowercase 64-hex str on both sides (a bool/bytes/subclass or a constant from a misconfigured port is not a recomputed hash)
+    typed_decl = None; th_a = None; one_expr = None
     if typed_manifest_check is not None:                                  # R55: OPTIONAL supplied typed-manifest binding (mapped + persisted + independently re-verified typed manifest agrees with the row identity). Absent = the legacy SIM route, unchanged and NOT a typed binding; present = an extra check that must pass (never a default mapping)
         typed_decl = None
-        try: th_a = typed_manifest_check(row); tm_ok, tm_why = True, ""
-        except Exception as e: tm_ok, tm_why = False, getattr(e, "code", type(e).__name__)
-        if tm_ok:                                                          # the typed manifest's own DECLARED invariant refs (Annex p112 INVARIANT_PROGRAM_REFS) must not vanish: enumerate them from the same bound manifest, or HOLD
-            dfn = getattr(typed_manifest_check, "declared_invariants", None)
-            try: got_d = dfn(row) if callable(dfn) else None
-            except Exception as e: got_d = None; reasons.append("typed_declared_invariants:%s" % type(e).__name__)
-            if type(got_d) is tuple and len(got_d) == 2 and type(got_d[0]) is str and got_d[0] == th_a and type(got_d[1]) is tuple: typed_decl = got_d[1]
-            else: held.add("typed_invariant_declarations_enumerated"); subject["typed_invariant_declarations"] = "NOT_ENUMERABLE_HELD"
+        eo0 = getattr(typed_manifest_check, "expression_of", None); ce = getattr(typed_manifest_check, "check_expression", None); de = getattr(typed_manifest_check, "declared_for_expression", None)
+        if callable(eo0) and callable(ce) and callable(de):                # R74: ONE immutable expression for this row step: read ONCE from the supplied port, compared with the REQUESTED accepted expression (when supplied), then used for the typed binding, the declared invariants and the certification below; never re-read per stage
+            try: one_expr = eo0(row)
+            except Exception as e: one_expr = None; reasons.append("typed_expression:%s" % type(e).__name__)
+            if type(one_expr) is not str or not one_expr: tm_ok, tm_why, one_expr = False, "TYPED_ROW_EXPRESSION_UNAVAILABLE", None
+            elif requested_expression is not None and (type(requested_expression) is not str or one_expr != requested_expression): tm_ok, tm_why = False, "TYPED_ROW_EXPRESSION_NOT_THE_REQUESTED_ACCEPTED_MANIFEST"
+            else:
+                try: th_a = ce(row, one_expr); tm_ok, tm_why = True, ""
+                except Exception as e: tm_ok, tm_why = False, getattr(e, "code", type(e).__name__)
+            if tm_ok:
+                try: got_d = de(row, one_expr)
+                except Exception as e: got_d = None; reasons.append("typed_declared_invariants:%s" % type(e).__name__)
+                if type(got_d) is tuple and len(got_d) == 2 and type(got_d[0]) is str and got_d[0] == th_a and type(got_d[1]) is tuple: typed_decl = got_d[1]
+                else: held.add("typed_invariant_declarations_enumerated"); subject["typed_invariant_declarations"] = "NOT_ENUMERABLE_HELD"
+        else:                                                              # legacy supplied check without the single-expression surface: unchanged behaviour
+            try: th_a = typed_manifest_check(row); tm_ok, tm_why = True, ""
+            except Exception as e: tm_ok, tm_why = False, getattr(e, "code", type(e).__name__)
+            if tm_ok:                                                          # the typed manifest's own DECLARED invariant refs (Annex p112 INVARIANT_PROGRAM_REFS) must not vanish: enumerate them from the same bound manifest, or HOLD
+                dfn = getattr(typed_manifest_check, "declared_invariants", None)
+                try: got_d = dfn(row) if callable(dfn) else None
+                except Exception as e: got_d = None; reasons.append("typed_declared_invariants:%s" % type(e).__name__)
+                if type(got_d) is tuple and len(got_d) == 2 and type(got_d[0]) is str and got_d[0] == th_a and type(got_d[1]) is tuple: typed_decl = got_d[1]
+                else: held.add("typed_invariant_declarations_enumerated"); subject["typed_invariant_declarations"] = "NOT_ENUMERABLE_HELD"
         chk("typed_manifest_bound", tm_ok, tm_why); subject["typed_manifest_binding"] = "BOUND" if tm_ok else "REFUSED_OR_HELD"
     if typed_certification is not None:                                  # R56: OPTIONAL supplied s27 typed certification of the row's OWN typed manifest (step cover, golden vectors, ...) via the SAME expression->typed relation; absent = legacy route, not typed-certified
         tcs, tcw = "HELD", "NOT_EVALUATED"
         eo = getattr(typed_manifest_check, "expression_of", None)
         if typed_manifest_check is None or not callable(eo): tcw = "NO_TYPED_MANIFEST_BINDING_TO_CERTIFY_AGAINST"
+        elif one_expr is None and getattr(typed_manifest_check, "check_expression", None) is not None and getattr(typed_manifest_check, "declared_for_expression", None) is not None: tcw = "TYPED_ROW_EXPRESSION_NOT_BOUND"      # R74: the single-expression route failed to bind one: nothing is certified against a re-read
         else:
             try:
-                expression = eo(row)
+                expression = one_expr if one_expr is not None else eo(row)
                 r = typed_certification(expression)
                 tcs, tcw = getattr(r, "status", None), ";".join(getattr(r, "reasons", ()))[:200]
             except Exception as e: tcs, tcw = "HELD", "typed_certification:%s" % type(e).__name__
@@ -116,10 +134,14 @@ def verify_row_step(*, row, predecessor, schema, reference_step, decode, encode,
         if tcs == "HELD": held.add("typed_certification_passed"); subject["typed_certification"] = "HELD"
         else: subject["typed_certification"] = tcs
         chk("typed_certification_passed", tcs == "PASS", tcw)
+    if one_expr is not None:                                              # R74: a supplied expression port that answers differently on a second read is unstable evidence: refused (the single bound value is never silently preferred)
+        try: again = eo0(row)
+        except Exception: again = None
+        chk("typed_expression_stable", type(again) is str and again == one_expr, "supplied expression port answered differently on a second read")
     ok = (predecessor is None) == (row.predecessor_row_hash is None) and (predecessor is None) != (row.state_origin_ref is None)
     prior = None
     if ok and predecessor is not None:
-        try: ok = recompute_row_hash(predecessor) == row.predecessor_row_hash.hex() and row.step_index == predecessor.step_index + 1 and all(getattr(row, k) == getattr(predecessor, k) for k in _IDENT)
+        try: ph_re = recompute_row_hash(predecessor); ok = _hash_ok(ph_re) and ph_re == row.predecessor_row_hash.hex() and row.step_index == predecessor.step_index + 1 and all(getattr(row, k) == getattr(predecessor, k) for k in _IDENT)
         except Exception: ok = False
     chk("predecessor_linkage", ok)
     gated = getattr(row, "speculation_mode", None) == "GATED_ONE_STEP"; gh = getattr(row, "gate_dependency_hash", None)          # R56 (Typed Annex p357-358 / p415-416: GATE_DEPENDENCY_HASH required IFF gated). Presence is checked here directly; the VALUE relation is source-owned and only a SUPPLIED port can decide it - no hash equality is invented.

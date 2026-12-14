@@ -14,7 +14,12 @@ def typed_manifest_check_port(*, obj_store, tables, mapping, expression_hash_of)
         return eh
     def check(row): return binding.check_row(row, _eh(row))
     def declared_invariants(row): return binding.check_row_declared(row, _eh(row))           # (typed hash, declared invariant refs) from one load: the verifier compares the hash with check(row)'s
+    def _exact(eh):
+        if type(eh) is not str or not eh: raise Refusal("expression hash", code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
+        return eh
     check.declared_invariants = declared_invariants
+    check.check_expression = lambda row, eh: binding.check_row(row, _exact(eh))                  # R74: the SAME single expression the verifier read ONCE (no second read of the supplied port), bound to this row's typed identity
+    check.declared_for_expression = lambda row, eh: binding.check_row_declared(row, _exact(eh))
     check.relation = binding.typed_hash_for                                  # (expression hash) -> (typed hash hex, persisted + re-verified typed manifest); refuses UNBOUND/ABSENT/NOT_PERSISTED/corrupt
     check.expression_of = expression_hash_of                                 # (row) -> the accepted EXPRESSION manifest hash the supplied port says the row belongs to; maintenance compares it to the REQUESTED feature's accepted manifest
     return check

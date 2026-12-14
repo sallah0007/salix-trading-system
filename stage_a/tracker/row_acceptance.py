@@ -4,14 +4,14 @@ conditional HEAD CAS succeeds (Build Plan E01-M1; here HEAD installs the journal
 SUPPLIED, never defaulted: attempt-time port (coordination/attempt_time; a fresh time per CAS attempt; AVAILABLE_ASOF == CANONICAL_ACCEPTED_AT), commit-point id port (derivation rule is
 not defined by any source read: unbound = HELD), the verification-evidence ref, currentness state and status event symbols (checked against the supplied code tables).
 GATED rows (R56; Parent p236-243, Typed Annex p357-358/p415-416 'GATE_DEPENDENCY_TRANSITION_REF required IFF gated'): a gated row REQUIRES a gate_dependency_transition_ref, an ungated row must not carry one, and a gated acceptance also REQUIRES an OPTIONAL SUPPLIED relation port `gate_dependency_relation(ref, row) -> True` that vouches the ref names an ACCEPTED transition standing in the source-owned relation to the row's GATE_DEPENDENCY_HASH (no source read defines that equality, so no hash/ref-target equality is invented here); missing port = HELD; false/non-True/raising/malformed = refused. All before any time mint or append. NOT claimed: qualified clock, normative commit-point id, byte admission (D13), gate/hold clearance. Legacy feature-VERSION journals and probe path are untouched."""
-import copy, json
+import copy, hashlib, json
 from ..errors import Refusal, UnknownCommit, IntegrityFailure, StaleFence
 from ..coordination import attempt_time as AT
 from tracker_component.journal_port import HeadMismatch
 from tracker_component.canonical import canonical_json
 from ..schema import objects as O, independent as X
 from ..schema.encoding import Ref
-from .materialization.row_store import _xref, _ref_j
+from .materialization.row_store import _xref, _ref_j, independent_dict
 from .verification.verification_result import issued_by_verifier_run, PASS
 from .verification.row_step_verifier import SCOPE_ROW_STEP
 
@@ -57,6 +57,18 @@ class RowAcceptor:
             b = json.loads(r.body_json); out[b["row_content_hash"]] = r
         return out
 
+    def _bind_stored_row(self, row_hash, res, row):
+        """R74: the verification result must describe the ACTUAL stored row, not merely carry its hash. The loaded row's content hash is recomputed here by the independent encoder, and the result subject's state tuple digest, predecessor hash, projection bits and step index must equal what the loaded row holds (exact types). A result produced for another row object (a different state under a hash a misconfigured recompute port echoed) is refused before any time mint or append."""
+        try: ih = X.row_hash(independent_dict(self._t, row), self._t.enums).hex()
+        except Exception: raise Refusal(row_hash, code="ROW_STORED_HASH_NOT_RECOMPUTABLE")
+        if type(ih) is not str or ih != row_hash: raise Refusal(row_hash, code="ROW_STORED_HASH_DIFFERS_FROM_RECOMPUTED")
+        sub = dict(res.subject); st = row.state_tuple
+        if type(st) is not bytes or sub.get("state_tuple_sha256") != hashlib.sha256(st).hexdigest(): raise Refusal(row_hash, code="ROW_VERIFICATION_STATE_NOT_THE_STORED_STATE")
+        pr = row.predecessor_row_hash
+        if sub.get("predecessor_row_hash") != ("" if pr is None else pr.hex()): raise Refusal(row_hash, code="ROW_VERIFICATION_PREDECESSOR_NOT_THE_STORED_PREDECESSOR")
+        pb = row.published_projection_bits
+        if sub.get("published_projection_bits") != (pb.hex() if type(pb) is bytes else None) or sub.get("step_index") != (str(row.step_index) if type(row.step_index) is int else None): raise Refusal(row_hash, code="ROW_VERIFICATION_PROJECTION_OR_STEP_NOT_THE_STORED_ROW")
+
     @staticmethod
     def _bind_evidence(row_hash, res, ref):
         """The accepted transition is bound to the ACTUAL independent row-step verification of THIS row: a typed PASS of scope ROW_STEP issued by an actual verifier run (in-process receipt, not a security boundary) whose subject names this row, and an
@@ -86,7 +98,7 @@ class RowAcceptor:
 
     def accept(self, row_hash, *, verification_result, verification_evidence_ref, currentness_state, status_event, gate_dependency_transition_ref=None):
         row = self._rows.load(row_hash)                                         # committed, re-verified row only
-        self._bind_evidence(row_hash, verification_result, verification_evidence_ref)
+        self._bind_evidence(row_hash, verification_result, verification_evidence_ref); self._bind_stored_row(row_hash, verification_result, row)      # both before ANY time mint, append or child effect
         j = self._j.journal(row_namespace(row)); seen = set()
         for _ in range(3):
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance")
