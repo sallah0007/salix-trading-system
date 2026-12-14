@@ -226,7 +226,7 @@
   "tests/trk_stage_a/test_r80_joint_snapshot.py": "6e2b0d7c66a8a848fc70e24fc0962d7011b87d60d1ad2c5805144f36458cc229",
   "tests/trk_stage_a/test_r81_joint_aba.py": "fdd43a4c6a683fe864df50b5ee0a65ed56eb6f8773ce057a1078674f8ca3c047",
   "tests/trk_stage_a/test_r81_typed_program_echo.py": "66fa2da571ab9fd18b5e2ce2661282be88c99a34e2aad8e609c0f40a0204ddc0",
-  "tests/trk_stage_a/test_r82_joint_authority.py": "4047da51b4f8a27ae5eea518499d85d849aa1a35d9ff3b342b550c32a3c79832",
+  "tests/trk_stage_a/test_r82_joint_authority.py": "f8b05fd480235e9c22c0d5e3766cea9ac40318b626c68676315fc00c93ec668c",
   "tests/trk_stage_a/test_r82_sealed_binding.py": "0911947c725a3fcf1ec81534c00a2794127eb4e2733c86417136f5d7ae1e2232",
   "tests/trk_stage_a/test_r82_structure_intent.py": "b9c16d93f6a0e5fc596552fadf394590355308daedec529ddcd6b1363ee48167",
   "tests/trk_stage_a/test_r83_pins_basis.py": "059907e7c7a72861d1abf4fcf53c246ac04d9d603671afe3d90adaed23df4564",
@@ -235,14 +235,14 @@
   "tests/trk_stage_a/test_r83_strict_route.py": "97bfbd06e37ab293b120fc7d45ddeb60e9f54681f7ff6fbd20b291ebe41276b3",
   "tests/trk_stage_a/test_r83_structure_subexpr.py": "8d432675e751daa378029d33969949dd983498e7fa58ec459413eda05438e323"
  },
- "head": "cdfaa50147a788f986903ee485e1c7d24b626000",
+ "head": "9b4ce28995c160814275642d19d61576d5a588a0",
  "junit_counts": {
   "errors": 0,
   "failures": 0,
   "skipped": 0,
   "tests": 173
  },
- "junit_sha256": "cec10cf99ba3a38fcbb64a6c6f2facfc0eca1bb4f1e6bdacade629b8d6541d01",
+ "junit_sha256": "c07e244c2b4ee66088b00349cf2a2281c0b6f5b4db5652ed3b2238621fd42dff",
  "kind": "R70_CANDIDATE_RECEIPT",
  "test_files": [
   "tests/trk_stage_a/test_r70_candidate_adapter.py",
