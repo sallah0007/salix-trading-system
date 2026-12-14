@@ -41,7 +41,7 @@ All checks before the first effect; unknown/missing policy, unknown mode and ver
 `verify` now requires: supported collection format (no summary, `tests/…py::…` only, no duplicates), the R57 loader's exact JUnit↔collection identity (unique, status, totals), a 40-hex non-zero head (and the trusted expected head/tree when supplied), covered blobs at the head when the object exists locally, and source set/command for R83 receipts; a missing head object is reported as an OFFLINE_LIMIT, not a pass. Old receipts are not rewritten.
 
 ## 11. Evidence
-Row run, candidate receipt, map/trace, R68 §4.1 (R82 kept whole as 4.1-R82), register 7.38 and the #413/#409 pointers are refreshed in the commit that names the runtime head `cdfaa501`, evidence commit `a485c9e5` and tree `e1fb5de2`. Local suites and hosted jobs are recorded in R68 §4.1 and the return, not here (this document precedes them).
+Row run, candidate receipt, map/trace, R68 §4.1 (R82 kept whole as 4.1-R82), register 7.38 and the #413/#409 pointers are refreshed in the commit that names the runtime head `9b4ce289`, evidence commit `04d2b2be` and tree `85653899`. Local suites and hosted jobs are recorded in R68 §4.1 and the return, not here (this document precedes them).
 
 ## 12. Remaining owner decisions and next broken edge
 Owner decisions: the real witness source and custody, the pin/authorization policy for new views, a versioned rights/joint authority, recording/approval policy, an FW-outcome-to-ML lineage owner interface, C1 adoption. Next broken edge: no production caller exercises the strict route, and the restore witness is self-supplied.
