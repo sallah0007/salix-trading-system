@@ -99,7 +99,7 @@ def golden_vector_gate(vectors, impl_a, impl_b):
         if not (isinstance(v, dict) and set(v) == {"id", "category", "inputs", "expect"}): return FAIL, ["VECTOR_MALFORMED"]
         if type(v["category"]) is not str or not v["category"]: return FAIL, ["VECTOR_MALFORMED"]
         e = v["expect"]
-        if not (type(e) is tuple and len(e) == 2 and type(e[0]) is str and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % (v["id"],)]
+        if not (type(e) is tuple and len(e) == 2 and type(e[0]) is str and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % (_idtext(v["id"]),)]
         seen.add(v["category"])
     if not set(CATEGORIES) <= seen: return HELD, ["CATEGORIES_MISSING:" + ",".join(c for c in CATEGORIES if c not in seen)]
     for tag, impl in (("A", impl_a), ("B", impl_b)):
@@ -107,17 +107,23 @@ def golden_vector_gate(vectors, impl_a, impl_b):
             try: got = ("OK", impl(_snap(v["inputs"])))
             except Refusal as r: got = ("REFUSE", r.code)
             except Exception as ex: got = ("RAISED", type(ex).__name__)
-            if type(got[1]) is not type(v["expect"][1]) or got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, v["id"]))
+            if type(got[1]) is not type(v["expect"][1]) or got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, _idtext(v["id"])))
     return (FAIL, why) if why else (PASS, [])
 
+def _idtext(x):
+    """R86: a SAFE, setting-independent diagnostic text for a vector id (a huge integer id must not raise ValueError from str() under the interpreter's digit limit, nor print differently under another limit)"""
+    if type(x) is int and x.bit_length() > 2000: return "BIGINT:%d:%s" % (x.bit_length(), __import__("hashlib").sha256(format(x, "x").encode("ascii")).hexdigest()[:16])
+    try: return str(x)
+    except Exception: return "UNPRINTABLE:" + type(x).__name__
 def _typed_bytes(x):
     """deterministic TYPE-TAGGED encoding of plain vector data (R82): a different type with the same repr (1 vs 1.0 vs True vs '1' vs b'1') or a different container shape never collides; dict keys sorted by their own encoding"""
     if x is None: return b"N"
     t = type(x)
     if t is bool: return b"B1" if x else b"B0"
     if t is int:
-        try: return b"I%d;" % x
-        except ValueError: return b"IX" + format(x, "x").encode("ascii") + b";"          # R84: Python's decimal-conversion digit limit made a huge integer lose the corpus digest silently; a hex form (no limit) is used only where decimal is impossible, so every earlier identity is unchanged
+        # R86: the encoding must NOT depend on sys.get_int_max_str_digits(): up to 2000 bits (602 decimal digits, below the smallest permitted limit of 640) the historical decimal form is kept byte-for-byte; larger integers ALWAYS use the hex form
+        if x.bit_length() <= 2000: return b"I%d;" % x
+        return b"IX" + format(x, "x").encode("ascii") + b";"
     if t is float: return b"F" + __import__("struct").pack(">d", x)
     if t is str: e = x.encode("utf-8", "surrogatepass"); return b"S%d:" % len(e) + e
     if t is bytes: return b"Y%d:" % len(x) + x
