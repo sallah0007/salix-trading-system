@@ -133,6 +133,11 @@ class SimulationPublicationPath:
             out.append(PublishedRow(bytes.fromhex(w["feature_id"]), w["feature_version"], bytes.fromhex(w["quant_manifest_hash"]), bytes.fromhex(w["instrument_id"]), bytes.fromhex(w["timeframe_id"]), w["materialization_version"], w["step_index"], w["event_time"], w["logical_encoding_version"], w["published_projection_name"],
                                     bytes.fromhex(w["published_projection_bits"]), bytes.fromhex(w["published_projection_hash"]), _unref(w["fit_generation_ref"]), w["data_vintage_mode"], w["available_asof"], w["visible_at"], _unref(w["source_or_causal_policy_ref"]), _unref(w["canonical_transition_ref"]), w.get("era")))
         return out
+    def published_row_for(self, row_content_hash):
+        """R83 PUBLIC READ-ONLY: the decoded PublishedRow whose committed side-journal record names `row_content_hash` as its origin (the ACTUAL immutable published row), or None. Same integrity re-reads as `rows()` (accepted binding, owning head); exactly one record may name the row."""
+        recs = self._records(); rows = self.rows(); hit = [r for b, r in zip(recs, rows) if (b.get("origin") or {}).get("row_content_hash") == row_content_hash]
+        if len(hit) > 1: raise Refusal(row_content_hash, code="SIM_PUBLICATION_ROW_PUBLISHED_TWICE")
+        return hit[0] if hit else None
     def status_projection(self):
         p = StatusProjection(self._sj, self._decode, simulation=True, source_guard=self.source_current); p.refresh(); return p
     def feed(self, gateway):

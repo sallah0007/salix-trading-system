@@ -1,0 +1,37 @@
+"""R83 test support: builds the r81_world through the OPT-IN `SimStrictRoute` (supplied owning-path ports). Imports tests; the implementation under `stage_a/` imports NO test file."""
+import dataclasses as dc
+from stage_a.candidate_s3a import sim_route as SR
+from stage_a.storage.object_store import InMemoryObjectStore
+from stage_a.storage.authority_class import SimulationStore
+from stage_a.tracker import row_publication as RP, accepted_manifest as AM
+from stage_a.tracker.materialization import row_store as RS
+from stage_a.tracker.materialization.state_rows import StateRowBuilder
+from . import r81_world as W, test_r53_row_route_delivery as RR
+from .test_r81_value_chain import _Base
+from .test_r53_row_acceptance import T, FX, kw as rkw, SCHEMA, enc, dec, step_fn, H as RH
+from .test_r53_row_route_delivery import R, I
+
+class RouteWorld(_Base):
+    def make(self, tag="B", n="a", step=0, pending=True, ledger_store=None):
+        """-> (route, row_hashes) ; the route's ports are the world's actual owning calls"""
+        fk, co = self.o[tag][0], self.o[tag][1]; mh = AM.read_accepted_manifest(self.a.rig.journals.journal(fk.namespace()), self.a.rig.store, fk).manifest_hash
+        fixed = dict(FX, feature_id=RR.FA if tag == "A" else RR.FB, feature_version=fk.feature_version, quant_manifest_hash=bytes.fromhex(mh), instrument_id=I, timeframe_id=I, materialization_version="mrow")
+        self.rc = RS.CommittedRowChain(StateRowBuilder(SCHEMA, T, enc, dec, fixed), self.rows); self.ph = None; self.hashes = []; self.row_tag = tag
+        rp = RP.RowPublication(co._path, self.a.rig.journals, self.rows, T, self.a.rig.store); ch = self.chain_obj()
+        def commit(i, d, v):
+            ref, hh = ch.row_ref(d, i, v); k = dict(rkw(i, origin=self.ph is None), event_time=30 + i); k["input_refs_and_hashes"] = ((ref, hh),)
+            row, rc = self.rc.step(step_fn, self.ph, {"x": v}, **k); self.ph = rc.row_hash; self.hashes.append(rc.row_hash); self.chain.setdefault(tag, []).append((row, rc)); return rc.row_hash
+        def published(h):
+            pub = co._path.published_row_for(h); auth, _ = rp.authoritative_inputs(fk, h, visible_at=50, published_projection_hash=RH, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=R("pol")); return pub, auth, self.rows.load(h)
+        def deliver(kind, d, v, snapshot):
+            o = self.consume(tag, n, step, snapshot=snapshot, which=(kind.lower(),), pending=pending)[kind.lower()]
+            if isinstance(o, Exception): raise o
+            return o
+        self.ledger = SR.PinLedger(ledger_store or SimulationStore(InMemoryObjectStore()))
+        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver))
+    def go_route(self, steps=((("P1", 110.0, 3.0, 8, 20)),), tag="B"):
+        """supplied raw observations -> Core (admit) -> route.derive -> evaluate -> record -> accept -> publish; leaves the world ready for route.use"""
+        r = self.make(tag); out = []
+        for i, (bar, x, y, av, fence) in enumerate(steps):
+            self.admit(bar, x, y, av); self.admit("P4", 1.0, 1.0, 5, "H4"); d = r.derive(fence); v, _ = r.chain.evaluate(d); h = r.record(i, d, v); r.ports["accept_row"](h); r.ports["publish_row"](h); out.append((d, v, h))
+        self.o[tag][1]._gf = lambda proj, c=self.c, rw=self.a.raws[tag]: RR._gw(proj, c, rw); self.res = self.o[tag][1].recover_publication(self.o[tag][0]); self.wire(tag); return r, out

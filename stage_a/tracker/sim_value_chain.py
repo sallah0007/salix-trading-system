@@ -134,3 +134,26 @@ def consumed_row_problems(entry, derived, value, *, step_index, program_digest, 
     want = derived.input_hash(program_digest, bits); rid = pin_id(derived, step_index)
     if not any(r.target_id == rid and h == want for r, h in row.input_refs_and_hashes): out.append("SIM_ROW_INPUT_BINDING_DIFFERS")
     return tuple(out)
+
+
+_PUB_FIELDS = ("feature_id", "instrument_id", "timeframe_id", "materialization_version", "step_index", "event_time", "logical_encoding_version", "published_projection_name", "published_projection_bits",
+               "published_projection_hash", "fit_generation_ref", "data_vintage_mode", "available_asof", "visible_at", "source_or_causal_policy_ref", "canonical_transition_ref")
+
+def published_row_problems(published, authoritative, derived, value, *, step_index, program_digest, row):
+    """R83: BEFORE a durable consumer decision, the ACTUAL immutable published row (from the publication path's own records) is compared with (a) the row inputs the publication path re-derives from the committed row and its ACCEPTED record (`RowPublication.authoritative_inputs`, never a caller-supplied pair) and (b) THIS chain's pinned derivation and value: identity, name, bits, step, vintage, availability, canonical transition ref (type, record id, version and verified transition hash) and the exact input binding. -> tuple of problem codes (empty = consistent)."""
+    out = []
+    if published is None: return ("SIM_PUBLISHED_ROW_NOT_FOUND",)
+    for f in _PUB_FIELDS:
+        if getattr(published, f, _MISSING) != getattr(authoritative, f, _MISSING): out.append("SIM_PUBLISHED_ROW_DIFFERS_FROM_ACCEPTED_RECORD:" + f)
+    out.extend(consumed_row_problems(published, derived, value, step_index=step_index, program_digest=program_digest, row=row))
+    return tuple(out)
+
+def delivered_entry_problems(entry, published):
+    """R83: a delivered entry (FW Binding.entry or ML MLRow.bindings[i].entry) must equal the immutable published row on every identity field, INCLUDING the canonical transition ref; a transition ref from another world's accepted record is a problem even when value, bits and step agree."""
+    out = []
+    for f in _PUB_FIELDS:
+        if hasattr(entry, f) and getattr(entry, f) != getattr(published, f, _MISSING): out.append("SIM_DELIVERED_ENTRY_DIFFERS_FROM_PUBLISHED:" + f)
+    if not hasattr(entry, "canonical_transition_ref"): out.append("SIM_DELIVERED_ENTRY_HAS_NO_TRANSITION_REF")
+    return tuple(out)
+
+_MISSING = object()
