@@ -1,5 +1,5 @@
 """R61 (Codex successor Manager, 14 Dec: independent review of Manager-authored PR #413; UNDER MANAGER REVIEW): the candidate serialized the registry's role WRITERS but ownership READERS iterated the shared dictionaries unlocked, so a concurrent bind_sub / issue could raise an untyped RuntimeError out of issue / readback. Readers now take a snapshot (the registry's under its own role lock)."""
-import threading
+import sys, threading
 import pytest
 from stage_a.errors import Refusal
 from stage_a.storage.object_store import InMemoryObjectStore
@@ -8,7 +8,7 @@ from .test_r59_manager_correlation import window, SUBS
 
 def _hammer(mutate, read, cap=20000):
     """A BOUNDED writer (at most `cap` mutations) races the reader; the reader runs until the writer is done."""
-    done, errs = threading.Event(), []
+    done, errs = threading.Event(), []; old = sys.getswitchinterval(); sys.setswitchinterval(1e-6)      # force frequent thread switches so a live-dictionary read is caught every time
     def writer():
         for n in range(cap): mutate(n)
         done.set()
@@ -18,7 +18,7 @@ def _hammer(mutate, read, cap=20000):
             try: read()
             except Refusal: pass
             except Exception as e: errs.append(type(e).__name__); break
-    finally: t.join()
+    finally: t.join(); sys.setswitchinterval(old)
     return errs
 
 
