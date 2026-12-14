@@ -28,11 +28,12 @@ class Chain(_Base):
             self.assertEqual(w.values, [lit]); fw, ml = o["fw"], o["ml"]; self.assertIsInstance(fw, G.Binding); self.assertTrue(ml.included)
             self.assertEqual(fw.entry.published_projection_bits, want); self.assertEqual(ml.bindings[0].entry.published_projection_bits, want)        # the literal expected bits, never computed by the materializer
             self.assertEqual((fw.entry.step_index, ml.bindings[0].entry.step_index, fw.entry.published_projection_name), (0, 0, "acc"))
-            self.assertEqual(V.consumed_row_problems(fw.entry, w.derive(20), lit, step_index=0), ()); self.assertEqual(V.consumed_row_problems(ml.bindings[0].entry, w.derive(20), lit, step_index=0), ())
+            pd = B79.Z.program_digest_of_bytes(B79.PA)[1]; row = w.chain["B"][0][0]      # R82: the bridge now also needs the program digest and the stored row
+            self.assertEqual(V.consumed_row_problems(fw.entry, w.derive(20), lit, step_index=0, program_digest=pd, row=row), ()); self.assertEqual(V.consumed_row_problems(ml.bindings[0].entry, w.derive(20), lit, step_index=0, program_digest=pd, row=row), ())
         self.assertNotEqual(o1["fw"].delivered_feature_hash, o2["fw"].delivered_feature_hash); self.assertNotEqual(o1["fw"].entry.canonical_transition_ref, o2["fw"].entry.canonical_transition_ref)
         self.assertEqual((o1["fw"].entry.feature_id, o1["fw"].entry.quant_manifest_hash, o1["fw"].entry.materialization_version, o1["fw"].entry.step_index), (o2["fw"].entry.feature_id, o2["fw"].entry.quant_manifest_hash, o2["fw"].entry.materialization_version, o2["fw"].entry.step_index))   # identical program/feature identity and step
         self.assertEqual(B79.Z.program_digest_of_bytes(B79.PA)[1], B79.Z.program_digest_of_bytes(B79.PA)[1])
-        self.assertEqual(V.consumed_row_problems(o1["fw"].entry, w2.derive(20), 993.0, step_index=0), ("SIM_DELIVERED_PROJECTION_DIFFERS_FROM_DERIVED_VALUE",))         # control: the bridge DETECTS a different world's value
+        self.assertEqual(V.consumed_row_problems(o1["fw"].entry, w2.derive(20), 993.0, step_index=0, program_digest=pd, row=w2.chain["B"][0][0]), ("SIM_DELIVERED_PROJECTION_DIFFERS_FROM_DERIVED_VALUE",))         # control: the bridge DETECTS a different world's value
     def test_2_different_data_with_equal_outputs_give_equal_values_but_different_provenance(self):
         wa, oa = self.run_one(110.0, 3.0); wb, ob = self.run_one(100.0, 13.0)                                   # 110+3 == 100+13 == 113
         self.assertEqual((wa.values, wb.values), ([113.0], [113.0])); self.assertEqual(oa["fw"].entry.published_projection_bits, ob["fw"].entry.published_projection_bits)
@@ -46,7 +47,7 @@ class Chain(_Base):
         self.assertEqual(w2.consume("B", "a", 0)["fw"].delivered_feature_hash, before[1])
     def test_4_row_provenance_cites_the_exact_admitted_bytes_and_snapshot(self):
         w, o = self.run_one(110.0); row = w.chain["B"][0][0]; d = w.derive(20); (ref, hh), = row.input_refs_and_hashes
-        self.assertTrue(ref.target_id.startswith(d.selected.key.encode())); self.assertEqual(d.selected.payload, W.payload(110.0, 3.0))                      # the exact bytes admitted
+        self.assertEqual(ref.target_id, V.pin_id(d, 0)); self.assertEqual(d.selected.payload, W.payload(110.0, 3.0))                      # the exact bytes admitted
         self.assertEqual(hh, d.input_hash(B79.Z.program_digest_of_bytes(B79.PA)[1], bits(113.0))); self.assertNotEqual(hh, d.input_hash(B79.Z.program_digest_of_bytes(B79.PA)[1], bits(114.0)))
         self.assertTrue(d.snapshot_hash); self.assertEqual(d.watermarks, (("H1", 20), ("H4", 9)))
     # ---- joint approval, rights, timeframe and source controls: each refuses BEFORE any row and with no evaluation ----

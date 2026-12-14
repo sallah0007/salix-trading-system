@@ -41,26 +41,23 @@ class Chain(RR.RowRoute):
     def admit(self, bar, x, y=3.0, av=8, tf="H1", vint="ORIGINAL_AS_OBSERVED", tag="", instrument="XAUUSD"):
         f = facts(timeframe=tf, bar_identity=bar, instrument=instrument); r = self.obs.admit_observation(f, payload(x, y, tag), av, vint); return r, self.obs.obs_key(f)
     def adapter(self, pc=lambda k, f: True): return OA(self.obs, parent_complete=pc, watermark_source=self.wm.get)
+    def chain_obj(self, **kw):
+        """the reusable OPT-IN candidate-package path (R82), bound to THIS world's Core and ports; `kw` overrides the ports for a control"""
+        pb = B79.PA; name = B79.RA.target_id.decode()
+        ev = dict(program_bytes=pb, meta=T70.META, decl=W.decl_of(pb, name), ceiling_ref="ceil-syn-1", ceiling_values=dict(B79.CEIL2), wire_declared=[1], opcode_mapping=dict(B79.Z.OPCODES), program_ref=B79.RA, operator_set_version=B79.OPSET,
+                  ceiling_pin=B79.RC, expected_program_ref_type="PROGRAM_REF_SYN", expected_ceiling_ref_type="CEILING_REF_SYN")
+        a = dict(core=self.obs, adapter=self.adapter(), decoder=decoder, rights_port=lambda *x: self.rights(*x), input_names=("x", "y"), authority=self.auth, eval_kw=ev, program_digest=B79.Z.program_digest_of_bytes(B79.PA)[1], held_inputs=HI); a.update(kw)
+        return SC.SimValueChain(**a)
     def derive(self, fence=20, asof=None, tf="H1", rights=None, **kw):
-        return V.derive_inputs(self.obs, self.adapter(), instrument="XAUUSD", timeframe=tf, query_asof=fence if asof is None else asof, fence=fence, held_inputs=HI, decoder=kw.get("decoder", decoder), rights_port=rights or self.rights, input_names=("x", "y"))
+        ch = self.chain_obj(**({"rights_port": rights} if rights else {}), **({"decoder": kw["decoder"]} if "decoder" in kw else {}))
+        return ch.derive(fence, asof, tf)
     def evaluate(self, d, program=None, ref=None, auth=None, **kw):
-        pb = program or B79.PA; ref = ref or B79.RA; auth = auth or self.auth; name = ref.target_id.decode()
-        return SC.evaluate(d, program_bytes=pb, meta=T70.META, decl=W.decl_of(pb, name), ceiling_ref="ceil-syn-1", ceiling_values=dict(B79.CEIL2), wire_declared=[1], opcode_mapping=dict(B79.Z.OPCODES), program_ref=ref, operator_set_version=B79.OPSET,
-                          joint_resolver=auth.resolve, ceiling_pin=B79.RC, expected_program_ref_type="PROGRAM_REF_SYN", expected_ceiling_ref_type="CEILING_REF_SYN", **kw)
-    def row_ref(self, d, i, value):
-        pd = B79.Z.program_digest_of_bytes(B79.PA)[1]; bits = struct.pack(">d", value); rid = ("%s|%d|%d" % (d.selected.key, d.fence, i)).encode()
-        self.deriv[rid] = (d.fence, d.query_asof, i); return Ref("INPUT_REF", rid, b"sim-derived-v0", None), d.input_hash(pd, bits)
-    def resolve_inputs(self, decl):
-        """the verifier's OWN source: re-derive from the admitted bytes at verification time (limit: shares the program runtime)"""
-        out = []
-        for r, hh in decl:
-            if r.target_id not in self.deriv: return None
-            fence, asof, i = self.deriv[r.target_id]
-            try: d = self.derive(fence, asof); v, _ = self.evaluate(d)
-            except Refusal: return None
-            if self.row_ref(d, i, v)[1] != hh: return None
-            out.append((r, hh, v))
-        return {"declared": out}
+        over = {}
+        if program is not None or ref is not None:
+            pb = program or B79.PA; r = ref or B79.RA; over = dict(program_bytes=pb, decl=W.decl_of(pb, r.target_id.decode()), program_ref=r)
+        ch = self.chain_obj(**({"authority": auth} if auth else {})); over.update(kw); return ch.evaluate(d, **over)
+    def row_ref(self, d, i, value): return self.chain_obj().row_ref(d, i, value)
+    def resolve_inputs(self, decl): return self.chain_obj().resolve_inputs(decl)
     def build_chain(self, tag, steps):
         """steps: [(bar, x, y, avail, fence)] - each step admits its bar, derives, evaluates and commits the row from the EVALUATED value"""
         fk = self.o[tag][0]; mh = RR.AM.read_accepted_manifest(self.a.rig.journals.journal(fk.namespace()), self.a.rig.store, fk).manifest_hash
@@ -100,6 +97,14 @@ class Chain(RR.RowRoute):
             try: out[w] = calls[w]()
             except Exception as x: out[w] = x
         return out
+    def consume_checked(self, tag, n, step, d, value, *, snapshot=None, which=("fw", "ml"), pending=True):
+        """R82: every SIM validation BEFORE the consumer effect (recheck of the pinned derivation incl. fresh rights; snapshot-to-derivation relation), then the consume, then the external bridge on both entries against the STORED row. Returns (outcomes, problems)."""
+        ch = self.chain_obj(); ch.recheck(d)
+        if snapshot is not None: ch.snapshot_guard(snapshot, d)
+        out = self.consume(tag, n, step, snapshot=snapshot, which=which, pending=pending); row = self.chain[tag][step][0]; pd = B79.Z.program_digest_of_bytes(B79.PA)[1]; probs = {}
+        if "fw" in out and isinstance(out["fw"], G.Binding): probs["fw"] = V.consumed_row_problems(out["fw"].entry, d, value, step_index=step, program_digest=pd, row=row)
+        if "ml" in out and getattr(out["ml"], "included", False): probs["ml"] = V.consumed_row_problems(out["ml"].bindings[0].entry, d, value, step_index=step, program_digest=pd, row=row)
+        return out, probs
     def go(self, steps, publish=(0,), tag="B"):
         self.build_chain(tag, steps)
         for i in publish: self.publish(tag, i)

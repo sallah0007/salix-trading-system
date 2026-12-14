@@ -10,6 +10,8 @@ class ObservationSnapshotAdapter:
         for n, f in (("parent_complete", parent_complete), ("watermark_source", watermark_source)):
             if f is not None and not callable(f): raise Refusal(n, code="OBSERVATION_SNAPSHOT_PORT_INVALID")
         self._core, self._pc, self._wm = core, parent_complete, watermark_source
+    @property
+    def core(self): return self._core                                       # R82: read-only handle so a consumer can read the SAME Core's sealed manifest the adapter used
     def resolve(self, *, instrument, query_asof, fence, timeframe, held_inputs, enrichment_ids=(), segmentation=None):
         if self._pc is None and segmentation is None: raise Refusal("parent_complete", code=PORT_HELD)
         rows = self._core.observations_for(instrument)

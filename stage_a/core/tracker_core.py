@@ -174,6 +174,10 @@ class TrackerCore:
         """R54: read-only enumeration of this Core's OWN admitted, currently usable (non-ambiguous) observation receipts for one instrument: [(key, facts, available_asof, vintage)] sorted by key, detached copies. Zero rows is returned as an empty list: it is NOT a completed search for anything."""
         import copy
         st = self._replay(); return [(k, copy.deepcopy(o["facts"]), o["available_asof"], o["vintage"]) for k, o in sorted(st["obs"].items()) if k not in st["amb"] and o["facts"].get("instrument") == instrument]
+    def sealed_snapshot(self, h: str):
+        """R82: detached copy of a journaled SEALED candidate snapshot body (members with key, timeframe, vintage, available_asof, digest, schema_version), or None. Read-only; lets a consumer bind to the EXACT sealed members."""
+        import copy
+        b = self._replay()["snaps"].get(h); return None if b is None else copy.deepcopy(b)
     def candidates(self, key: str) -> dict:
         """The complete immutable candidate evidence for a key (cid -> record)."""
         return dict(self._replay()["cands"].get(key, {}))
