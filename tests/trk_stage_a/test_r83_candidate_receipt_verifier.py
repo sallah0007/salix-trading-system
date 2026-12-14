@@ -45,8 +45,9 @@ class T(unittest.TestCase):
         for bad in ("abc", "G" * 40, None, 5): r, j, c = self.copy_set(head=bad); self.assertNotEqual(RC.verify(r, j, c), [], bad)
         self.assertIn("head differs from the trusted expected head", RC.verify(self.receipt, self.j, self.c, expected_head="1" * 40))
         self.assertIn("tree at head differs from the trusted expected tree", RC.verify(self.receipt, self.j, self.c, expected_head=self.head, expected_tree="2" * 40))
-        parent = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
-        r, j, c = self.copy_set(head=parent); self.assertTrue(any(p.startswith("covered blob at head differs") or p.startswith("covered file absent") for p in RC.verify(r, j, c)))      # a REAL different commit
+        other = "1a18c3851cc56bfbf0e6e05099d06cea7f7272a1"                                                                              # a REAL different commit (the R82 head): its covered blobs differ from this tree
+        if subprocess.run(["git", "-C", ROOT, "cat-file", "-e", other + "^{commit}"], capture_output=True).returncode != 0: return          # shallow checkout: the object is absent (the offline limit is test_5)
+        r, j, c = self.copy_set(head=other); self.assertTrue(any(p.startswith("covered blob at head differs") or p.startswith("covered file absent") for p in RC.verify(r, j, c)))
     def test_5_a_missing_head_object_is_an_offline_limit_not_a_pass(self):
         r, j, c = self.copy_set(head="3" * 40); probs, lim = RC.verify_with_limits(r, j, c); self.assertEqual(probs, []); self.assertTrue(lim and lim[0].startswith("OFFLINE_LIMIT"))
         self.assertEqual(RC.verify_with_limits(self.receipt, self.j, self.c)[1], [])                                                  # the local head: nothing left unchecked
