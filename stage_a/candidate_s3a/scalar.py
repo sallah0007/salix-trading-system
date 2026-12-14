@@ -169,10 +169,17 @@ def check_wire_declaration(program_bytes, wire_declared, opcode_mapping=None, ma
     if len(set(wire_declared)) != len(wire_declared): _bad("duplicate", "CAND_WIRE_DECLARATION_DUPLICATE")
     if wire_declared != sorted(wire_declared): _bad("order", "CAND_WIRE_DECLARATION_NOT_ASCENDING")
     if manifest is not None and sorted({CODE_OF[n["op"]] for n in manifest.data["nodes"] if n["op"] not in ("input", "const")}) != got: _bad("manifest", "CAND_WIRE_BYTES_DIFFER_FROM_MANIFEST")
-    if not got and wire_declared: _bad("operators", "CAND_WIRE_DECLARATION_EXTRA")
-    if got and not wire_declared: _bad("operators", "CAND_WIRE_DECLARATION_EMPTY_FOR_OPERATORS")
+    if not got: _bad("leaf-only", "CAND_WIRE_LEAF_ONLY_CERTIFICATION_REFUSED_SOURCE_AMENDMENT_REQUIRED")      # R77-M1: extraction of a leaf-only graph succeeds (wire_operator_codes returns []) but the retained OPCODE_SET_USED cardinality is [1..N]; no INPUT/CONSTANT code is invented and no cardinality is silently changed, so certification refuses until a source amendment settles it
+    if not wire_declared: _bad("operators", "CAND_WIRE_DECLARATION_EMPTY_FOR_OPERATORS")
     if wire_declared != got: _bad("declared=%s bytes=%s" % (wire_declared, got), "CAND_WIRE_DECLARATION_MISSING_OR_EXTRA")
     return got
+
+def certify_candidate_strict(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping):
+    """R77-M2 STRICT candidate certification: every argument is REQUIRED and none may be None (the declaration cannot be omitted, defaulted or derived from the bytes; the mapping is supplied, never the module default). The Composer-internal name checks, the independent wire check (same `program_bytes` object) and the compatibility gate all run; the older `certify_candidate` route is unchanged and is NOT this contract."""
+    if wire_declared is None: _bad("wire_declared", "CAND_STRICT_WIRE_DECLARATION_REQUIRED")
+    if opcode_mapping is None: _bad("opcode_mapping", "CAND_STRICT_MAPPING_REQUIRED")
+    if type(program_bytes) is not bytes: _bad(type(program_bytes).__name__, "CAND_INPUT_NOT_BYTES")
+    return certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
 
 def certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted=None, wire_declared=None, program_bytes=None, opcode_mapping=None):
     """Candidate certification: bound ceilings (existing check), candidate counting, EXISTING capability declaration checks, then the class-compatibility gate. The compatibility of a stateless scalar graph

@@ -39,10 +39,11 @@ class Wire(unittest.TestCase):
         self.assertEqual(Z.wire_operator_codes(nest), [1]); self.assertEqual(run(nest, wire=[1])["values"], [2 * (x + y) + x for x, y in zip([0.0, 2.0, -1.0], [1.0, 4.0, 3.0])])
         self.assertEqual(code(run, nest, [1, 1]), "CAND_WIRE_DECLARATION_DUPLICATE")
         leaf = prog([IN("nx", "x")], "nx", ("x",)); self.assertEqual(Z.wire_operator_codes(leaf), [])
-        self.assertEqual(Z.check_wire_declaration(leaf, []), [])                                           # leaf-only: the empty set IS the exact declaration
-        self.assertEqual(code(Z.check_wire_declaration, leaf, [1]), "CAND_WIRE_DECLARATION_EXTRA")
+        LEAF = "CAND_WIRE_LEAF_ONLY_CERTIFICATION_REFUSED_SOURCE_AMENDMENT_REQUIRED"             # R77-M1: extraction succeeds, certification refuses (retained OPCODE_SET_USED cardinality [1..N])
+        for w in ([], [1], [4]): self.assertEqual(code(Z.check_wire_declaration, leaf, w), LEAF, w)
         self.assertEqual(code(Z.check_wire_declaration, nest, []), "CAND_WIRE_DECLARATION_EMPTY_FOR_OPERATORS")      # nonempty program requires a nonempty declaration
-        const_only = prog([CN], "c0", ()); self.assertEqual(Z.wire_operator_codes(const_only), [])
+        self.assertEqual(Z.check_wire_declaration(nest, [1]), [1])                                          # operator positive case
+        const_only = prog([CN], "c0", ()); self.assertEqual(Z.wire_operator_codes(const_only), []); self.assertEqual(code(Z.check_wire_declaration, const_only, []), LEAF)
     def test_unsupported_operators_in_the_bytes_refuse_before_any_declaration_is_compared(self):
         b = bytearray(T.PB); i = b.index(bytes([0, 4]), 20)
         bad = bytes(b[:i]) + bytes([0, 17]) + bytes(b[i + 2:]); self.assertEqual(code(Z.wire_operator_codes, bad), None)      # the extractor reports what the bytes carry
@@ -70,3 +71,36 @@ class Wire(unittest.TestCase):
         other = prog([IN("nx", "x"), IN("ny", "y"), {"id": "o", "op": "add", "args": ["nx", "ny"]}], "o"); m_other = Z.to_manifest(Z.decode_program(other), T.META)
         self.assertEqual(code(Z.check_wire_declaration, T.PB, [4, 13, 15], None, m_other), "CAND_WIRE_BYTES_DIFFER_FROM_MANIFEST")            # a manifest of ANOTHER program
         self.assertEqual(code(Z.certify_candidate, Z.to_manifest(Z.decode_program(T.PB), T.META), T.decl(Z.to_manifest(Z.decode_program(T.PB), T.META)), "ceil-syn-1", X.SYN_CEIL, ("SCALAR_CLOSED_FORM_RATIO",), [4, 13, 15]), "CAND_WIRE_PROGRAM_BYTES_REQUIRED")
+
+class Strict(unittest.TestCase):
+    """R77-M2: the strict entry point cannot omit the declaration or the mapping; the prototype route is unchanged."""
+    M = dict(Z.OPCODES)
+    def strict(self, pb=None, wire=(4, 13, 15), mapping="d", series=None, decl=None, accept=("SCALAR_CLOSED_FORM_RATIO",)):
+        pb = pb or T.PB; m = Z.to_manifest(Z.decode_program(pb), T.META)
+        return A.run_candidate_program_strict(pb, T.META, series or {"x": [0.0, 2.0, -1.0], "y": [1.0, 4.0, 3.0]}, decl or T.decl(m), "ceil-syn-1", X.SYN_CEIL, accept, None if wire is None else list(wire), dict(self.M) if mapping == "d" else mapping)
+    def test_positive_evaluation_reports_the_strict_path_and_unqualified_labels(self):
+        r = self.strict(); self.assertEqual((r["values"], r["wire_declaration"], r["certification_path"]), ([0.0, 2.0, 0.0], "VERIFIED_AGAINST_BYTES", "STRICT_CANDIDATE_WIRE_DECLARATION")); self.assertEqual(r["labels"], ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"))
+    def test_absent_declaration_or_mapping_refuses_and_nothing_is_derived_from_the_bytes(self):
+        self.assertEqual(code(self.strict, wire=None), "CAND_STRICT_WIRE_DECLARATION_REQUIRED"); self.assertEqual(code(self.strict, mapping=None), "CAND_STRICT_MAPPING_REQUIRED")
+        self.assertEqual(code(self.strict, wire=[]), "CAND_WIRE_DECLARATION_EMPTY_FOR_OPERATORS")      # an empty list is not "derive it"
+        with self.assertRaises(TypeError): A.run_candidate_program_strict(T.PB, T.META, {}, {}, "c", X.SYN_CEIL, ("X",), [4, 13, 15])            # no default exists for the mapping
+        self.assertEqual(run()["wire_declaration"], "NOT_SUPPLIED"); self.assertNotIn("certification_path", run())                           # the prototype route is unchanged and visibly not strict
+    def test_malformed_declarations_and_mapping_mismatch_refuse_with_the_same_codes_as_the_checker(self):
+        for w, c in (([4, 4, 13, 15], "CAND_WIRE_DECLARATION_DUPLICATE"), ([15, 13, 4], "CAND_WIRE_DECLARATION_NOT_ASCENDING"), ([4, 13, True], "CAND_WIRE_DECLARATION_NOT_INT_LIST"), ([4, 13], "CAND_WIRE_DECLARATION_MISSING_OR_EXTRA"), ([1, 4, 13, 15], "CAND_WIRE_DECLARATION_MISSING_OR_EXTRA"), ([4, 13, 99], "CAND_WIRE_DECLARED_CODE_UNSUPPORTED")):
+            self.assertEqual(code(self.strict, wire=w), c, w)
+        self.assertEqual(code(self.strict, mapping={**self.M, 3: "div", 4: "mul"}), "CAND_WIRE_MAPPING_DISAGREES_WITH_DECODER"); self.assertEqual(code(self.strict, mapping={}), "CAND_WIRE_MAPPING_INVALID")
+    def test_composer_internal_names_stay_a_separate_check_and_leaf_only_refuses_before_evaluation(self):
+        m = Z.to_manifest(Z.decode_program(T.PB), T.META)
+        self.assertEqual(code(self.strict, decl=dict(T.decl(m), OPCODE_SET_USED=["div", "gt", "select"])), "OPCODE_SET_USED_DIFFERS_FROM_PROGRAM")
+        leaf = prog([IN("nx", "x")], "nx", ("x",)); lm = Z.to_manifest(Z.decode_program(leaf), T.META); calls = []; orig = EV.evaluate
+        EV.evaluate = lambda *a, **k: calls.append(1) or orig(*a, **k)
+        try:
+            self.assertEqual(code(self.strict, pb=leaf, wire=[1], series={"x": [1.0]}, decl=T.decl(lm)), "CAND_WIRE_LEAF_ONLY_CERTIFICATION_REFUSED_SOURCE_AMENDMENT_REQUIRED"); self.assertEqual(calls, [])
+            self.assertEqual(code(self.strict, wire=[4, 13]), "CAND_WIRE_DECLARATION_MISSING_OR_EXTRA"); self.assertEqual(calls, [])
+            self.strict(); self.assertEqual(calls, [1])                                                          # control: the hook fires on the positive path
+        finally: EV.evaluate = orig
+        self.assertEqual(code(self.strict, accept=None), "CAPABILITY_CLASS_COMPATIBILITY_UNSETTLED")           # the compatibility gate still decides; no class acceptance is invented
+    def test_one_frozen_program_and_snapshotted_inputs(self):
+        w, mp = [4, 13, 15], dict(self.M); r = A.run_candidate_program_strict(T.PB, T.META, {"x": [0.0, 2.0, -1.0], "y": [1.0, 4.0, 3.0]}, T.decl(Z.to_manifest(Z.decode_program(T.PB), T.META)), "ceil-syn-1", X.SYN_CEIL, ("SCALAR_CLOSED_FORM_RATIO",), w, mp)
+        w.append(1); mp.clear(); self.assertEqual(r["wire_declaration"], "VERIFIED_AGAINST_BYTES")
+        self.assertEqual(code(self.strict, pb=bytearray(T.PB)), "CAND_INPUT_NOT_BYTES")

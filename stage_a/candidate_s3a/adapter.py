@@ -248,3 +248,16 @@ def run_candidate_program(program_bytes, meta, series, decl, ceiling_ref, ceilin
     prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
     rep = Z.certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
     return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "NOT_SUPPLIED" if wire_declared is None else "VERIFIED_AGAINST_BYTES"}
+
+
+def run_candidate_program_strict(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, opcode_mapping):
+    """R77-M2 STRICT candidate certification/evaluation entry point. Nothing is optional: an absent (None) wire declaration or mapping refuses BEFORE any decode-dependent effect, and evaluation happens only after the Composer-internal checks, the independent wire-declaration check over the SAME bytes, and the compatibility gate all pass. The declaration is never generated from the bytes. A leaf-only graph refuses (retained [1..N] cardinality, source amendment required). `run_candidate_program` (the prototype route) is unchanged, reports `wire_declaration = NOT_SUPPLIED` when unsupplied, and is NOT this contract. Candidate only: unadopted, unqualified."""
+    from ..composer.expression.evaluator import evaluate
+    if type(program_bytes) is not bytes: _bad(type(program_bytes).__name__, "CAND_INPUT_NOT_BYTES")
+    if wire_declared is None: _bad("wire_declared", "CAND_STRICT_WIRE_DECLARATION_REQUIRED")
+    if opcode_mapping is None: _bad("opcode_mapping", "CAND_STRICT_MAPPING_REQUIRED")
+    decl, ceiling_values, wire_declared, opcode_mapping = copy.deepcopy(decl), copy.deepcopy(ceiling_values), copy.deepcopy(wire_declared), copy.deepcopy(opcode_mapping)
+    class_compat_accepted = None if class_compat_accepted is None else tuple(copy.deepcopy(list(class_compat_accepted)))
+    prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
+    rep = Z.certify_candidate_strict(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
+    return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "VERIFIED_AGAINST_BYTES", "certification_path": "STRICT_CANDIDATE_WIRE_DECLARATION"}
