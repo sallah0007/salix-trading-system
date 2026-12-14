@@ -10,7 +10,7 @@ def typed_manifest_check_port(*, obj_store, tables, mapping, expression_hash_of)
         try: eh = expression_hash_of(row)
         except Refusal: raise
         except Exception as e: raise Refusal(type(e).__name__, code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
-        if not isinstance(eh, str) or not eh: raise Refusal("expression hash", code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
+        if type(eh) is not str or not eh: raise Refusal("expression hash", code="TYPED_PROFILE_EXPRESSION_HASH_UNAVAILABLE")
         return eh
     def check(row): return binding.check_row(row, _eh(row))
     def declared_invariants(row): return binding.check_row_declared(row, _eh(row))           # (typed hash, declared invariant refs) from one load: the verifier compares the hash with check(row)'s
