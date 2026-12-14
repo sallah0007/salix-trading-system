@@ -6,6 +6,8 @@ DERIVATION_CLASS = CODER_AUTHORED_READING. EXACT_INPUTS: Typed Schema Annex V1.2
 
 Authority limits carried: a governing byte source named by a Manager record does not by itself grant implementation authority (Annex header). Building an isolated, unwired candidate under the Owner delegation of CLAUDE.md 2A is distinct from any governing use; whether S-3a is released for building is the Manager's act.
 
+> **R69 SUPERSESSION (14 Dec 2026).** The S-3a scope, the H2 row, section 4, the Event/Daily field numbering (RECORD_HASH is the LAST serialized field, after the conditional fields) and the C-H1-2 recommendation that PACKAGE_HASH/FINAL_PACKAGE_HASH cover the other H1 fields (WITHDRAWN: those are package hashes, caller-supplied) are completed and corrected in the [R69 S-3a byte table](TRK-STAGE-A-R69-S3A-BYTE-TABLE.md), scope R69-S3A-V1. Where this document differs for S-3a, the R69 table governs; the text below is preserved as history. Section 3.7 counting rules for MAX_OPCODE_COUNT_PER_PROGRAM and MAX_BRANCH_COUNT are S-3a prerequisites (R69 section 4); the vector, matrix, reduction and state ceilings are measured as 0 in S-3a but must still be bound.
+
 ## 1. Bounded implementable subset (S-3a) and what stays refused (S-3b)
 
 S-3a is the largest subset that this document specifies completely, so that an implementer chooses nothing. Everything outside it is refused by the codec (fail closed) until a separate adoption.
@@ -16,7 +18,7 @@ S-3a is the largest subset that this document specifies completely, so that an i
 | FINAL_RESOLUTION identity (b1-2) | yes | plan 4.7 b1-2 | D-7/D-3 |
 | TrackerSnapshotManifest (b1-3) | yes | plan 4.7 b1-3 | D-7/D-3; the seven instances stay external inputs (DG-14) |
 | H1 CONSUMER_BINDING (b1-4) | yes | plan 4.7 b1-4 | D-7/D-3; PACKAGE_CLASS class 3 refused |
-| H2 context binding (b1-5) | yes | plan 4.7 b1-5 plus 2.3 here | D-7/D-3; two slash items resolved by recommendation R-S1/R-S2 below |
+| H2 context binding (b1-5) | yes | plan 4.7 b1-5 plus 2.3 here | D-7/D-3; R69 supersedes this cell: H2 is specified in R69 3.5 with its two slash items proposed as R-H2-1/R-H2-2 (R-S1/R-S2 concern the Daily record only) |
 | EVENT_RECORD | yes, with closed vocabularies supplied as codec parameters | 2.3 | D-7/D-3; vocabulary lists for QUALITY_STATE, SOURCE_CONTRACT_STATE, MISSINGNESS_STALENESS_STATE, CAUSAL_AVAILABILITY, IMPACT_RATING (absent in sources; the codec refuses every value until a closed set is supplied) |
 | DAILY_EVENT_STATE_RECORD | yes, same vocabulary rule | 2.4 | same |
 | Scalar program (opcodes 1-15, INPUT and CONSTANT nodes, single scalar output) | yes | 3.1-3.4 | D-7/D-3; ceiling VALUES external |
@@ -159,7 +161,7 @@ The seven ceiling NAMES are source-defined and bound by a governed RESOURCE_CEIL
 Declared ceilings that are absent, zero or a default are refused (Annex rule 6). Counting rules are checked at certification, before any evaluation.
 
 ## 4. What this makes fully specified, and what it does not
-After adoption of D-7, D-3 and the section 2.1, 2.3, 2.4 and 3.1-3.4 recommendations (or the Spec's recorded alternatives), S-3a has no remaining implementer choice except the supplied vocabularies and the external ceiling values (which only affect which programs certify, not the bytes). S-3b additionally needs the adoption of 3.5-3.7 and the data-flow choice in 3.6. REF-family codes (DG-01b) remain a dependency for any field that is an opaque byte string here.
+(R69: S-3a also needs the scalar ceiling counting rules of 3.7 for MAX_OPCODE_COUNT_PER_PROGRAM and MAX_BRANCH_COUNT; see R69 section 4.) After adoption of D-7, D-3 and the section 2.1, 2.3, 2.4 and 3.1-3.4 recommendations (or the Spec's recorded alternatives), S-3a has no remaining implementer choice except the supplied vocabularies and the external ceiling values (which only affect which programs certify, not the bytes). S-3b additionally needs the adoption of 3.5-3.7 and the data-flow choice in 3.6. REF-family codes (DG-01b) remain a dependency for any field that is an opaque byte string here.
 
 ## 5. Clause-to-check matrix (existing evidence versus checks to be written at landing)
 | Check | Clause | Evidence today | At landing |
