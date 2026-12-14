@@ -155,9 +155,16 @@ def _count(r, name):
     if n > r.remaining(): _bad(name, "CAND_TRUNCATED")
     return n
 
+def bind_manifest_to_bytes(m, program_bytes):
+    """R78: the manifest every measurement and the evaluation read must be the program of EXACTLY these canonical bytes. The manifest's program parts are re-encoded with the candidate encoder and compared with the supplied bytes byte for byte (inputs, every node with its operands/constants, output, fit refs): same operator set or same count is not enough. A supplied manifest of another program refuses."""
+    try: d = m.data; re = encode_program({"inputs": list(d["inputs"]), "nodes": [dict(n) for n in d["nodes"]], "output": d["output"], "fit_refs": [dict(f) for f in d["fit_refs"]]})
+    except Refusal: _bad("manifest", "CAND_MANIFEST_PROGRAM_DIFFERS_FROM_BYTES")
+    except Exception: _bad("manifest", "CAND_MANIFEST_PROGRAM_DIFFERS_FROM_BYTES")
+    if type(program_bytes) is not bytes or re != program_bytes: _bad("manifest", "CAND_MANIFEST_PROGRAM_DIFFERS_FROM_BYTES")
+
 def check_wire_declaration(program_bytes, wire_declared, opcode_mapping=None, manifest=None):
     """R76 candidate WIRE declaration check, DISTINCT from the Composer-internal `check_declared`/`check_capability_declaration` (those compare enum NAMES that include `input`/`const`; this compares the operator CODES the canonical bytes carry, which exclude INPUT/CONSTANT).
-    `wire_declared` must be a list of plain ints (bool refused), strictly ascending, unique, each a code of the SUPPLIED mapping, and EQUAL to the set extracted from the bytes. The mapping is the one supplied (default: this module's N1); it must agree with the decoder's own table on every used code, and when `manifest` is given the bytes' operator set must equal the manifest's. An empty set is valid only for a program with no operator node. No governed code is invented: refusals are candidate (CAND_WIRE_*) codes."""
+    `wire_declared` must be a list of plain ints (bool refused), strictly ascending, unique, each a code of the SUPPLIED mapping, and EQUAL to the set extracted from the bytes. The mapping is the one supplied (default: this module's N1); it must agree with the decoder's own table on every used code, and when `manifest` is given its FULL canonical program (inputs, nodes, output, fit refs) must equal the bytes (R78). A leaf-only program refuses certification whatever the declaration (R77: the retained cardinality is [1..N]; extraction still returns []). No governed code is invented: refusals are candidate (CAND_WIRE_*) codes."""
     mp = dict(OPCODES) if opcode_mapping is None else opcode_mapping
     if type(mp) is not dict or not mp or any(type(k) is not int or type(v) is not str for k, v in mp.items()) or len(set(mp.values())) != len(mp): _bad("mapping", "CAND_WIRE_MAPPING_INVALID")
     mp = dict(mp)                                                                                  # one detached snapshot, read only below
@@ -168,7 +175,7 @@ def check_wire_declaration(program_bytes, wire_declared, opcode_mapping=None, ma
     if any(x not in mp for x in wire_declared): _bad("unsupported", "CAND_WIRE_DECLARED_CODE_UNSUPPORTED")
     if len(set(wire_declared)) != len(wire_declared): _bad("duplicate", "CAND_WIRE_DECLARATION_DUPLICATE")
     if wire_declared != sorted(wire_declared): _bad("order", "CAND_WIRE_DECLARATION_NOT_ASCENDING")
-    if manifest is not None and sorted({CODE_OF[n["op"]] for n in manifest.data["nodes"] if n["op"] not in ("input", "const")}) != got: _bad("manifest", "CAND_WIRE_BYTES_DIFFER_FROM_MANIFEST")
+    if manifest is not None: bind_manifest_to_bytes(manifest, program_bytes)
     if not got: _bad("leaf-only", "CAND_WIRE_LEAF_ONLY_CERTIFICATION_REFUSED_SOURCE_AMENDMENT_REQUIRED")      # R77-M1: extraction of a leaf-only graph succeeds (wire_operator_codes returns []) but the retained OPCODE_SET_USED cardinality is [1..N]; no INPUT/CONSTANT code is invented and no cardinality is silently changed, so certification refuses until a source amendment settles it
     if not wire_declared: _bad("operators", "CAND_WIRE_DECLARATION_EMPTY_FOR_OPERATORS")
     if wire_declared != got: _bad("declared=%s bytes=%s" % (wire_declared, got), "CAND_WIRE_DECLARATION_MISSING_OR_EXTRA")
@@ -179,6 +186,7 @@ def certify_candidate_strict(m, decl, ceiling_ref, ceiling_values, class_compat_
     if wire_declared is None: _bad("wire_declared", "CAND_STRICT_WIRE_DECLARATION_REQUIRED")
     if opcode_mapping is None: _bad("opcode_mapping", "CAND_STRICT_MAPPING_REQUIRED")
     if type(program_bytes) is not bytes: _bad(type(program_bytes).__name__, "CAND_INPUT_NOT_BYTES")
+    bind_manifest_to_bytes(m, program_bytes)                                                       # R78: FIRST, so ceilings, counts and every later check measure the program of these bytes
     return certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
 
 def certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted=None, wire_declared=None, program_bytes=None, opcode_mapping=None):

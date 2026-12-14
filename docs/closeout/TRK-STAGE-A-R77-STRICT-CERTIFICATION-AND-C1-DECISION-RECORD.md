@@ -44,3 +44,6 @@ Step 3 (absent record => UNKNOWN) changes today's delivery behaviour for every s
 
 ## 4. Held and not claimed
 No migration; no historical rewrite; no source adoption; no class acceptance or governed numbering invented; no closure/merge/gate; D4/Parent independence with the Manager.
+
+
+R78 additions to section 3.3 (from executed controls, see [R78](TRK-STAGE-A-R78-SAME-PROGRAM-ARTIFACT-BINDING-AND-C1-CONTROLS.md)): the requirement must be made durable BEFORE the verification request (a crash after only the request is healed by SEGMENTS-only recovery; after only the requirement it is held); the Core subject key has no materialization component and coverage is grow-only, so a mixed required/exempt rule needs a materialization-granular key and a rows-scoped exemption claim; revocation writes the request before new use.

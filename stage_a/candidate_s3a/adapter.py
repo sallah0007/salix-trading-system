@@ -261,3 +261,20 @@ def run_candidate_program_strict(program_bytes, meta, series, decl, ceiling_ref,
     prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
     rep = Z.certify_candidate_strict(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
     return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "VERIFIED_AGAINST_BYTES", "certification_path": "STRICT_CANDIDATE_WIRE_DECLARATION"}
+
+
+def run_candidate_program_bound(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, opcode_mapping, program_ref, operator_set_version, resolver):
+    """R78 BOUND candidate path: the strict path plus SUPPLIED artifact binding (`artifact_binding`). The exact canonical bytes certified and evaluated must be the bytes the supplied resolver returns for the pinned typed REF (exact ref/version/hash), the declaration's PROGRAM_REF must name that REF, the resolver's resource-ceiling identity/values and operator-set version must equal the supplied ones, and the artifact must be current and unrevoked both at binding and again immediately before evaluation. Nothing is generated, defaulted or looked up elsewhere. The byte-derived opcode check and the Composer-internal name checks remain separate checks. Not governed numbering, not a hash rule, not class acceptance, not deployment; labels unchanged."""
+    from ..composer.expression.evaluator import evaluate
+    from . import artifact_binding as B
+    if type(program_bytes) is not bytes: _bad(type(program_bytes).__name__, "CAND_INPUT_NOT_BYTES")
+    if wire_declared is None: _bad("wire_declared", "CAND_STRICT_WIRE_DECLARATION_REQUIRED")
+    if opcode_mapping is None: _bad("opcode_mapping", "CAND_STRICT_MAPPING_REQUIRED")
+    decl, ceiling_values, wire_declared, opcode_mapping = copy.deepcopy(decl), copy.deepcopy(ceiling_values), copy.deepcopy(wire_declared), copy.deepcopy(opcode_mapping)
+    class_compat_accepted = None if class_compat_accepted is None else tuple(copy.deepcopy(list(class_compat_accepted)))
+    first = B.bind(resolver, program_ref, program_bytes, ceiling_ref, ceiling_values, operator_set_version, decl)
+    prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
+    rep = Z.certify_candidate_strict(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
+    B.same_at_use(resolver, program_ref, first)
+    return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "VERIFIED_AGAINST_BYTES", "certification_path": "STRICT_CANDIDATE_BOUND_ARTIFACT",
+            "artifact_binding": {"ref_type": program_ref.ref_type, "target_id": program_ref.target_id.hex(), "target_version": program_ref.target_version.hex(), "identity": first.identity.hex(), "hash_rule": "UNBOUND_SOURCE_VALUE", "operator_set_version": operator_set_version, "operator_set_to_mapping": "UNBOUND_SOURCE_VALUE"}}
