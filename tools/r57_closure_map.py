@@ -154,6 +154,16 @@ EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r82_joint_autho
 EXTRA_PATHS.setdefault("B12", []).extend(["stage_a/candidate_s3a/structure.py", "tests/trk_stage_a/test_r82_structure_intent.py"])
 EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r82_golden_freeze.py"])
 EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/coordination/object_store_journal.py", "tests/trk_stage_a/test_r82_c1_model.py"])
+# R83: supplied-witness restore, typed persisted formats, strict route/pins, coherent basis, typed projections, subexpression structure, recording rehearsal, C1 pre-use proof, receipt verifier (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/candidate_s3a/sim_restore.py", "stage_a/gateway/durable_final_store.py", "tests/trk_stage_a/test_r83_restore.py", "tests/trk_stage_a/test_r83_persisted_format.py"])
+EXTRA_PATHS.setdefault("B15", []).append("tests/trk_stage_a/test_r83_restore.py")
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_route.py", "tests/trk_stage_a/test_r83_strict_route.py"])
+EXTRA_PATHS.setdefault("B02", []).append("tests/trk_stage_a/test_r83_pins_basis.py")
+EXTRA_PATHS.setdefault("B03", []).extend(["stage_a/candidate_s3a/sim_recording.py", "tests/trk_stage_a/test_r83_recording_policy.py"])
+EXTRA_PATHS.setdefault("B04", []).extend(["stage_a/tracker/typed_certification.py", "tests/trk_stage_a/test_r83_typed_projection.py"])
+EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r83_structure_subexpr.py")
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r83_c1_preuse.py")
+EXTRA_PATHS.setdefault("B18", []).extend(["tools/r70_candidate_receipt.py", "tests/trk_stage_a/test_r83_candidate_receipt_verifier.py", "tests/trk_stage_a/test_r83_independent_sample.py"])
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
