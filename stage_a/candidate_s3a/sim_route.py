@@ -70,6 +70,7 @@ class SimStrictRoute:
     def __init__(self, chain, ledger, ports):
         need = ("commit_row", "accept_row", "publish_row", "published", "deliver")
         if not all(callable(ports.get(n)) for n in need): raise Refusal("ports", code="SIM_ROUTE_PORTS_INCOMPLETE_HELD")
+        if getattr(chain, "strict", False) is not True: raise Refusal("chain", code="SIM_ROUTE_CHAIN_NOT_STRICT_HELD")          # the route only runs on a chain that builds the coherent versioned use basis
         self.chain, self.ledger, self.ports = chain, ledger, dict(ports)
     # -- derivation: a decided view is re-derived from its PINNED members, never re-selected --
     def derive(self, fence, asof=None, tf="H1", instrument="XAUUSD", new_view_audit=None):
@@ -81,7 +82,10 @@ class SimStrictRoute:
         pin, i = V.parse_pin_id(cur["pin"].encode("utf-8")); old = V.rederive_pinned(self.chain.core, self.chain.adapter.core, pin, decoder=self.chain.decoder, rights_port=self.chain.rights, input_names=self.chain.names)
         if old.binding_hash != cur["binding_hash"]: raise Refusal(key, code="SIM_DECIDED_VIEW_CHANGED_HELD")
         return old                                                                   # late evidence never changes a decided view
+    def evaluate(self, d):
+        return self.chain.evaluate_strict(d)
     def record(self, step, d, value):
+        self.chain.recheck(d)                                                         # rights/members re-asked immediately before the first durable write
         return self.ports["commit_row"](step, d, value)
     def use(self, d, value, step, row_hash, *, snapshot, kinds=("FW", "ML")):
         """every check BEFORE the first consumer call; -> {kind: outcome}"""

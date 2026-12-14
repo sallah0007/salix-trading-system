@@ -14,7 +14,7 @@ RIGHTS_STATES = ("ALLOWED", "DENIED", "REVOKED")
 @dataclass(frozen=True)
 class RightsEvidence:
     """SUPPLIED per-observation rights evidence (no rights field exists in the Core's observation facts: unadopted). `effective_at` is when the evidence became effective; evidence effective AFTER the decision as-of never makes an earlier decision eligible."""
-    state: str; effective_at: int; evidence_id: str; scope: tuple = None      # R82: optional (instrument, timeframe) the evidence is FOR; when given it must equal the selected observation's
+    state: str; effective_at: int; evidence_id: str; scope: tuple = None; version: int = None      # R83: optional monotonic evidence VERSION (the strict use basis requires it); R82 scope: optional (instrument, timeframe) the evidence is FOR; when given it must equal the selected observation's
 
 @dataclass(frozen=True)
 class Selected:
@@ -118,7 +118,24 @@ def pin_id(d, i):
     """the durable input ref id a row cites (all strings: survives reopen): manifest hash, instrument, timeframe, query as-of, fence, step"""
     return ("%s|%s|%s|%d|%d|%s|%d" % (d.snapshot_hash, d.selected.instrument, d.selected.timeframe, d.query_asof, d.fence, ",".join(d.required), i)).encode()
 def parse_pin_id(rid):
-    mh, inst, tf, asof, fence, req, i = rid.decode().split("|"); return (mh, inst, tf, int(asof), int(fence), tuple(x for x in req.split(",") if x)), int(i)
+    """R83 STRICT: exact bytes, strict UTF-8, exactly seven fields, canonical non-negative decimals (no sign, no leading zeros), a non-empty distinct required list; anything else is a typed refusal (the caller re-encodes and requires byte equality)"""
+    if type(rid) is not bytes: raise Refusal("pin", code="SIM_PIN_ID_MALFORMED")
+    try: txt = rid.decode("utf-8")
+    except UnicodeDecodeError as e: raise Refusal("pin", code="SIM_PIN_ID_MALFORMED") from e
+    f = txt.split("|")
+    if len(f) != 7 or not all(x for x in f[:5]): raise Refusal("pin", code="SIM_PIN_ID_MALFORMED")
+    mh, inst, tf, asof, fence, req, i = f
+    def num(x):
+        if not (x.isascii() and x.isdigit() and str(int(x)) == x): raise Refusal("pin", code="SIM_PIN_ID_MALFORMED")
+        return int(x)
+    r = tuple(x for x in req.split(",") if x)
+    if len(set(r)) != len(r) or ",".join(r) != req: raise Refusal("pin", code="SIM_PIN_ID_MALFORMED")
+    return (mh, inst, tf, num(asof), num(fence), r), num(i)
+
+def rights_basis(derived, rights_port):
+    """R83: the rights evidence for the selected member as ONE comparable tuple (state, effective_at, evidence_id, scope, version); the STRICT use basis requires a version"""
+    ev = _rights(rights_port, derived.selected, derived.query_asof)
+    return (ev.state, ev.effective_at, ev.evidence_id, ev.scope, ev.version)
 
 def consumed_row_problems(entry, derived, value, *, step_index, program_digest, row):
     """EXTERNAL bridge (the public consumer signatures carry no derivation): checks that a delivered entry (FW Binding.entry or ML Binding.entry) AND the stored row it came from are the row derived from THIS pinned derivation: projection bits equal the big-endian double of the value, step index, availability, and the row's cited input

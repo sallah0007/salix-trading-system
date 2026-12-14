@@ -2,7 +2,7 @@
 import copy, threading
 from ..errors import Refusal
 from ..storage.byte_primitives import domain_hash
-from . import adapter as CA, artifact_binding as AB
+from . import adapter as CA, artifact_binding as AB, scalar as Z
 
 def evaluate(derived, *, recheck=None, program_bytes, meta, decl, ceiling_ref, ceiling_values, wire_declared, opcode_mapping, program_ref, operator_set_version, joint_resolver, ceiling_pin, expected_program_ref_type, expected_ceiling_ref_type, class_compat_accepted=("SCALAR_CLOSED_FORM_RATIO",)):
     """the existing R80 joint-bound candidate path over the derived single-bar series; returns (value, report). The value is the evaluator's output, never a supplied number."""
@@ -45,9 +45,16 @@ def _full(a):
 
 class SimValueChain:
     """R82 reusable OPT-IN SIMULATION path (outside tests; candidate package, so no default Tracker module imports it). Joins validation BEFORE effect: sealed member -> exact payload -> decoded inputs -> rights -> recheck -> joint-bound evaluation -> row input reference bound to the pin -> verifier re-derivation FROM THE PIN. No writer, no production caller, no adopted wire format; every port is supplied."""
-    def __init__(self, *, core, adapter, decoder, rights_port, input_names, authority, eval_kw, program_digest, held_inputs, required=()):
+    def __init__(self, *, core, adapter, decoder, rights_port, input_names, authority, eval_kw, program_digest, held_inputs, required=(), strict=False):
+        self.strict = strict is True
         self.core, self.adapter, self.decoder, self.rights, self.names, self.auth, self.kw, self.pd, self.held = core, adapter, decoder, rights_port, tuple(input_names), authority, dict(eval_kw), program_digest, held_inputs
         self.frozen = {}; self.required = tuple(required)
+        pb = self.kw.get("program_bytes")
+        try: actual = Z.program_digest_of_bytes(pb)[1]
+        except Exception as e: raise Refusal("program", code="SIM_CHAIN_PROGRAM_BYTES_UNREADABLE_HELD") from e
+        pd = self.pd.decode("ascii", "strict") if isinstance(self.pd, bytes) else self.pd
+        if pd != actual: raise Refusal("program digest", code="SIM_CHAIN_PROGRAM_DIGEST_DIFFERS_HELD")          # R83: the digest bound into every row input hash is COMPUTED from the program bytes that are evaluated, never a caller label
+        self.pd = actual
     def derive(self, fence, asof=None, tf="H1", instrument="XAUUSD", new_view=False):
         from ..tracker import sim_value_chain as V
         d = V.derive_inputs(self.core, self.adapter, instrument=instrument, timeframe=tf, query_asof=fence if asof is None else asof, fence=fence, held_inputs=self.held, decoder=self.decoder, rights_port=self.rights, input_names=self.names, required=self.required)
@@ -66,16 +73,39 @@ class SimValueChain:
         from ..tracker import sim_value_chain as V
         return Ref("INPUT_REF", V.pin_id(d, i), b"sim-derived-v0", None), d.input_hash(self.pd, struct.pack(">d", value))
     def resolve_inputs(self, decl):
-        """the verifier's source: re-derive from each row ref's own PIN (durable ids), never from a fresh selection; None when anything differs"""
+        """the verifier's source: re-derive from each row ref's own PIN (durable ids), never from a fresh selection; None when anything differs. R83 STRICT: exact `Ref` type, ref_type INPUT_REF, version b"sim-derived-v0", no target hash, the id parses strictly AND re-encodes to the identical bytes (|020| is not |20|), no duplicate refs, and the returned value is the one just VERIFIED"""
+        from ..schema.encoding import Ref
         from ..tracker import sim_value_chain as V
-        out = []
-        for r, hh in decl:
+        out = []; seen = set()
+        for item in decl:
+            try: r, hh = item
+            except (TypeError, ValueError): return None
+            if type(r) is not Ref or r.ref_type != "INPUT_REF" or r.target_version != b"sim-derived-v0" or r.target_hash is not None or type(hh) is not bytes or len(hh) != 32 or r.target_id in seen: return None
+            seen.add(r.target_id)
             try:
-                pin, i = V.parse_pin_id(r.target_id); d = V.rederive_pinned(self.core, self.adapter.core, pin, decoder=self.decoder, rights_port=self.rights, input_names=self.names); v, _ = self.evaluate(d)
-            except (Refusal, ValueError): return None
-            if self.row_ref(d, i, v)[1] != hh: return None
+                pin, i = V.parse_pin_id(r.target_id); d = V.rederive_pinned(self.core, self.adapter.core, pin, decoder=self.decoder, rights_port=self.rights, input_names=self.names); v, _ = (self.evaluate_strict if self.strict else self.evaluate)(d)
+            except Refusal: return None
+            if V.pin_id(d, i) != r.target_id or self.row_ref(d, i, v)[1] != hh: return None
             out.append((r, hh, v))
         return {"declared": out}
+
+    def _capture(self, d):
+        """R83: ONE coherent supplied basis at the use edge: joint answer (looked up twice around the rights read, so a change between lookups is seen whichever side it lands on), rights evidence (VERSIONED), the pinned binding, the COMPUTED program digest and the ceiling content. No versioned basis -> hold."""
+        from ..tracker import sim_value_chain as V
+        pr, cp = self.kw["program_ref"], self.kw["ceiling_pin"]
+        j1 = self.auth.resolve(pr, cp); rb = V.rights_basis(d, self.rights); j2 = self.auth.resolve(pr, cp)
+        for j in (j1, j2):
+            if getattr(j, "program", None) is None or getattr(j, "ceiling", None) is None or type(getattr(j, "joint_version", None)) is not bytes or not j.joint_version or type(getattr(j, "decision_seq", None)) is not int: raise Refusal("joint", code="SIM_USE_BASIS_UNVERSIONED_HELD")
+        if type(rb[4]) is not int: raise Refusal("rights", code="SIM_USE_BASIS_UNVERSIONED_HELD")
+        if (j1.joint_version, j1.decision_seq) != (j2.joint_version, j2.decision_seq): raise Refusal("joint", code="SIM_USE_BASIS_MOVED_HELD")
+        return j2, (j2.joint_version, j2.decision_seq, rb, d.binding_hash, self.pd, repr(sorted(self.kw["ceiling_values"].items())))
+    def evaluate_strict(self, d, **over):
+        """R83: capture the coherent basis, recheck, evaluate WITH THE CAPTURED joint answer, capture again and require the identical basis (rights, joint version/sequence, pin, program, ceiling): a change during the evaluation refuses and returns NO value. A change AFTER the final capture is a later state (the route rechecks again before commit and before the consumers)."""
+        ja, b1 = self._capture(d); kw = dict(self.kw); kw.update(over)
+        v, rep = evaluate(d, recheck=self.recheck, joint_resolver=lambda *a, **k: ja, **kw)
+        _, b2 = self._capture(d)
+        if b1 != b2: raise Refusal("basis", code="SIM_USE_BASIS_MOVED_HELD")
+        return v, rep
 
     def snapshot_guard(self, snapshot, d):
         """BEFORE any consumer effect: the snapshot a consumer is given must be PROVED to contain the derivation's sealed member. Relation proved: same Core-sealed manifest read, same instrument and timeframe, the same selected parent whose sealed member (key, digest, availability, vintage) equals the pinned one, and the snapshot fence is not before the derivation fence. A snapshot from another store, an earlier or different selection, or a different member is refused."""
