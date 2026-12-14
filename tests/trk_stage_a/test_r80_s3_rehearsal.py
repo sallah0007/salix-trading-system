@@ -6,7 +6,7 @@ from stage_a.gateway.v038 import FinalResolutionIdentity as FI
 from stage_a.core.tracker_core import TrackerCore
 from stage_a.tracker.observation_snapshot import ObservationSnapshotAdapter as A
 from . import test_r53_row_l2_maintenance as L2
-from .test_r26_snapshot import SealedResolution as SR
+from . import test_r26_snapshot as T26
 from .test_r44_snapshot_carrier import HI
 from .test_r24_core import facts
 from .test_r53_row_route_delivery import GTAB, I, R
@@ -14,7 +14,7 @@ from .test_r53_row_snapshot import delivered, RowSnap, ORIG, CORR
 
 def adapted(payload=b"", vint_h4=ORIG, vint_h1=ORIG, fence=100, wm=None, instrument="XAUUSD"):
     """raw observations -> public admit_observation on the standalone SIM Core (the assembly Core has no timeframe registry) -> the adapter; returns (snapshot dict for deliver(), adapter result, keys)"""
-    h = SR.__new__(SR); c = SR.core(h); k = {}
+    SR = T26.SealedResolution; h = SR.__new__(SR); c = SR.core(h); k = {}
     for n, tf, av, v in (("P4", "H4", 5, vint_h4), ("P1", "H1", 8, vint_h1)):
         f = facts(timeframe=tf, bar_identity=n, instrument=instrument); c.admit_observation(f, payload + ("p-" + n).encode(), av, v); k[n] = c.obs_key(f)
     r = A(c, parent_complete=lambda key, f: True, watermark_source=(wm or {"H4": 9, "H1": fence}).get).resolve(instrument=instrument, query_asof=fence, fence=fence, timeframe="H1", held_inputs=HI)
