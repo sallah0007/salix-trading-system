@@ -4,7 +4,7 @@ It drives EXISTING components with candidate-coded objects: `EventContextStore` 
 Layers: L0/L1 = codec.py/specs.py (single record). L2 = THIS module, through explicit lookups into the store (event lineage V-E5, prior-coverage lookup/containment/issue time, correction targets).
 A SYNTHETIC producer (supplied by a test) can exercise H2; it is not the missing governed producer. Status labels: BUILT_CANDIDATE (the codecs), SYNTHETICALLY_INTEGRATED (this path under test fixtures),
 GOVERNED_NOT_ADOPTED (every choice), OPERATIONALLY_UNQUALIFIED (always)."""
-import hashlib
+import copy, hashlib
 from dataclasses import dataclass
 from ..errors import Refusal, IntegrityFailure
 from ..context import news_hub_v2 as N
@@ -124,7 +124,7 @@ class CandidatePlane:
     def _daily_view(self, daily):
         """The record plus the keys the EXISTING resolver reads: applicability map lifted out of COVERAGE_BASIS (it is part of the basis in the candidate layout) and, for UNAVAILABLE+COMPLETE, the
         prior object's ISSUED_AT derived by lookup (`verify_prior_coverage`). A fresh dict; the stored fact is untouched."""
-        v = dict(daily); cb = daily["COVERAGE_BASIS"]
+        v = C.freeze(daily); cb = v["COVERAGE_BASIS"]
         v["APPLICABILITY_MAP_ID"], v["APPLICABILITY_MAP_VERSION"] = cb["APPLICABILITY_MAP_ID"], cb["APPLICABILITY_MAP_VERSION"]
         if daily["SOURCE_AVAILABILITY_STATE"] == "UNAVAILABLE" and daily["COVERAGE_STATE"] == "COMPLETE": v["PRIOR_COVERAGE_ISSUED_AT"] = self.verify_prior_coverage(daily)
         return v
@@ -145,7 +145,7 @@ class CandidatePlane:
         view = self._daily_view(daily)
         r = N.resolve_context(requirement, view, events, decision_cutoff, governed_revision_rule, cutoff_kind)
         r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
-        r["daily_context"] = {k: view.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")}
+        r["daily_context"] = C.freeze({k: view.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")})
         # R71 (M3): the binder's references are the EXACT stored records selected at the cutoff (EVENT_RECORD_HASH), never the logical id (revisions share EVENT_RECORD_ID); the existing default resolver is unchanged
         sel = []
         for e in r["events"]:
@@ -156,30 +156,58 @@ class CandidatePlane:
     # -- candidate H2 delivery ----------------------------------------------------------------------------------------------------------------------------------------------------
     def bind_h2(self, h1, *, requirement, daily_ident, event_idents, window_start, window_end, producer=None):
         """H1 (candidate record) -> existing `bind_event_context` -> candidate H2 record. Refuses (delivery UNQUALIFIED) when: an H1 stage/research prerequisite is present (uninterpreted, D-S3A-08); the requested
-        window is not inside the daily coverage window (L2); no producer for CONTEXT_PACKAGE_ID/HASH and omissions is supplied (the governed producer does not exist; a synthetic one is test-only)."""
-        h1 = C.canonical(S.H1, h1, self.ctx).record        # one frozen basis: L0/L1 + canonical normalisation (list order) before any agreement comparison
+        window is not inside the daily coverage window (L2); no producer for CONTEXT_PACKAGE_ID/HASH and omissions is supplied (the governed producer does not exist; a synthetic one is test-only).
+        OWNERSHIP (R72): the resolver-established binding and the selected identities are captured as exact plain snapshots BEFORE the producer is called and are never shared with it. The producer receives its own
+        detached view, may only return the three package/omissions fields (validated once, as a detached snapshot), and the final H2 is composed from the RETAINED snapshot; the resolver-owned fields and the exact
+        selected record identities are then compared through the encoded/decoded H2 and against the store."""
+        h1 = C.canonical(S.H1, h1, self.ctx).record        # one frozen basis: L0/L1 + canonical normalisation (list order) before any agreement comparison; private to this call
         present = [k for k in STAGE_RESEARCH_FIELDS if h1.get(k) is not None]
         if present: _bad(",".join(present), "CAND_DELIVERY_UNQUALIFIED_UNINTERPRETED_PREREQUISITE")
+        ids = C.freeze(list(event_idents)) if isinstance(event_idents, (list, tuple)) else event_idents      # the binder validates the shape; a copy is what the resolver sees
         daily = self.store.get_for_semantic_use(daily_ident) if requirement != "NOT_REQUESTED" else None
         if daily is not None:
             cb = daily["COVERAGE_BASIS"]
             if not (cb["WINDOW_START"] <= window_start and window_end <= cb["WINDOW_END"]): _bad("window", "CAND_H2_WINDOW_OUTSIDE_DAILY_COVERAGE")
-        res = bind_event_context(self.resolver, h1, requirement=requirement, daily_ident=daily_ident, event_idents=list(event_idents), window_start=window_start, window_end=window_end)
+        cap = {}
+        def resolver(*a):
+            r = self.resolver(*a)                              # the resolver's own result goes to the binder; what the resolver ESTABLISHED is captured now, as detached plain snapshots, before anything else can touch it
+            cap["refs"] = tuple(C.freeze(list(r["used_event_refs"])))
+            cap["events"] = {e["EVENT_RECORD_HASH"]: C.freeze(e) for e in r["events"]}
+            cap["daily"] = C.freeze(r["daily_context"])
+            return r
+        res = bind_event_context(resolver, C.freeze(h1), requirement=requirement, daily_ident=daily_ident, event_idents=ids, window_start=window_start, window_end=window_end)
         if res["h2"] is None: return res
         if producer is None: _bad("CONTEXT_PACKAGE_ID/HASH + omissions", "CAND_H2_PRODUCER_MISSING_DELIVERY_UNQUALIFIED")
-        g = dict(res["h2"]); extra = producer(dict(g))
+        owned = C.freeze(res["h2"]); del res                   # the retained, resolver-owned binding (nothing the producer can reach)
+        if sorted(owned["EVENT_RECORD_REFS"]) != sorted(cap["refs"]) or len(set(cap["refs"])) != len(cap["refs"]) or set(cap["refs"]) != set(cap["events"]): _bad("EVENT_RECORD_REFS", "CAND_H2_SELECTED_SET_DIFFERS_FROM_RESOLVER")
+        dc = cap["daily"]
+        for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS"):
+            if owned[k] != dc[k]: _bad(k, "CAND_H2_BINDING_DIFFERS_FROM_RESOLVER")
+        if (owned["CONSUMER_BINDING_ID"], owned["REQUESTED_WINDOW_START"], owned["REQUESTED_WINDOW_END"], owned["AVAILABLE_ASOF"]) != (h1["CONSUMER_BINDING_ID"], window_start, window_end, h1["ELIGIBILITY_AS_OF_T"]): _bad("binding", "CAND_H2_BINDING_DIFFERS_FROM_REQUEST")
+        extra = producer(C.freeze(owned))                      # the producer's own detached view: it can neither read nor write the retained binding
+        try: extra = C.freeze(extra)                           # the result is bound ONCE, as a detached plain snapshot; later mutation by the producer cannot reach it
+        except Refusal: _bad("producer", "CAND_H2_PRODUCER_RESULT_INVALID")
         if type(extra) is not dict or set(extra) != {"CONTEXT_PACKAGE_ID", "CONTEXT_PACKAGE_HASH", "CONTEXT_OMISSIONS_REASON_CODES"}: _bad("producer", "CAND_H2_PRODUCER_RESULT_INVALID")
-        g["EVENT_RECORD_REFS"] = [opaque_of_hash(h) for h in g["EVENT_RECORD_REFS"]]
+        g = C.freeze(owned)                                    # compose from the RETAINED snapshot, restricted to the three permitted producer fields
+        g["EVENT_RECORD_REFS"] = [opaque_of_hash(h) for h in cap["refs"]]
         for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"): g.setdefault(k, None)
         g.update(extra)
         c = C.canonical(S.H2, g, self.ctx); back = c.record
         V.check_h1_h2_agree(h1, back)                                  # EXISTING agreement check over the candidate H2
-        hs, ids = [], []
+        norm_cb = C.dec(S.COVERAGE_BASIS, C.Reader(C.enc(S.COVERAGE_BASIS, owned["COVERAGE_BASIS"], self.ctx)), self.ctx)      # the retained coverage basis in canonical (list-order) form
+        for k in ("CONSUMER_BINDING_ID", "CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "REQUESTED_WINDOW_START", "REQUESTED_WINDOW_END", "AVAILABLE_ASOF",
+                  "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"):
+            if back.get(k) != owned.get(k): _bad(k, "CAND_H2_RESOLVER_OWNED_FIELD_CHANGED")
+        if back["COVERAGE_BASIS"] != norm_cb: _bad("COVERAGE_BASIS", "CAND_H2_RESOLVER_OWNED_FIELD_CHANGED")
+        if any(back[k] != extra[k] for k in ("CONTEXT_PACKAGE_ID", "CONTEXT_PACKAGE_HASH")): _bad("producer fields", "CAND_H2_RESOLVER_OWNED_FIELD_CHANGED")
+        if [x["candidate_opaque_hex"] for x in back["EVENT_RECORD_REFS"]] != sorted(cap["refs"]): _bad("EVENT_RECORD_REFS", "CAND_H2_SELECTED_SET_DIFFERS_FROM_RESOLVER")      # exact selected identities, through encode/decode
+        hs, ids_out = [], []
         for x in back["EVENT_RECORD_REFS"]:
-            h = x["candidate_opaque_hex"]; stored = self.store.get("EVENT:" + h)      # each bound ref must resolve to the exact stored record (cold-restart safe: the store is the only state)
+            h = x["candidate_opaque_hex"]; stored = self.store.get("EVENT:" + h)      # each bound ref must resolve to the exact stored record AND equal the record the resolver selected (cold-restart safe: the store is the only state)
             if stored is None or stored["EVENT_RECORD_HASH"] != h: _bad(h[:16], "CAND_H2_REF_DOES_NOT_RESOLVE")
-            hs.append(h); ids.append(stored["EVENT_RECORD_ID"])
-        return CandidateDelivery(back, c.bytes, c.digest, tuple(ids), tuple(hs))
+            if stored != cap["events"][h]: _bad(h[:16], "CAND_H2_REF_RESOLVES_TO_A_DIFFERENT_RECORD_THAN_SELECTED")
+            hs.append(h); ids_out.append(stored["EVENT_RECORD_ID"])
+        return CandidateDelivery(back, c.bytes, c.digest, tuple(ids_out), tuple(hs))
     # -- candidate object persistence (non-event objects) ---------------------------------------------------------------------------------------------------------
     def put_object(self, obj, rec):
         """Generic (non-fact) candidate object. ONE frozen basis (R71 M1): `canonical` freezes the caller's record once and returns the validated bytes and the digest derived from those same bytes; the envelope,
@@ -214,6 +242,8 @@ def registry_snapshot(rec):
 def run_candidate_program(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted=None):
     """bytes -> decode -> EXISTING Manifest validation -> candidate certification (candidate counting + EXISTING capability checks + compatibility gate) -> EXISTING evaluator."""
     from ..composer.expression.evaluator import evaluate
+    decl, ceiling_values = copy.deepcopy(decl), copy.deepcopy(ceiling_values)      # R72: read by several EXISTING checks that do their own typing (so a deep copy, not the strict plain-data freeze): one detached snapshot of each
+    class_compat_accepted = None if class_compat_accepted is None else tuple(copy.deepcopy(list(class_compat_accepted)))
     prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
     rep = Z.certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted)
     return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED")}

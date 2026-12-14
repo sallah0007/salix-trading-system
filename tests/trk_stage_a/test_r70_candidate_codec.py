@@ -134,7 +134,7 @@ def test_detached_input_encode_does_not_mutate_and_decode_returns_fresh_objects(
     h = X.h1(); b1 = C.encode(S.H1, h, CTX); h["COVERAGE_BASIS"]["SOURCE_SET"].append("zzz"); assert C.encode(S.H1, X.h1(), CTX) == b1
 def test_profile_manifest_covers_all_decisions_and_domains_are_not_governed_strings():
     assert all("D-S3A-%02d" % i in P.CHOICES for i in range(1, 28))
-    assert P.profile_digest() == "94508d9065dbe344362a6273811fff0848e0951796efeb3aeab146ea822153be" and "SALIX_R57" not in P.PROFILE_ID and S.EVENT.domain.startswith(b"SALIX_R71_CANDIDATE") and P.PRIOR_PROFILE_IDS == ("SALIX_R70_CANDIDATE_S3A_PROFILE_V1",)
+    assert P.profile_digest() == "c44d6e94152da1d1628ecea72f976ba8a0c4e5357568467334c37ddd725b875d" and "SALIX_R57" not in P.PROFILE_ID and S.EVENT.domain.startswith(b"SALIX_R71_CANDIDATE") and P.PRIOR_PROFILE_IDS == ("SALIX_R70_CANDIDATE_S3A_PROFILE_V1",)
     r57 = hashlib.sha256(E.byte_string(b"SALIX_R57_FINAL_RESOLUTION_IDENTITY_V1") + C.encode(S.FINAL_IDENTITY, X.final_identity(), CTX)).hexdigest()
     assert r57 != C.digest(S.FINAL_IDENTITY, X.final_identity(), CTX)                                         # never equal to the R69-proposed governed-looking domain
 # ---- scalar program codec ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -236,4 +236,7 @@ def test_one_frozen_basis_plain_data_only_and_configuration_is_snapshotted():
 def test_version_identity_is_V2_and_V1_bytes_are_refused_not_reinterpreted():
     assert P.PROFILE_ID.endswith("_V2") and P.PROFILE_ID != P.PRIOR_PROFILE_IDS[0]
     v1_domain = E.byte_string(b"SALIX_R70_CANDIDATE_S3A_PROFILE_V1/FINAL_RESOLUTION_IDENTITY") + C.encode(S.FINAL_IDENTITY, X.final_identity(), CTX)
+    # claim precision (R72): V1 and V2 are separated by the profile-tagged envelope and the identity domains ONLY; raw record bytes have no profile header, so an unchanged layout is byte-identical across versions
+    assert hashlib.sha256(C.encode(S.OBSERVATION, X.observation(), CTX)).hexdigest() == "51fc50d2ae1d7a656a33e28bf1806cd547299bc01cd4f8a74daade3b29e0e8ce"      # the V1 OBSERVATION record sha (R70 golden) is the V2 one
+    assert hashlib.sha256(C.encode(S.SNAPSHOT, X.snapshot(), CTX)).hexdigest() == "4396d9e62d3206a895c92e7b7eb4189d6d2482d7ea27b84de646a96085a727e6"
     assert hashlib.sha256(v1_domain).hexdigest() == "c153f5b211a25405660c75c4b63c600ca44ac52924eb38be55b67b0665563ceb" != C.digest(S.FINAL_IDENTITY, X.final_identity(), CTX)      # the independently verified V1 FINAL digest is a different identity

@@ -180,7 +180,7 @@ def test_candidate_default_isolation():
 
 # ---- R71 ----------------------------------------------------------------------------------------------------------------------------------------------------------------------
 def rev2(e1, **kw):
-    r = X.event(seq=2, payload=0x56); r.update({"REVISION_AVAILABLE_AT": 150, "PUBLICLY_AVAILABLE_AT": 150, "SALIX_RECEIVED_AT": 151, "AVAILABLE_ASOF": 151, "ACTUAL_PUBLICLY_AVAILABLE_AT": 150, "ACTUAL_SALIX_RECEIVED_AT": 151,
+    r = X.event(eid=e1["EVENT_RECORD_ID"], seq=2, payload=0x56); r.update({"REVISION_AVAILABLE_AT": 150, "PUBLICLY_AVAILABLE_AT": 150, "SALIX_RECEIVED_AT": 151, "AVAILABLE_ASOF": 151, "ACTUAL_PUBLICLY_AVAILABLE_AT": 150, "ACTUAL_SALIX_RECEIVED_AT": 151,
                                                 "ACTUAL_AVAILABLE_ASOF": 151, "SUPERSEDES_REF": A.opaque_of_hash(e1["EVENT_RECORD_HASH"])}); r.update(kw); return C.seal(S.EVENT, r, CTX)
 def test_h2_binds_the_EXACT_selected_stored_record_across_a_revision_history_and_a_cold_restart():
     """M3: revisions share EVENT_RECORD_ID; the H2 reference is the selected record's EVENT_RECORD_HASH, so it resolves to that immutable record and never to a later revision of the same logical event."""
@@ -256,3 +256,63 @@ def test_scalar_entry_points_use_one_detached_basis():
     r = run(); assert r["program_digest"] == hashlib_sha(PB)
 def hashlib_sha(pb):
     import hashlib; return hashlib.sha256(E.byte_string(Z.DOMAIN) + pb).hexdigest()
+
+# ---- R72: producer handoff ownership (ordinary contract/conformance checks) ----------------------------------------------------------------------------------------------------
+def test_producer_gets_an_independent_view_and_cannot_change_resolver_owned_fields_or_selected_identities():
+    pl = plane(); ie = pl.put_event(ev()); idd = pl.put_daily(dy()); h1 = X.h1(); h1_before = copy.deepcopy(h1); idents = [ie]
+    base = bind(pl, [ie], idd, producer=producer)
+    seen = {}
+    def meddling(g):
+        seen["in"] = copy.deepcopy(g)
+        g["COVERAGE_BASIS"]["SOURCE_SET"].append("zzz"); g["COVERAGE_BASIS"]["EVENT_CLASSES"].clear(); g["EVENT_RECORD_REFS"].clear(); g["EVENT_RECORD_REFS"].append("00" * 32)
+        g["COVERAGE_STATE"] = "PARTIAL"; g["REQUESTED_WINDOW_END"] = 1; g["CONSUMER_BINDING_ID"] = "x"; g["AVAILABLE_ASOF"] = 1
+        out = {"CONTEXT_PACKAGE_ID": "ctxpkg-1", "CONTEXT_PACKAGE_HASH": X.hx(32, 0x33), "CONTEXT_OMISSIONS_REASON_CODES": []}
+        seen["out"] = out; return out
+    d = pl.bind_h2(h1, requirement="REQUIRED", daily_ident=idd, event_idents=idents, window_start=1000, window_end=2000, producer=meddling)
+    assert d.h2_digest == base.h2_digest == C.digest(S.H2, X.h2(), CTX) and d.h2_bytes == base.h2_bytes                 # the producer's scribbling on ITS view changed nothing the delivery owns
+    assert d.used_event_hashes == (ev()["EVENT_RECORD_HASH"],) and d.h2_record["COVERAGE_STATE"] == "COMPLETE" and h1 == h1_before and idents == [ie]
+    assert seen["in"]["EVENT_RECORD_REFS"] == [ev()["EVENT_RECORD_HASH"]] and "SOURCE_SET" in seen["in"]["COVERAGE_BASIS"]          # the producer was given the full resolver-established binding
+    seen["out"]["CONTEXT_PACKAGE_ID"] = "changed-after-return"; seen["out"]["CONTEXT_OMISSIONS_REASON_CODES"].append({"enum": "SYN_REASON_A"})      # nor can it reach the result it already returned
+    assert d.h2_record["CONTEXT_PACKAGE_ID"] == "ctxpkg-1" and d.h2_record["CONTEXT_OMISSIONS_REASON_CODES"] == [] and C.canonical(S.H2, d.h2_record, CTX).bytes == d.h2_bytes
+    d.h2_record["COVERAGE_BASIS"]["SOURCE_SET"].append("later"); assert pl.bind_h2(h1, requirement="REQUIRED", daily_ident=idd, event_idents=idents, window_start=1000, window_end=2000, producer=producer).h2_bytes == d.h2_bytes
+    stored_daily = pl.store.get(idd); assert stored_daily["COVERAGE_BASIS"]["SOURCE_SET"] == ["src-a", "src-b"]                                 # the stored fact is untouched by all of the above
+def test_producer_result_is_restricted_to_its_three_fields_and_validated_once():
+    pl = plane(); ie = pl.put_event(ev()); idd = pl.put_daily(dy())
+    ok = {"CONTEXT_PACKAGE_ID": "ctxpkg-1", "CONTEXT_PACKAGE_HASH": X.hx(32, 0x33), "CONTEXT_OMISSIONS_REASON_CODES": [{"ref": X.rref("REASON_REF", "03")}, {"enum": "SYN_REASON_B"}]}
+    d = bind(pl, [ie], idd, producer=lambda g: copy.deepcopy(ok)); assert d.h2_record["CONTEXT_OMISSIONS_REASON_CODES"] == ok["CONTEXT_OMISSIONS_REASON_CODES"]      # ordered, both forms
+    class D(dict): pass
+    class S2(str): pass
+    for bad in (ok | {"EVENT_RECORD_REFS": []}, ok | {"COVERAGE_STATE": "PARTIAL"}, {k: v for k, v in ok.items() if k != "CONTEXT_PACKAGE_ID"}, D(ok), ok | {"CONTEXT_PACKAGE_ID": S2("x")}, [ok], None):
+        assert code(bind, pl, [ie], idd, producer=lambda g, b=bad: b) == "CAND_H2_PRODUCER_RESULT_INVALID", bad
+    assert code(bind, pl, [ie], idd, producer=lambda g: ok | {"CONTEXT_PACKAGE_ID": 5}) == "CAND_NOT_EXACT_STR"
+    assert code(bind, pl, [ie], idd, producer=lambda g: ok | {"CONTEXT_PACKAGE_HASH": "00"}) == "CAND_BAD_HEX"                                  # malformed values still refuse at the codec
+def test_multi_record_selection_keeps_exact_identities_through_delivery_and_cold_restart():
+    with tempfile.TemporaryDirectory() as td:
+        pl = plane(FileObjectStore(td)); e1 = ev(); e2 = ev(eid="ev2-1"); e3 = rev2(ev(eid="ev3-1")); r1 = ev(eid="ev3-1")
+        ids = [pl.put_event(x) for x in (e1, e2, r1)]; i3 = pl.put_event(e3); idd = pl.put_daily(dy())
+        cold = plane(FileObjectStore(td))
+        d = cold.bind_h2(X.h1() | {"ELIGIBILITY_AS_OF_T": 200}, requirement="REQUIRED", daily_ident=idd, event_idents=[ids[0], ids[1], i3], window_start=1000, window_end=2000, producer=producer)
+        want = sorted([e1["EVENT_RECORD_HASH"], e2["EVENT_RECORD_HASH"], e3["EVENT_RECORD_HASH"]])
+        assert list(d.used_event_hashes) == want and [x["candidate_opaque_hex"] for x in d.h2_record["EVENT_RECORD_REFS"]] == want and len(set(d.used_event_ids)) == 3     # the revised event binds REVISION 2's hash, not rev 1 (same logical id)
+        assert r1["EVENT_RECORD_HASH"] not in want and C.decode(S.H2, d.h2_bytes, CTX) == d.h2_record
+        for h in want: assert cold.store.get("EVENT:" + h)["EVENT_RECORD_HASH"] == h
+        again = plane(FileObjectStore(td)).bind_h2(X.h1() | {"ELIGIBILITY_AS_OF_T": 200}, requirement="REQUIRED", daily_ident=idd, event_idents=[i3, ids[1], ids[0]], window_start=1000, window_end=2000, producer=producer)
+        assert again.h2_bytes == d.h2_bytes                                                                                  # caller-supplied identity order does not change the bound H2
+def test_resolver_port_inconsistencies_are_refused_by_the_retained_snapshot_comparison():
+    class Faulty(A.CandidatePlane):
+        mode = None
+        def resolver(self, *a):
+            r = super().resolver(*a)
+            if self.mode == "refs-differ-from-events": r["used_event_refs"] = [e2h]
+            if self.mode == "daily-differs": r["daily_context"] = dict(r["daily_context"], COVERAGE_STATE="PARTIAL")
+            return r
+    raw = InMemoryObjectStore(); pl = Faulty(raw, CTX); e1 = ev(); e2 = rev2(e1); e2h = e2["EVENT_RECORD_HASH"]; i1 = pl.put_event(e1); pl.put_event(e2); idd = pl.put_daily(dy())
+    assert bind(pl, [i1], idd, producer=producer).used_event_hashes == (e1["EVENT_RECORD_HASH"],)
+    pl.mode = "refs-differ-from-events"; assert code(bind, pl, [i1], idd, producer=producer) == "CAND_H2_SELECTED_SET_DIFFERS_FROM_RESOLVER"
+    pl.mode = "daily-differs"; assert code(bind, pl, [i1], idd, producer=producer) == "H2_DISAGREES_WITH_H1_CONTEXT"          # the EXISTING binder's agreement check refuses a resolver state that contradicts H1 first
+def test_store_facts_are_detached_from_caller_records_and_returned_records():
+    pl = plane(); e = ev(); ie = pl.put_event(e); dd = dy(); idd = pl.put_daily(dd)
+    e["EVENT_CLASS"] = "mutated"; e["REVISION_CORRECTION_LINEAGE"].append(X.opaque("01")); dd["COVERAGE_BASIS"]["SOURCE_SET"].append("mutated")
+    got = pl.store.get(ie); got["EVENT_CLASS"] = "also-mutated"; r = pl.resolver("REQUIRED", idd, [ie], 100, None, "SNAPSHOT_FENCE"); r["daily_context"]["COVERAGE_BASIS"]["SOURCE_SET"].append("zz"); r["events"][0]["EVENT_CLASS"] = "zz"
+    assert pl.store.get(ie)["EVENT_CLASS"] == "cls-1" and pl.store.get(ie)["REVISION_CORRECTION_LINEAGE"] == [] and pl.store.get(idd)["COVERAGE_BASIS"]["SOURCE_SET"] == ["src-a", "src-b"]
+    assert pl.resolver("REQUIRED", idd, [ie], 100, None, "SNAPSHOT_FENCE")["daily_context"]["COVERAGE_BASIS"] == C.canonical(S.DAILY, dy(), CTX).record["COVERAGE_BASIS"]

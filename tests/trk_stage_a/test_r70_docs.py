@@ -34,3 +34,8 @@ def test_r71_dispositions_profile_v2_and_historical_status_are_stated():
     d = read("docs/closeout/TRK-STAGE-A-R70-CANDIDATE-BUILD.md")
     for k in ("R70-M1", "R70-M2", "R70-M3", "R70-M4", "SALIX_R71_CANDIDATE_S3A_PROFILE_V2", "RUNTIME-BOUND", "CAND_ENVELOPE_PROFILE_MISMATCH", "Remaining engineering list"): assert k in d, k
     assert "7.26" in read("docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md") and "R71" in read("docs/closeout/TRK-STAGE-A-R69-S3A-BYTE-TABLE.md")
+
+def test_r72_handoff_disposition_and_precise_v1_scope_are_stated():
+    d = read("docs/closeout/TRK-STAGE-A-R70-CANDIDATE-BUILD.md")
+    for k in ("R71-M1 producer handoff (R72)", "V1 versus V2 (precise scope)", "NO profile header", "UNCHANGED (no format change)", "R72-01"): assert k in d, k
+    assert "7.27" in read("docs/closeout/TRK-STAGE-A-APPROVAL-AND-CURRENTNESS.md")
