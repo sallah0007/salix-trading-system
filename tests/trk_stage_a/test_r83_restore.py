@@ -37,9 +37,11 @@ class Restore(F.Full):
     def test_3_the_exact_current_image_restores_as_replay_and_originals_are_untouched(self):
         w = self.world(); orig = [dig({k: v[0] for k, v in d.items()}) for d in RO.images(w)]; ref = bits(w.out)
         cut = R.restore(self.good, self.w2, trusted_hash=self.w2.witness_hash, latest_hash=self.w2.witness_hash, expect_namespace="NS1"); self.assertEqual((cut.mode, cut.may_replay, cut.may_fresh, cut.current), (R.REPLAY, True, True, True))
-        R.require_replay(cut); R.require_fresh(cut); n = RO.reopen(w, raw(cut.images), type(self))
+        R.require_replay(cut); R.require_fresh(cut); n = RO.reopen(w, raw(cut.detached()), type(self))
         self.assertEqual(bits(n.consume("B", "a", 0, pending=False)), ref); self.assertEqual(bits(n.consume("B", "z", 0)), (("405c400000000000",) * 2))          # saved replay + new decision (oracle bits)
-        snap = copy.deepcopy(self.good); cut.images["outcomes"].clear(); self.assertEqual(self.good, snap)          # the restored view is detached from the supplied image
+        snap = copy.deepcopy(self.good)
+        with self.assertRaises(AttributeError): cut.images["outcomes"].clear()                                                                                           # the verified view is immutable (R84)
+        mine = cut.detached(); mine["outcomes"].clear(); self.assertEqual(self.good, snap); self.assertIs(R.require_replay(cut), cut)          # a detached copy is the opener's own; the cut and the supplied image are unaffected
         self.assertEqual([dig({k: v[0] for k, v in d.items()}) for d in RO.images(w)], orig)      # detached copies: the originals are never the restored objects
     def test_4_stale_prefix_consistent_earlier_image_is_archival_only_and_cannot_prove_currentness(self):
         w = self.world(); pre = plain(self.img_pub); h1, h2 = self.w1.witness_hash, self.w2.witness_hash
@@ -77,8 +79,9 @@ class Restore(F.Full):
         self.assertEqual(code(R.capture, ok, witness_id="x", namespace="OTHER", prior=self.w2), "CAND_RESTORE_FOREIGN_WITNESS_HELD")
         self.assertEqual(code(R.capture, ok, witness_id="", namespace="NS1"), "CAND_RESTORE_WITNESS_FIELDS_MALFORMED_HELD")
     def test_8_fresh_bootstrap_is_explicit_and_established_history_is_never_a_fresh_start(self):
-        w = self.world(); empty = {n: {} for n in NAMES}; cut = R.restore(empty, bootstrap=True); self.assertEqual((cut.mode, cut.may_fresh, cut.may_replay), (R.FRESH, True, False)); R.require_fresh(cut); self.assertEqual(code(R.require_replay, cut), "CAND_RESTORE_CURRENTNESS_UNPROVEN_HELD")
-        self.assertEqual(code(R.restore, self.good, bootstrap=True), "CAND_RESTORE_BOOTSTRAP_ON_ESTABLISHED_HISTORY_HELD"); self.assertEqual(code(R.restore, empty, self.w2, bootstrap=True), "CAND_RESTORE_BOOTSTRAP_WITH_WITNESS_HELD")
+        w = self.world(); empty = {n: {} for n in NAMES}; pf = R.EmptyNamespaceProof("NS1", NAMES, "EP-1"); bs = dict(bootstrap=True, roles=NAMES, empty_proof=pf, expect_namespace="NS1")
+        cut = R.restore(empty, **bs); self.assertEqual((cut.mode, cut.may_fresh, cut.may_replay), (R.FRESH, True, False)); R.require_fresh(cut); self.assertEqual(code(R.require_replay, cut), "CAND_RESTORE_CURRENTNESS_UNPROVEN_HELD")
+        self.assertEqual(code(R.restore, self.good, **bs), "CAND_RESTORE_BOOTSTRAP_ON_ESTABLISHED_HISTORY_HELD"); self.assertEqual(code(R.restore, empty, self.w2, **bs), "CAND_RESTORE_BOOTSTRAP_WITH_WITNESS_HELD")
         self.assertEqual(code(R.restore, empty, None, trusted_hash="x", expect_namespace="NS1"), "CAND_RESTORE_WITNESS_MISSING_HELD")          # an empty image without bootstrap and without a witness is not a start
     def test_9_a_lost_core_head_is_held_before_any_open_while_the_unguarded_reopen_replays_113_and_acquire_epoch_recreates_an_empty_head(self):
         w = self.world(); h = self.w2.witness_hash; lost = copy.deepcopy(self.good); hk = [k for k in lost["core"] if "/head/" in k]; self.assertEqual(len(hk), 1); del lost["core"][hk[0]]

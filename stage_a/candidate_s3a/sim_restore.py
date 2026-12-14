@@ -6,7 +6,7 @@ MODEL. A `SimWitness` is a SEPARATELY RETAINED, SUPPLIED record of ONE cut over 
   * `capture` reads every store twice and refuses a cut that moved between the passes or whose read raised (no atomicity across stores is assumed); a new cut must extend its prior (an existing non-head record may not change or vanish: a finalized window is never rewritten).
   * `restore` verifies the image against the witness BEFORE anything is exposed or opened (so a lost head is seen before any `acquire_epoch` could recreate an empty one), returns DETACHED copies only on success and never touches the originals. Modes are distinct: FRESH_BOOTSTRAP (explicit, all stores empty, no witness), REPLAY_VERIFIED_ORIGINAL (exact match to the LATEST trusted witness: saved decisions may be replayed and fresh use may proceed) and ARCHIVAL_INSPECTION (exact match to an OLDER or currentness-unproven witness: read-only evidence, no replay as current, no fresh permission). A consistent earlier prefix without independent latest-witness evidence can NEVER prove currentness.
 LIMITS (stated): the witness is a SIM construct supplied by the caller; no custodian, signing or storage authority is defined here; a witness lost together with the stores cannot be reconstructed; equality of two stores' digests proves only content equality, not that the content was produced by the governed writer."""
-import copy, dataclasses, hashlib, json
+import copy, dataclasses, hashlib, json, types, weakref
 from ..errors import Refusal
 
 DOMAIN = "TRK/SIM_RESTORE_WITNESS_V1"
@@ -37,16 +37,36 @@ class SimWitness:
             if n == name: return dict(ks)
         return None
 
-@dataclasses.dataclass(frozen=True)
+_MINTED = {}      # id(cut) -> (weakref, witness_hash, image_digest): a RestoredCut is only valid if THIS module minted it and its bytes still hash to what was verified
+
+def _image_digest(images): return _h(_canon({n: {k: _h(v) for k, v in sorted(images[n].items())} for n in sorted(images)}))
+def _freeze(images): return types.MappingProxyType({n: types.MappingProxyType(dict(images[n])) for n in sorted(images)})
+
 class RestoredCut:
-    mode: str
-    images: dict               # DETACHED copies {name: {key: bytes}}
-    witness_hash: str
-    current: bool
+    """VERIFIED bytes of ONE cut. Deeply immutable (mapping proxies over `bytes`); a gate re-derives the digest of the CURRENT bytes and compares it with the digest recorded when this module verified them, so a substituted entry, a user-constructed lookalike or a swap after the check is refused at the gate. `detached()` re-verifies and returns fresh mutable copies for the ONE opener. (An in-process attacker who rewrites this module's private registry is outside the SIM model: custody stays owner-held.)"""
+    __slots__ = ("mode", "_images", "witness_hash", "current", "_witness", "__weakref__")
+    def __init__(self, mode, images, witness_hash, current, witness=None, _mint=None):
+        if _mint is not _MINT: _refuse("CAND_RESTORE_CUT_NOT_MINTED_HELD")
+        object.__setattr__(self, "mode", mode); object.__setattr__(self, "_images", _freeze(images)); object.__setattr__(self, "witness_hash", witness_hash); object.__setattr__(self, "current", current); object.__setattr__(self, "_witness", witness)
+        _MINTED[id(self)] = (weakref.ref(self, lambda _r, i=id(self): _MINTED.pop(i, None)), witness_hash, _image_digest(self._images))
+    def __setattr__(self, k, v): _refuse("CAND_RESTORE_CUT_IMMUTABLE_HELD")
+    def __delattr__(self, k): _refuse("CAND_RESTORE_CUT_IMMUTABLE_HELD")
+    @property
+    def images(self): return self._images
     @property
     def may_replay(self): return self.mode == REPLAY
     @property
     def may_fresh(self): return self.mode in (REPLAY, FRESH)
+    def verified(self):
+        reg = _MINTED.get(id(self))
+        if reg is None or reg[0]() is not self or reg[1] != self.witness_hash or reg[2] != _image_digest(self._images): _refuse("CAND_RESTORE_CUT_CHANGED_AFTER_VERIFICATION_HELD")
+        if self._witness is not None: _compare(self._images, self._witness)
+        return self
+    def detached(self):
+        """re-verify, then hand out fresh mutable copies of the EXACT verified bytes (the one exclusive opener; later mutation of the copy never affects this cut)"""
+        self.verified(); return {n: dict(self._images[n]) for n in self._images}
+
+_MINT = object()
 
 def inmemory_reader(store):
     """reader port for an InMemoryObjectStore-like object holding `_d` {key: (bytes, etag)} (SIM fixtures); other stores supply their own callable returning {key: bytes}"""
@@ -62,7 +82,7 @@ def _read_all(readers):
         out[name] = dict(got)
     return out
 
-def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), lineage=(), between=None):
+def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), lineage=(), between=None, transitions=None, prior_bytes=None):
     """-> SimWitness over one coherent cut. `readers` {name: callable -> {key: bytes}}; `between` (test hook) runs after the first pass. A cut that moved between two full passes is refused (CAND_RESTORE_CAPTURE_MUTATED_HELD); a failed read refuses (..._INTERRUPTED_HELD); no witness exists after a refusal."""
     if not (type(witness_id) is str and witness_id and type(namespace) is str and namespace): _refuse("CAND_RESTORE_WITNESS_FIELDS_MALFORMED_HELD")
     if not (type(scope) is tuple and all(type(x) is str for x in scope) and type(views) is tuple and all(type(x) is str for x in views) and type(lineage) is tuple and all(type(x) is str for x in lineage)): _refuse("CAND_RESTORE_WITNESS_FIELDS_MALFORMED_HELD")
@@ -80,14 +100,40 @@ def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), l
             now = dict(dict(stores)[n])
             for k, d in ks:
                 if _is_head(k): continue
-                if now.get(k) != d: _refuse("CAND_RESTORE_CONTINUITY_BROKEN_HELD", "%s:%s rewritten or removed" % (n, k))      # a finalized/immutable record may not change or vanish between cuts
+                if now.get(k) != d:
+                    rule = _rule(transitions, n, k); old = (prior_bytes or {}).get(n, {}).get(k); new = a[n].get(k)
+                    if not (rule is not None and old is not None and new is not None and _h(old) == d and rule(old, new) is True): _refuse("CAND_RESTORE_CONTINUITY_BROKEN_HELD", "%s:%s rewritten or removed" % (n, k))      # a finalized/immutable record may not change or vanish between cuts
     return SimWitness(witness_id, namespace, scope, seq, ph, stores, views, lineage)
+
+def _rule(transitions, store, key):
+    """a typed, per-key-PREFIX transition rule (never a global exemption of mutable keys): rule(old_bytes, new_bytes) -> exactly True when the change is a VALID monotone transition"""
+    for (st, prefix), fn in sorted((transitions or {}).items(), key=lambda kv: -len(kv[0][1])):
+        if st == store and (key.startswith(prefix) or ("/" + prefix) in key): return fn      # segment-aligned (a namespace prefix such as SIMULATION/ may precede)
+    return None
+
+def pin_transition_ok(old, new):
+    """`sim-route/pin/*`: ONLY PENDING -> DECIDED with every other field byte-identical (no rollback, no changed binding/pin/key)"""
+    try: o, n = json.loads(old), json.loads(new)
+    except ValueError: return False
+    return type(o) is dict and type(n) is dict and o.get("state") == "PENDING" and n.get("state") == "DECIDED" and {k: v for k, v in o.items() if k != "state"} == {k: v for k, v in n.items() if k != "state"}
+
+def op_transition_ok(old, new):
+    """`sim-route/op/*`: identity fields fixed; a leg may move PENDING -> DONE/NON_DELIVERY/ENTRY_DIFFERS or ENTRY_DIFFERS -> DONE; DONE/NON_DELIVERY never change; `complete` only false -> true"""
+    try: o, n = json.loads(old), json.loads(new)
+    except ValueError: return False
+    if type(o) is not dict or type(n) is not dict or {k: v for k, v in o.items() if k not in ("legs", "complete")} != {k: v for k, v in n.items() if k not in ("legs", "complete")} or set(o.get("legs", {})) != set(n.get("legs", {})): return False
+    if o.get("complete") is True and n.get("complete") is not True: return False
+    for k, lo in o["legs"].items():
+        ln = n["legs"][k]
+        if lo == ln: continue
+        if lo.get("state") in ("DONE", "NON_DELIVERY") or ln.get("state") not in ("DONE", "NON_DELIVERY", "ENTRY_DIFFERS", "PENDING") or (lo.get("state") == "ENTRY_DIFFERS" and ln.get("state") == "PENDING"): return False
+    return True
 
 def _compare(images, w):
     if sorted(images) != [n for n, _ in w.stores]: _refuse("CAND_RESTORE_STORE_SET_DIFFERS_HELD")
     for n, ks in w.stores:
         want = dict(ks); got = images[n]
-        if type(got) is not dict or not all(type(k) is str and type(v) is bytes for k, v in got.items()): _refuse("CAND_RESTORE_STORE_READ_MALFORMED_HELD", n)
+        if type(got) not in (dict, types.MappingProxyType) or not all(type(k) is str and type(v) is bytes for k, v in got.items()): _refuse("CAND_RESTORE_STORE_READ_MALFORMED_HELD", n)
         have = {k: _h(v) for k, v in got.items()}
         missing = [k for k in want if k not in have]; extra = [k for k in have if k not in want]; changed = [k for k in want if k in have and have[k] != want[k]]
         if changed or (missing and extra): _refuse("CAND_RESTORE_CONTENT_DIFFERS_HELD", "%s: %d changed, %d missing, %d extra" % (n, len(changed), len(missing), len(extra)))
@@ -100,24 +146,34 @@ def _check_witness(w, trusted_hash, expect_namespace):
     if type(trusted_hash) is not str or w.witness_hash != trusted_hash: _refuse("CAND_RESTORE_WITNESS_NOT_TRUSTED_HELD")
     if w.namespace != expect_namespace: _refuse("CAND_RESTORE_FOREIGN_WITNESS_HELD")
 
-def restore(images, witness=None, *, trusted_hash=None, latest_hash=None, expect_namespace=None, bootstrap=False):
-    """-> RestoredCut. Verification precedes ANY exposure; the originals are never modified (detached deep copies are returned). Replay as current needs the LATEST trusted witness hash (independent currentness evidence); otherwise only archival inspection is possible."""
+@dataclasses.dataclass(frozen=True)
+class EmptyNamespaceProof:
+    """a SUPPLIED synthetic proof that a namespace is EMPTY for exactly this role set (owner-held; this module cannot prove emptiness of a store it did not create)"""
+    namespace: str
+    roles: tuple
+    proof_id: str
+
+def restore(images, witness=None, *, trusted_hash=None, latest_hash=None, expect_namespace=None, bootstrap=False, roles=None, empty_proof=None):
+    """-> RestoredCut. Verification precedes ANY exposure; the originals are never modified. Replay as current needs the LATEST trusted witness hash (supplied separately from the image); otherwise only archival inspection is possible. A FRESH_BOOTSTRAP needs ALL of: the complete expected role set (`roles`) present in `images` and empty, an `EmptyNamespaceProof` for exactly that namespace and role set, NO witness, and NO known-history evidence (`trusted_hash`/`latest_hash` supplied means history is known: an empty or partial image is then a LOSS, never a start)."""
     if not (type(images) is dict and images): _refuse("CAND_RESTORE_STORE_READ_MALFORMED_HELD")
     if bootstrap:
         if witness is not None: _refuse("CAND_RESTORE_BOOTSTRAP_WITH_WITNESS_HELD")
-        if any(images[n] for n in images): _refuse("CAND_RESTORE_BOOTSTRAP_ON_ESTABLISHED_HISTORY_HELD")      # established history is never a fresh start
-        return RestoredCut(FRESH, {n: {} for n in images}, "", True)
+        if trusted_hash is not None or latest_hash is not None: _refuse("CAND_RESTORE_BOOTSTRAP_WITH_KNOWN_HISTORY_HELD")
+        if not (type(roles) is tuple and roles and all(type(r) is str and r for r in roles) and len(set(roles)) == len(roles)) or sorted(images) != sorted(roles): _refuse("CAND_RESTORE_BOOTSTRAP_ROLE_SET_INCOMPLETE_HELD")
+        if not (isinstance(empty_proof, EmptyNamespaceProof) and type(expect_namespace) is str and empty_proof.namespace == expect_namespace and tuple(sorted(empty_proof.roles)) == tuple(sorted(roles)) and type(empty_proof.proof_id) is str and empty_proof.proof_id): _refuse("CAND_RESTORE_EMPTY_NAMESPACE_PROOF_MISSING_HELD")
+        if any(type(images[n]) is not dict or images[n] for n in images): _refuse("CAND_RESTORE_BOOTSTRAP_ON_ESTABLISHED_HISTORY_HELD")      # established history is never a fresh start
+        return RestoredCut(FRESH, {n: {} for n in images}, "", True, None, _mint=_MINT)
     _check_witness(witness, trusted_hash, expect_namespace)
     _compare(images, witness)
     cur = type(latest_hash) is str and witness.witness_hash == latest_hash
-    return RestoredCut(REPLAY if cur else ARCHIVAL, copy.deepcopy(images), witness.witness_hash, cur)
+    return RestoredCut(REPLAY if cur else ARCHIVAL, copy.deepcopy(images), witness.witness_hash, cur, witness, _mint=_MINT)
 
 def require_replay(cut):
     """the gate a consumer of saved decisions must pass: archival or unproven cuts hold (their decisions stay evidence, never current)"""
     if not isinstance(cut, RestoredCut) or not cut.may_replay: _refuse("CAND_RESTORE_CURRENTNESS_UNPROVEN_HELD")
-    return cut
+    return cut.verified()
 
 def require_fresh(cut):
     """the gate for NEW decisions: only a verified current cut or an explicit empty bootstrap"""
     if not isinstance(cut, RestoredCut) or not cut.may_fresh: _refuse("CAND_RESTORE_ARCHIVAL_CUT_NOT_PERMITTED_FOR_FRESH_USE_HELD")
-    return cut
+    return cut.verified()
