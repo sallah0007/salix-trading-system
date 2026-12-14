@@ -113,9 +113,9 @@ def _coherence_problems(cur, h80, h79, h78, h77, h76, h75, h74, h72, h67, dg):
     if not all(v in h67 for v in ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998")): out.append("R67 historical section lost its own tuple")
     for h in set(_HEX64.findall(dg)) | set(_HEX40.findall(dg)):
         if h not in cur: out.append("DG-18.1 identity %s is not in the current snapshot" % h[:8])
-    for h in ("c1c220f346a6f37e4744aaf2de631afbf46d92f1", "ac0700de292c21d55213f09c5e3808d8d49cc4b5", "f805fd91851d893a2408142d77deb36a90723e15", "f805fd91851d893a2408142d77deb36a90723e15"):
+    for h in ("c477e5f602bbb8288c889115bdbb179ba7e2ecb9", "5bebf676e40fef1193e765f2ebace64a0f6b635e", "0f00603e4cfaebb8e5e9aac50e604f034cb0f0b3", "0f00603e4cfaebb8e5e9aac50e604f034cb0f0b3"):
         if h not in cur or h not in dg: out.append("identity %s must be in both views" % h[:8])
-    for need in ("3a63abc2", "db7abdd4", "41d420d3"):
+    for need in ("eb5d79a4", "667e8b5b", "41d420d3"):
         if need not in cur or need not in dg: out.append("%s must be in both views" % need)
     return out
 
