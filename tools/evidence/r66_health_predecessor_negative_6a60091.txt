@@ -1,0 +1,8 @@
+                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AssertionError: None not found in ('B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE', 'B0_PROFILE_NOT_THE_ADMITTED_PIN', 'B0_PROFILE_BODY_DIGEST_MISMATCH') : tuple_subclass_drift_repro
+
+tests/trk_stage_a/test_r66_b0_profile_single_read.py:30: AssertionError
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r66_b0_profile_single_read.py::R66::test_both_composition_routes_record_the_tuple_subclass_refusal_without_sink_or_health_change_then_restore
+FAILED tests/trk_stage_a/test_r66_b0_profile_single_read.py::R66::test_direct_produce_refuses_every_nonplain_or_drifted_answer_before_the_sink_and_the_clean_retry_is_the_first_sequence
+2 failed, 2 passed in 1.03s
