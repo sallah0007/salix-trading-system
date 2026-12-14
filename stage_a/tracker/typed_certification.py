@@ -25,17 +25,28 @@ def _ask(ports, name, *a):
     if r is True: return PASS, ""
     if r is False: return FAIL, "FALSE"
     return HELD, "ANSWER_NOT_BOOL"
+def _ids(got):
+    """R83: ONE well-formed collection of exact VERSION_ID strings per answer -> (tuple, "") or (None, why). Exact list/tuple only (a bare str, set, bytes, generator or subclass is not a collection answer); every element an exact `str` (no subclass, bytes or bytearray), strictly UTF-8 encodable and 1..128 encoded bytes (checked BEFORE any equality); duplicates are kept (the one-to-one cover check reports them). The tuple is a detached copy, so a later change to the answered object cannot move the checked population."""
+    if type(got) not in (list, tuple): return None, "ANSWER_NOT_EXACT_LIST_OR_TUPLE"
+    out = tuple(got)
+    for x in out:
+        if type(x) is not str: return None, "ELEMENT_NOT_EXACT_STR"
+        try: n = len(x.encode("utf-8"))
+        except UnicodeEncodeError: return None, "ELEMENT_NOT_UTF8"
+        if not 1 <= n <= 128: return None, "ELEMENT_LENGTH_OUT_OF_BOUNDS"
+    return out, ""
+def _element_problem(why): return why.startswith("ELEMENT_")
 def _subset(ports, name, label, declared, *a):
     f = ports.get(name)
     if not callable(f): return HELD, "PORT_MISSING"
     try: got = f(*a)
     except Exception as e: return HELD, "PORT_RAISED:" + type(e).__name__
     if got is None: return HELD, "UNRESOLVED"
-    try: got = list(got)
-    except TypeError: return HELD, "ANSWER_NOT_ITERABLE"
+    got, why = _ids(got)
+    if got is None: return (FAIL if _element_problem(why) else HELD), why
     if declared is None: return HELD, "DECLARED_SET_UNRESOLVED"
-    bad = [x for x in got if (label == "CLASSES" and type(x) is not str) or x not in declared]
-    return (FAIL, "UNDECLARED_" + label + ":" + ",".join(sorted(map(str, bad)))) if bad else (PASS, "")
+    bad = [x for x in got if x not in declared]
+    return (FAIL, "UNDECLARED_" + label + ":" + ",".join(sorted(bad))) if bad else (PASS, "")
 def certify_typed_manifest(typed_hash, manifest, ports):
     ck = []
     def put(n, st, why=""): ck.append((n, st, why))
@@ -46,17 +57,27 @@ def certify_typed_manifest(typed_hash, manifest, ports):
     else:
         try: raw = rsc(manifest.step_class_set_ref)
         except Exception as e: raw, unresolved = None, "PORT_RAISED:" + type(e).__name__
-    try: classes = None if raw is None else tuple(raw)
-    except TypeError: classes = ()
-    except Exception as e:
-        raw, classes, unresolved = None, None, "PORT_RAISED:" + type(e).__name__
-    if callable(ports.get("transition_class_of")) and (raw is not None or unresolved is None):
+    classes, bad_classes = None, False
+    if raw is not None:
+        # R83: the answer is read ONCE into a detached tuple (an iterable object is iterated once, as before) and every element must be an exact, UTF-8, 1..128-byte `str`; a bare str/bytes, a non-iterable or a bad element is a FAIL with an EMPTY population (never a positive, never char-iterated)
+        if isinstance(raw, (str, bytes, bytearray, set, frozenset, dict)): classes, bad_classes, unresolved = (), True, "CLASS_SET_ANSWER_NOT_A_COLLECTION"
+        else:
+            try: seq = tuple(raw)
+            except TypeError: seq = None
+            except Exception as e: raw, unresolved = None, "PORT_RAISED:" + type(e).__name__
+            if raw is not None:
+                classes, why = _ids(seq) if seq is not None else (None, "CLASS_SET_ANSWER_NOT_ITERABLE")
+                if classes is None: classes, bad_classes, unresolved = (), True, why
+    if bad_classes: put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", FAIL, unresolved)
+    elif callable(ports.get("transition_class_of")) and (raw is not None or unresolved is None):
         st, why, _ = certify_step_cover(manifest, resolve_step_classes=lambda ref: classes, transition_class_of=ports["transition_class_of"]); put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", st, ";".join(why))
     else: put("STEP_CLASS_SET_TRANSITION_PROGRAM_REFS_ONE_TO_ONE", HELD, unresolved or "PORT_MISSING")
     put("STEP_CLASSIFIER_RETURNS_ONLY_DECLARED_CLASSES", *_subset(ports, "classifier_outputs", "CLASSES", classes, manifest.step_classifier_ref))
     proj = ports.get("declared_projections")
-    try: declared_p = None if not callable(proj) else proj(manifest.published_projection_set_ref); declared_p = None if declared_p is None else list(declared_p)
+    try: declared_p = None if not callable(proj) else proj(manifest.published_projection_set_ref)
     except Exception: declared_p = None
+    declared_p = None if declared_p is None else _ids(declared_p)[0]
+    if declared_p is not None and not declared_p: declared_p = None                       # R83: an empty declared set is HELD, never assumed to mean "nothing is declared, so anything passes"
     st, why = HELD, "PORT_MISSING"
     if callable(ports.get("projection_outputs")):
         sts = [_subset(ports, "projection_outputs", "PROJECTIONS", declared_p, n, r) for n, r in manifest.projection_program_refs]
