@@ -270,7 +270,7 @@ def run_candidate_program_bound(program_bytes, meta, series, decl, ceiling_ref, 
     if type(program_bytes) is not bytes: _bad(type(program_bytes).__name__, "CAND_INPUT_NOT_BYTES")
     if wire_declared is None: _bad("wire_declared", "CAND_STRICT_WIRE_DECLARATION_REQUIRED")
     if opcode_mapping is None: _bad("opcode_mapping", "CAND_STRICT_MAPPING_REQUIRED")
-    decl, ceiling_values, wire_declared, opcode_mapping = copy.deepcopy(decl), copy.deepcopy(ceiling_values), copy.deepcopy(wire_declared), copy.deepcopy(opcode_mapping)
+    decl, ceiling_values, wire_declared, opcode_mapping, series, meta = copy.deepcopy(decl), copy.deepcopy(ceiling_values), copy.deepcopy(wire_declared), copy.deepcopy(opcode_mapping), copy.deepcopy(series), copy.deepcopy(meta)          # R79: every caller-owned input is detached before any resolver runs
     class_compat_accepted = None if class_compat_accepted is None else tuple(copy.deepcopy(list(class_compat_accepted)))
     first = B.bind(resolver, program_ref, program_bytes, ceiling_ref, ceiling_values, operator_set_version, decl)
     prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
@@ -278,3 +278,21 @@ def run_candidate_program_bound(program_bytes, meta, series, decl, ceiling_ref, 
     B.same_at_use(resolver, program_ref, first)
     return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "VERIFIED_AGAINST_BYTES", "certification_path": "STRICT_CANDIDATE_BOUND_ARTIFACT",
             "artifact_binding": {"ref_type": program_ref.ref_type, "target_id": program_ref.target_id.hex(), "target_version": program_ref.target_version.hex(), "identity": first.identity.hex(), "hash_rule": "UNBOUND_SOURCE_VALUE", "operator_set_version": operator_set_version, "operator_set_to_mapping": "UNBOUND_SOURCE_VALUE"}}
+
+
+def run_candidate_program_bound_typed(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, opcode_mapping, program_ref, operator_set_version, program_resolver, ceiling_pin, ceiling_resolver, expected_program_ref_type, expected_ceiling_ref_type):
+    """R79 typed-resource BOUND candidate path: `run_candidate_program_bound` plus a SUPPLIED pinned RESOURCE_CEILING_REF with its own resolver and supplied role-type expectations (`artifact_binding.bind_typed`). Both artifacts are re-read immediately before evaluation and compared with the certified immutable snapshots. Reports the pins used. Hash rule and operator-set mapping stay UNBOUND_SOURCE_VALUE. Candidate; no governed id, registry, class acceptance or deployment."""
+    from ..composer.expression.evaluator import evaluate
+    from . import artifact_binding as B
+    if type(program_bytes) is not bytes: _bad(type(program_bytes).__name__, "CAND_INPUT_NOT_BYTES")
+    if wire_declared is None: _bad("wire_declared", "CAND_STRICT_WIRE_DECLARATION_REQUIRED")
+    if opcode_mapping is None: _bad("opcode_mapping", "CAND_STRICT_MAPPING_REQUIRED")
+    decl, ceiling_values, wire_declared, opcode_mapping, series, meta = copy.deepcopy(decl), copy.deepcopy(ceiling_values), copy.deepcopy(wire_declared), copy.deepcopy(opcode_mapping), copy.deepcopy(series), copy.deepcopy(meta)          # R79: every caller-owned input is detached before any resolver runs
+    class_compat_accepted = None if class_compat_accepted is None else tuple(copy.deepcopy(list(class_compat_accepted)))
+    psnap, csnap = B.bind_typed(program_resolver, program_ref, ceiling_resolver, ceiling_pin, expected_program_ref_type, expected_ceiling_ref_type, program_bytes, ceiling_ref, ceiling_values, operator_set_version, decl)
+    prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
+    rep = Z.certify_candidate_strict(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
+    B.same_at_use_typed(program_resolver, program_ref, ceiling_resolver, ceiling_pin, psnap, csnap)
+    return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "VERIFIED_AGAINST_BYTES", "certification_path": "STRICT_CANDIDATE_BOUND_TYPED_RESOURCES",
+            "artifact_binding": {"program_pin": {"ref_type": program_ref.ref_type, "target_id": program_ref.target_id.hex(), "target_version": program_ref.target_version.hex(), "identity": psnap.identity.hex()}, "ceiling_pin": {"ref_type": ceiling_pin.ref_type, "target_id": ceiling_pin.target_id.hex(), "target_version": ceiling_pin.target_version.hex(), "identity": csnap.identity.hex()},
+                                 "expected_ref_types": {"program": expected_program_ref_type, "ceiling": expected_ceiling_ref_type}, "operator_set_version": operator_set_version, "hash_rule": "UNBOUND_SOURCE_VALUE", "operator_set_to_mapping": "UNBOUND_SOURCE_VALUE"}}
