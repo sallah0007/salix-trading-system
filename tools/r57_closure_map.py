@@ -141,7 +141,7 @@ EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r80_s2_section2
 EXTRA_PATHS.setdefault("TR-05", []).extend(["stage_a/composer/build_gate.py", "stage_a/tracker/quant_intake_adapter.py", "tests/trk_stage_a/test_r81_request_pin.py"])      # R81: pinned request schema version and BUILD_BOUND fields
 EXTRA_PATHS.setdefault("TR-06", []).append("tests/trk_stage_a/test_r81_request_pin.py")
 EXTRA_PATHS.setdefault("TR-09", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r81_typed_program_echo.py"])      # R81: exact echoed program identity, golden corpus evidence
-EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/tracker/sim_value_chain.py", "tests/trk_stage_a/r81_world.py", "tests/trk_stage_a/test_r81_value_chain.py", "tests/trk_stage_a/test_r81_value_chain_controls.py", "tests/trk_stage_a/test_r81_joint_aba.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: executable SIM value chain
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/tracker/sim_value_chain.py", "stage_a/candidate_s3a/sim_chain.py", "tests/trk_stage_a/r81_world.py", "tests/trk_stage_a/test_r81_value_chain.py", "tests/trk_stage_a/test_r81_value_chain_controls.py", "tests/trk_stage_a/test_r81_joint_aba.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: executable SIM value chain
 EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r81_c1_reference_model.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: C1 design-only reference model and saved-image reopen
 EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")      # R81: FW/ML matrix
 EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")

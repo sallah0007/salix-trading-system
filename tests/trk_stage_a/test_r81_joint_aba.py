@@ -16,7 +16,7 @@ class Joint(_Base):
         with self.assertRaises(Refusal) as r: self.evaluate(d)
         self.assertEqual(r.exception.code, "CAND_BOUND_ARTIFACT_REVOKED"); self.auth.mutate_program(RA, revoked=False); self.assertEqual(self.evaluate(d)[0], 113.0)
     def test_3_an_empty_joint_source_is_held_with_its_exact_code_and_returned_objects_are_copies(self):
-        a = W.V.SimJointAuthority(); self.assertIsNone(a.resolve(RA, RC).program)
+        a = W.SC.SimJointAuthority(); self.assertIsNone(a.resolve(RA, RC).program)
         with self.assertRaises(Refusal) as r: self.evaluate(self.d(), auth=a)
         self.assertEqual(r.exception.code, "CAND_JOINT_PROOF_MISSING_HELD")      # observed: an empty answer is held as a missing proof
         self.assertIsNot(self.auth.resolve(RA, RC).program, self.auth.resolve(RA, RC).program); self.assertEqual(self.auth.resolve(RA, RC).program, self.auth.resolve(RA, RC).program)

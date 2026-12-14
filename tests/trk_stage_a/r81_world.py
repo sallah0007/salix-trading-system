@@ -8,6 +8,7 @@ from stage_a.schema import independent as X
 from stage_a.gateway import contracts as G, durable_final_store as D
 from stage_a.gateway.v038 import FinalResolutionIdentity as FI
 from stage_a.tracker import row_publication as RP, row_acceptance as RA, sim_value_chain as V
+from stage_a.candidate_s3a import sim_chain as SC
 from stage_a.tracker.observation_snapshot import ObservationSnapshotAdapter as OA
 from stage_a.tracker.verification import row_step_verifier as VR
 from stage_a.tracker.materialization import row_store as RS
@@ -34,7 +35,7 @@ class Chain(RR.RowRoute):
     def setUp(self):
         a = self.a = RR.AB.Assembly("build"); self.c, o = a.build(); self.o = o; rig = a.rig
         self.rows = RS.PendingRowStore(rig.store, T); self.acc = RA.RowAcceptor(rig.journals, self.rows, T, Time(20), CP()); self.chain = {}; self.obs = TrackerCore(self.c._j, simulation=True, timeframes=REG())
-        self.auth = V.SimJointAuthority(); self.auth.put_program(B79.art()); self.auth.put_ceiling(B79.cart()); self.rights = rights_allowed; self.wm = {"H4": 9, "H1": 20}; self.deriv = {}; self.chains = {}
+        self.auth = SC.SimJointAuthority(); self.auth.put_program(B79.art()); self.auth.put_ceiling(B79.cart()); self.rights = rights_allowed; self.wm = {"H4": 9, "H1": 20}; self.deriv = {}; self.chains = {}
         self.step_log = []
     # ---- admitted world ----
     def admit(self, bar, x, y=3.0, av=8, tf="H1", vint="ORIGINAL_AS_OBSERVED", tag="", instrument="XAUUSD"):
@@ -44,7 +45,7 @@ class Chain(RR.RowRoute):
         return V.derive_inputs(self.obs, self.adapter(), instrument="XAUUSD", timeframe=tf, query_asof=fence if asof is None else asof, fence=fence, held_inputs=HI, decoder=kw.get("decoder", decoder), rights_port=rights or self.rights, input_names=("x", "y"))
     def evaluate(self, d, program=None, ref=None, auth=None, **kw):
         pb = program or B79.PA; ref = ref or B79.RA; auth = auth or self.auth; name = ref.target_id.decode()
-        return V.evaluate(d, program_bytes=pb, meta=T70.META, decl=W.decl_of(pb, name), ceiling_ref="ceil-syn-1", ceiling_values=dict(B79.CEIL2), wire_declared=[1], opcode_mapping=dict(B79.Z.OPCODES), program_ref=ref, operator_set_version=B79.OPSET,
+        return SC.evaluate(d, program_bytes=pb, meta=T70.META, decl=W.decl_of(pb, name), ceiling_ref="ceil-syn-1", ceiling_values=dict(B79.CEIL2), wire_declared=[1], opcode_mapping=dict(B79.Z.OPCODES), program_ref=ref, operator_set_version=B79.OPSET,
                           joint_resolver=auth.resolve, ceiling_pin=B79.RC, expected_program_ref_type="PROGRAM_REF_SYN", expected_ceiling_ref_type="CEILING_REF_SYN", **kw)
     def row_ref(self, d, i, value):
         pd = B79.Z.program_digest_of_bytes(B79.PA)[1]; bits = struct.pack(">d", value); rid = ("%s|%d|%d" % (d.selected.key, d.fence, i)).encode()
