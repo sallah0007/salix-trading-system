@@ -1,0 +1,4 @@
+R61 predecessor negative on the Manager head dc799e5a402d71b2a168bcfbcc357f0ea1c3b6d2 (test file test_r61_review_of_413.py copied unchanged into a clean clone; CODER_AUTHORED_EXECUTION, py Python 3.13.18, pytest 9.1.1)
+FAILED tests/trk_stage_a/test_r61_review_of_413.py::test_owner_reads_survive_a_concurrent_cache_insert
+1 failed, 1 passed in 1.20s
+The bind_sub control passes on dc799e5 (regression control for 82bb198's repair); the cache-insert control fails (_parent_for_sub iterated the live issuer cache).
