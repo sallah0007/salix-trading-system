@@ -6,6 +6,10 @@ from ..schema.encoding import Ref
 from ..composer.expression import ceilings as DC
 
 def _bad(d, c): raise Refusal(str(d)[:80], code=c)
+def _utf8(text, code):
+    """R80: the REF target id is bytes while the declaration/ceiling names are text; text that cannot be encoded (a lone surrogate) is a controlled Refusal, never an escaping UnicodeEncodeError."""
+    try: return text.encode("utf-8")
+    except UnicodeEncodeError: _bad("text", code)
 
 @dataclass(frozen=True)
 class ResolvedProgramArtifact:
@@ -64,7 +68,7 @@ def bind(resolver, ref, program_bytes, ceiling_ref, ceiling_values, operator_set
     ref = check_ref(ref)
     if not callable(resolver): _bad("resolver", "CAND_BOUND_RESOLVER_MISSING")
     if type(operator_set_version) is not str or not operator_set_version: _bad("operator_set_version", "CAND_BOUND_OPERATOR_SET_VERSION_REQUIRED")
-    if type(decl) is not dict or type(decl.get("PROGRAM_REF")) is not str or decl["PROGRAM_REF"].encode("utf-8") != ref.target_id: _bad("PROGRAM_REF", "CAND_BOUND_DECLARATION_PROGRAM_REF_DIFFERS")      # candidate convention (unadopted): the declaration's PROGRAM_REF text is the REF target id as UTF-8
+    if type(decl) is not dict or type(decl.get("PROGRAM_REF")) is not str or _utf8(decl["PROGRAM_REF"], "CAND_BOUND_TEXT_NOT_UTF8_ENCODABLE") != ref.target_id: _bad("PROGRAM_REF", "CAND_BOUND_DECLARATION_PROGRAM_REF_DIFFERS")      # candidate convention (unadopted): the declaration's PROGRAM_REF text is the REF target id as UTF-8
     got = resolve(resolver, ref)
     if got.program_bytes != program_bytes: _bad("bytes", "CAND_BOUND_BYTES_DIFFER_FROM_RESOLVED")
     if got.ceiling_ref != ceiling_ref: _bad("ceiling_ref", "CAND_BOUND_CEILING_REF_DIFFERS")
@@ -85,7 +89,7 @@ def bind_typed(program_resolver, program_ref, ceiling_resolver, ceiling_pin, exp
     if pref.ref_type != expected_program_type or cpin.ref_type != expected_ceiling_type: _bad("role", "CAND_BOUND_REF_TYPE_ROLE_MISMATCH")
     if not callable(ceiling_resolver): _bad("resolver", "CAND_BOUND_CEILING_RESOLVER_MISSING")
     psnap = bind(program_resolver, pref, program_bytes, ceiling_ref, ceiling_values, operator_set_version, decl)
-    if type(ceiling_ref) is not str or ceiling_ref.encode("utf-8") != cpin.target_id: _bad("ceiling_ref", "CAND_BOUND_CEILING_PIN_DIFFERS_FROM_DECLARED_REF")          # candidate convention: the declared ceiling ref text is the pinned REF target id as UTF-8
+    if type(ceiling_ref) is not str or _utf8(ceiling_ref, "CAND_BOUND_TEXT_NOT_UTF8_ENCODABLE") != cpin.target_id: _bad("ceiling_ref", "CAND_BOUND_CEILING_PIN_DIFFERS_FROM_DECLARED_REF")          # candidate convention: the declared ceiling ref text is the pinned REF target id as UTF-8
     if (psnap.ceiling_target_version, psnap.ceiling_identity) != (cpin.target_version, cpin.target_hash): _bad("link", "CAND_BOUND_CEILING_LINK_DIFFERS")          # the program artifact's own pin of its ceiling REF
     csnap = resolve(ceiling_resolver, cpin, "CEILING")
     if csnap.ceiling_items != psnap.ceiling_items or csnap.ceiling_items != _supplied_items(ceiling_values): _bad("values", "CAND_BOUND_CEILING_VALUES_DIFFER")
@@ -93,3 +97,40 @@ def bind_typed(program_resolver, program_ref, ceiling_resolver, ceiling_pin, exp
 
 def same_at_use_typed(program_resolver, program_ref, ceiling_resolver, ceiling_pin, psnap, csnap):
     a = same_at_use(program_resolver, program_ref, psnap); b = same_at_use(ceiling_resolver, ceiling_pin, csnap); return a, b
+
+
+@dataclass(frozen=True)
+class JointResolved:
+    """R80: ONE answer of a SUPPLIED joint source that holds BOTH the program artifact and the resource-ceiling artifact: the two resolved artifacts, the joint source's version token and its decision sequence number. The joint source's consistency is its OWN claim (labelled, not verified here): no atomicity across unrelated authorities is claimed or invented."""
+    program: object; ceiling: object; joint_version: object; decision_seq: object
+
+@dataclass(frozen=True)
+class JointSnap:
+    psnap: object; csnap: object; joint_version: bytes; decision_seq: int
+
+def _read_joint(joint_resolver, pref, cpin):
+    try: got = joint_resolver(pref, cpin)
+    except Refusal: raise
+    except Exception as e: _bad(type(e).__name__, "CAND_JOINT_RESOLVER_RAISED")
+    if type(got) is not JointResolved: _bad(type(got).__name__, "CAND_JOINT_RESOLVED_MALFORMED")
+    jv, seq, prog, ceil = got.joint_version, got.decision_seq, got.program, got.ceiling                                 # each attribute read once
+    if jv is None or seq is None or prog is None or ceil is None: _bad("proof", "CAND_JOINT_PROOF_MISSING_HELD")          # a missing version/sequence/artifact is HELD, never defaulted
+    if type(jv) is not bytes or not jv or type(seq) is not int or seq < 0: _bad("proof", "CAND_JOINT_RESOLVED_MALFORMED")
+    return jv, seq, prog, ceil
+
+def bind_joint(joint_resolver, program_ref, ceiling_pin, expected_program_type, expected_ceiling_type, program_bytes, ceiling_ref, ceiling_values, operator_set_version, decl):
+    """R80: bind from ONE joint answer. Every `bind_typed` check runs on the two artifacts of that single answer (echo, identity, version, currentness, revocation, linkage, bytes, values, operator set), plus the joint proof must be present."""
+    if not callable(joint_resolver): _bad("resolver", "CAND_JOINT_RESOLVER_MISSING")
+    pref = check_ref(program_ref); cpin = check_ref(ceiling_pin, "CAND_BOUND_CEILING_PIN")
+    jv, seq, prog, ceil = _read_joint(joint_resolver, pref, cpin)
+    psnap, csnap = bind_typed(lambda r: prog, pref, lambda r: ceil, cpin, expected_program_type, expected_ceiling_type, program_bytes, ceiling_ref, ceiling_values, operator_set_version, decl)
+    return JointSnap(psnap, csnap, jv, seq)
+
+def same_at_use_joint(joint_resolver, program_ref, ceiling_pin, first):
+    """R80: the joint source is asked ONCE more immediately before evaluation; both artifacts of that single answer are re-validated (currentness/revocation) and the answer must be the certified one: same joint version, a sequence not older, equal program and ceiling snapshots. Both approvals are therefore proved as of ONE decision (the final answer)."""
+    pref = check_ref(program_ref); cpin = check_ref(ceiling_pin, "CAND_BOUND_CEILING_PIN")
+    jv, seq, prog, ceil = _read_joint(joint_resolver, pref, cpin)
+    p = check_resolved(prog, pref, "PROGRAM"); c = check_resolved(ceil, cpin, "CEILING")
+    if seq < first.decision_seq: _bad("seq", "CAND_JOINT_PROOF_STALE")
+    if jv != first.joint_version or p != first.psnap or c != first.csnap: _bad("changed", "CAND_JOINT_CHANGED_BEFORE_USE")
+    return JointSnap(p, c, jv, seq)
