@@ -105,6 +105,8 @@ def capture(readers, *, witness_id, namespace, scope=(), prior=None, views=(), l
     b = _read_all(readers)
     if a != b: _refuse("CAND_RESTORE_CAPTURE_MUTATED_HELD")
     stores = tuple((n, tuple(sorted((k, _h(v)) for k, v in a[n].items()))) for n in sorted(a))
+    bad = chain_problems(a)
+    if bad: _refuse("CAND_RESTORE_JOURNAL_CHAIN_INVALID_HELD", "; ".join(bad)[:300])      # R87: initial capture, growth and every later cut
     seq, ph = 1, ""
     if prior is not None:
         if not isinstance(prior, SimWitness) or prior.namespace != namespace: _refuse("CAND_RESTORE_FOREIGN_WITNESS_HELD", "prior")
@@ -134,6 +136,42 @@ def _parse_head(b):
     if type(e) is not int or type(q) is not int or type(e) is bool or type(q) is bool or e < 0 or q < 0 or type(h) is not str or len(h) != 64 or any(c not in "0123456789abcdef" for c in h): return None
     return d
 
+_REC_FIELDS = {"seq", "prev_hash", "kind", "body_json", "record_hash", "epoch", "writer"}
+def _journal_prefix(key):
+    pre, name = key.split(HEAD_MARK, 1); return ("%s/journal/%s/" % (pre.rstrip("/"), name) if pre else "journal/%s/" % name)
+
+def chain_walk(now, key):
+    """R87 (Manager journal reproduction): validate the HASH-LINKED ACCEPTED CHAIN reachable from the journal HEAD `key` inside ONE image `now` {key: bytes} exactly as the real reader does (exact record shape and types, seq, prev link, record_hash recomputed from seq/prev/kind/body_json, body_json a canonical JSON text, epoch never rising towards the head, genesis reached) and in the SAME image as the HEAD (records in a crossed store are absent). -> (problem or None, {seq: record_hash}, orphan_keys). Orphans are journal objects NOT on the reachable chain (a fenced or lost-ack writer's pre-written record): they carry no authority and are neither a failure nor deleted - they are reported as evidence; reachable corruption is a problem."""
+    from tracker_component.journal_port import record_hash, GENESIS_HASH
+    from tracker_component.canonical import canonical_json
+    jp = _journal_prefix(key); hd = _parse_head(now[key]) if key in now else None
+    if hd is None: return "head malformed or absent", {}, []
+    chain, h, s_, last = {}, hd["hash"], hd["seq"], hd["epoch"]
+    while s_ >= 1:
+        k = "%s%020d/%s" % (jp, s_, h); b = now.get(k)
+        if b is None: return "head chain names an absent record at seq %d" % s_, chain, []
+        try:
+            r = json.loads(b.decode("ascii"))
+            if type(r) is not dict or set(r) != _REC_FIELDS or type(r["seq"]) is not int or type(r["epoch"]) is not int or type(r["seq"]) is bool or type(r["epoch"]) is bool or not all(type(r[f]) is str for f in ("prev_hash", "kind", "body_json", "record_hash", "writer")): return "malformed record at seq %d" % s_, chain, []
+            if r["seq"] != s_ or r["record_hash"] != h or record_hash(r["seq"], r["prev_hash"], r["kind"], r["body_json"]) != h: return "record hash mismatch at seq %d" % s_, chain, []
+            if canonical_json(json.loads(r["body_json"])) != r["body_json"]: return "body_json is not a canonical JSON text at seq %d" % s_, chain, []
+        except (ValueError, UnicodeDecodeError, TypeError, KeyError): return "malformed record at seq %d" % s_, chain, []
+        if r["epoch"] > last: return "epoch regression at seq %d" % s_, chain, []
+        last = r["epoch"]; chain[s_] = h; h, s_ = r["prev_hash"], s_ - 1
+    if h != GENESIS_HASH: return "chain does not reach genesis", chain, []
+    keep = {"%s%020d/%s" % (jp, q, hh) for q, hh in chain.items()}
+    return None, chain, sorted(k for k in now if k.startswith(jp) and k not in keep)
+
+def chain_problems(images):
+    """every journal HEAD in every named image must carry a valid accepted chain (initial capture, growth and open all call this)"""
+    out = []
+    for n in sorted(images):
+        for k in sorted(images[n]):
+            if _is_head(k):
+                why = chain_walk(images[n], k)[0]
+                if why: out.append("%s:%s %s" % (n, k, why))
+    return out
+
 def head_problem(now, key, old, new, *, growth):
     """R85: a journal HEAD is NOT a free-form exempt key. Legitimate evolution is verified from the journal CONTENTS present in the new image: the epoch may only rise; with `growth=False` (an OPEN: acquire_epoch) seq and hash must be IDENTICAL; with `growth=True` (a later CUT) the head may advance only to a seq whose records (one per seq, no fork) all exist, the old head's record still exists and the new head's record is the one it names. Deletion, malformed bytes, rollback, fork or a head naming an absent record -> a reason string; None = legitimate."""
     if new is None: return "head deleted"
@@ -147,10 +185,13 @@ def head_problem(now, key, old, new, *, growth):
     else:
         if n["seq"] < o["seq"]: return "head rolled back"
         if n["seq"] == o["seq"] and n["hash"] != o["hash"]: return "head forked"
-        for q in range(o["seq"], n["seq"] + 1):
-            if q == 0: continue
-            if len(recs(q)) != 1: return "journal record missing or forked at seq %d" % q
+        why, chain, _orph = chain_walk(now, key)
+        if why: return "accepted chain invalid: " + why
+        if o["seq"] > 0 and chain.get(o["seq"]) != o["hash"]: return "prior trusted head %d is not on the new accepted chain" % o["seq"]
     if n["seq"] > 0 and (jp + "%020d/%s" % (n["seq"], n["hash"])) not in now: return "head names an absent record"
+    if not growth:
+        why = chain_walk(now, key)[0]
+        if why: return "accepted chain invalid: " + why
     return None
 
 def _rule(transitions, store, key):
@@ -189,6 +230,8 @@ def _compare(images, w):
         if changed or (missing and extra): _refuse("CAND_RESTORE_CONTENT_DIFFERS_HELD", "%s: %d changed, %d missing, %d extra" % (n, len(changed), len(missing), len(extra)))
         if extra: _refuse("CAND_RESTORE_IMAGE_AHEAD_OF_WITNESS_HELD", n)
         if missing: _refuse("CAND_RESTORE_IMAGE_BEHIND_WITNESS_HELD", n)
+    bad = chain_problems(images)
+    if bad: _refuse("CAND_RESTORE_JOURNAL_CHAIN_INVALID_HELD", "; ".join(bad)[:300])      # R87: a witness never authenticates a corrupt chain (a bad NEW witness is not substitution against an older digest)
 
 def _check_witness(w, trusted_hash, expect_namespace):
     if w is None: _refuse("CAND_RESTORE_WITNESS_MISSING_HELD")
