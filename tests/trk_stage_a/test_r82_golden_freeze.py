@@ -30,6 +30,7 @@ class T(unittest.TestCase):
         self.assertEqual(ident(tuple(copy.deepcopy(VEC))), base)                                                       # a tuple of the same vectors is the same corpus (container kind of the OUTER sequence is not content)
         enc = P._typed_bytes; self.assertEqual(len({enc(1), enc(1.0), enc(True), enc("1"), enc(b"1"), enc([1]), enc((1,)), enc({1: 1})}), 8)       # no repr collisions
         self.assertEqual(enc({"a": 1, "b": 2}), enc({"b": 2, "a": 1})); self.assertEqual(base, P.golden_corpus_evidence(copy.deepcopy(VEC), impl_a, impl_b)["corpus_identity"])
+        d1, d2 = copy.deepcopy(VEC), copy.deepcopy(VEC); d1[0]["inputs"] = {"a": 1, "b": 2}; d2[0]["inputs"] = {"b": 2, "a": 1}; self.assertEqual(ident(d1), ident(d2)); self.assertTrue(ident(d1))      # equal data in a different dict insertion order is the SAME corpus (repr is not)
         shared = copy.deepcopy(VEC); shared[1]["inputs"] = shared[0]["inputs"]; self.assertNotEqual(ident(shared), base)
     def test_4_exceptions_and_unfreezable_data_never_produce_a_false_pass_or_a_bad_identity(self):
         def boom(x): raise RuntimeError("boom")
