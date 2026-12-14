@@ -68,8 +68,10 @@ class Semantics(unittest.TestCase):
         for r in ROWS.values(): self.assertTrue(r["symbol_trace_13dec"] and r["named_symbols_13dec"], r["row"])
     def test_a_module_that_is_merely_referenced_is_not_labelled_disconnected_and_firm_negatives_come_from_named_symbols(self):
         self.assertNotIn("DISCONNECTED", {r["caller_class_13dec"] for r in ROWS.values() if r["inspection_basis_13dec"] != "HAND_INSPECTED_13DEC"})
-        for k in ("B01", "B22"):                                      # core.admit_observation / accept_finding: no call of either name in any non-test file
-            self.assertEqual(ROWS[k]["caller_class_13dec"], "NAMED_SYMBOLS_NO_NON_TEST_CALLER", k); self.assertIn("0 non-test caller file(s)", ROWS[k]["named_symbols_13dec"])
+        # core.accept_finding: no call of the name in any non-test file.  core.admit_observation: since R86 the ONLY non-test callers are the opt-in
+        # isolated SIM candidate modules (sim_assembly + its vendored synthetic fixtures); never a production caller (partition proved in the construction-site test)
+        self.assertEqual(ROWS["B22"]["caller_class_13dec"], "NAMED_SYMBOLS_NO_NON_TEST_CALLER"); self.assertIn("0 non-test caller file(s)", ROWS["B22"]["named_symbols_13dec"])
+        self.assertEqual(ROWS["B01"]["caller_class_13dec"], "RUNTIME_ENTRY_CALL_SITE_PARTIAL"); self.assertIn("3 non-test caller file(s) (sim_assembly.py,fx_r24_core.py,fx_r80_s0_observation_composition.py)", ROWS["B01"]["named_symbols_13dec"])
         self.assertEqual(ROWS["B01"]["inspection_basis_13dec"], "AST_SCREEN_PLUS_SYMBOL_TRACE_13DEC")
     def test_no_row_says_untyped_and_the_A07_2_wiring_is_typed(self):
         for k, r in ROWS.items(): self.assertNotIn("untyped", r["remaining_work_13dec"].lower(), k); self.assertNotIn("MIXED_OR_UNTYPED", r["remaining_work_13dec"], k)

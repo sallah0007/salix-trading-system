@@ -20,11 +20,11 @@ Three kinds of unfinished work are kept apart: **(1) implementation** (code a Co
 | DOCUMENTARY_PLUS_CANDIDATE_TOOL | 1 |
 | INJECTED_UNBOUND | 7 |
 | ISOLATED_SYNTHETIC | 7 |
-| NAMED_SYMBOLS_NO_NON_TEST_CALLER | 4 |
+| NAMED_SYMBOLS_NO_NON_TEST_CALLER | 3 |
 | NO_EVIDENCE | 9 |
 | OUT_OF_GRAPH_ONLY | 1 |
 | RUNTIME_ENTRY_CALL_SITE | 13 |
-| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 15 |
+| RUNTIME_ENTRY_CALL_SITE_PARTIAL | 16 |
 
 ## Rows in the Manager assurance/recording lane or with no hold recorded
 
@@ -97,7 +97,7 @@ This static screen includes partial callers, simulation paths and documentary to
 
 | Row | Caller class | Code paths | Dependency (map text) |
 | --- | --- | --- | --- |
-| B01 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/candidate_s3a/sim_chain.py ; stage_a/candidate_s3a/sim_fw_ml.py ; stage_a/candidat... | INPUT/DECISION: per-object wire layout of the observation (D13); then wire admit_observation into the pipeline &#124; WIRING: every symbol the row names has NO call of that na... |
+| B01 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/candidate_s3a/sim_assembly.py ; stage_a/candidate_s3a/sim_chain.py ; stage_a/candi... | INPUT/DECISION: per-object wire layout of the observation (D13); then wire admit_observation into the pipeline &#124; WIRING: some modules have a static call site under an unb... |
 | B02 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/core/time_family.py ; stage_a/tracker/snapshot_carrier.py | INPUT/DECISION: watermark source and registry/calendar instance; resolve_and_bind has no caller outside tests &#124; WIRING: some modules have a static call site under an unbo... |
 | B03 | RUNTIME_ENTRY_CALL_SITE_PARTIAL | stage_a/candidate_s3a/sim_recording.py ; stage_a/tracker/registry_semantics.py ; stage_a/t... | INPUT/DECISION: seven held snapshot field instances and manifest bytes (carried as explicit held inputs, authoritative=False) &#124; WIRING: some modules have a static call si... |
 | B05 | NAMED_SYMBOLS_NO_NON_TEST_CALLER | stage_a/core/tracker_core.py ; stage_a/tracker/epoch_reresolution.py | INPUT/DECISION: none outstanding: Owner reservation recorded 8 Dec from frozen Master s6; any irreversible downgrade stays unapproved &#124; WIRING: every symbol the row names... |
