@@ -5,7 +5,7 @@ import glob, hashlib, json, os, sys, xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def files():
     code = sorted(glob.glob(os.path.join(ROOT, "stage_a/candidate_s3a/*.py")))
-    tests = sorted(glob.glob(os.path.join(ROOT, "tests/trk_stage_a/test_r70_*.py"))) + [os.path.join(ROOT, "tests/trk_stage_a/r70_fixtures.py")]
+    tests = sorted(glob.glob(os.path.join(ROOT, "tests/trk_stage_a/test_r70_*.py"))) + [os.path.join(ROOT, "tests/trk_stage_a/r70_fixtures.py"), os.path.join(ROOT, "tests/trk_stage_a/test_r76_wire_declaration.py")]
     return [os.path.relpath(p, ROOT) for p in code + tests]
 def sha(p):
     with open(os.path.join(ROOT, p) if not os.path.isabs(p) else p, "rb") as f: return hashlib.sha256(f.read()).hexdigest()

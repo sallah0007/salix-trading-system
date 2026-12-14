@@ -82,7 +82,7 @@ class HistLegacy(RLM.RowL2):
         b = self.reg(); r = RM.verify_stored_rows(b)
         self.assertNotEqual(r["overall"], "VERIFIED_ROWS_EQUAL_RECOMPUTED", r); self.assertTrue(any("ROW_REVERIFICATION_DIFFERS_FROM_ACCEPTED_EVIDENCE" in v[1] for v in r["rows"].values()), r)
         self.assertEqual([x[2] for x in self.maint(13)], ["RECORDED_NOT_PASS"]); self.denied("B", "h0", 0, 14); self.denied("B", "h1", 1, 14)
-        self.assertEqual([x[2] for x in self.maint(15)], ["RECORDED_NOT_PASS"])                           # a cold re-run gives the same answer; nothing was migrated or re-accepted
+        self.assertEqual([x[2] for x in self.maint(15)], ["RECORDED_NOT_PASS"])                           # a WARM re-run (same composition instance) gives the same answer; true restart is covered by R76 test_r76_upgrade_timing; nothing was migrated or re-accepted
 _null(HistLegacy, RLM.RowL2)
 class FreshLegacy(RLM.RowL2):
     def test_control_fresh_r74_acceptance_maintains_and_delivers_both_consumers(self):

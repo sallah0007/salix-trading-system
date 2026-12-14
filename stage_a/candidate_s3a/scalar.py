@@ -129,12 +129,60 @@ def check_program_within_candidate(m, ceilings):
         if rep[k] > ceilings[k]: _bad("%s %d>%d" % (k, rep[k], ceilings[k]), "CAND_CEILING_%s_EXCEEDED" % k)
     return rep
 
-def certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted=None):
+def wire_operator_codes(b):
+    """R76 INDEPENDENT canonical-byte extraction: the ascending unique set of OPERATOR opcodes (UINT16) that EXACTLY these bytes carry. Own walk of the record layout (it does not call `decode_program`, the manifest or the evaluator); INPUT and CONSTANT nodes carry no operator code and contribute nothing (R68 3.1 / R69 3.9). Anything outside the S-3a layout refuses; trailing bytes refuse."""
+    r = C.Reader(b)
+    if r.u(1) != 1: _bad("OUTPUT_MODE", "CAND_PROGRAM_OUTPUT_MODE_REFUSED")
+    if r.u(1) != 0: _bad("STATE_SCHEMA", "CAND_PROGRAM_STATE_SCHEMA_REFUSED")
+    for _ in range(_count(r, "inputs")): C.dec(C.VER, r, None, "input")
+    codes = []
+    for _ in range(_count(r, "nodes")):
+        C.dec(C.VER, r, None, "node_id"); kind = r.u(1); po = r.u(1); code = r.u(2) if po == 1 else None
+        if kind not in (KIND_OPERATOR, KIND_INPUT, KIND_CONSTANT) or po not in (0, 1) or (po == 1) != (kind == KIND_OPERATOR): _bad(kind, "CAND_PROGRAM_NODE_KIND_UNKNOWN")
+        for _a in range(_count(r, "args")): C.dec(C.VER, r, None, "operand")
+        pi = r.u(1)
+        if pi == 1: C.dec(C.VER, r, None, "input_name")
+        pc = r.u(1)
+        if pc == 1: C.dec(C.F64, r, None, "const")
+        if pi not in (0, 1) or pc not in (0, 1) or (pi == 1) != (kind == KIND_INPUT) or (pc == 1) != (kind == KIND_CONSTANT): _bad(kind, "CAND_PROGRAM_NODE_PRESENCE")
+        if kind == KIND_OPERATOR: codes.append(code)
+    C.dec(C.VER, r, None, "output")
+    for _ in range(_count(r, "fit_refs")): r.take(8); r.take(32)
+    r.end()
+    return sorted(set(codes))
+def _count(r, name):
+    n = r.u(4)
+    if n > r.remaining(): _bad(name, "CAND_TRUNCATED")
+    return n
+
+def check_wire_declaration(program_bytes, wire_declared, opcode_mapping=None, manifest=None):
+    """R76 candidate WIRE declaration check, DISTINCT from the Composer-internal `check_declared`/`check_capability_declaration` (those compare enum NAMES that include `input`/`const`; this compares the operator CODES the canonical bytes carry, which exclude INPUT/CONSTANT).
+    `wire_declared` must be a list of plain ints (bool refused), strictly ascending, unique, each a code of the SUPPLIED mapping, and EQUAL to the set extracted from the bytes. The mapping is the one supplied (default: this module's N1); it must agree with the decoder's own table on every used code, and when `manifest` is given the bytes' operator set must equal the manifest's. An empty set is valid only for a program with no operator node. No governed code is invented: refusals are candidate (CAND_WIRE_*) codes."""
+    mp = dict(OPCODES) if opcode_mapping is None else opcode_mapping
+    if type(mp) is not dict or not mp or any(type(k) is not int or type(v) is not str for k, v in mp.items()) or len(set(mp.values())) != len(mp): _bad("mapping", "CAND_WIRE_MAPPING_INVALID")
+    mp = dict(mp)                                                                                  # one detached snapshot, read only below
+    if type(wire_declared) is not list or any(type(x) is not int for x in wire_declared): _bad(type(wire_declared).__name__, "CAND_WIRE_DECLARATION_NOT_INT_LIST")
+    got = wire_operator_codes(program_bytes)
+    if any(c not in OPCODES for c in got): _bad("code", "CAND_PROGRAM_OPCODE_UNKNOWN")           # the evaluating path has no such operator
+    if any(mp.get(c) != OPCODES[c] for c in got): _bad("mapping", "CAND_WIRE_MAPPING_DISAGREES_WITH_DECODER")
+    if any(x not in mp for x in wire_declared): _bad("unsupported", "CAND_WIRE_DECLARED_CODE_UNSUPPORTED")
+    if len(set(wire_declared)) != len(wire_declared): _bad("duplicate", "CAND_WIRE_DECLARATION_DUPLICATE")
+    if wire_declared != sorted(wire_declared): _bad("order", "CAND_WIRE_DECLARATION_NOT_ASCENDING")
+    if manifest is not None and sorted({CODE_OF[n["op"]] for n in manifest.data["nodes"] if n["op"] not in ("input", "const")}) != got: _bad("manifest", "CAND_WIRE_BYTES_DIFFER_FROM_MANIFEST")
+    if not got and wire_declared: _bad("operators", "CAND_WIRE_DECLARATION_EXTRA")
+    if got and not wire_declared: _bad("operators", "CAND_WIRE_DECLARATION_EMPTY_FOR_OPERATORS")
+    if wire_declared != got: _bad("declared=%s bytes=%s" % (wire_declared, got), "CAND_WIRE_DECLARATION_MISSING_OR_EXTRA")
+    return got
+
+def certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted=None, wire_declared=None, program_bytes=None, opcode_mapping=None):
     """Candidate certification: bound ceilings (existing check), candidate counting, EXISTING capability declaration checks, then the class-compatibility gate. The compatibility of a stateless scalar graph
     with any declared class is UNSETTLED in the sources read: unless the caller supplies an explicit (synthetic-fixture or governed) acceptance set naming the declared class, certification REFUSES."""
     ceil = DC.check_ceilings(ceiling_ref, ceiling_values)
     rep = check_program_within_candidate(m, ceil)
     DC.check_capability_declaration(decl, m, ceiling_ref)
     CAP.check_declared(m)
+    if wire_declared is not None:                                                                  # R76: the SECOND, independent check (default behaviour unchanged when not supplied)
+        if program_bytes is None: _bad("program_bytes", "CAND_WIRE_PROGRAM_BYTES_REQUIRED")
+        check_wire_declaration(program_bytes, wire_declared, opcode_mapping, m)
     if not class_compat_accepted or decl.get("PROGRAM_CAPABILITY_CLASS") not in class_compat_accepted: _bad(str(decl.get("PROGRAM_CAPABILITY_CLASS")), "CAPABILITY_CLASS_COMPATIBILITY_UNSETTLED")
     return rep

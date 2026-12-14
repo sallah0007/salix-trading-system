@@ -239,11 +239,12 @@ def registry_snapshot(rec):
     rec = C.freeze(rec); d = dict(rec); d["external_enrichment_ids"] = tuple(rec["external_enrichment_ids"]); d["timeframe_watermarks"] = tuple((w["timeframe"], w["watermark"]) for w in rec["timeframe_watermarks"])
     return TrackerSnapshotManifest(**d).validate()
 
-def run_candidate_program(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted=None):
+def run_candidate_program(program_bytes, meta, series, decl, ceiling_ref, ceiling_values, class_compat_accepted=None, wire_declared=None, opcode_mapping=None):
     """bytes -> decode -> EXISTING Manifest validation -> candidate certification (candidate counting + EXISTING capability checks + compatibility gate) -> EXISTING evaluator."""
     from ..composer.expression.evaluator import evaluate
     decl, ceiling_values = copy.deepcopy(decl), copy.deepcopy(ceiling_values)      # R72: read by several EXISTING checks that do their own typing (so a deep copy, not the strict plain-data freeze): one detached snapshot of each
     class_compat_accepted = None if class_compat_accepted is None else tuple(copy.deepcopy(list(class_compat_accepted)))
+    wire_declared, opcode_mapping = copy.deepcopy(wire_declared), copy.deepcopy(opcode_mapping)      # R76: detached snapshots; the SAME bytes object feeds decode, the manifest, the wire extraction and the digest
     prog, pdigest = Z.program_digest_of_bytes(program_bytes); m = Z.to_manifest(prog, meta)
-    rep = Z.certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted)
-    return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED")}
+    rep = Z.certify_candidate(m, decl, ceiling_ref, ceiling_values, class_compat_accepted, wire_declared, program_bytes, opcode_mapping)
+    return {"values": evaluate(m, series), "count_report": rep, "program_digest": pdigest, "labels": ("SYNTHETICALLY_INTEGRATED", "OPERATIONALLY_UNQUALIFIED"), "wire_declaration": "NOT_SUPPLIED" if wire_declared is None else "VERIFIED_AGAINST_BYTES"}
