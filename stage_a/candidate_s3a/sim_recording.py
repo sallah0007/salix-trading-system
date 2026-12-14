@@ -1,6 +1,6 @@
 """R83 SIM recording-policy REHEARSAL (isolated, NON-AUTHORITATIVE; CAND_*/SIM_* codes are candidate codes). It adopts NO schedule, field, retention, rights, backfill or approval policy: every parameter (policy ref/version/pairs/times/expiry/pause, approval kinds, ids) is SUPPLIED by the caller and exists only to exercise the checks. SOURCE LIMIT: no governing source was opened in R83 (the Composer mutant-83 and Registry citations remain Manager-cited, unread).
 ALL checks run BEFORE the first effect (`admit`/derived store). Order: types -> policy known/mode/version -> pair -> contemporaneous rights at the ORIGINAL and the WALL time (exact `True`) -> expiry -> schedule or typed on-demand approval -> pause (an explicit typed override for that exact time; an empty/absent/bool 'authorization' is nothing) -> approval-id uniqueness (same content = idempotent retry returning the first result; different content = refused). Raw admission, approval to CALCULATE and approval to PERSIST a derived formula are three separate things: raw admission needs neither; saving a derived formula needs BOTH; an on-demand calculation persists nothing."""
-import dataclasses as dc, hashlib, json, struct
+import dataclasses as dc, hashlib, json, math, struct
 from ..errors import Refusal
 
 MODES = ("AUTOMATIC", "ON_DEMAND")
@@ -83,7 +83,7 @@ class SimRecorder:
     def save_derived(self, ref, version, inst, tf, formula, original_t, wall, value, *, approvals=(), formula_version="", source_view=""):
         """automatic saving of a derived formula: BOTH approvals (calculate AND persist), each bound to the exact time or period, formula version and source view; a PAUSED time additionally needs a PAUSE_OVERRIDE; IMMUTABLE per (instrument, timeframe, formula, original time): an identical retry returns the ORIGINAL result, a different value (or approval content) at the same key is refused with the original untouched (`SIM_RECORDING_DERIVED_CONFLICT_HELD`)"""
         p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=formula_version, source_view=source_view)
-        _need(type(value) is float or type(value) is int and type(value) is not bool, "value", "SIM_RECORDING_ARGUMENTS_MALFORMED")
+        value = self._value(value)
         _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, **kw) is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         pa = self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, formula, **kw); _need(pa is not None, formula, "SIM_RECORDING_PERSIST_NOT_APPROVED")
         if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
@@ -93,21 +93,51 @@ class SimRecorder:
         if old is not None:
             _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD"); return (old[0], old[1])                  # the original result is returned, nothing is written
         def run():
-            self.derived[key] = (value, wall); self._put_derived(key, value, wall, content); return (value, wall)
+            res = self._persist(key, value, wall, content)                                   # R85: DURABLE FIRST; the local cache and the audit entry are published only after durable success, and always with the DURABLE winner's result
+            self.derived[key] = res; self._contents[key] = content; return res
         return self._once(pa, content, run)
-    def _get_derived(self, key):
-        if key in self.derived:
-            return (self.derived[key][0], self.derived[key][1], self._contents[key])
+    @staticmethod
+    def _value(value):
+        """EXACT numeric domain of a saved derived value: a finite float, or an int exactly representable as one (|x| <= 2**53); a bool, nan, inf, an int outside the exact range (e.g. 10**400) or any other type is a TYPED refusal. Signed zero is kept as given (its bits are part of the content)."""
+        if type(value) is float:
+            _need(math.isfinite(value), "value", "SIM_RECORDING_VALUE_NOT_FINITE_HELD"); return value
+        _need(type(value) is int and abs(value) <= 2 ** 53, "value", "SIM_RECORDING_ARGUMENTS_MALFORMED"); return float(value)
+    def _read_derived(self, key):
+        """durable read WITHOUT caching: (value, wall, content) or None; an interrupted or malformed read is a typed hold"""
         if self._store is None: return None
-        raw = self._store.get(_dkey(key))
+        try: raw = self._store.get(_dkey(key))
+        except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
         if raw is None: return None
-        d = json.loads(raw[0]); v = struct.unpack(">d", bytes.fromhex(d["bits"]))[0]; self.derived[key] = (v, d["wall"]); self._contents[key] = tuple(d["content"]); return (v, d["wall"], tuple(d["content"]))
-    def _put_derived(self, key, value, wall, content):
-        self._contents[key] = content
-        if self._store is not None:
-            body = json.dumps({"bits": struct.pack(">d", float(value)).hex(), "wall": wall, "content": list(content)}, sort_keys=True).encode("utf-8")
-            if not self._store.put_if_absent(_dkey(key), body): raise Refusal(str(key), code="SIM_RECORDING_DERIVED_CONFLICT_HELD")           # a second writer to the same key loses
-    def save_from_route(self, route, d, ref, version, inst, tf, formula, original_t, wall, *, approvals=(), formula_version="", source_view=None):
-        """persist the value the ACTUAL strict chain evaluates for the pinned derivation `d` (strict evaluation incl. fresh rights and basis); the source view defaults to the derivation's binding hash. A value the caller supplies is never taken."""
+        try: d = json.loads(raw[0]); v = struct.unpack(">d", bytes.fromhex(d["bits"]))[0]; return (v, d["wall"], tuple(d["content"]))
+        except (ValueError, KeyError, TypeError, struct.error) as e: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_RECORD_MALFORMED_HELD") from e
+    def _get_derived(self, key):
+        cur = self._read_derived(key)                                                          # R85: the DURABLE record is authoritative when a store exists (a stale local cache never answers over the store)
+        if cur is not None: self.derived[key] = (cur[0], cur[1]); self._contents[key] = cur[2]; return cur
+        if self._store is None and key in self.derived: return (self.derived[key][0], self.derived[key][1], self._contents[key])
+        return None
+    def _persist(self, key, value, wall, content):
+        if self._store is None: return (value, wall)
+        body = json.dumps({"bits": struct.pack(">d", float(value)).hex(), "wall": wall, "content": list(content)}, sort_keys=True).encode("utf-8")
+        try: won = self._store.put_if_absent(_dkey(key), body)
+        except Refusal: raise
+        except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_WRITE_FAILED_HELD") from e      # unknown commit state: nothing is cached; a retry re-reads the durable record first
+        if won: return (value, wall)
+        cur = self._read_derived(key)                                                          # another writer (or OUR lost acknowledgement) holds the key: recover the EXACT durable winner
+        if cur is not None and cur[2] == content and struct.pack(">d", cur[0]) == struct.pack(">d", float(value)) and cur[1] == wall: return (cur[0], cur[1])      # identical content: this IS our write
+        raise Refusal(str(key), code="SIM_RECORDING_DERIVED_CONFLICT_HELD")                    # a different winner: held, nothing local is published; the next call returns the winner's value from the store
+    @staticmethod
+    def route_identity(route, d):
+        """the formula identity/version and source view of the ACTUAL strict route + pinned derivation: (formula id, formula version, source view). Never taken from the caller."""
+        pd = route.chain.pd; _need(type(pd) is str and pd, "program digest", "SIM_RECORDING_ROUTE_IDENTITY_UNAVAILABLE_HELD")
+        return "PROGRAM:" + pd, pd, d.binding_hash
+    def save_from_route(self, route, d, ref, version, inst, tf, formula, original_t, wall, *, approvals=(), formula_version=None, source_view=None):
+        """persist the value the ACTUAL strict chain evaluates for the pinned derivation `d`. The formula identity, formula version and source view are DERIVED from the route (program digest, binding hash); a caller-supplied label that differs (even one that agrees with the approvals) is refused, as are a scope that is not the derivation's instrument/timeframe, an unknown policy, missing rights and missing approvals - ALL BEFORE the calculation (`route.evaluate`) and again before persistence. A value the caller supplies is never taken."""
+        fid, fver, sview = self.route_identity(route, d)
+        _need(formula == fid, str(formula), "SIM_RECORDING_FORMULA_NOT_THE_ROUTES_HELD"); _need(formula_version in (None, fver), str(formula_version), "SIM_RECORDING_FORMULA_VERSION_NOT_THE_ROUTES_HELD"); _need(source_view in (None, sview), str(source_view), "SIM_RECORDING_SOURCE_VIEW_NOT_THE_ROUTES_HELD")
+        _need((inst, tf) == (d.selected.instrument, d.selected.timeframe), inst + tf, "SIM_RECORDING_SCOPE_NOT_THE_DERIVATIONS_HELD")
+        p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=fver, source_view=sview)                   # policy, pair, rights at both times, expiry: BEFORE calculation
+        _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
+        _need(self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_PERSIST_NOT_APPROVED")
+        if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
         v, _ = route.evaluate(d)
-        return self.save_derived(ref, version, inst, tf, formula, original_t, wall, v, approvals=approvals, formula_version=formula_version, source_view=d.binding_hash if source_view is None else source_view)
+        return self.save_derived(ref, version, inst, tf, fid, original_t, wall, v, approvals=approvals, formula_version=fver, source_view=sview)

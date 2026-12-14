@@ -42,15 +42,15 @@ class Rec(unittest.TestCase):
         w2 = W(); w2.r._store = st; self.assertEqual(w2.r.save_derived("POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, 113.0, approvals=P1), (113.0, 10))                  # fresh recorder, same durable record
         P2 = (ap("CALCULATE", 10, "C2", "F"), ap("PERSIST_DERIVED", 10, "P2", "F")); w3 = W(); w3.r._store = st; self.assertEqual(code(w3.r.save_derived, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, 993.0, approvals=P2), "SIM_RECORDING_DERIVED_CONFLICT_HELD")
     def test_6_the_actual_strict_chain_value_is_what_is_persisted_and_a_revoked_program_persists_nothing(self):
-        sw, r, (d, v, h) = S.world(); w = W(); inner = OS.InMemoryObjectStore(); w.r._store = AC.SimulationStore(inner); sv = d.binding_hash
-        P = (ap("CALCULATE", 10, "CS", "F", source_view=sv), ap("PERSIST_DERIVED", 10, "PS", "F", source_view=sv))
+        sw, r, (d, v, h) = S.world(); w = W(); inner = OS.InMemoryObjectStore(); w.r._store = AC.SimulationStore(inner); fid, fver, sv = R.SimRecorder.route_identity(r, d)          # identities DERIVED from the route (R85)
+        P = (ap("CALCULATE", 10, "CS", fid, source_view=sv, formula_version=fver), ap("PERSIST_DERIVED", 10, "PS", fid, source_view=sv, formula_version=fver))
         sw.auth.mutate_program(S.B79.RA, revoked=True)
-        self.assertEqual(code(w.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, approvals=P), "CAND_BOUND_ARTIFACT_REVOKED"); self.assertEqual((w.r.derived, len(inner._d)), ({}, 0))
-        sw.auth.mutate_program(S.B79.RA, revoked=False)
-        self.assertEqual(w.r.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, approvals=P), (113.0, 10)); self.assertEqual(w.r.derived[("XAUUSD", "H1", "F", 10)][0], 113.0)
-        w2 = W(); w2.r._store = AC.SimulationStore(inner); self.assertEqual(w2.r.save_derived("POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, 113.0, approvals=P, source_view=sv), (113.0, 10))      # reopen: the same original
-        self.assertEqual(code(w2.r.save_derived, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, 993.0, approvals=P, source_view=sv), "SIM_RECORDING_DERIVED_CONFLICT_HELD")
-        self.assertEqual(code(w.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, approvals=(ap("CALCULATE", 10, "CX", "F"), ap("PERSIST_DERIVED", 10, "PX", "F"))), "SIM_RECORDING_CALCULATE_NOT_APPROVED")     # formula approval alone (no source view) is not recording
+        self.assertEqual(code(w.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=P), "CAND_BOUND_ARTIFACT_REVOKED"); self.assertEqual((w.r.derived, len(inner._d)), ({}, 0))
+        sw.auth.mutate_program(S.B79.RA, revoked=False); r.evaluate(d)
+        self.assertEqual(w.r.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=P), (113.0, 10)); self.assertEqual(w.r.derived[("XAUUSD", "H1", fid, 10)][0], 113.0)
+        w2 = W(); w2.r._store = AC.SimulationStore(inner); self.assertEqual(w2.r.save_derived("POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, 113.0, approvals=P, source_view=sv, formula_version=fver), (113.0, 10))      # reopen: the same original
+        self.assertEqual(code(w2.r.save_derived, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, 993.0, approvals=P, source_view=sv, formula_version=fver), "SIM_RECORDING_DERIVED_CONFLICT_HELD")
+        self.assertEqual(code(w.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=(ap("CALCULATE", 10, "CX", fid), ap("PERSIST_DERIVED", 10, "PX", fid))), "SIM_RECORDING_CALCULATE_NOT_APPROVED")     # formula approval alone (no source view) is not recording
     def test_7_raw_calculate_persist_stay_separate_and_formula_approval_never_implies_permanent_recording(self):
         w = W(); c = ap("CALCULATE", 10, "C", "F")
         self.assertEqual(w.r.calculate("POLICY-SIM-1", 1, "XAUUSD", "H1", "F", 10, 10, lambda: 7.5, approvals=(c,)), 7.5); self.assertEqual((w.r.derived, w.n()), ({}, 0))
