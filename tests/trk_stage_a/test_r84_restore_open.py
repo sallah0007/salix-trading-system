@@ -107,4 +107,12 @@ class Opened(unittest.TestCase):
         bad = lambda stores: {**{n: dict(stores[n]) for n in NAMES}, "rows": {"k": b"v"}}
         self.assertEqual(code(O.open_fresh, empty, roles=NAMES, empty_proof=PF, expect_namespace="NS1", compose=bad, readers_of=rd), "CAND_OPEN_STORE_MUTATED_DURING_OPEN_HELD")
         self.assertEqual(code(O.open_fresh, {"rows": {}}, roles=NAMES, empty_proof=PF, expect_namespace="NS1", compose=compose, readers_of=rd), "CAND_RESTORE_BOOTSTRAP_ROLE_SET_INCOMPLETE_HELD")
+    def test_11_independent_arithmetic_from_the_sealed_bytes_matches_every_receipt_after_the_orchestrated_restore(self):
+        import re, struct
+        t, w = mkt(); compose, rd = self.comp(t, w); ow = O.open_replay(t.good, t.w2, compose=compose, readers_of=rd, **ok(t)); n = ow.world
+        pays = [bytes.fromhex(m.group(1).decode()) for v in t.good["core"].values() for m in re.finditer(rb'payload_hex\\":\\"([0-9a-f]+)', v)]; self.assertTrue(pays)
+        sums = sorted(float(m.group(1)) + float(m.group(2)) for p in pays for m in [re.fullmatch(rb"x=([0-9.]+);y=([0-9.]+);", p)] if m); self.assertIn(113.0, sums)            # literal arithmetic over the SEALED payload bytes (hex-decoded from the verified image's Core journal)
+        lit = struct.pack(">d", 113.0).hex(); self.assertEqual(lit, "405c400000000000")
+        old = n.consume("B", "a", 0, pending=False); new = n.consume("B", "z", 0); self.assertEqual((bits(old), bits(new)), ((lit, lit), (lit, lit)))                                  # replayed AND new receipts, same one world
+        self.assertEqual(R.require_replay(R.restore(t.good, t.w2, **ok(t))).witness_hash, ow.witness_hash)
 if __name__ == "__main__": unittest.main()

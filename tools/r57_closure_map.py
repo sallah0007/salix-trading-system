@@ -164,6 +164,13 @@ EXTRA_PATHS.setdefault("B04", []).extend(["stage_a/tracker/typed_certification.p
 EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r83_structure_subexpr.py")
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r83_c1_preuse.py")
 EXTRA_PATHS.setdefault("B18", []).extend(["tools/r70_candidate_receipt.py", "tests/trk_stage_a/test_r83_candidate_receipt_verifier.py", "tests/trk_stage_a/test_r83_independent_sample.py"])
+# R84: fresh-effect basis proof and exact legs, immutable minted restore + orchestration, FW->ML adapter, recording exactness, exact-container shapes + golden assurance, strict receipt verifier (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_fw_ml.py", "tests/trk_stage_a/test_r84_route_effects.py", "tests/trk_stage_a/test_r84_fw_ml_bridge.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/candidate_s3a/sim_open.py", "tests/trk_stage_a/test_r84_restore_open.py"])
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r84_recording_strict.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/candidate_s3a/sim_golden.py", "stage_a/composer/expression/sqe_opset.py", "stage_a/composer/expression/typed_shapes.py", "tests/trk_stage_a/test_r84_typed_assurance.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r84_c1_proof_fence.py")
+EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r84_receipt_strict.py")
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
