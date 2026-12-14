@@ -99,3 +99,6 @@ class AugmentedDesk:
             try: reg.check(h1.thaw())
             except Refusal as e: raise Refusal(e.code, code="ASSOCIATION_H1_NOT_THE_RESOLVED_ONE")
     def result_for(self, manifest_id): return self._done.get(manifest_id)
+    def return_record(self, return_id):
+        """R85: PUBLIC read-only lookup of the desk's own immutable FW return record (None when unknown); callers never reach into `_ret`."""
+        return self._ret.get(return_id)
