@@ -64,8 +64,12 @@ def test_both_recovery_orders_refuse_the_conflict_and_keep_the_genuine_parent(or
     store = InMemoryObjectStore(); g, reg, w, b, iss, p = rig(True, store)
     if order == "recover_first":
         reg2, iss2 = cold(g, store, bind=False); assert iss2.recover("P1").package_hash == p.package_hash      # the genuine parent is recovered first; the binding of the other parent comes later
-        assert cc(reg2.bind_sub, "C1", "P2") is None      # the in-memory registry knows nothing of the durable history (named limit): the binding itself is accepted ...
-        assert cc(iss2.issue, "P2", {K: "C1"}, query_asof=15) == MORE      # ... and the ISSUER refuses it before any package or write
+        assert cc(reg2.bind_sub, "C1", "P2") == "CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT"
+        assert reg2._parent == {"C1": "P1"}
+        assert cc(iss2.issue, "P2", {K: "C1"}, query_asof=15) == "RESPONSE_ISSUE_SUB_REQUEST_NOT_BOUND_TO_PARENT"
+        # Even bypassing the earlier registry refusal must not create a second package.
+        reg2._parent["C1"] = "P2"
+        assert cc(iss2.issue, "P2", {K: "C1"}, query_asof=15) == MORE
     else:
         reg2, iss2 = cold(g, store); assert cc(iss2.issue, "P2", {K: "C1"}, query_asof=15) == MORE
         assert cc(iss2.recover, "P1") == MORE      # this issuer's registry binds the child to the OTHER parent: the genuine record is not recovered into a conflicting registry
@@ -129,6 +133,32 @@ class MLCorrelation(_MLI):
         kw = dict(row_id="row-i", generation_ref=R("gen"), generation_manifest_id="G1", event=ev(100), request_start_ts=100, fence=10, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL, catalog_snapshot={(eb.feature_id.hex(), eb.feature_version): ("d", "f", "g")}, health=HF.ml_supplier(eb, "D1"))
         kw.update(k); from .test_r35_dataset_manifest import ds
         j = self.joins(eb, "BIND-B1", "D1", "G1", env[3].manifest_of("G1"), env[3]); return path.consume("w", ds("D1"), eb, ob, ob.request_id, joins=j, **kw)
+    def test_recovery_restores_the_ml_child_role_before_consumption(self):
+        env = self._env()
+        gw, eb, ob = env[0].gateway, env[1], env[2]
+        store = InMemoryObjectStore()
+
+        def build(reg):
+            gw.request_manifests = reg
+            reg._fk = self.mreg._fk
+            return issuer(gw, reg, formula_identity_of=lambda e: "FORMULA-ML-" + e.feature_id.hex() + "-" + e.feature_version, durable=store)
+
+        p = build(self.mreg).issue("MP1", {self.fkey: "ml-B1"}, query_asof=15)
+        foreign = req(consumer="ML", run="r2", instrument="EURUSD",
+                      features=((*self.fkey, "REQUIRED"),), timeframes=("H4",))
+        bad = build(registry(True))
+        bad._r.register("ml-B1", foreign)
+        self.assertEqual(cc(bad.recover, "MP1"), MORE)
+        self.assertFalse(bad._issued)
+        self.assertIsNotNone(cc(self._run, env, self._route(env, bad), eb, ob, response_package=p, response_context=CTX))
+        good = build(registry(True))
+        self.assertEqual(good.recover("MP1"), p)
+        self.assertEqual(cc(good._r.register, "ml-B1", foreign), "CONSUMER_REQUEST_ID_IS_A_BOUND_SUB_REQUEST")
+        result = self._run(env, self._route(env, good), eb, ob, response_package=p, response_context=CTX)
+        self.assertTrue(result.usable_for_simulation)
+        self.assertFalse(result.qualified)
+        self.assertEqual(result.blockers, ())
+
     def test_ml_consumer_effects_through_the_real_caller_for_both_findings(self):
         env = self._env(); cob, eb, ob = env[0], env[1], env[2]; gw = cob.gateway; reg = self.mreg; MLF = lambda e: "FORMULA-ML-" + e.feature_id.hex() + "-" + e.feature_version
         store = InMemoryObjectStore(); iss = issuer(gw, reg, formula_identity_of=MLF, durable=store); p = iss.issue("MP1", {self.fkey: "ml-B1"}, query_asof=15)
@@ -179,3 +209,112 @@ def test_the_genuine_parent_is_issued_reissued_and_read_back_without_any_refusal
     g, reg, w, b, iss, _ = rig(True, InMemoryObjectStore() if durable else None, issue=False)
     assert cc(iss.issue, "P1", {K: "C1"}, query_asof=15) is None and cc(iss.issue, "P1", {K: "C1"}, query_asof=15) is None      # the first issue and the exact same-parent reuse are not refused by the ownership rule
     p = iss.issue("P1", {K: "C1"}, query_asof=15); assert cc(iss.readback, "C1", "FW", p, CTX) is None and cc(iss.readback, "P1", "FW", p, CTX) is None
+
+# Cold role restoration. A direct registration can predate recovery when
+# the new registry has no knowledge of the durable store.
+@pytest.mark.parametrize("require", [False, True])
+def test_cold_direct_child_and_recovery_never_coexist_at_fw_desk(require):
+    store = InMemoryObjectStore()
+    g, _, w, _, _, p = rig(require, store)
+    record = store.get("issue/package/P1")
+    foreign = manifest(run="r2", instrument="EURUSD")
+    reg = registry(require)
+    g.request_manifests = reg
+    reg.register("C1", foreign)
+    bad = issuer(g, reg, durable=store)
+    assert cc(bad.recover, "P1") == MORE
+    assert cc(bad.issue, "P1", {K: "C1"}, query_asof=15) == MORE
+    assert not bad._issued and set(reg._m) == {"C1"} and not reg._parent
+
+    def desk_for(i):
+        desk = OD.OutcomeSeriesDesk(g, issuer=i)
+        desk.register_consumer_binding(OD.ConsumerBindingRecord("B1", "FW", "C1", w.manifest_or_dataset_binding_id), identity=w)
+        return desk
+
+    desk = desk_for(bad)
+    assert cc(desk.request, "C1", pkg(), ctx(), identity=w, response_package=p, response_context=CTX)
+    assert desk.return_for("C1") is None
+    reg = registry(require)
+    g.request_manifests = reg
+    good = issuer(g, reg, durable=store)
+    assert good.recover("P1") == p
+    assert cc(reg.register, "C1", foreign) == "CONSUMER_REQUEST_ID_IS_A_BOUND_SUB_REQUEST"
+    assert reg._parent == {"C1": "P1"}
+    reg.bind_sub("C1", "P1")
+    assert good.issue("P1", {K: "C1"}, query_asof=15) == p
+    desk = desk_for(good)
+    result = desk.request("C1", pkg(), ctx(), identity=w, response_package=p, response_context=CTX)
+    assert result is desk.return_for("C1") and not result.delivered
+    assert store.get("issue/package/P1") == record and keys(store) == ["issue/package/P1"]
+
+
+def test_known_issue_cannot_disappear_from_listing_or_be_listed_twice():
+    store = InMemoryObjectStore()
+    g, _, _, _, warm, p = rig(True, store)
+    listing = store.list_prefix
+    held = "RESPONSE_ISSUE_DURABLE_MEMBERSHIP_UNAVAILABLE_HELD"
+    for invalid in ([], ["issue/package/P1"] * 2, [None], "", ["issue/package/"], ["other/P1"]):
+        store.list_prefix = lambda prefix: invalid
+        fresh = issuer(g, registry(True), durable=store)
+        assert cc(fresh.recover, "P1") == held
+        assert not fresh._issued and not fresh._r._m
+        assert cc(warm.issue, "P1", {K: "C1"}, query_asof=15) == held
+        assert cc(warm.readback, "C1", "FW", p, CTX) == held
+    store.list_prefix = listing
+    assert warm.readback("C1", "FW", p, CTX) is p
+
+
+@pytest.mark.parametrize("change", ["duplicate", "bool", "extra"])
+def test_delivery_keys_match_exactly_before_restoring_roles(change):
+    store = InMemoryObjectStore()
+    g, _, _, _, first, p = rig(True, store)
+    key = "issue/package/P1"
+    raw, version = store.get(key)
+    rec = RI._dec(raw, key)
+    rec.pop("check")
+    entries = rec["delivered"]
+    if change == "duplicate":
+        entries.append(entries[0])
+    elif change == "bool":
+        entries[0][1] = True
+    else:
+        entries.append(["other", 1, entries[0][2]])
+    rec["check"] = first._h(rec)
+    assert store.put_if_match(key, RI._enc(rec), version)
+    fresh = issuer(g, registry(True), durable=store)
+    assert cc(fresh.recover, "P1") == "DURABLE_ISSUE_RECORD_CORRUPT"
+    assert cc(fresh.retrieve_committed, "P1") == "DURABLE_ISSUE_RECORD_CORRUPT"
+    assert not fresh._issued and not fresh._r._m and not fresh._r._parent
+    assert store.put_if_match(key, raw, store.get(key)[1])
+    assert fresh.recover("P1") == p
+
+
+def test_recovery_conflict_during_validation_leaves_no_partial_roles():
+    store = InMemoryObjectStore()
+    g, _, _, _, first, p = rig(True, store)
+    reg = registry(True)
+    g.request_manifests = reg
+    fresh = issuer(g, reg, durable=store)
+    formula = fresh._fid
+
+    def register_during_recovery(entry):
+        reg.register("C1", manifest(instrument="EURUSD", run="r2"))
+        return formula(entry)
+
+    fresh._fid = register_during_recovery
+    assert cc(fresh.recover, "P1") == "CONSUMER_REQUEST_SUB_BINDING_INVALID"
+    assert not fresh._issued and set(reg._m) == {"C1"} and not reg._parent
+    assert not first.retrieve_committed("P1").verified
+    assert first.retrieve_committed("P1").package == p
+
+
+def test_issue_rechecks_the_typed_feature_key_after_window_resolution():
+    store = InMemoryObjectStore()
+    g, reg, _, _, first, _ = rig(True, store, issue=False)
+    key_of = reg._fk
+    for alias in (True, 1.0):
+        reg._fk = lambda entry: (K[0], alias)
+        assert cc(first.issue, "P1", {K: "C1"}, query_asof=15) == "RESPONSE_ISSUE_OUTCOME_IS_NOT_THE_REQUESTED_FEATURE"
+        assert not first._issued and not keys(store)
+    reg._fk = key_of
+    assert first.issue("P1", {K: "C1"}, query_asof=15).instrument == "XAUUSD"

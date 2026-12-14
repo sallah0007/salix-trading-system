@@ -172,6 +172,11 @@ class ManifestRegistry:
         self._roles = RLock()
         self._rsk = raw_semantic_kinds                               # OPTIONAL SUPPLIED p320 raw/semantic kind vocabulary (needed only to register a manifest that carries raw_semantic_requirements)
     def register(self, request_id, manifest):
+        self._register_roles(request_id, manifest, ())
+
+    def _register_roles(self, request_id, manifest, sub_ids):
+        """Install one validated request and its recovered child roles together."""
+        children = frozenset(sub_ids) - {request_id}
         if not _s(request_id) or not isinstance(manifest, ConsumerRequestManifest): raise Refusal("register", code="CONSUMER_REQUEST_REGISTRATION_MALFORMED")
         manifest = _detached_manifest(manifest)
         manifest.validate(label_access_classes=self._la, missingness_behaviors=self._mb, raw_semantic_kinds=self._rsk)
@@ -179,7 +184,13 @@ class ManifestRegistry:
             if request_id in self._parent: raise Refusal(request_id, code="CONSUMER_REQUEST_ID_IS_A_BOUND_SUB_REQUEST")
             old = self._m.get(request_id)
             if old is not None and not exact_equal(old, manifest): raise Refusal(request_id, code="CONSUMER_REQUEST_ID_REBOUND_TO_DIFFERENT_MANIFEST")
+            for child in children:
+                if not _s(child) or child in self._m:
+                    raise Refusal(child, code="CONSUMER_REQUEST_SUB_BINDING_INVALID")
+                if self._parent.get(child, request_id) != request_id:
+                    raise Refusal(child, code="CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT")
             self._m[request_id] = manifest
+            self._parent.update(dict.fromkeys(children, request_id))
     def bind_sub(self, sub_id, request_id):
         """One consumer request resolves several features through several Gateway request ids (one stored outcome per id): a sub id is bound ONCE to the issued parent request and is then checked against the parent's manifest."""
         with self._roles:
@@ -187,7 +198,8 @@ class ManifestRegistry:
             if self._parent.get(sub_id, request_id) != request_id: raise Refusal(sub_id, code="CONSUMER_REQUEST_SUB_REBOUND_TO_OTHER_PARENT")
             self._parent[sub_id] = request_id
     def check(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument=None):
-        m = self._m.get(self._parent.get(request_id, request_id))
+        with self._roles:
+            m = self._m.get(self._parent.get(request_id, request_id))
         if m is None:
             if self._req: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_MISSING")
             return None
