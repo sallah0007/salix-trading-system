@@ -83,7 +83,6 @@ class RealSimPath(unittest.TestCase):
         self.assertFalse([k for k in rig.raw_store._d if "stored-values" in k])
     def test_a_wrong_second_series_with_an_ANY_hash_cannot_pass_either(self):
         ser2 = SER[:-1] + [SER[-1] + 22.0]; r, d, rig = self._go(fetch=lambda ref: ser2, series_hash=lambda x: mock.ANY); self.assertNotEqual(r.stored_values["l2"], "PASS"); self.assertNotEqual(d, "DELIVERED")
-if __name__ == "__main__": unittest.main()
 class AllSegments(Base):
     def test_a_malformed_requested_map_is_refused_not_treated_as_absent(self):
         SV.persist_stored_values(**self.kw)
@@ -93,4 +92,30 @@ class AllSegments(Base):
         self.assertEqual(SV.verify_all_stored_segments(requested=self.b, **kw)["l2"], "PASS")          # clean control
     def test_ANY_hash_over_the_whole_known_scope_is_not_a_pass(self):
         SV.persist_stored_values(**self.kw); v = SV.verify_all_stored_segments(journal=self.j, store=self.rig.store, feature_key=self.fk, fetch=lambda ref: SER, series_hash=lambda x: mock.ANY); self.assertNotEqual(v["l2"], "PASS")
+class Units(Base):
+    """Each protection layer is pinned on its own so that removing one of two redundant layers is still detected."""
+    def test_hash_equal_is_exact(self):
+        h = H(SER)
+        self.assertTrue(SI.hash_equal(h, h))
+        for got in (mock.ANY, Liar(h), Sub(h), None, 7, h.encode(), h.upper(), h[:-1], ""): self.assertFalse(SI.hash_equal(got, h), repr(got))
+        self.assertFalse(SI.hash_equal("zz", "zz")); self.assertFalse(SI.hash_equal(h, Liar(h))); self.assertFalse(SI.hash_equal(h, "a" * 64))          # equal but not a 64-hex digest is never a verified hash
+    def test_snap_bindings_returns_only_plain_data(self):
+        class D(dict): pass
+        out = SI.snap_bindings({"a": {"ref": Sub("r"), "hash": Sub("h")}, "b": {"ref": "r", "hash": "h"}, "c": "notadict", "d": {1: "x"}})
+        self.assertEqual(out, {"a": {"ref": None, "hash": None}, "b": {"ref": "r", "hash": "h"}, "c": None, "d": None})
+        for n, v in out.items():
+            if v is not None: self.assertTrue(all(type(k) is str and (x is None or type(x) is str) for k, x in v.items()))
+        for bad in (D(), [], None, {Sub("a"): {"ref": "r", "hash": "h"}}): self.assertIsNone(SI.snap_bindings(bad))
+        self.assertFalse(SV._check_bindings(D(self.b))); self.assertFalse(SV._check_bindings({"close": None}))
+    def test_malformed_callback_results_have_the_unavailable_status(self):
+        for bad in (lambda x: mock.ANY, lambda x: Liar(H(x)), lambda x: None, lambda x: 7):
+            v = SI.verify_source_values(**dict(self.kw, series_hash=bad)); self.assertEqual(v["inputs"]["close"], "UNRESOLVED")
+        v = SI.verify_source_values(**dict(self.kw, series_hash=lambda x: "a" * 64)); self.assertEqual(v["inputs"]["close"], "MISMATCH")          # a well-formed different digest is a mismatch, not unavailable
+        for bad in (lambda r: mock.ANY, lambda r: Liar(H(SER)), lambda r: None, lambda r: 7):
+            v = SI.verify_accepted_source_inputs(journal=self.j, store=self.rig.store, feature_key=self.fk, bindings=self.b, resolver=bad); self.assertEqual(v["inputs"]["close"], "UNRESOLVED")
+        def boom(ref): raise OSError("down")
+        v = SI.verify_accepted_source_inputs(journal=self.j, store=self.rig.store, feature_key=self.fk, bindings=self.b, resolver=boom); self.assertEqual((v["overall"], v["inputs"]["close"]), ("FAIL", "UNRESOLVED"))
+    def test_persist_codes_by_kind_of_malformation(self):
+        for bad in (lambda x: mock.ANY, lambda x: Liar(H(x)), lambda x: None, lambda x: 7): self.assertEqual(code(SV.persist_stored_values, **dict(self.kw, series_hash=bad)), "STORED_VALUES_SERIES_UNUSABLE")
+        self.assertEqual(code(SV.persist_stored_values, **dict(self.kw, series_hash=lambda x: "a" * 64)), "STORED_VALUES_SERIES_HASH_MISMATCH")
 if __name__ == "__main__": unittest.main()
