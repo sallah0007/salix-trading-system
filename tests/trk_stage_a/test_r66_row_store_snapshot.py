@@ -15,8 +15,9 @@ class SB(bytes): pass
 class SS(str): pass
 class SRef(Ref): pass
 def code(f, *a, **k):
-    with pytest.raises(Refusal) as e: f(*a, **k)
-    return e.value.code
+    try: f(*a, **k)
+    except Refusal as e: return e.code
+    assert False, "no refusal was raised"          # R66: an AssertionError (not pytest's DID NOT RAISE `Failed`), so a missing protection is an exact assertion failure
 def row0():
     s, b, rows, _ = rig(); return chain_of(s, b, rows, [1.0])[0][0]
 def fresh(): s = InMemoryObjectStore(); return s, RS.PendingRowStore(s, T)
@@ -46,9 +47,20 @@ def test_conflicts_forks_restart_and_exact_hash_str_are_unchanged():
     other = dataclasses.replace(r0, state_tuple=r0.state_tuple[:-1] + bytes([r0.state_tuple[-1] ^ 1])); assert code(st2.commit, other) == "PENDING_ROW_FORK"          # a different row on the same origin claim is a fork
 def test_dropped_write_and_wrong_sidecar_are_not_receipts():
     row = row0(); s, st = fresh(); h = O.row_content_hash(T, row).hex(); s.put_if_absent(RS.fields_key(h), b"{}")
-    with pytest.raises(IntegrityFailure): st.commit(row)                                              # a corrupt existing sidecar is judged by the exact readback, never overwritten
+    try: st.commit(row); raised = False
+    except IntegrityFailure: raised = True
+    assert raised, "a corrupt existing sidecar must not produce a receipt"                              # judged by the exact readback, never overwritten
     assert s.get(RS.fields_key(h))[0] == b"{}"
 def test_a_sidecar_that_does_not_re_encode_to_the_bytes_blocks_every_write(monkeypatch):
     row = row0(); s, st = fresh(); monkeypatch.setattr(RS, "_to_json", lambda r: b"{}")
-    with pytest.raises(IntegrityFailure): st.commit(row)
-    assert s._d == {}                                                                                    # the claim, the row and the sidecar were all NOT written
+    try: st.commit(row); raised = False
+    except IntegrityFailure: raised = True
+    assert raised and s._d == {}                                                                                    # the claim, the row and the sidecar were all NOT written
+def test_a_callback_between_the_snapshot_and_the_sidecar_cannot_change_what_is_stored(monkeypatch):
+    row = row0(); lst = list(row.input_refs_and_hashes); m = dataclasses.replace(row, input_refs_and_hashes=lst); s, st = fresh(); real = RS.X.row_hash
+    def hook(d, e): lst.append((Ref(row.input_refs_and_hashes[0][0].ref_type, b"late"), b"\x02" * 32)); return real(d, e)
+    monkeypatch.setattr(RS.X, "row_hash", hook)
+    try: rc = st.commit(m)
+    except (Refusal, IntegrityFailure) as e: rc = None
+    assert rc is not None, "the commit refused because a later step read the caller's mutated row"
+    monkeypatch.undo(); assert st.load(rc.row_hash) == row

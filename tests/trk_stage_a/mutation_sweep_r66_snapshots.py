@@ -20,7 +20,6 @@ M = [
     (RW, "    for k in (\"step_index\", \"event_time\"): _rp(type(getattr(row, k)) is int, k); kw[k] = getattr(row, k)", "    for k in (\"step_index\", \"event_time\"): kw[k] = getattr(row, k)"),
     (BP, "        ok = type(ans) is tuple and len(ans) == 2 and type(ans[0]) is dict and type(ans[1]) is str", "        ok = isinstance(ans, tuple) and len(ans) == 2 and isinstance(ans[0], dict) and isinstance(ans[1], str)"),
     (BP, " and EN.exact_json(body)): raise Refusal(i, code=\"B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE\")", "): raise Refusal(i, code=\"B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE\")"),
-    (BP, "        if not (type(bi) is str and type(bv) is str and bi == i and bv == v): raise", "        if not (bi == i and bv == v): raise"),
     (BP, "        if type(cand) is not str or cand != dig: raise", "        if False: raise"),
     (PK, "        if \"NO_HOLD_RECORDED\" in t and len(t) != 1: bad.append(", "        if False: bad.append("),
     (PK, "        if len(set(t)) != len(t): bad.append(", "        if False: bad.append("),

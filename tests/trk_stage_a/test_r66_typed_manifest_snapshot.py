@@ -9,8 +9,9 @@ from stage_a.tracker import typed_manifest_store as TM
 from tests.trk_stage_a import test_schema_annex as SA
 from tests.trk_stage_a.test_schema_annex import R
 def code(f, *a, **k):
-    with pytest.raises(Refusal) as e: f(*a, **k)
-    return e.value.code
+    try: f(*a, **k)
+    except Refusal as e: return e.code
+    assert False, "no refusal was raised"          # R66: an AssertionError (not pytest's DID NOT RAISE `Failed`), so a missing protection is an exact assertion failure
 def store(): return TM.TypedManifestStore(InMemoryObjectStore(), SA.T)
 class Drift(tuple):
     """yields the original on the FIRST iteration and a different value afterwards (the reported reproducer)."""
@@ -96,3 +97,12 @@ def test_concurrent_mutation_during_put_is_not_observed():
             except Refusal as e: assert e.code == "TYPED_MANIFEST_INPUT_NOT_PLAIN"; continue
             assert s.load(r.manifest_hash).input_dependencies in (SA.manifest().input_dependencies, SA.manifest().input_dependencies + (("x", R("x")),))
     finally: stop.set(); t.join()
+def test_a_callback_between_the_snapshot_and_the_sidecar_cannot_change_what_is_stored(monkeypatch):
+    """the caller's plain list is mutated by a hook that runs AFTER the snapshot (inside the independent encoder); the sidecar and bytes still describe the manifest as passed."""
+    s = store(); deps = [("in_b", R("b")), ("in_a", R("a"))]; m = SA.manifest(input_dependencies=deps); real = TM.X.manifest_hash
+    def hook(d, e): deps.append(("late", R("z"))); return real(d, e)
+    monkeypatch.setattr(TM.X, "manifest_hash", hook)
+    try: r = s.put(m)
+    except Refusal as e: r = None; why = e.code
+    assert r is not None, "the put refused because the sidecar was built from the caller's mutated object"
+    assert s.load(r.manifest_hash) == SA.manifest()
