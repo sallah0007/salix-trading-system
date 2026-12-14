@@ -2061,4 +2061,4 @@ tests/trk_stage_a/test_verifier_independence.py::TestsCanFail::test_every_neuter
 tests/trk_stage_a/test_verifier_independence.py::TestsCanFail::test_unmutated_copy_behaves_identically
 tests/trk_stage_a/test_verifier_independence.py::OpcodeDeclarationCheck::test_verifier_catches_declaration_mismatch_even_when_hashes_are_self_consistent
 
-2062 tests collected in 8.84s
+2062 tests collected in 7.60s
