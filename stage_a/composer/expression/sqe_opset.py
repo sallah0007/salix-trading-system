@@ -40,11 +40,21 @@ def select(cond, then_thunk, else_thunk, ceilings):
     if 2 > ceilings["MAX_BRANCH_COUNT"]: raise Refusal("2>%d" % ceilings["MAX_BRANCH_COUNT"], code="CEILING_BRANCH_COUNT_EXCEEDED")
     return _in((then_thunk if cond else else_thunk)())
 
+def _seq(v, n=None):
+    """R84: ONE detached snapshot of an EXACT list/tuple (a subclass may override `__iter__`/`__len__` and make `len(v)` disagree with the elements an iteration yields: refused); the snapshot is what is counted AND computed over"""
+    if type(v) not in (list, tuple): raise Refusal(type(v).__name__, code="SHAPE_CONTAINER_NOT_EXACT")
+    t = tuple(v)
+    if len(t) != len(v) or (n is not None and len(t) != n): raise Refusal("%d" % len(t), code="SHAPE_MISMATCH")
+    return t
+def _mat(m, r, c):
+    rows = _seq(m, r)
+    return tuple(_seq(row, c) for row in rows)
+
 # --- fixed-shape elementwise ------------------------------------------------------------------------------------------
 def vector_elementwise(op, a, b, shape, ceilings):
     if not (isinstance(shape, int) and not isinstance(shape, bool) and shape >= 0): raise Refusal(repr(shape), code="SHAPE_NOT_DECLARED")
     if shape > ceilings["MAX_VECTOR_LENGTH"]: raise Refusal(str(shape), code="CEILING_VECTOR_LENGTH_EXCEEDED")
-    if len(a) != shape or len(b) != shape: raise Refusal("%d/%d vs %d" % (len(a), len(b), shape), code="SHAPE_MISMATCH")
+    a, b = _seq(a, shape), _seq(b, shape)
     return tuple(scalar(op, x, y) for x, y in zip(a, b))
 def matrix_elementwise(op, a, b, shape, ceilings):
     if not (isinstance(shape, tuple) and len(shape) == 2 and all(isinstance(s, int) and not isinstance(s, bool) and s >= 0 for s in shape)):
@@ -52,22 +62,21 @@ def matrix_elementwise(op, a, b, shape, ceilings):
     r, c = shape
     if r > ceilings["MAX_MATRIX_ROWS"]: raise Refusal(str(r), code="CEILING_MATRIX_ROWS_EXCEEDED")
     if c > ceilings["MAX_MATRIX_COLS"]: raise Refusal(str(c), code="CEILING_MATRIX_COLS_EXCEEDED")
-    for m in (a, b):
-        if len(m) != r or any(len(row) != c for row in m): raise Refusal("matrix shape", code="SHAPE_MISMATCH")
+    a, b = _mat(a, r, c), _mat(b, r, c)
     return tuple(tuple(scalar(op, x, y) for x, y in zip(ra, rb)) for ra, rb in zip(a, b))
 
 # --- reductions: ascending declared index order, sequential, no reassociation, no FMA ---------------------------------
-def _check_len(vs, declared_length, ceilings):
+def _check_len(vs, declared_length, ceilings):                                    # (R84: the callers below now snapshot with `_seq` BEFORE this length check)
     if not (isinstance(declared_length, int) and not isinstance(declared_length, bool) and declared_length >= 0): raise Refusal(repr(declared_length), code="LENGTH_NOT_DECLARED")
     if declared_length > ceilings["MAX_REDUCTION_LENGTH"]: raise Refusal(str(declared_length), code="CEILING_REDUCTION_LENGTH_EXCEEDED")
     if any(len(v) != declared_length for v in vs): raise Refusal("length", code="SHAPE_MISMATCH")
 def fixed_sum(v, declared_length, ceilings):
-    _check_len((v,), declared_length, ceilings)
+    v = _seq(v); _check_len((v,), declared_length, ceilings)
     acc = 0.0                                                                # canonical +0
     for x in v: acc = _out(acc + _in(x))                                      # sequential ADD only
     return acc
 def fixed_dot(a, b, declared_length, ceilings):
-    _check_len((a, b), declared_length, ceilings)
+    a, b = _seq(a), _seq(b); _check_len((a, b), declared_length, ceilings)
     acc = 0.0
     for x, y in zip(a, b):
         p = _out(_in(x) * _in(y))                                             # the product is ROUNDED first (a separate binary64 operation) ...

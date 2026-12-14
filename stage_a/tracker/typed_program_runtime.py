@@ -70,7 +70,9 @@ def _vector_copy(value):
     if value is None or type(value) in (bool, int, float, str, bytes):
         return value
     if type(value) is dict:
-        return {_vector_copy(k): _vector_copy(v) for k, v in value.items()}
+        items = [(_vector_copy(k), _vector_copy(v)) for k, v in value.items()]
+        items.sort(key=lambda kv: _typed_bytes(kv[0]))           # R84: a CANONICAL key order, so an implementation callback that observes dict order sees the SAME dict for the same corpus identity (identity already sorts keys)
+        return dict(items)
     if type(value) is list:
         return [_vector_copy(x) for x in value]
     if type(value) is tuple:
@@ -113,7 +115,9 @@ def _typed_bytes(x):
     if x is None: return b"N"
     t = type(x)
     if t is bool: return b"B1" if x else b"B0"
-    if t is int: return b"I%d;" % x
+    if t is int:
+        try: return b"I%d;" % x
+        except ValueError: return b"IX" + format(x, "x").encode("ascii") + b";"          # R84: Python's decimal-conversion digit limit made a huge integer lose the corpus digest silently; a hex form (no limit) is used only where decimal is impossible, so every earlier identity is unchanged
     if t is float: return b"F" + __import__("struct").pack(">d", x)
     if t is str: e = x.encode("utf-8", "surrogatepass"); return b"S%d:" % len(e) + e
     if t is bytes: return b"Y%d:" % len(x) + x

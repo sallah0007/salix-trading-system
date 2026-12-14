@@ -49,11 +49,17 @@ class Typed:
             if dims: raise Refusal("dims", code="STATE_SCALAR_HAS_DIMENSIONS")
             data = _f(data)
         elif kind == "FIXED_VECTOR_BINARY64":
-            if len(dims) != 1 or not isinstance(data, (list, tuple)) or len(data) != dims[0]: raise Refusal(str(dims), code="SHAPE_MISMATCH")
-            data = tuple(_f(x) for x in data)
+            if len(dims) != 1 or type(data) not in (list, tuple): raise Refusal(str(dims), code="SHAPE_MISMATCH")          # R84: EXACT list/tuple, one detached snapshot counted and used
+            snap = tuple(data)
+            if len(snap) != dims[0] or len(data) != len(snap): raise Refusal(str(dims), code="SHAPE_MISMATCH")
+            data = tuple(_f(x) for x in snap)
         else:
-            if len(dims) != 2 or not isinstance(data, (list, tuple)) or len(data) != dims[0] or any(not isinstance(r, (list, tuple)) or len(r) != dims[1] for r in data): raise Refusal(str(dims), code="SHAPE_MISMATCH")
-            data = tuple(tuple(_f(x) for x in r) for r in data)
+            if len(dims) != 2 or type(data) not in (list, tuple): raise Refusal(str(dims), code="SHAPE_MISMATCH")
+            snap = tuple(data)
+            if len(snap) != dims[0] or len(data) != len(snap) or any(type(r) not in (list, tuple) for r in snap): raise Refusal(str(dims), code="SHAPE_MISMATCH")
+            rows = tuple(tuple(r) for r in snap)
+            if any(len(r) != dims[1] for r in rows) or any(len(a) != len(b) for a, b in zip(rows, snap)): raise Refusal(str(dims), code="SHAPE_MISMATCH")
+            data = tuple(tuple(_f(x) for x in r) for r in rows)
         object.__setattr__(self, "kind", kind); object.__setattr__(self, "dims", dims); object.__setattr__(self, "data", data)
     def __setattr__(self, k, v): raise Refusal(k, code="TYPED_VALUE_IMMUTABLE")
     def __delattr__(self, k): raise Refusal(k, code="TYPED_VALUE_IMMUTABLE")
