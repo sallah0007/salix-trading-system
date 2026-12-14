@@ -30,7 +30,7 @@ No technical question is put to the Owner that a source or a concrete recommenda
 | D-7 | b1+b2 layouts and grammar (plan 4.7) | O1-A Annex primitives; O1 TLV (not recommended); O2 source layouts (none found) | O1-A with N1 numbering; CASE as a separate member only if Spec confirms (P-01c); windowed constructs refused | Every candidate hash regenerates once with D-3 | Round-trip, hash-order, opcode-set equality negatives, seven ceiling refusals |
 | D-3/D-7 coupling | One regeneration | two regenerations | Decide together | Single golden regeneration by `tools/r57_registry_golden.py` | Manifest drift tests |
 
-Becomes buildable after D-1..D-5 plus an explicit Batch 2 release: Batch 2 effect over a reference adapter (S-1). After D-7 and D-3 only: the S-3 landing of b1/b2 byte codecs (needs no provider). Held: Batch 2, D-B/C coupling and SPENT audit.
+**R68 CORRECTION (Manager finding R67-M1): the next sentence about D-7 and D-3 alone was too broad. Only the bounded subset S-3a of [the R68 specification proposal](TRK-STAGE-A-R68-S3-SPECIFICATION-PROPOSAL.md) is fully specified after the recommended choices; shaped-operand forms (S-3b) stay refused.** Becomes buildable after D-1..D-5 plus an explicit Batch 2 release: Batch 2 effect over a reference adapter (S-1). After D-7 and D-3 only: the S-3 landing of b1/b2 byte codecs (needs no provider). Held: Batch 2, D-B/C coupling and SPENT audit.
 
 ## 2. Proposals by part (each non-operative)
 
@@ -39,7 +39,7 @@ Numeric ENUM codes: adopt the declaration-order candidate in `stage_a/schema/can
 ### P-01b
 REF_TYPE codes: keep the 30 candidate codes; add families for registry entry and authority references only when A02 names them. Alternative: assign now (rejected: no source names the families). Fields needed: family name, owning schema, version.
 ### P-01c
-Opcode numbering N1 (plan 4.7: 1 ADD .. 25 FIXED_DOT). Open choice: CASE as member 26 versus alias of SELECT. Recommendation: alias, with multi-branch priority left refused until Spec states a tie rule. Alternatives: separate member with first-true priority. Consequence of the alias: no new code, OPCODE_SET_USED unaffected.
+**SUPERSEDED by R68 specification 3.4 (alias recommendation withdrawn; R-C1 recommendation with R-C2 and R-C3 alternatives, none automatic).** Earlier text: Opcode numbering N1 (plan 4.7: 1 ADD .. 25 FIXED_DOT). Open choice: CASE as member 26 versus alias of SELECT. Recommendation: alias, with multi-branch priority left refused until Spec states a tie rule. Alternatives: separate member with first-true priority. Consequence of the alias: no new code, OPCODE_SET_USED unaffected.
 ### P-01d
 Program grammar O3 (plan 4.7): fixed-order nodes by id, INPUT/CONSTANT/OPERATOR kinds, BINARY64_BITS constants, Kahn smallest-id order never entering a hash. Alternative O3-IDX (not recommended). Windowed constructs stay refused. Acceptance: Annex hash-order tests, extra/missing/unknown/duplicate opcode-set negatives, ceiling refusals.
 ### P-02a
@@ -49,7 +49,7 @@ FINAL_RESOLUTION identity (plan 4.7 b1-2): four fields in the stated order. Repl
 ### P-02c
 H1 CONSUMER_BINDING layout (plan 4.7 b1-4) with the coverage order stated there; PACKAGE_CLASS enum FW_PACKAGE, ML_PACKAGE, NEUTRAL_GOVERNED_PACKAGE (class 3 refused until a governed enumeration exists).
 ### P-02d
-H2 and Event/Daily records: names and enum vocabularies are source-named (News Hub V2 s1/s9.0/s9.2A); proposal is to type them with Annex primitives. The two slash items need either a split into two fields each or a statement that they are one identity pair; recommendation: split (ID plus HASH256; omissions list plus reason-code list). Held until Spec confirms.
+**SUPERSEDED by R68 specification 2.3 and 2.4 (exact field orders, types, presence rules and slash-item resolutions).** Earlier text: H2 and Event/Daily records: names and enum vocabularies are source-named (News Hub V2 s1/s9.0/s9.2A); proposal is to type them with Annex primitives. The two slash items need either a split into two fields each or a statement that they are one identity pair; recommendation: split (ID plus HASH256; omissions list plus reason-code list). Held until Spec confirms.
 ### P-03a
 Registry entry preimage: adopt the verified candidate ENTRY_PREIMAGE_V1 (spec 5.0, 9.7) with D-3.
 ### P-03b
@@ -79,7 +79,7 @@ Reason-code registry: needs versioned registry with code, recovery class, owner.
 ### P-08d
 UNDETERMINED non-required use. A: treat as non-blocking, record reason; B: treat as blocking until classified; C: keep the refusal. Recommendation: C until the Health owner chooses; either A or B needs one test per branch.
 ### P-09
-Manager-ready record (DG-09): "NEWS_CONTEXT_HEALTH_PROFILE_HOME is [home identifier to be named by the Manager]. Source: Master Health Stage A Extension V3 (Drive 1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk) section G (required before first FW/ML execution; none promoted) and section A (separate home). Profile identity: [id/version/hash to be named]. Effective: from recording." Evidence the Coder prepared: `stage_a/health/profile_registry.py` fail-closed until a profile is admitted; `test_r56_health_profile_registry`. Draft options for the home: (1) a registry object under the Health owner, (2) a section inside Master Health Core. Recommendation: option 1 (keeps News/Context Health a separate home as section A states). After recording, buildable: admission of the profile through the registry; D18 thresholds still wait on P-08a.
+**SUPERSEDED by R68 Manager records section 3 (four separate acts: designation, content, admission/activation, qualification).** Earlier text: Manager-ready record (DG-09): "NEWS_CONTEXT_HEALTH_PROFILE_HOME is [home identifier to be named by the Manager]. Source: Master Health Stage A Extension V3 (Drive 1paXK6vPORaZ4QtQo3Vv3f49h7w2oHVt1-McSC2g6Bkk) section G (required before first FW/ML execution; none promoted) and section A (separate home). Profile identity: [id/version/hash to be named]. Effective: from recording." Evidence the Coder prepared: `stage_a/health/profile_registry.py` fail-closed until a profile is admitted; `test_r56_health_profile_registry`. Draft options for the home: (1) a registry object under the Health owner, (2) a section inside Master Health Core. Recommendation: option 1 (keeps News/Context Health a separate home as section A states). After recording, buildable: admission of the profile through the registry; D18 thresholds still wait on P-08a.
 ### P-10
 Request-class selector: explicit closed three-value field carrying the routing names; absent or unknown refuses (completion plan D-9 S1). Alternative: derive from adapter outcome (current behaviour, no DIRECT producer).
 ### P-11a
@@ -119,7 +119,7 @@ Owner appointment record fields (no identity is invented): principal identity, r
 ### P-17
 External evidence fields: provider identity and version, conformance report reference (PA-1..PA-6), clock qualification, restore/split-brain report, evidence store identity, Drive Activity coverage evidence and custodian receipt. Responsible role: Platform owner; Owner signs qualification.
 ### P-18a
-Manager-ready record (DG-18 release identity): coupling object fields: release id, git commit, tree, schema version, candidate-table digest, receipt runtime head, recorded-by, recorded-at. The Coder can supply the commit, tree, table digest and receipt head as inputs from the repository; the Manager records the object. Not an independent re-derivation.
+**SUPERSEDED by R68 Manager records section 4 (populated records for P-18a..j).** Earlier text: Manager-ready record (DG-18 release identity): coupling object fields: release id, git commit, tree, schema version, candidate-table digest, receipt runtime head, recorded-by, recorded-at. The Coder can supply the commit, tree, table digest and receipt head as inputs from the repository; the Manager records the object. Not an independent re-derivation.
 ### P-18b
 Later schema for B24: Manager commissions; fields unknown.
 ### P-18c
