@@ -62,6 +62,11 @@ class D(unittest.TestCase):
         ok = ap("CALCULATE", 10, "C-FRESH", fid, source_view=sv, formula_version=fver)
         for _ in range(2): self.assertEqual(y.r.calculate("POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, fn, approvals=(ok,), formula_version=fver, source_view=sv), 113)      # ASSUMPTION (not adopted policy): calculate-only consumes nothing and repeats
         self.assertEqual(code(y.r.calculate, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, fn, approvals=(), formula_version=fver, source_view=sv), "SIM_RECORDING_CALCULATE_NOT_APPROVED")
+    def test_3b_a_spent_pause_override_id_is_also_held_before_evaluation(self):
+        r, d, x, fid, fver, sv, P, calls = rworld(pol=PAUSED); a, b = P("1"); self.assertEqual(x.rec("old15", 15, approvals=(ap("ON_DEMAND", 15, "SPENT"), ap("PAUSE_OVERRIDE", 15, "OV-SPENT"))), "NEW"); y = self.reopened(x)
+        def at20(t, i, **o): return ap(t, 20, i, *(() if t == "PAUSE_OVERRIDE" else (fid,)), **o)
+        ov = ap("PAUSE_OVERRIDE", 20, "OV-SPENT"); a20 = ap("CALCULATE", 20, "C20", fid, source_view=sv, formula_version=fver); b20 = ap("PERSIST_DERIVED", 20, "P20", fid, source_view=sv, formula_version=fver)
+        self.assertEqual(code(y.r.save_from_route, r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 20, 20, approvals=(a20, b20, ov)), "SIM_RECORDING_APPROVAL_ID_REUSED"); self.assertEqual(calls, [])
     def test_4_removing_the_preflight_restores_the_r91_late_refusal_so_the_test_can_fail(self):
         r, d, x, fid, fver, sv, P, calls = rworld(); a, b = P("1"); x.rec("old15", 15, approvals=(ap("ON_DEMAND", 15, "P1"),)); y = self.reopened(x); y.r._preflight = lambda *a_, **k: None
         self.assertEqual(code(save, y, r, d, fid, (a, b)), "SIM_RECORDING_APPROVAL_ID_REUSED"); self.assertEqual(calls, [1])      # without the preflight the route IS evaluated first (the R91 defect)
@@ -73,7 +78,7 @@ class E(unittest.TestCase):
         finally: g.close()
         self.assertEqual(errs, []); self.assertEqual(alive, [False, False]); return out
     def test_1_raw_swapped_roles_exactly_one_wins_in_every_sync_position_and_both_orders_with_nothing_stranded(self):
-        for before, after in ((1, None), (None, 1), (None, 2), (None, 3)):
+        for before, after in ((1, None), (None, 1), (None, 2), (None, 3), (1, 1), (1, 2)):
             for order in ("AB", "BA"):
                 base = w2(); hs = {"A": W(base.audit, base.dstore, base.c, PAUSED), "B": W(base.audit, base.dstore, base.c, PAUSED)}
                 mk = lambda: (self.raw(hs["A"], "xa15", "X", "Y"), self.raw(hs["B"], "xb15", "Y", "X")) if order == "AB" else (self.raw(hs["B"], "xb15", "Y", "X"), self.raw(hs["A"], "xa15", "X", "Y"))

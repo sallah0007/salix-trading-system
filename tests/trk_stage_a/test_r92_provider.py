@@ -39,6 +39,12 @@ class Governed(unittest.TestCase):
         for ts, ok in ((59, True), (60, False), (61, False)):
             f, c = world(False); out = CODES(c, readback=RB(PAIR, UPSTREAM_PREDICTION_TS=ts, UPSTREAM_TRAIN_WINDOW=(0, 7)))
             self.assertEqual(out is None, ok, ts); self.assertEqual(c.effects(), (1, 1) if ok else (0, 0))
+    def test_4b_the_knowledge_boundary_and_the_forecast_are_separately_strict_when_they_differ(self):
+        from stage_a.ml.generation_lifecycle import EventIdentity as EI
+        ev = EI(forecast_ts=60, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=55)
+        for ts, ok in ((54, True), (55, False), (59, False)): self.assertEqual(not PV.check_governed(dict(UPSTREAM_PREDICTION_TS=ts), event=ev)[0], ok, ts)      # strict against the KNOWLEDGE boundary on its own (they are equal in the Feed's synthetic event, which hides this)
+        ev2 = EI(forecast_ts=50, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=55)
+        for ts, ok in ((49, True), (50, False), (54, False)): self.assertEqual(not PV.check_governed(dict(UPSTREAM_PREDICTION_TS=ts), event=ev2)[0], ok, ts)      # and against the FORECAST on its own
     def test_5_r56_characterisation_the_relation_alone_accepts_late_predictions_under_event_100(self):
         f, c = world(False); ev = c._event(); import dataclasses as dc
         for ts in (99, 100, 101, 123):
