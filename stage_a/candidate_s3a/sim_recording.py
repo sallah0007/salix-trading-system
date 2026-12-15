@@ -160,7 +160,7 @@ class SimRecorder:
     @staticmethod
     def _orec(op, cd, st, ct=None):
         d = {"op": op, "cd": cd, "st": st}
-        if ct is not None: d["ct"] = list(ct)      # R94: the EXACT original content (incl. the value bits): what a roll-forward may complete, never a guessed value
+        if ct is not None: d["ct"] = list(ct); d["fmt"] = SimRecorder.FMT      # R94: the EXACT original content (incl. the value bits): what a roll-forward may complete, never a guessed value
         return json.dumps(d, sort_keys=True).encode("ascii")
     def _out_begin(self, key, cd, op, content):
         """-> the decision key this operation OWNS, or None (no store, or the same value is already decided under other grants: idempotent shared completion). A different committed value is CONFLICT; a live competing decision is CONTENDED."""
@@ -352,8 +352,11 @@ class SimRecorder:
             if d["digest"] != self._ddigest(content, d["bits"], d["wall"]) or content[-1] != d["bits"] or content[-2] != d["wall"] or type(d["wall"]) is not int: raise ValueError("record does not bind its own content")      # R86: content, bits and wall are bound BEFORE exposure
             return (v, d["wall"], content)
         except (ValueError, KeyError, TypeError, struct.error) as e: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_RECORD_MALFORMED_HELD") from e
-    def read_decision(self, inst, tf, formula, original_t):
-        """R94 PURE READ (no write, no claim, no evaluation) of the output-key decision relation for a durable derived record: -> (verdict, detail). VERIFIED only when the decision is C, its digest is the digest of the EXACT durable content (and the stored original content, when carried, equals it), and its operation is one that really COMPLETED a reservation for this very output (the operation's own, or another grant set's valid shared completion). R/K with the output complete is INCOMPLETE (recoverable by the exact original operation); everything else is INCONSISTENT."""
+    FMT = 2      # R95: the decision record format that carries the exact original content (`ct`). Records WITHOUT `fmt` are the R93 HISTORICAL format (no original content): verified only by reconstruction and reported with the explicit label below; never migrated.
+    @staticmethod
+    def _strict(x): return json.dumps(x, sort_keys=True, default=repr)      # exact typed comparison: 10 and 10.0 and True are different here
+    def read_decision(self, inst, tf, formula, original_t, claim_ids=None):
+        """PURE READ (no write, no claim, no evaluation) of the output-key decision relation for a durable derived record: -> (verdict, detail). R95: with `claim_ids` (the operation's approval ids, e.g. the plan's audit ids) the operation digest is RECONSTRUCTED independently from the durable claims and reservations (never read back from the decision) and every own reservation must be `kind == DERIVED`, for this very output (`use`) and carry that digest; the decision must be (a) the own operation, or (b) another operation that really completed a DERIVED reservation for this output with the same content digest (a valid shared completion). The stored original content is compared EXACTLY TYPED. A decision without `fmt` is the HISTORICAL R93 format: verified by the same reconstruction and labelled `HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT` (not an error, not migrated). Without `claim_ids` nothing can be reconstructed: the verdict is INCOMPLETE `NO_CLAIM_IDS_TO_RECONSTRUCT_THE_OPERATION`, never VERIFIED. VERIFIED -> ("VERIFIED", "") or ("VERIFIED", "HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT"). R/K with the output durable = INCOMPLETE (recoverable by the exact original operation); everything contradictory = INCONSISTENT."""
         if self._astore is None: return ("NO_STORE", "")
         key = (inst, tf, formula, original_t); k = self._okey(key)
         try: cur = self._astore.get(k); got = self._read_derived(key)
@@ -362,19 +365,41 @@ class SimRecorder:
         if cur is None: return ("INCONSISTENT", "DECISION_MISSING")
         try: d = json.loads(cur[0].decode("ascii") if isinstance(cur[0], bytes) else cur[0])
         except Exception: return ("INCONSISTENT", "DECISION_UNREADABLE")
-        if type(d) is not dict or not isinstance(d.get("op"), str) or not isinstance(d.get("cd"), str) or d.get("st") not in ("R", "K", "C", "X"): return ("INCONSISTENT", "DECISION_MALFORMED")
+        if type(d) is not dict or type(d.get("op")) is not str or type(d.get("cd")) is not str or d.get("st") not in ("R", "K", "C", "X"): return ("INCONSISTENT", "DECISION_MALFORMED")
         if d["cd"] != self._adigest(got[2]): return ("INCONSISTENT", "DECISION_DIGEST_NOT_THE_DURABLE_CONTENT")
-        if d.get("ct") is not None and d["ct"] != json.loads(json.dumps(got[2], default=repr)): return ("INCONSISTENT", "DECISION_ORIGINAL_CONTENT_NOT_THE_DURABLE_CONTENT")
-        use = k.rsplit("/", 1)[1]; ok = False
+        legacy = "fmt" not in d
+        if not legacy:
+            if d.get("fmt") != self.FMT or type(d.get("fmt")) is not int or type(d.get("ct")) is not list: return ("INCONSISTENT", "DECISION_FORMAT_OR_ORIGINAL_CONTENT_MALFORMED")
+            if self._strict(d["ct"]) != self._strict(json.loads(json.dumps(got[2], default=repr))): return ("INCONSISTENT", "DECISION_ORIGINAL_CONTENT_NOT_THE_DURABLE_CONTENT")
+        elif "ct" in d: return ("INCONSISTENT", "DECISION_FORMAT_MARKER_MISSING_BUT_ORIGINAL_CONTENT_PRESENT")
+        use = k.rsplit("/", 1)[1]
+        if claim_ids is None: return ("INCOMPLETE", "NO_CLAIM_IDS_TO_RECONSTRUCT_THE_OPERATION")
         try:
-            for rk in self._astore.list_prefix("sim-recording/reserve/"):
-                rc = self._astore.get(rk); r = json.loads(rc[0])
-                if type(r) is dict and r.get("st") in (("C",) if d["st"] == "C" else ("R", "C")) and r.get("use") == use and r.get("op") == d["op"]: ok = True; break
-        except Exception as e: return ("INCONSISTENT", "RESERVATIONS_UNREADABLE_" + type(e).__name__)
-        if not ok: return ("INCONSISTENT", "DECISION_OPERATION_NOT_A_COMPLETED_RESERVATION_FOR_THIS_OUTPUT")
+            excl, shared = [], []
+            for aid in claim_ids:
+                ac = self._astore.get(self._akey(aid)); rc = self._astore.get(self._rkey(aid))
+                if ac is None: return ("INCONSISTENT", "CLAIM_MISSING_FOR_A_RECONSTRUCTED_ID")
+                dig = ac[0].decode("ascii") if isinstance(ac[0], bytes) else ac[0]
+                if rc is None: shared.append([aid, dig]); continue
+                r = json.loads(rc[0])
+                if type(r) is not dict or r.get("kind") != "DERIVED" or r.get("use") != use: return ("INCONSISTENT", "OWN_RESERVATION_NOT_A_DERIVED_RESERVATION_FOR_THIS_OUTPUT")
+                excl.append([aid, dig, r])
+            if not excl: return ("INCONSISTENT", "NO_OWN_EXCLUSIVE_RESERVATION_TO_RECONSTRUCT_FROM")
+            own = hashlib.sha256(json.dumps([sorted([a, g] for a, g, _ in excl), sorted(shared)], sort_keys=True).encode("utf-8")).hexdigest()
+            if any(r.get("op") != own for _, _, r in excl): return ("INCONSISTENT", "OWN_RESERVATION_OPERATION_NOT_THE_RECONSTRUCTED_ONE")
+            if d["op"] != own:      # another grant set decided/completed this output: a VALID shared completion needs a COMPLETED DERIVED reservation of that operation for this output whose claim carries the same content digest
+                ok = False
+                for rk in self._astore.list_prefix("sim-recording/reserve/"):
+                    r = json.loads(self._astore.get(rk)[0]); h = rk.rsplit("/", 1)[1]
+                    if type(r) is dict and r.get("op") == d["op"] and r.get("use") == use and r.get("kind") == "DERIVED" and r.get("st") == "C":
+                        a = self._astore.get("sim-recording/audit/" + h)
+                        if a is not None and (a[0].decode("ascii") if isinstance(a[0], bytes) else a[0]) == d["cd"]: ok = True; break
+                if not ok: return ("INCONSISTENT", "DECISION_OPERATION_NOT_THE_OWN_NOR_A_COMPLETED_SHARED_ONE")
+            elif d["st"] == "C" and any(r.get("st") != "C" for _, _, r in excl): return ("INCONSISTENT", "DECISION_SETTLED_BUT_OWN_RESERVATION_NOT")
+        except Exception as e: return ("INCONSISTENT", "RECONSTRUCTION_UNREADABLE_" + type(e).__name__)
         if d["st"] in ("R", "K"): return ("INCOMPLETE", "DECISION_" + d["st"] + "_OUTPUT_COMPLETE")
         if d["st"] == "X": return ("INCONSISTENT", "DECISION_RELEASED_BUT_OUTPUT_DURABLE")
-        return ("VERIFIED", "")
+        return ("VERIFIED", "HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT" if legacy else "")
     def read_derived(self, inst, tf, formula, original_t):
         """R87 PURE READ of the durable derived record for (instrument, timeframe, formula, original time): (value, wall, content) or None; no cache write, no approval, no claim, no evaluation"""
         return self._read_derived((inst, tf, formula, original_t))

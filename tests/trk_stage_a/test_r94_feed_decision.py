@@ -17,7 +17,7 @@ def edit(f, how):
 CASES = {"missing": "INCONSISTENT", "unreadable": "INCONSISTENT", "b2_op": "INCONSISTENT", "st_R": "INCOMPLETE", "st_K": "INCOMPLETE", "cd_zero": "INCONSISTENT"}
 class Relation(unittest.TestCase):
     def test_1_the_unaltered_world_is_verified_with_a_C_decision_whose_operation_completed_a_reservation(self):
-        f = M.done(); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED"); self.assertEqual(f.rec.read_decision("XAUUSD", "H1", f.plan()["identities"]["recording"], f.cfg["save"][0]), ("VERIFIED", ""))
+        f = M.done(); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED"); self.assertEqual(f.rec.read_decision("XAUUSD", "H1", f.plan()["identities"]["recording"], f.cfg["save"][0], claim_ids=f.plan()["identities"]["audit"]), ("VERIFIED", ""))
     def test_2_each_of_the_six_decision_alterations_is_typed_and_never_complete_verified_with_no_mutation(self):
         for how, want in CASES.items():
             f = M.done(); edit(f, how); before = copy.deepcopy(f.images()); r = f.read()

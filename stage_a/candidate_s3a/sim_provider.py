@@ -94,6 +94,8 @@ class StrictProvider:
         seq, head = self.ledger.head()
         if (seq, head) != (self.anchor.seq, self.anchor.head): _held("HEAD_DIFFERS_FROM_THE_CARRIED_ANCHOR", seq)
         o = self.ledger.resolve((fid, ver), (ev.forecast_ts, ev.instrument_id, ev.target_horizon_id))
+        pv = o.get("version")
+        if not (type(pv) is type(ver) is type(self.anchor.version) and pv == ver == self.anchor.version and tuple(o["feature"]) == (fid, ver)): _held("PUBLICATION_VERSION_NOT_THE_FEATURE_AND_ANCHOR_VERSION", pv)      # R95: the PUBLICATION's own version must agree exactly (type and value) with the requested feature version AND the carried anchor, on the first call and on every retry (R94 let a publication versioned OTHER_VERSION answer a feature/anchor of 1)
         if o["clock_domain"] != self.anchor.clock_domain: _held("CLOCK_DOMAIN_INCOMPATIBLE", o["clock_domain"])
         if not (_int(o["prediction_ts"]) and _int(o["available_at"]) and all(_int(x) for x in o["train_window"])): _held("TIME_NOT_AN_EXACT_INT", o["feature"])
         if not o["prediction_ts"] <= o["available_at"]: _held("PREDICTION_AFTER_ITS_AVAILABILITY", o["feature"])
