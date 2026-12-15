@@ -157,7 +157,13 @@ class Feed:
                                  output_bytes=ob, upstream_feature_ref=FM.derive_feature_ref(fwb), window_ref=FM.derive_window_ref(ident["FW"], fwb), eligible_from=fwb.entry.event_time + 1)
         self.issued = FM.SimPredictiveIssuer(self.issuer_store).issue(pr, rebind=mlb, fw_binding=fwb); self.fw_ml_edge = self._ml_h1()
     def report(self):
-        fs, ident = self._fw_ids()
+        fs, ident = self._fw_ids(); rd = self.read(); fin = rd["fields"]["finals"]      # R88: a report of an ALREADY COMPLETE world is built from the STORED evidence when this process holds no in-memory result
+        if not hasattr(self, "out"): self.out = {"FW": fs.outcome_for(ident["FW"]), "ML": types.SimpleNamespace(bindings=[fs.outcome_for(ident["ML"])])}
+        if not hasattr(self, "status"): self.status = {}
+        if not hasattr(self, "rec_result"): self.rec_result = tuple(rd["fields"]["recorded"])
+        if not hasattr(self, "issued"): self.issued = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", "ret-r86")
+        if not hasattr(self, "fw_ml_edge"): self.fw_ml_edge = self._ml_h1()
+        if not hasattr(self, "v"): self.v = fin["ML"]["value"]
         rep = {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": _h(json.dumps(sorted((k, _h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())},
                "status": self.status, "value": self.v, "values": self.values, "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
                "finals": sorted("%s|%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id, _h(repr(i).encode())[:12]) for i, _ in fs.outcomes()),
@@ -270,8 +276,8 @@ def _expected_fields(rep):
 
 def main(argv):
     """python -B -m stage_a.candidate_s3a.sim_feed run DIR | reopen DIR | resume DIR OUT AUTH_EPOCH AUTH_DIGEST   (reopen is the PURE read and needs no authority; resume needs the CURRENT authority head supplied on the command line, writes ONLY into OUT and leaves DIR intact, and fails closed (non-zero, no OUT) on partial or inconsistent evidence)"""
-    if len(argv) < 3 or argv[1] not in ("run", "reopen", "resume") or (argv[1] == "resume" and len(argv) != 6) or (argv[1] != "resume" and len(argv) != 3): print(main.__doc__); return 2
-    cmd, d = argv[1], argv[2]
+    if len(argv) < 3 or argv[1] not in ("run", "reopen", "resume") or (argv[1] == "resume" and len(argv) not in (6, 7)) or (argv[1] == "reopen" and len(argv) not in (3, 4)) or (argv[1] == "run" and len(argv) != 3): print(main.__doc__); return 2
+    cmd, d = argv[1], argv[2]; trusted = (argv[3] if cmd == "reopen" and len(argv) == 4 else argv[6] if cmd == "resume" and len(argv) == 7 else None)      # R88: an OPTIONAL independently held witness hash (from the previous process's stdout); a directory never certifies itself when one is given
     if cmd == "run":
         f = Feed.new(); f.run(stages=f.cut); wit = f.cut("final"); rep = f.report(); os.makedirs(d, exist_ok=True)
         json.dump(dump_images(f.images()), open(os.path.join(d, "images.json"), "w")); json.dump(witness_json(wit), open(os.path.join(d, "witness.json"), "w")); rd = f.read()
@@ -280,7 +286,11 @@ def main(argv):
             cd = os.path.join(d, "cut_" + label); os.makedirs(cd, exist_ok=True); json.dump(dump_images(img_), open(os.path.join(cd, "images.json"), "w")); json.dump(witness_json(w_), open(os.path.join(cd, "witness.json"), "w"))
             json.dump({"namespace": NS, "roles": list(ROLES), "witness_hash": w_.witness_hash, "report": None, "read": None}, open(os.path.join(cd, "expected.json"), "w"), indent=1, sort_keys=True)
         print(json.dumps(rep, sort_keys=True)); return 0
-    exp = json.load(open(os.path.join(d, "expected.json"))); images = load_images(json.load(open(os.path.join(d, "images.json")))); wit = witness_load(json.load(open(os.path.join(d, "witness.json"))))
+    try: exp = json.load(open(os.path.join(d, "expected.json"))); images = load_images(json.load(open(os.path.join(d, "images.json")))); wit = witness_load(json.load(open(os.path.join(d, "witness.json"))))
+    except (OSError, ValueError, KeyError, TypeError) as e: print(json.dumps({"opened": False, "code": "SIM_FEED_GENERATION_INCOMPLETE_HELD", "detail": type(e).__name__})); return 1      # a partial/garbled generation is a typed hold, never a traceback
+    if trusted is not None and trusted != exp["witness_hash"]: print(json.dumps({"opened": False, "code": "CAND_OPEN_TRUSTED_ANCHOR_DIFFERS_HELD"})); return 1
+    if cmd == "resume" and os.path.exists(argv[3]) and os.listdir(argv[3]): print(json.dumps({"resumed": False, "code": "SIM_FEED_OUT_EXISTS_HELD"})); return 1      # no overwrite, no partial-generation reuse
+    src_images = copy.deepcopy(images)
     ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
     f = ow.world; before = copy.deepcopy(f.images())
     if cmd == "reopen":
@@ -288,5 +298,12 @@ def main(argv):
         print(json.dumps({"opened": ow.mode, "witness_hash": ow.witness_hash, "read_status": rd["status"], "problems": rd["problems"], "missing": rd["missing"], "images_byte_identical_after_read": unchanged, "roles": {n: len(i) for n, i in sorted(f.images().items())}}, sort_keys=True)); return 0 if (unchanged and rd["status"] != "CORRUPT" and (exp["read"] is None or rd["status"] == "COMPLETE_VERIFIED")) else 1
     try: ev = AU.AuthorityEvidence(int(argv[4]), argv[5]); calls = f.resume(ev)
     except Refusal as e: print(json.dumps({"resumed": False, "code": e.code})); return 1
-    os.makedirs(argv[3], exist_ok=True); json.dump(dump_images(f.images()), open(os.path.join(argv[3], "images.json"), "w")); rd = f.read(); print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"]}, sort_keys=True)); return 0 if rd["status"] == "COMPLETE_VERIFIED" else 1
+    rd = f.read()
+    if rd["status"] != "COMPLETE_VERIFIED": print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"], "written": False})); return 1
+    out = argv[3]; os.makedirs(out, exist_ok=True); gen = (exp.get("generation") or 0) + 1
+    nw = f.witness("W-resume-%d-%s" % (gen, wit.witness_hash[:8]), prior=wit, prior_bytes=src_images)      # the NEW generation is witnessed and CHAINED to its source witness
+    files = {"images.json": json.dumps(dump_images(f.images())), "witness.json": json.dumps(witness_json(nw)), "expected.json": json.dumps({"namespace": NS, "roles": list(ROLES), "witness_hash": nw.witness_hash, "report": f.report(), "read": rd, "generation": gen, "source_witness_hash": wit.witness_hash, "source_images_sha256": {n: _h(json.dumps(sorted((k, _h(v)) for k, v in im.items())).encode()) for n, im in sorted(src_images.items())}}, indent=1, sort_keys=True)}
+    for name in ("images.json", "witness.json", "expected.json"):      # expected.json LAST: its presence is the commit marker; each file lands atomically (tmp + replace), so a crash leaves NO coherent generation
+        tmp = os.path.join(out, name + ".tmp"); open(tmp, "w").write(files[name]); os.replace(tmp, os.path.join(out, name))
+    print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"], "witness_hash": nw.witness_hash, "generation": gen}, sort_keys=True)); return 0
 if __name__ == "__main__": sys.exit(main(sys.argv))
