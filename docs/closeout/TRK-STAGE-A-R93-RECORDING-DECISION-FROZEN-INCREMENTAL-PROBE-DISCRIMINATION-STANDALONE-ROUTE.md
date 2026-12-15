@@ -60,3 +60,8 @@ Scope: draft #413 over R92 `e045ae60`, stacked on #409/#408; #407 and R91 `86bcb
 - Test hygiene: the six `test_r93_*` files and `r93_proc.py` hold no constant-condition branch and no sub-test construct (grep clean).
 - Self-review (ten lenses, YES unless stated): software architecture, distributed systems (two-process FileObjectStore, crash cuts, CAS), data lineage, quant research (probe discrimination; NO promotion), ML engineering (standalone route), market data (time isolation, retained), rights/compliance (decision table, nothing adopted), governance currentness (records rolled, no gate), adversarial, falsification (removal controls, survivors listed). NA: none.
 - **Genuine blocker (once):** the K-state recovery decision (§1 S2, §2). Recommendation: the Manager chooses a recovery owner, a lease or a roll-forward authority; until then an owner that never retries leaves competing different-value writers CONTENDED, which is the safe direction (no overwrite). Owner: Manager.
+
+## 7. R94 corrections (dated 16 December 2026, Sydney; §§0–6 above are preserved unchanged)
+- **§3 omitted a change.** The R93 edit to `tests/trk_stage_a/test_r90_matrix.py` (the decision key is shared by design, so the disjointness assertion excludes `sim-recording/decision/`) was not listed in §3; it is an intentional change to an earlier assertion, named here.
+- **§6 file count.** The row receipt covers **211** files, not 212 (recounted from the receipt's `files` list; R94 reports 217 after adding the six `test_r94_*` files).
+- **§6 receipt date.** The row receipt carries `date` 2026-12-14, but the JUnit it binds was produced on 2026-12-15 (Sydney). The R94 receipt carries the JUnit's own Sydney date (2026-12-15); the R93 receipt keeps its recorded value as history.
