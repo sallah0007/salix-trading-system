@@ -50,4 +50,13 @@ class Records(unittest.TestCase):
             except Exception as e: r = type(e).__name__
             self.assertNotEqual(r, "INVALID")      # without the guard the missing request is not typed INVALID (R93: VERIFIED, then KeyError on replay)
         finally: S.SimMlStandalone._shape = saved
+class ColdImportBarrier(unittest.TestCase):
+    """R94: the standalone route's cold-import independence from FW-only infrastructure is NOT achieved and is NAMED, not claimed. In a fresh interpreter with `stage_a.fw.lanes` or `stage_a.fw.receiver` unimportable BEFORE startup the import fails inside PRODUCTION modules (`stage_a/ml/receiver.py:11` -> fw.lanes via ml/consumer_path.py; `stage_a/tracker/composition.py:16` -> fw.receiver via sim_assembly), not inside this candidate. Packaging that removes these edges changes production modules and is a Manager/Parent decision. These tests pin the CURRENT truth so a later packaging change must flip them."""
+    SCRIPT = "import sys, importlib.abc\nsys.path.insert(0, '.')\nBLOCK = set(sys.argv[1:])\nclass B(importlib.abc.MetaPathFinder):\n    def find_spec(self, name, path, target=None):\n        if name in BLOCK: raise ImportError('BLOCKED_FW_ONLY:' + name)\nsys.meta_path.insert(0, B())\ntry:\n    import stage_a.candidate_s3a.sim_ml_standalone\n    print('IMPORT_OK')\nexcept ImportError as e: print('IMPORT_FAILED', e)\n"
+    def run_cold(self, *block):
+        import subprocess, sys
+        return subprocess.run([sys.executable, "-B", "-I", "-c", self.SCRIPT.replace("sys.path.insert(0, '.')", "sys.path.insert(0, %r)" % __import__("os").getcwd()), *block], capture_output=True, text=True, cwd=__import__("os").getcwd()).stdout.strip()
+    def test_8_control_imports_when_nothing_is_blocked(self): self.assertEqual(self.run_cold(), "IMPORT_OK")
+    def test_9_the_barrier_fw_lanes_and_fw_receiver_each_still_break_the_cold_import(self):
+        self.assertEqual(self.run_cold("stage_a.fw.lanes"), "IMPORT_FAILED BLOCKED_FW_ONLY:stage_a.fw.lanes"); self.assertEqual(self.run_cold("stage_a.fw.receiver"), "IMPORT_FAILED BLOCKED_FW_ONLY:stage_a.fw.receiver")
 if __name__ == "__main__": unittest.main()
