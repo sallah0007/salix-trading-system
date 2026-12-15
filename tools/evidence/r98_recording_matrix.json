@@ -1,0 +1,4194 @@
+{
+ "cases": [
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "before"
+   ],
+   "durable": false,
+   "effective": null,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": null,
+   "mode": "before",
+   "n": 1,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "after"
+   ],
+   "durable": true,
+   "effective": 1,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 1,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 1,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 1,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 2,
+   "cut_hit": [
+    2,
+    "before"
+   ],
+   "durable": false,
+   "effective": 1,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 2,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 2,
+   "cut_hit": [
+    2,
+    "after"
+   ],
+   "durable": true,
+   "effective": 2,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 2,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 3,
+   "cut_hit": [
+    2,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 3,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 2,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 3,
+   "cut_hit": [
+    3,
+    "before"
+   ],
+   "durable": false,
+   "effective": 2,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 3,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 3,
+   "cut_hit": [
+    3,
+    "after"
+   ],
+   "durable": true,
+   "effective": 3,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 3,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 5,
+   "cut_hit": [
+    3,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 5,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 3,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 4,
+   "cut_hit": [
+    4,
+    "before"
+   ],
+   "durable": false,
+   "effective": 3,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 4,
+   "step_results": [
+    "EXIT",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 0,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 4,
+   "cut_hit": [
+    4,
+    "after"
+   ],
+   "durable": true,
+   "effective": 4,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 4,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 0,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "X",
+     "X",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    4,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 4,
+   "step_results": [
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 0,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 5,
+   "cut_hit": [
+    5,
+    "before"
+   ],
+   "durable": false,
+   "effective": 4,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 5,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 1,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 5,
+   "cut_hit": [
+    5,
+    "after"
+   ],
+   "durable": true,
+   "effective": 5,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 5,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 1,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "X",
+     "X",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    5,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 5,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 1,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    6,
+    "before"
+   ],
+   "durable": false,
+   "effective": 5,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 6,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 2,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    6,
+    "after"
+   ],
+   "durable": true,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 6,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 2,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    6,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 6,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 2,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    7,
+    "before"
+   ],
+   "durable": false,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 7,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    7,
+    "after"
+   ],
+   "durable": true,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 7,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    7,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 7,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 8,
+   "cut_hit": [
+    8,
+    "before"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 8,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 8,
+   "cut_hit": [
+    8,
+    "after"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": false,
+   "mode": "after",
+   "n": 8,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 8,
+   "cut_hit": [
+    8,
+    "lost"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": false,
+   "mode": "lost",
+   "n": 8,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 9,
+   "cut_hit": [
+    9,
+    "before"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": false,
+   "mode": "before",
+   "n": 9,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 9,
+   "cut_hit": [
+    9,
+    "after"
+   ],
+   "durable": true,
+   "effective": 8,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 9,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 9,
+   "cut_hit": [
+    9,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 8,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 9,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 10,
+   "cut_hit": [
+    10,
+    "before"
+   ],
+   "durable": false,
+   "effective": 8,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 10,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 10,
+   "cut_hit": [
+    10,
+    "after"
+   ],
+   "durable": true,
+   "effective": 9,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 10,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    10,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 10,
+   "step_results": [
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 11,
+   "cut_hit": [
+    11,
+    "before"
+   ],
+   "durable": false,
+   "effective": 9,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 11,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 11,
+   "cut_hit": [
+    11,
+    "after"
+   ],
+   "durable": true,
+   "effective": 10,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 11,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    11,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 11,
+   "step_results": [
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "before"
+   ],
+   "durable": false,
+   "effective": 10,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 12,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "after"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 12,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "A",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 12,
+   "step_results": [
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "before"
+   ],
+   "durable": false,
+   "effective": null,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": null,
+   "mode": "before",
+   "n": 1,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "after"
+   ],
+   "durable": true,
+   "effective": 1,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 1,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 1,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 1,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 2,
+   "cut_hit": [
+    2,
+    "before"
+   ],
+   "durable": false,
+   "effective": 1,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 2,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 2,
+   "cut_hit": [
+    2,
+    "after"
+   ],
+   "durable": true,
+   "effective": 2,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 2,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 3,
+   "cut_hit": [
+    2,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 3,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 2,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 3,
+   "cut_hit": [
+    3,
+    "before"
+   ],
+   "durable": false,
+   "effective": 2,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 3,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 3,
+   "cut_hit": [
+    3,
+    "after"
+   ],
+   "durable": true,
+   "effective": 3,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 3,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 5,
+   "cut_hit": [
+    3,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 5,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 3,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "R",
+     "R"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "calls": 4,
+   "cut_hit": [
+    4,
+    "before"
+   ],
+   "durable": false,
+   "effective": 3,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     113.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 4,
+   "step_results": [
+    "EXIT",
+    "(113.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(113.0, 20)"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 0,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 4,
+   "cut_hit": [
+    4,
+    "after"
+   ],
+   "durable": true,
+   "effective": 4,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 4,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 0,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "X",
+     "X",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    4,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 4,
+   "step_results": [
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 0,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 5,
+   "cut_hit": [
+    5,
+    "before"
+   ],
+   "durable": false,
+   "effective": 4,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 5,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 1,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 5,
+   "cut_hit": [
+    5,
+    "after"
+   ],
+   "durable": true,
+   "effective": 5,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 5,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 1,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "X",
+     "X",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    5,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 5,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 1,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    6,
+    "before"
+   ],
+   "durable": false,
+   "effective": 5,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 6,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 2,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    6,
+    "after"
+   ],
+   "durable": true,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 6,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 2,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 6,
+   "cut_hit": [
+    6,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 6,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 2,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    7,
+    "before"
+   ],
+   "durable": false,
+   "effective": 6,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 7,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    7,
+    "after"
+   ],
+   "durable": true,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 7,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 7,
+   "cut_hit": [
+    7,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 7,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 8,
+   "cut_hit": [
+    8,
+    "before"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 8,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 8,
+   "cut_hit": [
+    8,
+    "after"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": false,
+   "mode": "after",
+   "n": 8,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 8,
+   "cut_hit": [
+    8,
+    "lost"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": false,
+   "mode": "lost",
+   "n": 8,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R",
+     "X",
+     "X"
+    ],
+    "values": []
+   },
+   "calls": 9,
+   "cut_hit": [
+    9,
+    "before"
+   ],
+   "durable": false,
+   "effective": 7,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED",
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C",
+     "X",
+     "X"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": false,
+   "mode": "before",
+   "n": 9,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 9,
+   "cut_hit": [
+    9,
+    "after"
+   ],
+   "durable": true,
+   "effective": 8,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 9,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 9,
+   "cut_hit": [
+    9,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 8,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 9,
+   "step_results": [
+    "'SIM_RECORDING_STORE_WRITE_FAILED_HELD'",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "R",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 10,
+   "cut_hit": [
+    10,
+    "before"
+   ],
+   "durable": false,
+   "effective": 8,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 10,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 10,
+   "cut_hit": [
+    10,
+    "after"
+   ],
+   "durable": true,
+   "effective": 9,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 10,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    10,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 10,
+   "step_results": [
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "R"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 11,
+   "cut_hit": [
+    11,
+    "before"
+   ],
+   "durable": false,
+   "effective": 9,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 11,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 11,
+   "cut_hit": [
+    11,
+    "after"
+   ],
+   "durable": true,
+   "effective": 10,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 11,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    11,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 11,
+   "step_results": [
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "K"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "before"
+   ],
+   "durable": false,
+   "effective": 10,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 12,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "after"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 12,
+   "step_results": [
+    "EXIT",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  },
+  {
+   "after_step2": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "final": {
+    "claims": 3,
+    "dec": [
+     "C"
+    ],
+    "kinds": [
+     "DERIVED",
+     "DERIVED"
+    ],
+    "res": [
+     "C",
+     "C"
+    ],
+    "values": [
+     993.0
+    ]
+   },
+   "first": "B",
+   "first_exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 12,
+   "step_results": [
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "(993.0, 20)",
+    "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   ]
+  }
+ ],
+ "scenario": "SEQUENTIAL: first writer cut at call n (mode), then the other writer, the first again, the other again; no step overlaps another",
+ "simultaneity_claimed": false
+}
