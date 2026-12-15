@@ -34,7 +34,11 @@ class SimMlStandalone:
         self.gw = w.o["B"][1].gateway; self.fs = self.gw.final_store
         ids = [i for i, _ in self.fs.outcomes()]
         if any(i.consumer_id == "FW" for i in ids) or [i.consumer_id for i in ids] != ["ML"]: raise Refusal("finals", code="SIM_MLSA_WORLD_HAS_A_NON_ML_FINAL_HELD")
-        self.ident = ids[0]; self.mlb = self.gw.outcome(REQ_ML, "ML"); self.entry = self.mlb.entry
+        self.ident = ids[0]; self.mlb = self.gw.outcome(REQ_ML, "ML")
+        if self.mlb is None:      # R95: a COLD-OPENED world (the ML-only Feed's `compose`) holds the final in the durable final store, not in the Gateway's in-memory outcome map: the stored final is the same object the original read
+            self.mlb = self.fs.outcome_for(self.ident); self.mlb = self.mlb.bindings[0] if hasattr(self.mlb, "bindings") else self.mlb
+        if self.mlb is None: raise Refusal(REQ_ML, code="SIM_MLSA_NO_ML_FINAL_HELD")
+        self.entry = self.mlb.entry
         pin = self.fs.pin_of(self.ident); self.h1 = pin[-1].get("H1") if pin and isinstance(pin[-1], dict) else None
         if not isinstance(self.h1, dict) or self.h1.get("GENERATION_AUTHORITY_CLASS") != "ML_STANDALONE": raise Refusal(REQ_ML, code="SIM_MLSA_PINNED_H1_NOT_ML_STANDALONE_HELD")
     @classmethod
