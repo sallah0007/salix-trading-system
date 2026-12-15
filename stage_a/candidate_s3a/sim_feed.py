@@ -448,6 +448,40 @@ def witness_json(w): return {"witness_id": w.witness_id, "namespace": w.namespac
 def witness_load(j): return R.SimWitness(j["witness_id"], j["namespace"], tuple(j["scope"]), j["cut_seq"], j["prior_hash"], tuple((n, tuple(tuple(p) for p in ks)) for n, ks in j["stores"]), tuple(j["views"]), tuple(j["lineage"]))
 SAME = ("value", "values", "status", "fw", "ml", "finals", "finals_full", "op", "recorded", "issuance", "fw_ml_edge", "authority")
 
+
+BASE_KEYS = {"namespace", "roles", "witness_hash", "report", "read"}; RESUME_KEYS = BASE_KEYS | {"generation", "source_witness_hash", "source_images_sha256"}
+GEN_BASE_OFFSET = 0      # R91: a witness that is not a resume witness is generation 0; the generation of a resume witness is DERIVED from its (hash-bound) id, never read from expected.json
+_RESUME_ID = __import__("re").compile(r"\AW-resume-([1-9][0-9]{0,5})-([0-9a-f]{8})\Z")
+_HEX64 = __import__("re").compile(r"\A[0-9a-f]{64}\Z")
+def derived_generation(wit):
+    """-> (generation, problems). The witness id is covered by witness_hash (so by the supplied trusted anchor when one is given); `W-resume-<n>-<first 8 of the prior hash>` must name ITS OWN prior link. Display-only otherwise."""
+    m = _RESUME_ID.match(wit.witness_id)
+    if m is None: return GEN_BASE_OFFSET, ([] if not wit.witness_id.startswith("W-resume") else ["resume_id_malformed"])
+    n = int(m.group(1)); bad = [] if m.group(2) == wit.prior_hash[:8] else ["resume_id_prior_hash_differs"]
+    return GEN_BASE_OFFSET + n, bad
+def verify_expected(exp, wit, world):
+    """-> problems list. Closed field set and exact types of expected.json, the generation DERIVED from the witness chain, the stored prior link against the witness's own prior_hash, source image digests as shape-only DISPLAY fields (the source generation's bytes are not retained, so they cannot be re-verified: stated), and the stored report fields against the REOPENED world."""
+    P = []
+    if type(exp) is not dict: return ["not_an_object"]
+    gen, bad = derived_generation(wit); P += bad
+    allowed = RESUME_KEYS if gen else BASE_KEYS
+    if set(exp) != allowed: P.append("field_set:" + ",".join(sorted(set(exp) ^ allowed))[:120])
+    if type(exp.get("namespace")) is not str or type(exp.get("witness_hash")) is not str or type(exp.get("roles")) is not list: P.append("shape")
+    if gen:
+        g = exp.get("generation")
+        if type(g) is not int or g != gen: P.append("generation_differs_from_the_witness_chain")
+        if exp.get("source_witness_hash") != wit.prior_hash or type(exp.get("source_witness_hash")) is not str: P.append("source_witness_hash_differs_from_the_witness_prior_link")
+        si = exp.get("source_images_sha256")
+        if not (type(si) is dict and sorted(si) == sorted(exp.get("roles") or []) and all(type(v) is str and _HEX64.match(v) for v in si.values())): P.append("source_images_sha256_shape")
+    rep = exp.get("report")
+    if rep is not None:
+        if type(rep) is not dict: P.append("report_shape")
+        else:
+            now = world.report()
+            for k in ("op", "recorded", "issuance", "finals_full", "values", "inputs", "value", "stored_result"):
+                if rep.get(k) != now.get(k): P.append("report." + k)
+    return P
+
 def _expected_fields(rep):
     """the fields the pure read is compared against: values, finals identities and bits, receipts, recording, issuance (status included)"""
     return {"op": rep["op"], "recorded": rep["recorded"], "issuance": rep["issuance"], "finals": rep["finals_full"]}
@@ -470,12 +504,16 @@ def main(argv):
         print(json.dumps(rep, sort_keys=True)); return 0
     try: exp = json.load(open(os.path.join(d, "expected.json"))); images = load_images(json.load(open(os.path.join(d, "images.json")))); wit = witness_load(json.load(open(os.path.join(d, "witness.json"))))
     except (OSError, ValueError, KeyError, TypeError) as e: print(json.dumps({"opened": False, "code": "SIM_FEED_GENERATION_INCOMPLETE_HELD", "detail": type(e).__name__})); return 1      # a partial/garbled generation is a typed hold, never a traceback
+    if not (type(exp) is dict and type(exp.get("witness_hash")) is str and type(exp.get("namespace")) is str and type(exp.get("roles")) is list): print(json.dumps({"opened": False, "code": "SIM_FEED_EXPECTED_RECORD_INVALID_HELD", "problems": ["shape"]})); return 1      # R91: a non-object / mistyped record is a typed hold, never an AttributeError/TypeError
     if trusted is not None and trusted != exp["witness_hash"]: print(json.dumps({"opened": False, "code": "CAND_OPEN_TRUSTED_ANCHOR_DIFFERS_HELD"})); return 1
     if cmd == "resume" and os.path.exists(argv[3]) and os.listdir(argv[3]): print(json.dumps({"resumed": False, "code": "SIM_FEED_OUT_EXISTS_HELD"})); return 1      # no overwrite, no partial-generation reuse
     if cmd == "resume": _hook("after_out_check")
     src_images = copy.deepcopy(images)
-    ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
+    try: ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
+    except Refusal as e: print(json.dumps({"opened": False, "code": e.code})); return 1      # R91: a swapped / foreign witness is a typed hold, nothing written
     f = ow.world; before = copy.deepcopy(f.images())
+    vp = verify_expected(exp, wit, f)
+    if vp: print(json.dumps({"opened": False, "code": "SIM_FEED_EXPECTED_RECORD_INVALID_HELD", "problems": vp[:12]})); return 1      # R91: nothing is written, nothing is resumed
     if cmd == "reopen":
         rd = f.read(expected=None if exp["read"] is None else exp["read"]["fields"] | {"status": exp["read"]["status"]}); unchanged = before == f.images()
         print(json.dumps({"opened": ow.mode, "witness_hash": ow.witness_hash, "read_status": rd["status"], "problems": rd["problems"], "missing": rd["missing"], "images_byte_identical_after_read": unchanged, "roles": {n: len(i) for n, i in sorted(f.images().items())}}, sort_keys=True)); return 0 if (unchanged and rd["status"] not in ("CORRUPT", "INCONSISTENT") and (exp["read"] is None or rd["status"] == "COMPLETE_VERIFIED")) else 1
@@ -483,14 +521,14 @@ def main(argv):
     except Refusal as e: print(json.dumps({"resumed": False, "code": e.code})); return 1
     rd = f.read()
     if rd["status"] != "COMPLETE_VERIFIED": print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"], "written": False})); return 1
-    out = argv[3]; os.makedirs(out, exist_ok=True); gen = (exp.get("generation") or 0) + 1
+    out = argv[3]; os.makedirs(out, exist_ok=True); gen = derived_generation(wit)[0] + 1      # R91: from the verified witness chain, never from the editable record
     _hook("before_claim")
     try: cfd = os.open(os.path.join(out, ".claim"), os.O_CREAT | os.O_EXCL | os.O_WRONLY)      # R89: EXCLUSIVE publication: exactly one process creates the claim; the loser writes NOTHING and gets a typed hold (the check-then-write race of R88 let both succeed and the last writer clobber the first)
     except FileExistsError: print(json.dumps({"resumed": False, "code": "SIM_FEED_OUT_CLAIMED_HELD"})); return 1
     os.write(cfd, ("%d:%s" % (os.getpid(), wit.witness_hash)).encode("ascii")); os.close(cfd)
     _hook("after_claim")      # R90 test seam: a real crash HERE leaves a partial claim
     nw = f.witness("W-resume-%d-%s" % (gen, wit.witness_hash[:8]), prior=wit, prior_bytes=src_images)      # the NEW generation is witnessed and CHAINED to its source witness
-    files = {"images.json": json.dumps(dump_images(f.images())), "witness.json": json.dumps(witness_json(nw)), "expected.json": json.dumps({"namespace": NS, "roles": list(ROLES), "witness_hash": nw.witness_hash, "report": f.report(), "read": rd, "generation": gen, "source_witness_hash": wit.witness_hash, "source_images_sha256": {n: _h(json.dumps(sorted((k, _h(v)) for k, v in im.items())).encode()) for n, im in sorted(src_images.items())}}, indent=1, sort_keys=True)}
+    files = {"images.json": json.dumps(dump_images(f.images())), "witness.json": json.dumps(witness_json(nw)), "expected.json": json.dumps({"namespace": NS, "roles": list(ROLES), "witness_hash": nw.witness_hash, "report": dict(f.report(), historical_status=(exp["report"] or {}).get("status") if exp.get("report") else None, invocation_status=f.report()["status"]), "read": rd, "generation": gen, "source_witness_hash": wit.witness_hash, "source_images_sha256": {n: _h(json.dumps(sorted((k, _h(v)) for k, v in im.items())).encode()) for n, im in sorted(src_images.items())}}, indent=1, sort_keys=True)}
     for name in ("images.json", "witness.json", "expected.json"):      # expected.json LAST: its presence is the commit marker; each file lands atomically (tmp + replace), so a crash leaves NO coherent generation
         tmp = os.path.join(out, name + ".tmp"); open(tmp, "w").write(files[name]); os.replace(tmp, os.path.join(out, name))
     print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"], "witness_hash": nw.witness_hash, "generation": gen}, sort_keys=True)); return 0

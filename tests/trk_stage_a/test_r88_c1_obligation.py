@@ -3,7 +3,7 @@ Reproduced limit (R87 four-route table): a pre-mark interruption recovered with 
 import copy, unittest
 from . import test_r83_c1_preuse as P, test_r85_c1_recompute as M85, test_r86_c1_real_core as R86
 
-ALL = ("durable", "authority", "binding", "applicable", "fresh", "exemption_scope")
+ALL = ("durable", "authority", "binding", "applicable", "fresh", "exemption_scope", "union")      # R91: "union" = the recorded obligation kinds are UNIONED with the Core required coverage BEFORE success
 class Registry:
     """durable obligations written BEFORE exposure; copy() is the restart path (what survived). R89: `live` holds the AFFIRMATIVELY granted authorities (an authority that is not listed is unknown and refuses), every mutation bumps the epoch so a stale restore is detectable from outside"""
     def __init__(self): self.rows = {}; self.revoked = set(); self.exemptions = {}; self.live = set(); self.epoch = 0
@@ -23,8 +23,11 @@ def use(view, key, scope, reg, v, proof, now, checks=ALL, epoch=None):
     if "applicable" in checks and ob["scope"] != scope: return False, "OBLIGATION_NOT_APPLICABLE_TO_SCOPE"
     snap = P.prove(view, key); req = frozenset(view.core.required_coverage(key)) | frozenset(ob["kinds"]) | {"ROWS"}; got = frozenset((view._replay()["health"].get(key) or {}).get("covers") or ())
     ok, why = M85.use_recomputed(view, key, proof, v, factory=lambda c: R86.RealView(R86.rebuilt(c.core), c._covers)) if "fresh" in checks else (True, "SKIPPED")
-    if ok: return True, "OK"
+    if ok and ("union" not in checks or req <= got): return True, "OK"      # R91: success needs the UNION (recorded kinds + Core required + ROWS) covered, not only the Core's own requirement (R88 limit: recorded (ROWS,SEGMENTS) with covers (ROWS,) passed)
     ex = reg.exemptions.get(key); uncovered = req - got
+    if ok:      # the Core proof passed but the recorded obligation names a kind that is NOT covered: only an explicit, current, bounded exemption naming exactly the uncovered kinds can allow it
+        if "exemption_scope" in checks and ex and ex["authority"] in reg.live and ex["authority"] not in reg.revoked and ex["starts"] <= now < ex["expires"] and uncovered and uncovered <= set(ex["kinds"]): return True, "EXEMPT_COVERAGE_ONLY"
+        return False, "RECOMPUTED_PROOF_NOT_OK"
     if "exemption_scope" in checks and ex and ex["authority"] in reg.live and ex["authority"] not in reg.revoked and ex["starts"] <= now < ex["expires"] and why == "RECOMPUTED_PROOF_NOT_OK" and snap.reasons == ("COVERAGE_INCOMPLETE",) and uncovered and uncovered <= set(ex["kinds"]): return True, "EXEMPT_COVERAGE_ONLY"
     return False, why
 
@@ -58,7 +61,7 @@ class T(unittest.TestCase):
         c, view, v, reg = rig(); reg.revoke("AUTH-1"); self.assertTrue(self.go(view, v, reg, checks=without("authority"))[0])
         c, view, v, reg = rig(kinds=("SEGMENTS",)); self.assertTrue(self.go(view, v, reg, checks=without("binding"))[0])
         c, view, v, reg = rig(); self.assertTrue(self.go(view, v, reg, scope="EURUSD", checks=without("applicable"))[0])
-        c, view, v, reg = rig(covers=("SEGMENTS",)); self.assertTrue(self.go(view, v, reg, checks=without("fresh"))[0])
+        c, view, v, reg = rig(covers=("SEGMENTS",)); self.assertFalse(self.go(view, v, reg, checks=without("fresh"))[0]); self.assertTrue(self.go(view, v, reg, checks=tuple(x for x in ALL if x not in ("fresh", "union")))[0])      # R91: "union" is now a SECOND guard for the same case, so removing "fresh" alone no longer lets it through (disclosed redundancy); removing both does
         c, view, v, reg = rig(); self.assertEqual(self.go(view, v, Registry(), checks=without("durable")), (False, "OBLIGATION_NOT_DURABLE"))      # documented: a missing row cannot be allowed by any model path (this control is structural, not a bypass)
     def test_7_the_real_core_cut_before_the_mark_recovered_as_segments_only_is_refused_after_rebuild(self):
         c, view, v, reg = rig(covers=("SEGMENTS",)); p = v.prove(view, "K"); rb = R86.RealView(R86.rebuilt(c), ("SEGMENTS",)); self.assertEqual(self.go(rb, v, reg.copy(), proof=p)[0], False)
@@ -85,4 +88,24 @@ class T(unittest.TestCase):
         self.assertEqual(use(view, "K", "XAUUSD", stale, v, v.prove(view, "K"), 1, epoch=latest), (False, "REGISTRY_STALE_HELD"))      # ... but the epoch supplied from OUTSIDE exposes it
         r1, r2 = reg.copy(), reg.copy().copy(); self.assertEqual([self.go(view, v, r, now=1) for r in (reg, r1, r2)], [self.go(view, v, reg, now=1)] * 3)
         c, view, v, empty = rig(); self.assertEqual(self.go(view, v, Registry()), (False, "OBLIGATION_NOT_DURABLE"))      # interrupted before the obligation was written: nothing is exposed
+if __name__ == "__main__": unittest.main()
+class Union(unittest.TestCase):
+    """R91 item F (C1 DESIGN/TEST ONLY; no runtime trigger, no activation; D3 provisional). Cross the recorded obligation kinds with the covers; the strict expectation is computed from the SET RULE (allowed iff ROWS and every recorded kind are covered), independent of `use`."""
+    KINDS = (("ROWS",), ("ROWS", "SEGMENTS")); COVERS = ((), ("ROWS",), ("SEGMENTS",), ("ROWS", "SEGMENTS"))
+    def test_12_union_of_recorded_obligations_and_core_required_coverage_is_enforced_for_every_kinds_by_covers_cell_and_rows_only_stays_valid(self):
+        seen = {}
+        for kinds in self.KINDS:
+            for covers in self.COVERS:
+                c, view, v, reg = rig(covers=covers, kinds=kinds); got = T().go(view, v, reg)[0]; want = {"ROWS"} | set(kinds) <= set(covers); seen[(kinds, covers)] = got; self.assertEqual(got, want, (kinds, covers))
+        self.assertTrue(seen[(("ROWS",), ("ROWS",))])      # a valid ROWS-only obligation covered by ROWS is preserved
+        self.assertFalse(seen[(("ROWS", "SEGMENTS"), ("ROWS",))])      # the R88 limit: SEGMENTS recorded, ROWS only covered
+    def test_13_the_union_term_is_load_bearing_and_core_required_kinds_join_the_recorded_ones(self):
+        c, view, v, reg = rig(covers=("ROWS",), kinds=("ROWS", "SEGMENTS")); without = tuple(x for x in ALL if x != "union"); self.assertTrue(T().go(view, v, reg, checks=without)[0]); self.assertFalse(T().go(view, v, reg)[0])
+        c, view, v, reg = rig(covers=("ROWS",), kinds=("ROWS",)); c.require_coverage("K", "SEGMENTS"); self.assertFalse(T().go(view, v, reg)[0])      # a Core-required kind the record does not name still binds
+    def test_14_authority_none_or_empty_after_grant_and_record_and_a_true_time_are_refused_and_each_strict_route_is_a_real_failure(self):
+        for auth in (None, ""):
+            c, view, v, reg = rig(); reg.rows["K"]["authority"] = auth; self.assertEqual(T().go(view, v, reg), (False, "OBLIGATION_AUTHORITY_NOT_AFFIRMATIVELY_CURRENT"), auth)
+        c, view, v, reg = T().seg_rig(("ROWS",)); reg.exempt("K", ("SEGMENTS",), "AUTH-X", expires=5); self.assertEqual(T().go(view, v, reg, now=1), (True, "EXEMPT_COVERAGE_ONLY")); self.assertEqual(T().go(view, v, reg, now=True), (True, "EXEMPT_COVERAGE_ONLY"))      # DOCUMENTED: bool is an int in Python (True == 1); the MODEL does not type-check times: a runtime activation would have to (named, not closed)
+        reg.exempt("K", ("SEGMENTS",), "UNRELATED", expires=5); self.assertEqual(T().go(view, v, reg, now=1)[0], False)      # an exemption by an UNKNOWN authority never allows
+        c, view, v, reg = T().seg_rig(("ROWS",)); reg.exempt("K", ("SEGMENTS",), "AUTH-X", expires=5); R86.C24.ver(c, "K", version="1", req="REQUIRED", l2="FAIL", l1="PASS", at=11, age=5); self.assertFalse(T().go(view, v, reg, now=1)[0]); reg.revoke("AUTH-X"); self.assertFalse(T().go(view, v, reg, now=1)[0])
 if __name__ == "__main__": unittest.main()
