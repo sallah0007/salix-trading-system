@@ -164,11 +164,15 @@ class SimFwMlConsume:
     def _prepared(self, reg, dsr): return {"links": sorted([k, v] for k, v in dsr._links.items()), "issues": [self._snap(k, v) for k, v in sorted(reg._issued.items())]}
     def _request(self, row_id, feature_view, calls, accepted):
         return {"row_id": row_id, "view": _d(_canon(feature_view)), "h1_sha": _d(_dump(self.h1ml).decode()), "readback_args": list(calls[0][0]), "readback_digest": calls[0][1], "accepted": list(accepted)}
+    strict_integrated = False      # R98: opt-in (see sim_integrated.StrictIntegrated); default False keeps the older optional demonstrations unchanged and labelled PARTIAL
     require_ancestry_when_strict = False      # R97: opt-in; set True by an integrated strict run. Default False keeps the R92-R96 optional demonstrations unchanged (labelled PARTIAL in the R97 closeout)
     def _ancestry_check(self, ancestry):
         """R92 B: classify the pinned synthetic ancestry graph and require it to match the Feed's configured consumer class. WITHHELD / mismatch is held BEFORE both effects. -> the evidence bound into the durable request, or None when no ancestry source was supplied (the pre-R92 behaviour)."""
         if ancestry is None: return None
         from . import sim_ancestry as AN
+        if callable(ancestry):      # R98: an AUTHORITATIVE source is read afresh at EVERY check (deep copies): a caller's detached copy cannot change it, and its loss is a hold
+            try: ancestry = ancestry()
+            except Exception as e: raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_SOURCE_LOST_HELD") from e
         try: g, pin = ancestry
         except Exception as e: raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_SOURCE_MALFORMED_HELD") from e
         cls, why, ev = AN.classify(g, pin); want = {"ML_STANDALONE": AN.STANDALONE, "ML_FW_AUGMENTED": AN.AUGMENTED}[self.f.cfg["fw_ml"]]
@@ -176,6 +180,9 @@ class SimFwMlConsume:
         wid = {"subject": bytes(self.entry.feature_id).hex(), "version": str(self.entry.feature_version), "dataset": self.mlid.manifest_or_dataset_binding_id, "generation": self._issued().result.generation_id}      # R96: the REQUIRED binding is THIS world's own identity (never the graph's, a self-pin's or a callback's)
         bad = AN.world_problem(g, wid)
         if bad: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_WORLD_HELD:" + bad)
+        if self.strict_integrated:      # R98: strict integrated simulation: evidence for every applicable learned link; an independently carried pin
+            ib = AN.integrated_problems(g, pin)
+            if ib: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_INTEGRATED_HELD:" + ",".join(ib)[:160])
         return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
     def _governed(self, r, ev, readback):
         """R96: a CLAIM of strictness (the attribute) only TIGHTENS the field check (all governed fields required); it never earns the strict status (the type does: fence, `provider_strict`, no downgrade). R92 A: the governed fields of the readback are checked BEFORE any effect (see sim_provider). A strict provider must supply ALL of them; a plain callable only the core five (the R56 relation reads those) but nothing it adds may be wrong or unknown."""
@@ -230,6 +237,9 @@ class SimFwMlConsume:
         except Refusal: raise
         except Exception as e: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_RAISED_BEFORE_ADOPTION_HELD") from e
         if _d(_canon(r)) != req["readback_digest"]: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_CHANGED_BEFORE_ADOPTION_HELD")
+        if "ancestry" in req or getattr(self, "_anc", None) is not None:      # R98: the bound ancestry is re-read at EVERY final read (fresh and prepared runs, before the prepared put and before the commit): no check/use gap
+            cur = self._ancestry_check(getattr(self, "_anc", None))
+            if cur != req.get("ancestry"): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_" + ("REQUIRED_FOR_THE_FROZEN_REQUEST" if cur is None else "CHANGED_BEFORE_ADOPTION") + "_HELD")
     def _commit_body(self, ident, rec):
         ev = self.f.w.auth.evidence(); return {"schema": SCHEMA, "key": ident, "prepared_sha": _d(_canon(rec)), "authority": [ev.epoch, ev.digest]}
     def _recheck(self, dec, accepted_upstream, readback, req, issued, *, strict_authority):

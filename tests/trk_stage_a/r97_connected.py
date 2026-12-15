@@ -19,7 +19,8 @@ class Connected:
     def run(self, provider=True, ancestry=True, **k):
         """the augmented leg over the already-run Feed (Feed.run is the FW leg): a STRICT provider and bound ancestry unless a leg is removed on purpose"""
         self.c.require_ancestry_when_strict = True
-        kw = dict(readback=prov(self.L, self.ver) if provider else None, ancestry=self.graph() if ancestry else None); kw.update(k)
+        anc = ancestry if type(ancestry) is tuple else (self.graph() if ancestry else None)      # R98 (2026-12-16, edited openly): a caller-supplied (graph, pin) is HONOURED (R97 treated any truthy value as a flag and silently substituted its own graph)
+        kw = dict(readback=prov(self.L, self.ver) if provider else None, ancestry=anc); kw.update(k)
         if kw["readback"] is None: del kw["readback"]
         z = go(self.c, **kw); self.record = self.bind(); return z
     def bind(self):

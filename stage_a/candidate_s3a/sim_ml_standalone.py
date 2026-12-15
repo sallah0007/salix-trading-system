@@ -73,8 +73,12 @@ class SimMlStandalone:
         return ev
     # ---- ancestry: passed per call, classified, bound ----
     EXPECTED_KEYS = ("subject", "version", "dataset", "generation")
+    strict_integrated = False      # R98: opt-in strict integrated simulation (set by the integrated entry): every applicable learned link needs evidence and the pin must be independently carried
     def _ancestry(self, ancestry, expected=None):
         if ancestry is None: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD")      # a standalone use is never assumed clean
+        if callable(ancestry):      # R98: an AUTHORITATIVE source is read afresh at every use (deep copies); loss is a hold
+            try: ancestry = ancestry()
+            except Exception as e: raise Refusal("ancestry", code="SIM_MLSA_ANCESTRY_SOURCE_LOST_HELD") from e
         try: g, pin = ancestry
         except Exception as e: raise Refusal("ancestry", code="SIM_MLSA_ANCESTRY_SOURCE_MALFORMED_HELD") from e
         cls, why, ev = AN.classify(g, pin)
@@ -93,6 +97,9 @@ class SimMlStandalone:
         if sub[1] != want["version"] or g.subject != want["subject"]: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_SUBJECT_NOT_THIS_ROW_HELD")
         why = AN.world_problem(g, want)      # R96: bound on the subject's CONTENT closure (see sim_ancestry.world_problem)
         if why: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_" + why + "_HELD")
+        if self.strict_integrated:
+            bad = AN.integrated_problems(g, pin)
+            if bad: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_INTEGRATED_HELD:" + ",".join(bad)[:160])
         return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
     def world_identity(self):
         """the independently derived identity an ancestry must carry for THIS world's row: feature id (hex), feature version, dataset binding id, generation id (R95; the world's own values, not a caller's)"""

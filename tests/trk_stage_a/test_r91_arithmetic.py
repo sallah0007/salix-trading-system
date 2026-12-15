@@ -94,5 +94,5 @@ class Inc(unittest.TestCase):
         import inspect; from stage_a.tracker import stored_values as SV; from stage_a.tracker.materialization import stateful_materializer as SM
         for mod, fn in ((SV, SV.persist_stored_values), (SM, SM.StatefulMaterializer.materialize)): src = inspect.getsource(fn); self.assertEqual(src.count("IncrementalEvaluator("), 1, fn.__name__)
         import stage_a, os, re
-        users = [f for p, _d, fs in os.walk(os.path.dirname(stage_a.__file__)) for f in fs if f.endswith(".py") and "IncrementalEvaluator(" in open(os.path.join(p, f)).read()]; self.assertEqual(sorted(users), ["sim_incremental.py", "stateful_materializer.py", "stored_values.py"])      # the SIM wrapper (opt-in) plus the two shipped callers, each building a fresh instance
+        users = [f for p, _d, fs in os.walk(os.path.dirname(stage_a.__file__)) for f in fs if f.endswith(".py") and "IncrementalEvaluator(" in open(os.path.join(p, f)).read()]; self.assertEqual(sorted(users), ["sim_incremental.py", "sim_numeric.py", "stateful_materializer.py", "stored_values.py"])      # the SIM wrapper (opt-in) plus the two shipped callers, each building a fresh instance
 if __name__ == "__main__": unittest.main()

@@ -1,5 +1,5 @@
 """R92 B (SIM ONLY; CODER_AUTHORED; no real ancestry resolver, completeness witness, policy or authority is appointed, and none is inferred from this fixture). An independently PINNED synthetic ancestry graph (model, generation, issuance, accepted feature, causal parents, FW results) classified for the ML consumer as STANDALONE / FW_AUGMENTED / WITHHELD. Three independent derivations must AGREE or the answer is WITHHELD (fail closed): (1) `closure.derive` on a ClosureRecord built from the graph, (2) a separate reachability ORACLE written here, (3) the pinned digest carried separately (`Pin`). WITHHELD cases: unknown edge class, undeclared FW ancestry, declared-but-absent FW ancestry, cycle, wrong node version, contradictory edges, missing/unresolved edges, a model/generation with NO issuance (a self-asserted id), a generation that is not an ancestor of the subject, unpinned/changed graph. LIMITS: no one is named as the witness that the edge set is the whole union (the source names none); a PASS is a SIM candidate, `qualified` stays False."""
-import hashlib, json
+import copy, hashlib, json
 from ..errors import Refusal
 from ..ml import closure as CL
 STANDALONE, AUGMENTED, WITHHELD = "STANDALONE", "FW_AUGMENTED", "WITHHELD"
@@ -10,9 +10,9 @@ class Graph:
     def digest(self): return hashlib.sha256(json.dumps(self.as_obj(), sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 class Pin:
     """the INDEPENDENT carried expectation: the graph digest, the subject, and the exact node versions. Never derived from the graph being classified."""
-    def __init__(self, digest, subject, versions): self.digest, self.subject, self.versions = digest, subject, dict(versions)
+    def __init__(self, digest, subject, versions, origin="CARRIED"): self.digest, self.subject, self.versions, self.origin = digest, subject, dict(versions), origin      # R98: `origin` CARRIED = supplied from a source OUTSIDE the candidate graph
     @classmethod
-    def of(cls, g): return cls(g.digest(), g.subject, g.versions)
+    def of(cls, g): return cls(g.digest(), g.subject, g.versions, origin="DERIVED_FROM_CANDIDATE")      # R98: a pin made FROM the candidate is never the sole authority of a strict integrated run
 def oracle(g):
     """independent reachability: (ancestors, fw_taint, cycle). child -> parent walk over CONTENT edges only; written separately from closure.derive"""
     par = {}
@@ -119,3 +119,39 @@ def world_problem(g, want):
     for n in dss:
         if n in g.versions and g.versions[n] != want["dataset"]: return "DATASET_VERSION_NOT_THIS_ROW"
     return None
+
+KNOWN_KINDS = ("FEATURE", "GENERATION", "MODEL", "DATASET", "FW_RESULT", "FW_MODEL")
+def integrated_problems(g, pin):
+    """R98 (STRICT INTEGRATED SIMULATION only; the older optional demonstrations and `classify` are unchanged): -> sorted tags (empty = none). Requires (1) an INDEPENDENTLY CARRIED pin (never `Pin.of(candidate)` as the sole authority); (2) every node of a known kind and CONNECTED to the subject (no stray, unknown or disconnected node);
+    (3) EVIDENCE for EVERY applicable content-carrying learned link: each live LEARNED_DERIVED_MODEL_EDGE that reaches the subject needs a live MODEL->GENERATION link for its generation, a supplied issuance for each such (model, generation) pair, and node versions equal to the node values for the generation and each model; (4) `mg` is the subject's OWN producing pair when the subject has a direct producing generation (and absent otherwise).
+    No production issuance field is invented and there is no one-generation rule: chains of any length are accepted when every link is evidenced."""
+    out = set()
+    if type(pin) is not Pin or getattr(pin, "origin", None) != "CARRIED": out.add("PIN_NOT_INDEPENDENTLY_CARRIED")
+    out.update(structure_problems(g))
+    if "EDGE_MALFORMED" in out: return sorted(out)
+    kind = lambda n: g.nodes.get(n, ("", ""))[0]; seen = oracle(g)[0] | {g.subject}; live = lambda e: e[3] is True and e[2] != "ADMINISTRATIVE_NON_CONTENT_EDGE"
+    for n, v in g.nodes.items():
+        if type(v) is not tuple or len(v) != 2 or v[0] not in KNOWN_KINDS: out.add("UNKNOWN_NODE_KIND")
+        elif n not in seen: out.add("DISCONNECTED_NODE")
+    links = {(e[0], e[1]) for e in g.edges if live(e) and e[2] == "MODEL_GENERATION_INPUT_EDGE" and kind(e[0]) == "MODEL" and kind(e[1]) == "GENERATION"}
+    gens_all = {e[0] for e in g.edges if live(e) and e[2] == "LEARNED_DERIVED_MODEL_EDGE" and kind(e[0]) == "GENERATION" and e[1] in seen}
+    for ge in gens_all:
+        pairs = [pr for pr in links if pr[1] == ge]
+        if not pairs: out.add("LEARNED_LINK_HAS_NO_MODEL_LINK")
+        if g.versions.get(ge) is None or g.versions.get(ge) != g.nodes[ge][1]: out.add("LEARNED_LINK_VERSION_MISSING_OR_DIFFERENT")
+        for pr in pairs:
+            if pr not in g.issuances: out.add("LEARNED_LINK_NO_ISSUANCE")
+            if g.versions.get(pr[0]) is None or g.versions.get(pr[0]) != g.nodes[pr[0]][1]: out.add("LEARNED_LINK_VERSION_MISSING_OR_DIFFERENT")
+    own = {e[0] for e in g.edges if live(e) and e[1] == g.subject and e[2] == "LEARNED_DERIVED_MODEL_EDGE" and kind(e[0]) == "GENERATION"}
+    if own and (g.mg is None or g.mg[1] not in own): out.add("MG_NOT_THE_SUBJECTS_PRODUCING_PAIR")
+    if not own and g.mg is not None: out.add("MG_WITHOUT_A_DIRECT_PRODUCING_GENERATION")
+    if not gens_all and g.issuances: out.add("ISSUANCE_WITHOUT_A_LEARNED_LINK")
+    return sorted(out)
+class AuthoritativeSource:
+    """R98: an SIM evidence store holding the ancestry (graph, pin); `get()` returns DEEP COPIES (a caller that mutates a returned copy changes nothing: a harmless detached mutation) and raises when the authoritative evidence is lost (a hold). `replace`/`drop` are the test seams for a swap/loss."""
+    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin))
+    def get(self):
+        if self._v is None: raise LookupError("authoritative ancestry evidence lost")
+        return copy.deepcopy(self._v)
+    def replace(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin))
+    def drop(self): self._v = None
