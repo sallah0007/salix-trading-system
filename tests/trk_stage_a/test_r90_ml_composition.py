@@ -65,4 +65,28 @@ class Triples(unittest.TestCase):
         for k in ("ABB", "BAA"):
             bl, wrote = self.run_triple(k[0], k[1], k[2], bound=False); self.assertEqual((bl, wrote), ((), True), k)      # REPRODUCED: false pass of the legacy relation (kept as the characterisation, never strict evidence)
         c = Conn(); c.issue(); self.assertFalse(c.adapter().upstream_relation("ml", c.aug, RB(), as_of=c.asof())["accepted_basis_bound"])
+class Time(unittest.TestCase):
+    """R90 item C. BASELINE (R89 code): Conn(ml_as_of=t, fw_as_of=t) + issue(eligible_from=t) + resolve(as_of=t) succeeded at 60, 61 and 1000 with the Gateway window fence still 60 (three caller echoes agreed). Now: source fence (Gateway-issued binding), forecast time, FW event/availability and eligibility are separate; a forecast time different from the fence needs an independently pinned decision record."""
+    def conn(self, t):
+        c = Conn(ml_as_of=t, fw_as_of=t); c.issue(forecast_time=t, eligible_from=t); return c
+    def test_10_joint_shift_without_evidence_is_held_at_61_and_1000_and_equal_to_the_fence_passes(self):
+        for t in (61, 1000): c = self.conn(t); self.assertEqual((c.mlb.fence, code(c.adapter().resolve, "ml", c.aug, as_of=t)), (60, "SIM_AUG_FORECAST_TIME_NOT_INDEPENDENTLY_PINNED_HELD"), t)
+        c = self.conn(60); self.assertTrue(c.adapter().resolve("ml", c.aug, as_of=60).usable_for_simulation)      # equal to the Gateway fence: that IS the independent pin
+    def test_11_legitimate_different_times_need_an_exact_record_and_any_mismatch_holds(self):
+        for t in (61, 1000):
+            c = self.conn(t); fd = X.SimForecastDecisions(c.store.__class__()); a = lambda: X.SimAugmentedAdapter(c.desk, c.od, c.gw, X.SimPredictiveIssuer(c.store), fd)
+            self.assertEqual(code(a().resolve, "ml", c.aug, as_of=t), "SIM_AUG_FORECAST_TIME_NOT_INDEPENDENTLY_PINNED_HELD")      # no record yet
+            fd.record("ml-a", c.mlb, t); self.assertTrue(a().resolve("ml", c.aug, as_of=t).usable_for_simulation)
+            self.assertEqual(code(fd.record, "ml-a", c.mlb, t + 1), "SIM_AUG_FORECAST_DECISION_ALREADY_RECORDED_DIFFERENTLY_HELD")      # first writer wins
+    def test_12_a_record_for_another_time_binding_or_request_and_a_time_before_the_fence_hold(self):
+        c = self.conn(61); st = c.store.__class__(); fd = X.SimForecastDecisions(st); a = lambda: X.SimAugmentedAdapter(c.desk, c.od, c.gw, X.SimPredictiveIssuer(c.store), fd)
+        fd.record("ml-a", c.mlb, 62); self.assertEqual(code(a().resolve, "ml", c.aug, as_of=61), "SIM_AUG_FORECAST_TIME_NOT_INDEPENDENTLY_PINNED_HELD")      # record names 62, issuance and pins say 61
+        c2 = self.conn(61); fd2 = X.SimForecastDecisions(c2.store.__class__()); fd2._st.put_if_absent(fd2._key("ml-a"), fd.lookup("ml-a") and __import__("json").dumps(dict(fd.lookup("ml-a"), forecast_time=61, binding_digest="0" * 64), sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(code(X.SimAugmentedAdapter(c2.desk, c2.od, c2.gw, X.SimPredictiveIssuer(c2.store), fd2).resolve, "ml", c2.aug, as_of=61), "SIM_AUG_FORECAST_TIME_NOT_INDEPENDENTLY_PINNED_HELD")      # another binding's digest
+        for t in (59, 30):
+            c3 = Conn(ml_as_of=t, fw_as_of=t); c3.issue(forecast_time=t, eligible_from=33); fd3 = X.SimForecastDecisions(c3.store.__class__()); fd3.record("ml-a", c3.mlb, t)
+            self.assertEqual(code(X.SimAugmentedAdapter(c3.desk, c3.od, c3.gw, X.SimPredictiveIssuer(c3.store), fd3).resolve, "ml", c3.aug, as_of=40), "SIM_AUG_FORECAST_BEFORE_THE_SOURCE_FENCE_HELD", t)      # a record never licenses a forecast before the knowledge fence
+    def test_13_source_fence_event_availability_forecast_and_eligibility_are_distinct_quantities(self):
+        c = Conn(); self.assertEqual((c.mlb.fence, c.fwb.entry.event_time, c.fwb.entry.available_asof, c.h1ml["ELIGIBILITY_AS_OF_T"]), (60, 31, 22, 60)); self.assertEqual(len({c.mlb.fence, c.fwb.entry.event_time, c.fwb.entry.available_asof}), 3)
+        c.issue(eligible_from=33); self.assertTrue(c.adapter().resolve("ml", c.aug, as_of=33).usable_for_simulation); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=32), "SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD")      # eligibility 33 vs as_of 32: not the fence, not the forecast time
 if __name__ == "__main__": unittest.main()

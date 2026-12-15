@@ -28,6 +28,7 @@ def rig(structural="pass", cls=AUGCLS, associate=True, ml_as_of=100):
     p, c = {"pass": (pkg(), ctx()), "undetermined": (pkg(), ctx(authorized_segments=None)), "withheld": (pkg(series_id=None), ctx())}[structural]
     out = od.request("fw-req", p, c, identity=fw)
     ml = FI("ML", "MM1", "XAUUSD", "W2"); h = A.mlh1(GENERATION_AUTHORITY_CLASS=cls, ELIGIBILITY_AS_OF_T=ml_as_of); bd = gw.resolve_window("ml-rq", ml, _entry(), I, I, 3, 10, _health(), consumer_h1=h)
+    gw._fd = X.SimForecastDecisions(InMemoryObjectStore()); gw._fd.record("ml-rq", bd, ml_as_of)      # R90: explicit SIM decision record, written once, bound to the issued binding
     desk = AugmentedDesk(gw, g, od); ret = FWReturnRecord("ret1", "fw-req", "fw", ("EVIDENCE", "LINEAGE"), ref); aug = R2.AugmentedInput(ref, ref, ref, ref, bd, ref, ref, ref)
     desk.record_fw_return(ret); desk.rebind(g["ml"], aug, A.Q, return_id="ret1")
     if associate: desk.associate("ml", TypedH1(h), ml)
@@ -41,7 +42,7 @@ FWB, FWID = [None], [None]
 def issued(iss, gw, ret, aug, **k):
     FWB[0] = gw.outcome("fw-req", "FW"); FWID[0] = gw.final_store.identity_of("FW", "fw-req")
     return iss.issue(result(ret, aug, **k), rebind=aug.gateway_rebind, fw_binding=FWB[0])
-def adapter(gw, desk, iss): return X.SimAugmentedAdapter(desk, desk._od, gw, iss)
+def adapter(gw, desk, iss): return X.SimAugmentedAdapter(desk, desk._od, gw, iss, getattr(gw, "_fd", None))      # R90: this fixture world has a fence (10) different from its forecast time, so its explicit decision record travels on the gateway object
 AS_OF = 12
 
 class Bridge(unittest.TestCase):

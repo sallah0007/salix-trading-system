@@ -40,9 +40,9 @@ class Causal(unittest.TestCase):
         c = C.Conn(); ft = c.h1ml["ELIGIBILITY_AS_OF_T"]; c.issue(eligible_from=ft); self.assertTrue(c.adapter().resolve("ml", c.aug, as_of=ft).usable_for_simulation)
         c = C.Conn(); c.issue(eligible_from=ft + 1); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=ft + 1), "SIM_AUG_PREDICTIVE_AFTER_THE_ML_FORECAST_TIME_HELD")
     def test_8_the_fw_event_and_its_availability_must_be_knowable_at_the_forecast_time(self):
-        c = C.Conn(ml_as_of=30, fw_as_of=30); c.issue(eligible_from=32); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=40), "SIM_AUG_FW_EVENT_AFTER_THE_ML_FORECAST_TIME_HELD")      # FW event 31 > 30
-        c = C.Conn(ml_as_of=31, fw_as_of=31); c.issue(eligible_from=31)
-        self.assertTrue(c.fwb.entry.available_asof <= 31); self.assertTrue(c.adapter().resolve("ml", c.aug, as_of=31).usable_for_simulation)
+        c = C.Conn(ml_as_of=30, fw_as_of=30); c.issue(eligible_from=32); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=40), "SIM_AUG_FORECAST_BEFORE_THE_SOURCE_FENCE_HELD")      # R90: FW event 31 > forecast 30, and the forecast also precedes the Gateway-issued source fence 60: the fence hold subsumes (the event check stays as defence in depth; it is unreachable in this world because the Gateway fence is never before the event)
+        c = C.Conn(ml_as_of=31, fw_as_of=31); c.issue(eligible_from=31); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=31), "SIM_AUG_FORECAST_BEFORE_THE_SOURCE_FENCE_HELD")      # R88 positive at 31 withdrawn: a forecast time before the issued fence is never knowable, with or without a decision record
+        self.assertTrue(c.fwb.entry.available_asof <= 31)
     def test_9_a_non_integer_forecast_time_is_typed_and_held(self):
         for bad in (None, "60", True, 60.0):
             try: c = C.Conn(ml_as_of=bad)

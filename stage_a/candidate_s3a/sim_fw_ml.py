@@ -99,10 +99,31 @@ class AugmentedEvidence:
     issuance_id: str = ""; usable_for_simulation: bool = True
     qualified: bool = False          # NEVER set here: forecast / ML_STANDALONE qualification stay held
 
+class SimForecastDecisions:
+    """R90 SYNTHETIC independent forecast-time decision records (their OWN durable role, put-if-absent, one per ML request). A forecast time that differs from the Gateway-issued binding fence is legitimate ONLY with such a record bound to the exact request, the exact issued binding content, the fence and the time; the record is written BEFORE strict use and carries no authority beyond that binding. Never inferred from a caller echo; unknown holds"""
+    def __init__(self, store):
+        if store is None or not callable(getattr(store, "get", None)) or not callable(getattr(store, "put_if_absent", None)): raise Refusal("decisions", code="SIM_AUG_FORECAST_DECISION_STORE_MISSING_HELD")
+        self._st = store
+    @staticmethod
+    def _key(request_id): return "SIMULATION/forecast-decision/" + hashlib.sha256(str(request_id).encode()).hexdigest()
+    def record(self, request_id, ml_binding, forecast_time):
+        if not (_s(request_id) and isinstance(ml_binding, Binding) and type(forecast_time) is int and not isinstance(forecast_time, bool) and forecast_time >= 0): raise Refusal("decision", code="SIM_AUG_FORECAST_DECISION_MALFORMED_HELD")
+        body = _dump({"request_id": request_id, "binding_digest": binding_digest(ml_binding), "fence": ml_binding.fence, "forecast_time": forecast_time, "labels": ["SIM_ONLY", "NO_AUTHORITY"]})
+        self._st.put_if_absent(self._key(request_id), body); got = self._st.get(self._key(request_id))
+        if got is None or (got[0] if isinstance(got, tuple) else got) != body: raise Refusal(request_id, code="SIM_AUG_FORECAST_DECISION_ALREADY_RECORDED_DIFFERENTLY_HELD")      # first writer wins; a different later record is refused
+        return json.loads(body)
+    def lookup(self, request_id):
+        got = self._st.get(self._key(request_id))
+        if got is None: return None
+        try: d = json.loads(got[0] if isinstance(got, tuple) else got)
+        except ValueError as e: raise Refusal(request_id, code="SIM_AUG_FORECAST_DECISION_MALFORMED_HELD") from e
+        return d
+
 class SimAugmentedAdapter:
-    def __init__(self, desk, outcome_desk, gateway, issuer):
+    def __init__(self, desk, outcome_desk, gateway, issuer, forecast_decisions=None):
         if desk is None or outcome_desk is None or gateway is None or not isinstance(issuer, SimPredictiveIssuer): raise Refusal("adapter", code="SIM_AUG_ADAPTER_PART_MISSING_HELD")
-        self._d, self._od, self._g, self._iss = desk, outcome_desk, gateway, issuer
+        if forecast_decisions is not None and not isinstance(forecast_decisions, SimForecastDecisions): raise Refusal("adapter", code="SIM_AUG_ADAPTER_PART_MISSING_HELD")
+        self._d, self._od, self._g, self._iss, self._fd = desk, outcome_desk, gateway, issuer, forecast_decisions
     def _issued_h1(self, cur):
         fs = getattr(self._g, "final_store", None)
         if fs is None or not hasattr(fs, "identity_of") or not hasattr(fs, "pin_of"): raise Refusal(cur.rebind_request_id, code="SIM_AUG_ISSUED_H1_NOT_AVAILABLE_HELD")
@@ -156,6 +177,12 @@ class SimAugmentedAdapter:
         fw_ft = fw_h1.get("ELIGIBILITY_AS_OF_T") if isinstance(fw_h1, dict) else None
         if type(fw_ft) is not int or type(fw_ft) is bool: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_WINDOW_TIME_NOT_AVAILABLE_HELD")
         if not (ft == r.forecast_time == fw_ft): raise Refusal("ml %s / issued %s / fw window %s" % (ft, r.forecast_time, fw_ft), code="SIM_AUG_FORECAST_TIME_CONFLICT_HELD")      # three independent records of ONE window: the ML pin, the issued decision and the FW pin must agree; a supplied time never decides
+        if not isinstance(ml_b := self._g.outcome(cur.rebind_request_id, "ML"), Binding) or type(ml_b.fence) is not int: raise Refusal(manifest_id, code="SIM_AUG_SOURCE_FENCE_NOT_AVAILABLE_HELD")      # the Gateway-ISSUED binding's fence: the independent source-knowledge fence
+        if ft < ml_b.fence: raise Refusal("forecast %s before the source fence %s" % (ft, ml_b.fence), code="SIM_AUG_FORECAST_BEFORE_THE_SOURCE_FENCE_HELD")      # a forecast cannot precede the knowledge it consumes, whatever any record says
+        if ft != ml_b.fence:      # a DIFFERENT forecast time needs an independently pinned decision record (three agreeing caller echoes are not authority)
+            rec = self._fd.lookup(cur.rebind_request_id) if self._fd is not None else None
+            want = {"request_id": cur.rebind_request_id, "binding_digest": binding_digest(ml_b), "fence": ml_b.fence, "forecast_time": ft}
+            if rec is None or any(rec.get(k) != v for k, v in want.items()): raise Refusal("forecast %s fence %s" % (ft, ml_b.fence), code="SIM_AUG_FORECAST_TIME_NOT_INDEPENDENTLY_PINNED_HELD")
         if fw_b.entry.event_time > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_EVENT_AFTER_THE_ML_FORECAST_TIME_HELD")
         if fw_b.entry.available_asof > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_NOT_AVAILABLE_AT_THE_ML_FORECAST_TIME_HELD")
         if r.eligible_from > ft: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_AFTER_THE_ML_FORECAST_TIME_HELD")

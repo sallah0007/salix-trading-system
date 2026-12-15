@@ -16,7 +16,7 @@ class T(unittest.TestCase):
     def test_2_the_fw_pin_and_the_issued_decision_are_each_independent_records_of_the_same_window(self):
         c = C.Conn(fw_as_of=59); c.issue(); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=c.asof()), "SIM_AUG_FORECAST_TIME_CONFLICT_HELD")
         c = C.Conn(); c.issue(forecast_time=59); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=c.asof()), "SIM_AUG_FORECAST_TIME_CONFLICT_HELD")
-        c = C.Conn(ml_as_of=61, fw_as_of=61); c.issue(forecast_time=61); self.assertTrue(c.adapter().resolve("ml", c.aug, as_of=61).usable_for_simulation)      # all three agree: a LATER but consistent window is a different, legitimate window
+        c = C.Conn(ml_as_of=61, fw_as_of=61); c.issue(forecast_time=61); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=61), "SIM_AUG_FORECAST_TIME_NOT_INDEPENDENTLY_PINNED_HELD")      # R90: three agreeing caller echoes are NOT authority for a time different from the issued fence (the R89 positive here was too permissive: withdrawn)
     def test_2b_the_ml_pin_alone_moved_while_the_issued_decision_and_the_fw_pin_agree_is_held(self):
         for t in (61, 1000): c = C.Conn(ml_as_of=t); c.issue(forecast_time=60); self.assertEqual(code(c.adapter().resolve, "ml", c.aug, as_of=c.asof()), "SIM_AUG_FORECAST_TIME_CONFLICT_HELD", t)
     def test_3_an_unbound_forecast_time_is_held_and_the_positive_32_33_at_60_is_retained(self):
