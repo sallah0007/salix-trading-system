@@ -263,6 +263,7 @@ class SimFwMlConsume:
                 from . import sim_authority as AU
                 log = AU.DurableAuthority.read_log(self.f.authority_store)
                 if a[0] > len(log) or log[a[0] - 1][1] != a[1]: P.append("decision.authority_not_in_the_durable_log")
+                else: self._eligible(a, P, "decision.authority")
         if not self._effects_match(rec["effects"], self._expected_effects(issued)): P.append("effects")
         return P
     def _retry(self, ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0):
@@ -281,11 +282,26 @@ class SimFwMlConsume:
         if com is not None:
             with self.f.r.chain.hold(): self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False)      # the callbacks must still agree with the frozen request; NO write
             return Result((), True, pre, None, self._writes - w0)
-        self.f._gate("ml_consume")      # completing a prepared-but-uncommitted effect IS a new effect: current authority required
+        ev0 = self.f._gate("ml_consume")      # completing a prepared-but-uncommitted effect IS a new effect: current authority required
+        _hook("after_gate")
         with self.f.r.chain.hold():
-            self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False)
+            ev1 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev1)      # R94: the gate ran BEFORE the fence; the joint state is proven again INSIDE it
+            self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False); ev2 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev2)      # after the callbacks
+            _hook("before_adopt"); ev3 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev3)      # the single defined effect instant: immediately before the writes, under the fence
             self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre)); _hook("after_commit")
         return Result((), False, pre, None, self._writes - w0)
+    def _joint_now(self, name):
+        """R94: the JOINT program/ceiling/rights state at this instant; any problem is a typed hold. -> the evidence (epoch, digest)"""
+        ev, problems = self.f.w.auth.effect_state()
+        if problems: raise Refusal(name, code=problems[0])
+        return ev
+    @staticmethod
+    def _same_epoch(a, b):
+        if (a.epoch, a.digest) != (b.epoch, b.digest): raise Refusal("ml_consume", code="SIM_ML_CONSUME_AUTHORITY_MOVED_SINCE_THE_ATTEMPT_GATE_HELD")
+    def _eligible(self, a, P, name):
+        from . import sim_authority as AU
+        bad = AU.DurableAuthority.eligibility_at(self.f.authority_store, a[0], a[1])
+        if bad: P.append(name + "_epoch_not_eligible:" + bad[0])
     def _commit_problems(self, ident, pre, com):
         P = []
         if not (type(com) is dict and set(com) == {"schema", "key", "prepared_sha", "authority"}): return ["shape"]
@@ -300,6 +316,7 @@ class SimFwMlConsume:
             if not (1 <= a[0] <= len(log) and log[a[0] - 1][1] == a[1]): P.append("authority_not_in_the_durable_log")      # R92: EXACT historical log membership for the commit authority too (R91 accepted [-1,''], [999,'0'*64], [old,'f'*64])
             else:
                 pa = pre.get("decision", {}).get("authority") if type(pre) is dict else None
+                self._eligible(a, P, "commit_authority")      # R94: membership alone is insufficient: the state RECORDED at the commit epoch must itself have allowed the effect
                 if type(pa) is list and len(pa) == 2 and type(pa[0]) is int and a[0] < pa[0]: P.append("authority_older_than_the_prepared_decision")      # ordering: the commit is made at or after the prepared decision (a later epoch is legitimate after a prepared retry)
         return P
     def read(self):

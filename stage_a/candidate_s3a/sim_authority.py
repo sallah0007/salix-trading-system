@@ -52,6 +52,15 @@ def _check_state(program, ceiling, rights):
     if "values" in ceiling and not all(type(k) is str and type(v) in (int, float) and type(v) is not bool for k, v in ceiling["values"].items()): _refuse("SIM_AUTHORITY_DESCRIPTOR_INVALID_HELD", "ceiling values")
     if type(rights) is not dict or set(rights) != {"state", "id"} or rights["state"] not in RIGHTS_STATES or type(rights["id"]) is not str or not rights["id"]: _refuse("SIM_AUTHORITY_DESCRIPTOR_INVALID_HELD", "rights")
 
+def state_problems(pr, ce, ri):
+    """the joint current-use problems of ONE (program, ceiling, rights) state (shared by the live check and the historical eligibility check)"""
+    out = []
+    if pr.get("revoked") is True: out.append("SIM_EFFECT_PROGRAM_REVOKED_HELD")
+    if pr.get("current") is False: out.append("SIM_EFFECT_PROGRAM_NOT_CURRENT_HELD")
+    if ce.get("revoked") is True: out.append("SIM_EFFECT_CEILING_REVOKED_HELD")
+    if ce.get("current") is False: out.append("SIM_EFFECT_CEILING_NOT_CURRENT_HELD")
+    if ri.get("state") != "ALLOWED": out.append("SIM_EFFECT_RIGHTS_NOT_ALLOWED_HELD")
+    return tuple(out)
 class DurableAuthority(SC.SimJointAuthority):
     def __init__(self, store, base_program, base_ceiling, program, ceiling, rights, epoch, digest):
         super().__init__(); self._st, self._bp, self._bc = store, base_program, base_ceiling; self._d_program, self._d_ceiling, self._d_rights = dict(program), dict(ceiling), dict(rights)
@@ -109,13 +118,13 @@ class DurableAuthority(SC.SimJointAuthority):
         self._refresh()
         with self._lock:
             pr, ce, ri = copy.deepcopy(self._d_program), copy.deepcopy(self._d_ceiling), copy.deepcopy(self._d_rights); ev = AuthorityEvidence(self._epoch, self._digest)
-        out = []
-        if pr.get("revoked") is True: out.append("SIM_EFFECT_PROGRAM_REVOKED_HELD")
-        if pr.get("current") is False: out.append("SIM_EFFECT_PROGRAM_NOT_CURRENT_HELD")
-        if ce.get("revoked") is True: out.append("SIM_EFFECT_CEILING_REVOKED_HELD")
-        if ce.get("current") is False: out.append("SIM_EFFECT_CEILING_NOT_CURRENT_HELD")
-        if ri.get("state") != "ALLOWED": out.append("SIM_EFFECT_RIGHTS_NOT_ALLOWED_HELD")
-        return ev, tuple(out)
+        return ev, state_problems(pr, ce, ri)
+    @classmethod
+    def eligibility_at(cls, store, epoch, digest):
+        """R94: the HISTORICAL joint eligibility of one recorded (epoch, digest): the epoch must be an exact member of the durable log and the state RECORDED at that epoch must itself have allowed a fresh effect. -> tuple of problem names (empty = eligible). Pure read; membership alone is never enough."""
+        log = cls.read_log(store)
+        if type(epoch) is not int or type(digest) is not str or not (1 <= epoch <= len(log)) or log[epoch - 1][1] != digest: return ("EPOCH_NOT_A_MEMBER_OF_THE_DURABLE_LOG",)
+        r = log[epoch - 1][0]; return state_problems(r["program"], r["ceiling"], r["rights"])
     @property
     def epoch(self): return self._epoch
     def put_program(self, art): _refuse("SIM_AUTHORITY_PUT_REFUSED_HELD", "state is rebuilt only from the durable log")
