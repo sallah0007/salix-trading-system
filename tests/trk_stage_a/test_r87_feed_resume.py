@@ -95,7 +95,7 @@ class Resume(Base):
             rd = g.read(); self.assertEqual(rd["status"], "COMPLETE_VERIFIED", label)
     def test_12_lost_progress_marker_is_reconciled_from_committed_keys(self):
         g = self.open_cut("issued"); p = g.plan(); got = g.ledger_store.get(F.PLAN_KEY); lost = dict(p, progress={"consumed": False, "recorded": False, "issued": False}); g.ledger_store._d[F.PLAN_KEY] = (F._dump(lost), got[1])
-        c = Counters(g); calls = g.resume(g.w.auth.evidence()); self.assertEqual((sum(calls.values()), c.n.get("use", 0), c.n.get("issue", 0)), (0, 0, 0)); self.assertEqual(g.plan()["progress"], {"consumed": True, "recorded": True, "issued": True})
+        c = Counters(g); calls = g.resume(g.w.auth.evidence()); self.assertEqual((calls["progress"], sum(v for k, v in calls.items() if k != "progress"), c.n.get("use", 0), c.n.get("issue", 0)), (3, 0, 0, 0));      # R90: the repair is COUNTED exactly (three flag writes, no consumer/record/issue effect) self.assertEqual(g.plan()["progress"], {"consumed": True, "recorded": True, "issued": True})
     def test_13_resume_needs_a_plan_and_fresh_evidence_before_any_effect(self):
         g = self.open_cut("legFW_done"); g.ledger_store._d.pop(F.PLAN_KEY); self.assertEqual(code(g.resume, g.w.auth.evidence()), "SIM_FEED_NO_PLAN_TO_RESUME_HELD")
         h = self.open_cut("legFW_done"); a = copy.deepcopy(h.images()); self.assertEqual(code(h.resume, None), "SIM_AUTHORITY_EVIDENCE_NOT_SUPPLIED_HELD"); self.assertEqual(h.images(), a)

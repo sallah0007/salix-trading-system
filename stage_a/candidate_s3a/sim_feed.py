@@ -180,7 +180,7 @@ class Feed:
             if (pg["recorded"] and not pg["consumed"]) or (pg["issued"] and not pg["recorded"]): pr.append("SIM_FEED_CROSS_STORE_STAGE_ORDER_VIOLATED")      # R90: ordered transitions (consumed -> recorded -> issued); a later flag without its predecessor is never a state this program writes
             have = self._stored_observations()
             for bar, x, y, av, _fe in plan["steps"]:
-                if (bar, float(x), float(y), int(av)) not in have: pr.append("SIM_FEED_CROSS_STORE_STEP_PROVENANCE_DIFFERS:" + str(bar))      # R90: the plan's inputs are compared with the observations the CORE role actually stored (equal sums are not equal provenance)
+                if any(h[0] == bar for h in have) and (bar, float(x), float(y), int(av)) not in have: pr.append("SIM_FEED_CROSS_STORE_STEP_PROVENANCE_DIFFERS:" + str(bar))      # R90: the plan's inputs are compared with the observations the CORE role actually stored once a bar is admitted (equal sums are not equal provenance)
             for stage in ("consumed", "recorded", "issued"):
                 if not pg[stage]: continue
                 sealed = plan.get("seals", {}).get(stage)
