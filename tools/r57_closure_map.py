@@ -199,7 +199,7 @@ EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r89_fw_ml_fore
 EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r90_cli_processes.py", "tests/trk_stage_a/test_r90_report_recovery.py", "tests/trk_stage_a/test_r90_matrix.py"])
 EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r90_ml_composition.py"])
 EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r91_cli_record.py", "tests/trk_stage_a/test_r91_approvals_authority.py"])
-EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r91_adoption.py", "tests/trk_stage_a/test_r91_effects.py", "tests/trk_stage_a/test_r91_learned.py", "tests/trk_stage_a/r91_world.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r91_adoption.py", "tests/trk_stage_a/test_r91_effects.py", "tests/trk_stage_a/test_r91_learned.py"])
 EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r91_arithmetic.py", "stage_a/candidate_s3a/sim_incremental.py"])
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
