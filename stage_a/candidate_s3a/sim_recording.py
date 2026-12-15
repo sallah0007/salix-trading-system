@@ -63,9 +63,15 @@ class HistoricalWitness:
 class WitnessSource:
     """R97 EXPLICIT OPT-IN SIMULATION of an external pinned-provenance source (NOT a real authority: no real historical provenance source is appointed; that stays with Sallah and the storage/publisher owner). It pins a witness's
     (source_id, content digest) OUTSIDE the image and revokes by source id. `verify` is re-run on EVERY read (nothing is cached across a restart). Without a WitnessSource the recorder is UNBOUND and a marker-less decision stays INCOMPLETE."""
-    def __init__(self): self._pin = {}; self._old = {}; self._revoked = set()
+    def __init__(self): self._pin = {}; self._old = {}; self._revoked = set(); self._events = []
+    def characterise(self, w):
+        """R98: what a CURRENT pin of this witness is. A pin made after a revocation is an explicit SIMULATION RE-PIN of the same bytes (the test chose to restore it); it is NEVER fresh or real provenance, and nothing here appoints a historical source"""
+        sid = getattr(w, "source_id", None); ev = [e for e in self._events if e[1] == sid]
+        if not ev or sid not in self._pin or sid in self._revoked or self._pin[sid] != w.digest(): return "NOT_CURRENTLY_PINNED"
+        return "SIMULATION_REPIN_AFTER_REVOKE" if any(e[0] == "REPIN_AFTER_REVOKE" for e in ev) else "SIMULATION_PIN"
     def pin(self, w):
         if type(w) is not HistoricalWitness or w.problems(): raise ValueError("witness malformed")
+        self._events.append(("REPIN_AFTER_REVOKE" if w.source_id in self._revoked else "PIN", w.source_id, w.digest()))
         if w.source_id in self._pin and self._pin[w.source_id] != w.digest(): self._old.setdefault(w.source_id, set()).add(self._pin[w.source_id])
         self._pin[w.source_id] = w.digest(); self._revoked.discard(w.source_id); return self
     def revoke(self, source_id): self._revoked.add(source_id)
