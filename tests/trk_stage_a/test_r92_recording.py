@@ -125,7 +125,7 @@ class E(unittest.TestCase):
         self.assertEqual(code(self.raw(comp, "c15", "Z", "Y")), "SIM_RECORDING_APPROVAL_ID_REUSED")      # after completion the competitor is REFUSED, not contended
     def test_6_removing_the_group_reservation_restores_the_r91_stranding(self):
         base = w2(); ha, hb = W(base.audit, base.dstore, base.c, PAUSED), W(base.audit, base.dstore, base.c, PAUSED)
-        for h in (ha, hb): h.r._reserve = lambda pairs, op, kind="RAW": []
+        for h in (ha, hb): h.r._reserve = lambda pairs, op, kind="RAW", use=None: []
         out = self.run_race(base, lambda: (self.raw(ha, "xa15", "X", "Y"), self.raw(hb, "xb15", "Y", "X")), 1, 1)
         self.assertTrue(out["A"] not in OKS and out["B"] not in OKS, out); self.assertEqual(len(claims(base)), 2)      # R91: both refused, X and Y claimed, no record: the test CAN fail
 if __name__ == "__main__": unittest.main()

@@ -17,7 +17,7 @@ def child(path, j, value, order, bar, done, q, cut, t=20, ids=None, kind="SD", g
     st = SimulationStore(FileObjectStore(path)); who = j[0]
     if mut == "NO_DECISION":      # a deliberate removal: the output-key decision is skipped (the R92 behaviour)
         from stage_a.candidate_s3a.sim_recording import SimRecorder as _SR
-        _og = _SR._group_claim; _SR._group_claim = lambda self, pairs, shared=(), kind="RAW", gate=None: _og(self, pairs, shared, kind, None)      # no decision, no recheck, no fence
+        _og = _SR._group_claim; _SR._group_claim = lambda self, pairs, shared=(), kind="RAW", gate=None, use=None: _og(self, pairs, shared, kind, None, use)      # no decision, no recheck, no fence
     w = A.W(st, st, pol=replace(A.POL, paused=(15, 20)))
     orig = st.put_if_absent; state = {"n": 0, "gated": bar is None}
 

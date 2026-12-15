@@ -130,4 +130,26 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(Refusal) as e: self.rec_(path, w.c)
         self.assertIn("SETTLED_DECISION_WITHOUT_THE_MATCHING_OUTPUT", e.exception.code); self.assertEqual(snap(path)["vals"], [])
     def rec_(self, path, c): return Recovery.rec(self, path, c)
+class Preflight(unittest.TestCase):
+    """R94: a persistence id COMMITTED for the time-10 output, offered again for another time (also with a period grant), is held BEFORE the route is evaluated (R93 evaluated once, then refused); the identical retry is still served with no second save."""
+    def setUp(self):
+        from . import test_r92_recording as T92
+        self.T = T92; self.r, self.d, self.x, self.fid, self.fver, self.sv, self.P, self.calls = T92.rworld(); a, b = self.P("1"); self.first = T92.save(self.x, self.r, self.d, self.fid, (a, b)); self.ab = (a, b); self.y = T92.D().reopened(self.x)
+    def at(self, t, aid, period=None):
+        kw = dict(source_view=self.sv, formula_version=self.fver)
+        if period: kw["period"] = period
+        a = self.T.ap("CALCULATE", t, "C" + str(t), self.fid, **kw); b = self.T.ap("PERSIST_DERIVED", t, aid, self.fid, **kw)
+        try: return self.y.r.save_from_route(self.r, self.d, "POLICY-SIM-1", 1, "XAUUSD", "H1", self.fid, t, t, approvals=(a, b))
+        except Refusal as e: return e.code
+    def test_10_a_committed_persistence_id_offered_for_another_time_is_held_before_evaluation_with_and_without_a_period(self):
+        n = len(self.calls); d0 = len(self.y.r._store.list_prefix("sim-recording/")); c0 = self.y.claims()
+        for period in (None, (10, 30)): self.assertEqual(self.at(11, "P1", period), "SIM_RECORDING_APPROVAL_ID_REUSED", period)
+        self.assertEqual((len(self.calls), len(self.y.r._store.list_prefix("sim-recording/")), self.y.claims()), (n, d0, c0))      # zero evaluations, zero new records, zero new claims
+    def test_11_the_identical_retry_and_a_fresh_id_still_work_and_there_is_no_second_save(self):
+        d0 = len(self.y.r._store.list_prefix("sim-recording/")); z = self.T.save(self.y, self.r, self.d, self.fid, self.ab); self.assertEqual(z, self.first); self.assertEqual(len(self.y.r._store.list_prefix("sim-recording/")), d0)
+        n = len(self.calls); self.assertEqual(self.at(11, "P-FRESH")[0], 113.0); self.assertGreater(len(self.y.r._store.list_prefix("sim-recording/")), d0); self.assertEqual(len(self.calls), n + 1)
+    def test_12_removing_the_use_comparison_restores_the_late_refusal_after_one_evaluation(self):
+        orig = R.SimRecorder._reservation; R.SimRecorder._reservation = lambda self, aid: None
+        try: n = len(self.calls); self.assertEqual(self.at(11, "P1"), "SIM_RECORDING_APPROVAL_ID_REUSED"); self.assertEqual(len(self.calls), n + 1)      # the reproduced R93 defect: evaluated first, refused after
+        finally: R.SimRecorder._reservation = orig
 if __name__ == "__main__": unittest.main()

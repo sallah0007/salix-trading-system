@@ -72,6 +72,14 @@ class SimRecorder:
         if self._astore is None: return self.audit.get(aid) is not None
         try: return self._astore.get(self._akey(aid)) is not None
         except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+    def _reservation(self, aid):
+        if self._astore is None: return None
+        try: cur = self._astore.get(self._rkey(aid))
+        except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+        if cur is None: return None
+        try: d = json.loads(cur[0])
+        except Exception: return None
+        return d if type(d) is dict else None
     def _reserved_kind(self, aid):
         if self._astore is None: return None
         try: cur = self._astore.get(self._rkey(aid))
@@ -88,7 +96,10 @@ class SimRecorder:
         ids = [ca.approval_id, pa.approval_id] + ([ov.approval_id] if ov is not None else []); _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
         grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view); self._peek(ca.approval_id, grant)
         if ov is not None: self._peek(ov.approval_id, ("PAUSE_OVERRIDE", ref, version, inst, tf, original_t, "DERIVED", fid))
-        old = self._get_derived((inst, tf, fid, original_t))
+        old = self._get_derived((inst, tf, fid, original_t)); use = self._okey((inst, tf, fid, original_t)).rsplit("/", 1)[1]
+        for aid in [pa.approval_id] + ([ov.approval_id] if ov is not None else []):      # R94: an id COMMITTED for another logical output is a known incompatible use: held before the route is evaluated
+            rv = self._reservation(aid)
+            if rv is not None and rv.get("st") == "C" and rv.get("use") and rv["use"] != use: raise Refusal(aid, code="SIM_RECORDING_APPROVAL_ID_REUSED")
         if old is not None: self._peek(pa.approval_id, old[2])
         else: _need(self._reserved_kind(pa.approval_id) in (None, "DERIVED"), pa.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED")      # a RAW-kind reservation is a different use of the id; a legacy claim with no reservation (or a derived one: possibly this very operation, interrupted) cannot be judged without the value and is left to the live check at the effect
     def _claim(self, aid, content):
@@ -113,13 +124,13 @@ class SimRecorder:
     def _rkey(aid): return "sim-recording/reserve/" + hashlib.sha256(aid.encode("utf-8")).hexdigest()
     @staticmethod
     def _opdg(pairs, shared): return hashlib.sha256(json.dumps([sorted([i, SimRecorder._adigest(c)] for i, c in pairs), sorted([i, SimRecorder._adigest(c)] for i, c in shared)], sort_keys=True).encode("utf-8")).hexdigest()
-    def _reserve(self, pairs, op, kind="RAW"):
+    def _reserve(self, pairs, op, kind="RAW", use=None):
         """-> list of (key, etag-after) reserved by THIS operation. Exclusive ids only, sorted (a canonical order, never the only protection: the owner token + release below are). Another operation's live reservation is CONTENDED (a retryable hold, distinct from REUSED); a committed claim is REUSED. With no audit store there is nothing durable to reserve (stated limit)."""
         held = []
         if self._astore is None: return held
         try:
             for i, c in sorted(pairs, key=lambda x: x[0]):
-                k = self._rkey(i); want = json.dumps({"op": op, "st": "R", "kind": kind}, sort_keys=True).encode("ascii")
+                k = self._rkey(i); want = json.dumps(dict({"op": op, "st": "R", "kind": kind}, **({"use": use} if use else {})), sort_keys=True).encode("ascii")      # R94: the LOGICAL OUTPUT the id is reserved for (so a later use of a committed id for another output is known WITHOUT evaluating)
                 if self._astore.put_if_absent(k, want): held.append(k); continue
                 cur = self._astore.get(k); d = json.loads(cur[0]) if cur is not None else {}
                 if d.get("op") == op and d.get("st") in ("R", "C"): held.append(k); continue      # our own reservation (a retry resumes it)
@@ -134,13 +145,13 @@ class SimRecorder:
         for k in held:
             try:
                 cur = self._astore.get(k)
-                if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "X", "kind": json.loads(cur[0]).get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
+                if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps(dict(json.loads(cur[0]), st="X"), sort_keys=True).encode("ascii"), cur[1])
             except Exception: pass      # an unreleasable reservation stays owned by its operation: the exact retry resumes it
     def _finish(self, held, op):
         for k in held:
             try:
                 cur = self._astore.get(k)
-                if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "C", "kind": json.loads(cur[0]).get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
+                if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps(dict(json.loads(cur[0]), st="C"), sort_keys=True).encode("ascii"), cur[1])
             except Exception: pass
     # ---- R93 P4: ONE recoverable decision per LOGICAL OUTPUT KEY, written before any irreversible claim ----
     # record {op, cd, st}: op = the approvals operation digest, cd = the digest of the exact saved content. R = decided, nothing irreversible yet (a competitor with a DIFFERENT value may take it over by CAS); K = claims begun (never taken over; only the owner's exact retry resumes it, a competitor is CONTENDED, a retryable hold); C = persisted; X = released by its owner before any claim.
@@ -189,7 +200,7 @@ class SimRecorder:
                 k = self._rkey(i); cur = self._astore.get(k)
                 if cur is None: continue
                 d = json.loads(cur[0])
-                if d.get("op") == op and d.get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "X", "kind": d.get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
+                if d.get("op") == op and d.get("st") == "R": self._astore.put_if_match(k, json.dumps(dict(d, st="X"), sort_keys=True).encode("ascii"), cur[1])
             except Exception: pass
     def _out_move(self, k, op, frm, to):
         """CAS this operation's own decision frm -> to; False when it is no longer ours or not in `frm` (a competitor took an R decision over)."""
@@ -200,11 +211,11 @@ class SimRecorder:
             if d["op"] != op or d["st"] not in frm: return False
             return bool(self._astore.put_if_match(k, self._orec(op, d["cd"], to, d.get("ct")), cur[1]))
         except Exception: return False
-    def _group_claim(self, pairs, shared=(), kind="RAW", gate=None):
+    def _group_claim(self, pairs, shared=(), kind="RAW", gate=None, use=None):
         """ONE operation's authorisations: exclusive `pairs` (reserved) + `shared` grants (idempotent by digest). Peek everything, reserve the exclusive ids, peek again under the reservation, then claim. -> (held, op). A refusal BEFORE the first claim lands releases every reservation."""
         ids = [i for i, _ in list(pairs) + list(shared)]; _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
         for i, c in list(pairs) + list(shared): self._peek(i, c)
-        op = self._opdg(pairs, shared); held = self._reserve(pairs, op, kind); landed = 0
+        op = self._opdg(pairs, shared); held = self._reserve(pairs, op, kind, use); landed = 0
         try:
             for i, c in list(pairs) + list(shared): self._peek(i, c)
             if gate is not None: gate()      # R93: the output-key decision is fenced (R -> K) after the reservation and BEFORE the first irreversible claim
@@ -260,7 +271,7 @@ class SimRecorder:
         opd = self._opdg(excl, shared)
         if old is not None:
             if old[2] != content: self._release_own(excl, opd); raise Refusal(formula, code="SIM_RECORDING_DERIVED_CONFLICT_HELD")      # a different value at the key: the original stands (a crashed earlier attempt's own reservations are released by its owner)
-            held, op = self._group_claim(excl, shared, "DERIVED"); self._finish(held, op)
+            held, op = self._group_claim(excl, shared, "DERIVED", None, self._okey(key).rsplit("/", 1)[1]); self._finish(held, op)
             if self._astore is not None: self._out_move(self._okey(key), opd, ("R", "K"), "C")      # R93: a retry that finds the value durable settles its own decision
             return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
         for i, c in excl + shared: self._peek(i, c)      # contradictions determinable now are held BEFORE anything is written (no decision, no reservation)
@@ -270,7 +281,7 @@ class SimRecorder:
             if o2 is not None and o2[2] != content: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_CONFLICT_HELD")
             k = self._out_begin(key, cd, opd, content); box.append(k)      # R93 P4: the OUTPUT KEY is decided (one recoverable record) after our ids are reserved and BEFORE the first irreversible claim
             if k is not None and not self._out_move(k, opd, ("R", "K", "C"), "K"): raise Refusal(str(key), code="SIM_RECORDING_APPROVAL_CONTENDED_HELD")      # a competitor took the decision over: we stop before any claim
-        try: held, op = self._group_claim(excl, shared, "DERIVED", gate)      # R92: ONE group reservation (persist id + override exclusive, the calculate grant shared); a loser leaves nothing behind
+        try: held, op = self._group_claim(excl, shared, "DERIVED", gate, self._okey(key).rsplit("/", 1)[1])      # R92: ONE group reservation (persist id + override exclusive, the calculate grant shared); a loser leaves nothing behind
         except Refusal as e:
             ok = box[0] if box else None
             if ok is not None: self._out_move(ok, opd, ("R",), "X")      # only while nothing irreversible began; once claims landed the decision stays K for the owner's exact retry
