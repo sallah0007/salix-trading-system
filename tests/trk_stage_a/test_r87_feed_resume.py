@@ -65,7 +65,7 @@ class PureRead(Base):
         except Exception: other = None
         if other is not None:
             fs.outcomes = lambda: [(other, None)] + list(real())      # a FIRST dictionary item with the same consumer id but ANOTHER window: a last-wins/first-wins dict keyed by consumer would pick the wrong one
-            rd = g.read(); self.assertEqual(rd["status"], "COMPLETE_VERIFIED"); self.assertEqual(rd["fields"]["finals"]["FW"]["identity"], "FW|XAUUSD|Wa")
+            rd = g.read(); self.assertEqual(rd["status"], "COMPLETE_VERIFIED"); self.assertEqual(rd["fields"]["finals"]["FW"]["identity"], '["FW","M-a","XAUUSD","Wa"]')   # R88: the full identity incl. the manifest/dataset binding id, as canonical JSON
             g2 = self.open_cut("final"); g2.ledger_store._d.pop(F.PLAN_KEY); g2.w.o["B"][1].gateway.final_store.outcomes = lambda: [(other, None)] + list(real()); self.assertEqual(g2.read()["status"], "CORRUPT")
         else: self.skipTest("identity not replaceable")
 

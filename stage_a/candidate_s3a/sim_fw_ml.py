@@ -145,6 +145,11 @@ class SimAugmentedAdapter:
             if getattr(r, n) != getattr(aug, "fw_generation_identity_ref" if n == "generation_identity_ref" else n): raise Refusal(n, code="SIM_AUG_PREDICTIVE_REF_DIFFERS_FROM_AUGMENTED_INPUT_HELD")
         if r.eligible_from < fw_b.entry.event_time: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_ELIGIBLE_BEFORE_THE_FW_EVENT_HELD")      # a prediction cannot be eligible before the FW event it is derived from
         if r.eligible_from > as_of: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD")
+        ft = h1.get("ELIGIBILITY_AS_OF_T")                                                                               # R88: the ACTUAL evaluated forecast time of the ML window is the issued H1's as-of; FW evidence, its availability and the predictive eligibility must all be knowable AT it (an `as_of` argument never moves it)
+        if type(ft) is not int or type(ft) is bool: raise Refusal(manifest_id, code="SIM_AUG_ML_FORECAST_TIME_NOT_TYPED_HELD")
+        if fw_b.entry.event_time > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_EVENT_AFTER_THE_ML_FORECAST_TIME_HELD")
+        if fw_b.entry.available_asof > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_NOT_AVAILABLE_AT_THE_ML_FORECAST_TIME_HELD")
+        if r.eligible_from > ft: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_AFTER_THE_ML_FORECAST_TIME_HELD")
         return AugmentedEvidence(manifest_id, ret.return_id, ret.fw_request_id, r.model_id, r.generation_id, r.output_hash, cur.lane, got.issuance_id)
     def upstream_relation(self, manifest_id, aug, readback, *, as_of=None):
         """the `upstream_forecast_relation` for `MLConsumerPath.consume`: the supplied RECORD readback stays the caller's, the EXPECTED pair is the PERSISTED issuance's (never supplied)"""
@@ -161,8 +166,8 @@ def h1_carrier(kind, request_id, identity, entry, fence, *, authority_class=None
     base = (identity.consumer_id, identity.manifest_or_dataset_binding_id, identity.scope, identity.window_fence_id, request_id, entry.feature_id, entry.feature_version, fence)
     h = {"CONSUMER_BINDING_ID": "CB-" + d8(*base)[:16], "CONSUMER_ID": kind, "TARGET_CONSUMER": kind, "REQUEST_ID": request_id, "BOUND_PAYLOAD_OR_PACKAGE_ID": "PKG-" + d8("pkg", *base)[:16], "PACKAGE_HASH": d8("package", *base), "PACKAGE_CLASS": kind + "_PACKAGE",
          "PURPOSE": "SIM_" + kind, "TEMPORAL_CONTRACT_ID": "TC-" + d8("tc", fence)[:12], "SOURCE_VINTAGE_CAUSAL_POLICY_ID": "SVC-" + d8("svc", fence)[:12], "RESOLVER_POLICY_ID": "RP-" + d8("rp", kind)[:12], "FINAL_PACKAGE_HASH": d8("final", *base), "BOUND_HEALTH_RESOLUTION_REF": "HR-" + d8("hr", *base)[:12],
-         "BOUND_FEATURE_IDS_AND_VERSIONS": [[_s(entry.feature_id), _s(entry.feature_version)]], "ELIGIBILITY_AS_OF_T": fence, "OMISSIONS_EXCLUSIONS_REASON_CODES": [], "CREATED_TS": resolved_at, "ISSUER": "TRACKER_CONSUMER_GATEWAY", "BOUND_HEALTH_RESOLVED_AT": resolved_at, "RESOLUTION_VISIBILITY_WATERMARK": resolved_at,
+         "BOUND_FEATURE_IDS_AND_VERSIONS": [[_txt(entry.feature_id), _txt(entry.feature_version)]], "ELIGIBILITY_AS_OF_T": fence, "OMISSIONS_EXCLUSIONS_REASON_CODES": [], "CREATED_TS": resolved_at, "ISSUER": "TRACKER_CONSUMER_GATEWAY", "BOUND_HEALTH_RESOLVED_AT": resolved_at, "RESOLUTION_VISIBILITY_WATERMARK": resolved_at,
          "MANIFEST_OR_DATASET_BINDING_ID": identity.manifest_or_dataset_binding_id}
     if kind == "ML": h.update(ML_MANIFEST_CLASS="OFFICIAL_ML_TRAINING_MANIFEST", GENERATION_AUTHORITY_CLASS=authority_class)
     return h
-def _s(x): return x.decode("latin-1") if isinstance(x, (bytes, bytearray)) else str(x)
+def _txt(x): return x.decode("latin-1") if isinstance(x, (bytes, bytearray)) else str(x)

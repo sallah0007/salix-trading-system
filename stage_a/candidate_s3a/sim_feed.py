@@ -35,6 +35,9 @@ def plan_transition_ok(old, new):
     return o.get("identities") in ({}, n.get("identities"))
 TRANS = {("ledger", "sim-route/pin/"): R.pin_transition_ok, ("ledger", "sim-route/op/"): R.op_transition_ok, ("ledger", "sim-feed/plan/"): plan_transition_ok}      # typed monotone transitions of the ONLY two mutable record families (never a global exemption)
 def _h(b): return hashlib.sha256(b).hexdigest()
+def _ident(i):
+    """R88: the FULL final identity (consumer, manifest/dataset binding id, scope, window) as a canonical JSON array - no delimiter, so no field can collide with another"""
+    return json.dumps([i.consumer_id, i.manifest_or_dataset_binding_id, i.scope, i.window_fence_id], separators=(",", ":"), ensure_ascii=True)
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("ascii")
 def _refuse_admit(*a): raise Refusal("raw admission", code="SIM_FEED_RECORDING_MUST_NOT_ADMIT_HELD")
 def _mk(img):
@@ -129,7 +132,7 @@ class Feed:
     def _identities(self):
         fs = self.w.o["B"][1].gateway.final_store; out = {}
         for i, _ in fs.outcomes():
-            if i.consumer_id in ("FW", "ML"): out.setdefault(i.consumer_id, []).append("%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id))
+            if i.consumer_id in ("FW", "ML"): out.setdefault(i.consumer_id, []).append(_ident(i))
         return out
     def _fw_ids(self, plan=None):
         """FULL-identity resolution: the stored finals of THIS operation are selected by the plan's exact (consumer|scope|window) identity, never by consumer id alone (a second operation or scope must not shadow the first); without a plan a consumer id that maps to more than one identity is refused"""
@@ -137,7 +140,7 @@ class Feed:
         if plan is not None and plan["identities"]:
             for kind, names in plan["identities"].items():
                 if kind not in ("FW", "ML"): continue      # R88: other plan identities (recording) are not Gateway finals
-                hit = [i for i in allf if "%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id) in names]
+                hit = [i for i in allf if _ident(i) in names]
                 if len(hit) != len(names) or len(hit) != 1: raise Refusal(kind, code="SIM_FEED_FINAL_IDENTITY_NOT_UNIQUE_HELD")
                 ident[kind] = hit[0]
         else:
@@ -166,7 +169,7 @@ class Feed:
         if not hasattr(self, "v"): self.v = fin["ML"]["value"]
         rep = {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": _h(json.dumps(sorted((k, _h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())},
                "status": self.status, "value": self.v, "values": self.values, "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
-               "finals": sorted("%s|%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id, _h(repr(i).encode())[:12]) for i, _ in fs.outcomes()),
+               "finals": sorted("%s#%s" % (_ident(i), _h(repr(i).encode())[:12]) for i, _ in fs.outcomes()),
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(OP)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
     @classmethod
@@ -245,7 +248,7 @@ class Feed:
             for kind in ("FW", "ML"):
                 fin = fs.outcome_for(ident[kind]) if kind in ident else None
                 if fin is None: out["missing"].append("final:" + kind); continue
-                b = _entry_bits(fin); f["finals"][kind] = {"identity": "%s|%s|%s" % (ident[kind].consumer_id, ident[kind].scope, ident[kind].window_fence_id), "step": b.step_index, "bits": b.published_projection_bits.hex(), "value": struct.unpack(">d", b.published_projection_bits)[0]}
+                b = _entry_bits(fin); f["finals"][kind] = {"identity": _ident(ident[kind]), "step": b.step_index, "bits": b.published_projection_bits.hex(), "value": struct.unpack(">d", b.published_projection_bits)[0]}
             if op is not None:
                 fid = (plan["identities"].get("recording") if plan is not None else None)      # R88: the recording identity is the one STORED in the plan when it was saved; the pure read never re-derives the use (a re-derivation consults CURRENT rights and made a historical read depend on current permission)
                 got = None if fid is None else self.rec.read_derived("XAUUSD", "H1", fid, 10)

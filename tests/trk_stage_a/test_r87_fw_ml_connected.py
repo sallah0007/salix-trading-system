@@ -10,17 +10,18 @@ from stage_a.ml.augmented_desk import AugmentedDesk, FWReturnRecord
 from stage_a.ml import receiver as R2
 from stage_a.storage.object_store import InMemoryObjectStore
 from . import test_r84_fw_ml_bridge as BR
-FENCE = 20
+FENCE = 60      # R88: the H1 eligibility is the window fence (later than the FW event 31 and its availability 22)
 def code(f, *a, **k):
     try: f(*a, **k)
     except Refusal as e: return e.code
     return None
 class Conn:
-    def __init__(self, cls="ML_FW_AUGMENTED", fw_h1=True, ml_h1=True, structural="pass"):
+    def __init__(self, cls="ML_FW_AUGMENTED", fw_h1=True, ml_h1=True, structural="pass", ml_as_of="default"):
         self.f = F.Feed.new(); w = self.f.w; self.fk, self.co, _, _, self.e = w.o["B"]
         self.fwid = FI("FW", "M-a", "XAUUSD", "Wa"); self.mlid = FI("ML", "D-a", "XAUUSD", "Wa")
-        self.h1fw = X.h1_carrier("FW", "fw-a", self.fwid, self.e, FENCE); self.h1ml = X.h1_carrier("ML", "ml-a", self.mlid, self.e, FENCE, authority_class=cls if cls in ("ML_FW_AUGMENTED", "ML_STANDALONE") else "ML_FW_AUGMENTED")
+        self.h1fw = X.h1_carrier("FW", "fw-a", self.fwid, self.e, FENCE); self.h1ml = X.h1_carrier("ML", "ml-a", self.mlid, self.e, FENCE if ml_as_of == "default" else 60, authority_class=cls if cls in ("ML_FW_AUGMENTED", "ML_STANDALONE") else "ML_FW_AUGMENTED")
         if cls not in ("ML_FW_AUGMENTED", "ML_STANDALONE"): self.h1ml["GENERATION_AUTHORITY_CLASS"] = cls
+        if ml_as_of != "default": self.h1ml["ELIGIBILITY_AS_OF_T"] = ml_as_of      # R88: a distinct, explicitly typed forecast time
         w.h1 = {}
         if fw_h1: w.h1["FW"] = self.h1fw
         if ml_h1: w.h1["ML"] = self.h1ml
