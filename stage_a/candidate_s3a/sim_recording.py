@@ -147,11 +147,14 @@ class SimRecorder:
     @staticmethod
     def _okey(key): return "sim-recording/decision/" + hashlib.sha256(("OUT|" + _dkey(key)).encode("utf-8")).hexdigest()
     @staticmethod
-    def _orec(op, cd, st): return json.dumps({"op": op, "cd": cd, "st": st}, sort_keys=True).encode("ascii")
+    def _orec(op, cd, st, ct=None):
+        d = {"op": op, "cd": cd, "st": st}
+        if ct is not None: d["ct"] = list(ct)      # R94: the EXACT original content (incl. the value bits): what a roll-forward may complete, never a guessed value
+        return json.dumps(d, sort_keys=True).encode("ascii")
     def _out_begin(self, key, cd, op, content):
         """-> the decision key this operation OWNS, or None (no store, or the same value is already decided under other grants: idempotent shared completion). A different committed value is CONFLICT; a live competing decision is CONTENDED."""
         if self._astore is None: return None
-        k = self._okey(key); want = self._orec(op, cd, "R")
+        k = self._okey(key); want = self._orec(op, cd, "R", content)
         try:
             for _ in range(4):
                 cur = self._astore.get(k)
@@ -163,7 +166,10 @@ class SimRecorder:
                     if d["st"] != "X": return k      # our own decision (R/K/C): an exact retry resumes it
                     if self._astore.put_if_match(k, want, cur[1]): return k
                     continue
-                if d["cd"] == cd: return None        # the same value decided under other grants: both complete idempotently
+                if d["cd"] == cd:
+                    if d["st"] in ("K", "C"): return None        # R94: the same value PROTECTED (claims begun or persisted) under other grants: both complete idempotently
+                    if self._astore.put_if_match(k, want, cur[1]): return k      # R94: an equal digest on a REPLACEABLE decision (R/X) cannot bypass the fence: it is taken over like any other
+                    continue
                 old = self._read_derived(key)
                 if old is not None:
                     if old[2] == content: return None
@@ -192,7 +198,7 @@ class SimRecorder:
             if cur is None: return False
             d = json.loads(cur[0])
             if d["op"] != op or d["st"] not in frm: return False
-            return bool(self._astore.put_if_match(k, self._orec(op, d["cd"], to), cur[1]))
+            return bool(self._astore.put_if_match(k, self._orec(op, d["cd"], to, d.get("ct")), cur[1]))
         except Exception: return False
     def _group_claim(self, pairs, shared=(), kind="RAW", gate=None):
         """ONE operation's authorisations: exclusive `pairs` (reserved) + `shared` grants (idempotent by digest). Peek everything, reserve the exclusive ids, peek again under the reservation, then claim. -> (held, op). A refusal BEFORE the first claim lands releases every reservation."""
@@ -277,6 +283,43 @@ class SimRecorder:
         r = self._once(pa, content, run); self._finish(held, op)
         if ok is not None: self._out_move(ok, opd, ("R", "K"), "C")
         return r
+    def _derived_ops(self, ref, version, inst, tf, formula, original_t, wall, value, approvals, formula_version, source_view):
+        """R94: the exact (content, exclusive, shared, operation digest) that save_derived would use for these arguments; NO write"""
+        p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=formula_version, source_view=source_view); value = self._value(value)
+        ca = self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, **kw); _need(ca is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
+        pa = self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, formula, **kw); _need(pa is not None, formula, "SIM_RECORDING_PERSIST_NOT_APPROVED")
+        ov = None
+        if original_t in p.paused: ov = self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t); _need(ov is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
+        content = ("DERIVED", ref, version, inst, tf, formula, formula_version, source_view, original_t, wall, struct.pack(">d", float(value)).hex())
+        ovp = [(ov.approval_id, ("PAUSE_OVERRIDE", ref, version, inst, tf, original_t, "DERIVED", formula))] if ov is not None else []
+        grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)
+        excl = [(pa.approval_id, content)] + ovp; shared = [(ca.approval_id, grant)]
+        return content, excl, shared, self._opdg(excl, shared)
+    def recover_derived(self, inst, tf, formula, original_t, *, approvals, fresh):
+        """R94 (Manager SIM decision): roll a STRANDED decision (state K: claims begun, owner gone) forward ONLY as exactly the ORIGINAL immutable operation: the saved content (including the value) comes from the decision record, the supplied approvals must reproduce the recorded operation digest and are re-validated now, and `fresh()` (the caller's rights/authority check) must pass NOW. No lease, no timeout takeover, no new principal, no guessed value, no blanket release. Anything else is an explicit RETRYABLE hold (SIM_RECORDING_RECOVERY_HELD_RETRYABLE:<reason>). Idempotent: any number of recovery workers converge on the same durable record."""
+        def held(why): raise Refusal(why, code="SIM_RECORDING_RECOVERY_HELD_RETRYABLE:" + why)
+        if self._astore is None or self._store is None: held("NO_DURABLE_STORE")
+        key = (inst, tf, formula, original_t); k = self._okey(key)
+        try: cur = self._astore.get(k)
+        except Exception: held("DECISION_UNREADABLE")
+        if cur is None: held("NO_DECISION")
+        try: d = json.loads(cur[0]); ct = tuple(d["ct"]); st = d["st"]; op = d["op"]
+        except (ValueError, KeyError, TypeError): held("DECISION_MALFORMED")
+        if st not in ("K", "C"): held("NOT_STRANDED_STATE_" + str(st))
+        try:
+            if not (len(ct) == 11 and ct[0] == "DERIVED" and ct[3:6] == (inst, tf, formula) and ct[8] == original_t and self._adigest(ct) == d["cd"]): held("RECORDED_CONTENT_DOES_NOT_MATCH")
+            value = struct.unpack(">d", bytes.fromhex(ct[10]))[0]
+        except (ValueError, struct.error, TypeError, IndexError): held("RECORDED_CONTENT_MALFORMED")
+        if st == "C":      # a SETTLED decision is history: the durable record answers, zero writes, no current-authority demand
+            old = self._read_derived(key)
+            if old is None or old[2] != ct: held("SETTLED_DECISION_WITHOUT_THE_MATCHING_OUTPUT")
+            return (old[0], old[1])
+        try: fresh()
+        except Refusal as e: held("RIGHTS_OR_AUTHORITY_NOT_FRESH:" + str(e.code)[:60])
+        try: content, excl, shared, opd = self._derived_ops(ct[1], ct[2], inst, tf, formula, original_t, ct[9], value, approvals, ct[6], ct[7])
+        except Refusal as e: held("APPROVALS_NOT_VALID_NOW:" + str(e.code)[:60])
+        if opd != op or content != ct: held("NOT_THE_ORIGINAL_OPERATION")
+        return self.save_derived(ct[1], ct[2], inst, tf, formula, original_t, ct[9], value, approvals=approvals, formula_version=ct[6], source_view=ct[7])
     @staticmethod
     def _value(value):
         """EXACT numeric domain of a saved derived value: a finite float, or an int exactly representable as one (|x| <= 2**53); a bool, nan, inf, an int outside the exact range (e.g. 10**400) or any other type is a TYPED refusal. Signed zero is kept as given (its bits are part of the content)."""
