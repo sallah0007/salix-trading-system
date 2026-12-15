@@ -169,9 +169,11 @@ class SimRecorder:
         fid, fver, sview = self.route_identity(route, d)
         _need(formula == fid, str(formula), "SIM_RECORDING_FORMULA_NOT_THE_ROUTES_HELD"); _need(formula_version in (None, fver), str(formula_version), "SIM_RECORDING_FORMULA_VERSION_NOT_THE_ROUTES_HELD"); _need(source_view in (None, sview), str(source_view), "SIM_RECORDING_SOURCE_VIEW_NOT_THE_ROUTES_HELD")
         _need((inst, tf) == (d.selected.instrument, d.selected.timeframe), inst + tf, "SIM_RECORDING_SCOPE_NOT_THE_DERIVATIONS_HELD")
-        if inputs_available is not None:      # R88: the value is only knowable from the latest availability of the inputs it was derived from: neither its claimed time nor its actual save time may precede it (no backdating); a legitimate historical replay supplies a later wall time and a BACKFILL, never an earlier original time
-            _need(_int(inputs_available) and inputs_available >= 0, "inputs_available", "SIM_RECORDING_ARGUMENTS_MALFORMED")
-            _need(original_t >= inputs_available, "%s<%s" % (original_t, inputs_available), "SIM_RECORDING_ORIGINAL_BEFORE_INPUTS_AVAILABLE_HELD"); _need(wall >= inputs_available, "%s<%s" % (wall, inputs_available), "SIM_RECORDING_SAVE_BEFORE_INPUTS_AVAILABLE_HELD")
+        true_av = d.selected.available_asof                    # R89: the TRUE availability is read from the PINNED derivation's immutable selected member, never from a caller claim
+        _need(_int(true_av) and true_av >= 0, "selected availability", "SIM_RECORDING_ROUTE_IDENTITY_UNAVAILABLE_HELD")
+        if inputs_available is not None: _need(_int(inputs_available) and inputs_available >= true_av, "claimed %s < pinned %s" % (inputs_available, true_av), "SIM_RECORDING_AVAILABILITY_CLAIM_CONTRADICTS_THE_PINNED_DERIVATION_HELD")      # a lower or malformed claim is a contradiction held BEFORE any effect; a higher claim (e.g. a later parent) only tightens
+        bound = max(true_av, inputs_available or 0)
+        _need(original_t >= bound, "%s<%s" % (original_t, bound), "SIM_RECORDING_ORIGINAL_BEFORE_INPUTS_AVAILABLE_HELD"); _need(wall >= bound, "%s<%s" % (wall, bound), "SIM_RECORDING_SAVE_BEFORE_INPUTS_AVAILABLE_HELD")
         p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=fver, source_view=sview)                   # policy, pair, rights at both times, expiry: BEFORE calculation
         _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         _need(self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_PERSIST_NOT_APPROVED")

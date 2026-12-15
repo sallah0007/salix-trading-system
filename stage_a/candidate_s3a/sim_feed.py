@@ -26,7 +26,22 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
-DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"]}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": []}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+def check_steps(steps):
+    """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
+    import math
+    bad = lambda d: Refusal(d, code="SIM_FEED_STEPS_MALFORMED_HELD")
+    if type(steps) not in (tuple, list): raise bad("steps")
+    if len(steps) != 2: raise Refusal("%d steps" % len(steps), code="SIM_FEED_STEPS_SHAPE_UNSUPPORTED_HELD")
+    out = []
+    for st in steps:
+        if type(st) not in (tuple, list) or len(st) != 5: raise bad("step")
+        bar, x, y, av, fence = st
+        if type(bar) is not str or not bar or type(x) is not float or type(y) is not float or not (math.isfinite(x) and math.isfinite(y)): raise bad("bar or values")
+        if type(av) is not int or type(fence) is not int or av < 0 or fence < 0 or av >= fence: raise bad("availability or fence")
+        out.append((bar, x, y, av, fence))
+    if out[0][0] == out[1][0] or out[0][3] > out[1][3] or out[0][4] >= out[1][4]: raise bad("order or duplicate bar")
+    return tuple(out)
 def check_cfg(cfg):
     """typed validation of a supplied SIM configuration (unknown keys, wrong types and negative times are typed holds); omitted keys take the safe defaults above"""
     out = dict(DEFAULT_CFG)
@@ -38,7 +53,11 @@ def check_cfg(cfg):
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
     if not ok: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
-    out["p4"] = None if p4 is None else list(p4); out["save"] = list(out["save"]); out["approval_ids"] = list(out["approval_ids"]); return out
+    req, ex = out["required"], out["extras"]
+    if not (type(req) in (list, tuple) and all(x == "H4" for x in req) and len(set(req)) == len(req)): raise Refusal("required", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # unknown requirement kinds are held, never ignored
+    if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and e[4] >= 0 and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+    out["required"] = tuple(req); out["extras"] = tuple(tuple(e) for e in ex)
+    out["p4"] = None if p4 is None else tuple(p4); out["save"] = tuple(out["save"]); out["approval_ids"] = tuple(out["approval_ids"]); return out
 def plan_transition_ok(old, new):
     """`sim-feed/plan/*` (R87 witnessed per-operation plan): identity, steps and the authority epoch at start are FIXED; the three progress flags only move false -> true; identities are written once (empty -> full) and never change"""
     try: o, n = json.loads(old), json.loads(new)
@@ -68,7 +87,7 @@ def _fixtures():
 
 class Feed:
     """the seven-role world; `new()` builds from scratch, `compose()` rebuilds over detached image copies"""
-    def __init__(self, steps=STEPS, config=None): self.w = None; self.r = None; self.cuts = []; self.steps = steps; self.values = []; self.cfg = check_cfg(config); self.op, self.ret = self.cfg["op"], self.cfg["ret"]; self.plan_key = "sim-feed/plan/" + self.op
+    def __init__(self, steps=STEPS, config=None): self.w = None; self.r = None; self.cuts = []; self.steps = check_steps(steps); self.values = []; self.cfg = types.MappingProxyType(check_cfg(config)); self.op, self.ret = self.cfg["op"], self.cfg["ret"]; self.plan_key = "sim-feed/plan/" + self.op
     def stores(self):
         w = self.w
         return {"rows": w.a.rig.store._i, "outcomes": w.a.raws["B"], "core": w.c._j._s._i, "ledger": self.ledger_store, "audit": self.audit_store, "derived": self.derived_store, "issuer": self.issuer_store, "authority": self.authority_store}
@@ -82,8 +101,15 @@ class Feed:
     def new(cls, steps=STEPS, config=None):
         f = cls(steps, config); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (InMemoryObjectStore() for _ in range(5))
         w.auth = AU.DurableAuthority.bootstrap(f.authority_store, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port      # R87: the authority is the DURABLE source (its own role), never a re-minted in-memory object
-        f.r = w.make("B", ledger_store=f.ledger_store); f.rec = f._recorder(); return f
+        f.r = w.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f.rec = f._recorder(); return f
     def _recorder(self): return REC.SimRecorder(_refuse_admit, {RP.POL.ref: RP.POL}, lambda i, tf, t, th=self.cfg["rights_through"]: t <= th, derived_store=self.derived_store, audit_store=self.audit_store)
+    def _selected(self, d, bar, av):
+        """R89: the member the derivation actually SELECTED must be the planned step's bar and availability; a quarantined (conflicting) later bar makes the Core fall back to an OLDER eligible bar, which must be a typed hold BEFORE any consumer effect, never an issued result that only a later read finds inconsistent"""
+        if (d.selected.bar_identity, d.selected.available_asof) != (bar, av): raise Refusal("%s@%s vs %s@%s" % (d.selected.bar_identity, d.selected.available_asof, bar, av), code="SIM_FEED_SELECTED_MEMBER_DIFFERS_FROM_THE_PLANNED_STEP_HELD")
+    def _extras(self, i):
+        """R89: EXTRA admissions of a step (same-valued repeat, conflicting duplicate, later correction): their outcome is whatever the Core decides; the original view and the decided outputs are never rewritten by them"""
+        for (k, bar, x, y, av, vint) in self.cfg["extras"]:
+            if k == i: self.w.admit(bar, x, y, av, vint=vint)
     def _admit_p4(self):
         """the H4 observation is SUPPLIED by the configuration (None = not supplied: the derivation then decides by its own required-input rule)"""
         if self.cfg["p4"] is not None: self.w.admit("P4", *self.cfg["p4"])
@@ -97,7 +123,7 @@ class Feed:
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
         w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
-            w.admit(bar, x, y, av); self._admit_p4(); st("admitted%d" % i); d = r.derive(fence); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
+            w.admit(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); self.sn = sn
@@ -175,7 +201,7 @@ class Feed:
         except (ValueError, KeyError, TypeError) as e: raise Refusal(self.plan_key, code="SIM_FEED_PLAN_MALFORMED_HELD") from e
         return p
     def _plan_begin(self):
-        e = self.w.auth.evidence(); p = {"version": 1, "op": self.op, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {"consumed": False, "recorded": False, "issued": False}, "identities": {}, "seals": {}, "config": self.cfg}
+        e = self.w.auth.evidence(); p = {"version": 1, "op": self.op, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {"consumed": False, "recorded": False, "issued": False}, "identities": {}, "seals": {}, "config": dict(self.cfg)}
         if not self.ledger_store.put_if_absent(self.plan_key, _dump(p)):
             cur = self.plan()
             if {k: v for k, v in cur.items() if k not in ("progress", "identities", "seals")} != {k: v for k, v in p.items() if k not in ("progress", "identities", "seals")}: raise Refusal(self.op, code="SIM_FEED_PLAN_DIFFERS_HELD")
@@ -254,11 +280,11 @@ class Feed:
         keys = sorted(k for k in f.ledger_store._d if k.startswith("sim-feed/plan/"))
         if len(keys) > 1: raise Refusal("plan", code="SIM_FEED_AMBIGUOUS_OPERATION_HELD")      # one operation per opened world; a second plan is never guessed between
         if keys:      # the pinned configuration travels IN the plan: a cold open uses it, never a default
-            try: pl = json.loads(f.ledger_store._d[keys[0]][0]); f.cfg = check_cfg(pl.get("config")); f.steps = tuple(tuple(x) for x in pl["steps"])
+            try: pl = json.loads(f.ledger_store._d[keys[0]][0]); f.cfg = types.MappingProxyType(check_cfg(pl.get("config"))); f.steps = check_steps(pl["steps"])
             except (ValueError, KeyError, TypeError) as e: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD") from e
             f.op, f.ret, f.plan_key = f.cfg["op"], f.cfg["ret"], keys[0]
             if keys[0] != "sim-feed/plan/" + f.op: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD")
-        f.r = n.make("B", ledger_store=f.ledger_store); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
+        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
         AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
@@ -292,7 +318,7 @@ class Feed:
         for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
             prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
             if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): continue                      # fully published already: never re-derived (a later admission would change what it sees)
-            w.admit(bar, x, y, av); self._admit_p4(); d = r.derive(fence); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
+            w.admit(bar, x, y, av); self._admit_p4(); self._extras(i); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
             h = r.reattach_row(d, i, v)
             if h is None: h = r.record(i, d, v); calls["record"] += 1
             r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
