@@ -59,8 +59,9 @@ class ProviderLedger:
         r = self.records(); rec = dict(body, kind=kind, seq=len(r) + 1, prev=_d(r[-1]) if r else "", source_id=self.src)
         if not self.st.put_if_absent(self._key(rec["seq"]), json.dumps(rec, sort_keys=True).encode("utf-8")): _held("LEDGER_APPEND_RACED", rec["seq"])
         return rec
-    def publish(self, *, feature, instrument, event, model, generation, train_window, prediction_ts, evidence_class, clock_domain, version, available_at):
-        return self.append("PUBLISH", dict(feature=list(feature), instrument=instrument, event=list(event), model=model, generation=generation, train_window=list(train_window), prediction_ts=prediction_ts, evidence_class=evidence_class, clock_domain=clock_domain, version=version, available_at=available_at))
+    def publish(self, *, feature, instrument, event, model, generation, train_window, prediction_ts, evidence_class, clock_domain, version, available_at, observation_version="obs-1", proof_mode="SYN_LEDGER_HASH_CHAIN_ANCHOR", causal_method="SYN-CAUSAL-METHOD-1", model_version="mv-1"):
+        """R94: besides the feature `version` (what the anchor pins), a record carries the OBSERVATION version, the proof mode, the full causal method and the upstream MODEL VERSION (distinct from the model id, the feature version and the generation); all are returned as extension fields and so are digested into the request"""
+        return self.append("PUBLISH", dict(feature=list(feature), instrument=instrument, event=list(event), model=model, generation=generation, train_window=list(train_window), prediction_ts=prediction_ts, evidence_class=evidence_class, clock_domain=clock_domain, version=version, available_at=available_at, observation_version=observation_version, proof_mode=proof_mode, causal_method=causal_method, model_version=model_version))
     def revoke(self, feature, version): return self.append("REVOKE", dict(feature=list(feature), version=version))
     def restore(self, feature, version): return self.append("RESTORE", dict(feature=list(feature), version=version))
     def resolve(self, feature, event):
@@ -96,4 +97,7 @@ class StrictProvider:
         if o["clock_domain"] != self.anchor.clock_domain: _held("CLOCK_DOMAIN_INCOMPATIBLE", o["clock_domain"])
         if not (_int(o["prediction_ts"]) and _int(o["available_at"]) and all(_int(x) for x in o["train_window"])): _held("TIME_NOT_AN_EXACT_INT", o["feature"])
         if not o["prediction_ts"] <= o["available_at"]: _held("PREDICTION_AFTER_ITS_AVAILABILITY", o["feature"])
-        return {"FEATURE": (fid, ver), "EVENT": ev, "UPSTREAM_MODEL_ID": o["model"], "UPSTREAM_GENERATION_ID": o["generation"], "CAUSAL_FOR_EVALUATED_FORECAST": True, "UPSTREAM_PREDICTION_TS": o["prediction_ts"], "UPSTREAM_TRAIN_WINDOW": tuple(o["train_window"]), "INSTRUMENT_ID": o["instrument"], "UPSTREAM_EVIDENCE_CLASS": o["evidence_class"], "UPSTREAM_CLOCK_DOMAIN": o["clock_domain"]}
+        bound = min(ev.knowledge_boundary, ev.forecast_ts)
+        if not (type(bound) is int and o["available_at"] < bound): _held("AVAILABLE_AT_NOT_BEFORE_THE_USE_BOUNDARY", o["available_at"])      # R94: the PROVIDER availability (not the Tracker's durable canonical acceptance stamp) must be strictly before every applicable use boundary; equality is held
+        return {"FEATURE": (fid, ver), "EVENT": ev, "UPSTREAM_MODEL_ID": o["model"], "UPSTREAM_GENERATION_ID": o["generation"], "CAUSAL_FOR_EVALUATED_FORECAST": True, "UPSTREAM_PREDICTION_TS": o["prediction_ts"], "UPSTREAM_TRAIN_WINDOW": tuple(o["train_window"]), "INSTRUMENT_ID": o["instrument"], "UPSTREAM_EVIDENCE_CLASS": o["evidence_class"], "UPSTREAM_CLOCK_DOMAIN": o["clock_domain"],
+                "X_PROVIDER_ID": self.ledger.src, "X_OBSERVATION_VERSION": o.get("observation_version", ""), "X_PROOF_MODE": o.get("proof_mode", ""), "X_CAUSAL_METHOD": o.get("causal_method", ""), "X_UPSTREAM_MODEL_VERSION": o.get("model_version", ""), "X_PROVIDER_AVAILABLE_AT": o["available_at"]}      # R94: extension identity fields, digested into the request (never read as governed)

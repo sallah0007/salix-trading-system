@@ -206,6 +206,7 @@ class SimFwMlConsume:
         prep = self._prepared(self.last["reg"], self.last["dsr"]); req = self._request(row_id, feature_view, calls, accepted)
         anc = self._ancestry_check(ancestry)
         if anc is not None: req["ancestry"] = anc
+        if getattr(readback, "strict_governed", False): req["provider_strict"] = True      # R94: a request made through a STRICT provider is never retried through a plain callable (downgrade) and its provider identity is in the digested extension fields (substitution)
         if self._ext: req["governed_ext"] = self._ext      # R92 A: the digest of the documented extension (X_) fields is bound into the durable request; they are never read as governed
         if not self._effects_match(prep, self._expected_effects(issued)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_EFFECTS_DIFFER_FROM_THE_RECOMPUTED_IDENTITY_HELD")
         rec = {"schema": SCHEMA, "key": ident, "identity": self.identity(issued)[1], "request": req, "decision": dec, "desk": self.desk_record(), "effects": prep, "qualified": False, "blockers": []}
@@ -219,6 +220,7 @@ class SimFwMlConsume:
     def _recheck(self, dec, accepted_upstream, readback, req, issued, *, strict_authority):
         """INSIDE the adoption section: callbacks FIRST (each exactly once), then the SIM-owned rechecks. A callback that mutates the authority on this thread is refused by the coordinator; one that mutates other SIM state is seen by the rechecks that follow it"""
         pair = self._basis(accepted_upstream)
+        if req.get("provider_strict") is True and getattr(readback, "strict_governed", False) is not True: raise Refusal("readback", code="SIM_ML_CONSUME_STRICT_PROVIDER_DOWNGRADED_TO_A_PLAIN_CALLABLE_HELD")
         if list(pair) != req["accepted"]: raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_CHANGED_BEFORE_ADOPTION_HELD")
         try: r = readback(req["readback_args"][0], req["readback_args"][1], self._event())
         except Refusal: raise
@@ -247,7 +249,7 @@ class SimFwMlConsume:
         if rec["qualified"] is not False: P.append("qualified")
         if rec["blockers"] != [] or type(rec["blockers"]) is not list: P.append("blockers")
         rq = rec["request"]
-        if not (type(rq) is dict and set(rq) - {"ancestry", "governed_ext"} == self.REQ_KEYS and (("governed_ext" not in rq) or self._hex64(rq["governed_ext"])) and (("ancestry" not in rq) or (type(rq["ancestry"]) is dict and set(rq["ancestry"]) == {"class", "graph", "pin", "subject"} and rq["ancestry"]["class"] in ("STANDALONE", "FW_AUGMENTED") and self._hex64(rq["ancestry"]["graph"]) and self._hex64(rq["ancestry"]["pin"]))) and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
+        if not (type(rq) is dict and set(rq) - {"ancestry", "governed_ext", "provider_strict"} == self.REQ_KEYS and (("governed_ext" not in rq) or self._hex64(rq["governed_ext"])) and (("provider_strict" not in rq) or rq["provider_strict"] is True) and (("ancestry" not in rq) or (type(rq["ancestry"]) is dict and set(rq["ancestry"]) == {"class", "graph", "pin", "subject"} and rq["ancestry"]["class"] in ("STANDALONE", "FW_AUGMENTED") and self._hex64(rq["ancestry"]["graph"]) and self._hex64(rq["ancestry"]["pin"]))) and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
                 and self._hex64(rq["readback_digest"]) and type(rq["accepted"]) is list and len(rq["accepted"]) == 2 and all(type(x) is str and x for x in rq["accepted"])): P.append("request")
         dc = rec["decision"]
         if not (type(dc) is dict and set(dc) == set(self.DEC_KEYS)): P.append("decision_shape")
