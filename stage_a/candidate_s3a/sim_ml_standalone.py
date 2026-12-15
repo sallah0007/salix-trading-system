@@ -85,7 +85,14 @@ class SimMlStandalone:
             if "version" in expected and sub[1] != expected["version"]: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_VERSION_NOT_THE_EXPECTED_HELD")
             for k, kind in kinds.items():
                 if k in expected and not any(v[0] == kind and v[1] == expected[k] for v in g.nodes.values()): raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_" + k.upper() + "_NOT_IN_THE_GRAPH_HELD")
+        want = self.world_identity()      # R95: the REQUIRED binding is derived from THIS world's actual feature / dataset / generation, never from the graph, a self-pin or an optional `expected`
+        if sub[1] != want["version"] or g.subject != want["subject"]: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_SUBJECT_NOT_THIS_ROW_HELD")
+        for k, kind in (("dataset", "DATASET"), ("generation", "GENERATION")):
+            if not any(v[0] == kind and v[1] == want[k] for v in g.nodes.values()): raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_" + k.upper() + "_NOT_THIS_ROW_HELD")
         return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
+    def world_identity(self):
+        """the independently derived identity an ancestry must carry for THIS world's row: feature id (hex), feature version, dataset binding id, generation id (R95; the world's own values, not a caller's)"""
+        return {"subject": bytes(self.entry.feature_id).hex(), "version": str(self.entry.feature_version), "dataset": self.mlid.manifest_or_dataset_binding_id, "generation": GEN}
     def _registries(self):
         dsid = self.mlid.manifest_or_dataset_binding_id; reg = GL.GenerationRegistry(); wf = WF.GenerationAuthority(reg, {"MANIFEST_WRITER": {"w1"}, "FINALIZER": {"f1"}}, "SIM-LABELS-NOT-PRINCIPALS"); dsr = DM.DatasetRegistry({"w"}, "SIM-GRANT-LABEL"); auth = DA.DatasetAuthority(dsr, reg)
         comps = tuple((n, "h-" + n + GEN) for n in GL.MIN_COMPONENTS); wf.write_manifest("w1", GL.CertifiedGenerationManifest(GEN, "mh-" + GEN, comps, "gen-" + GEN, ("XAUUSD",))); wf.finalize("f1", GEN, self.entry.event_time + 1, "cert")

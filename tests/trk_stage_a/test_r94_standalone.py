@@ -12,7 +12,7 @@ class Foreign(unittest.TestCase):
         self.assertEqual(code(s.consume, ancestry=(g, pin)), "SIM_MLSA_ANCESTRY_SUBJECT_NOT_THIS_ROW_HELD"); self.assertEqual((keys(s), s._writes), ([], 0))
         r = s.consume(ancestry=anc()); self.assertEqual((r["writes"], len(keys(s))), (1, 1))      # the control: THIS row's graph still writes exactly once
     def test_2_independently_expected_subject_version_dataset_generation_each_bind_and_each_wrong_value_is_held(self):
-        good = dict(subject="FEAT", version="1", dataset="d1", generation="g1")
+        good = S.SimMlStandalone.new().world_identity()      # R95: the world's own identity
         for k, bad, c in (("subject", "OTHER", "SUBJECT_NOT_THE_EXPECTED"), ("version", "2", "VERSION_NOT_THE_EXPECTED"), ("dataset", "d9", "DATASET_NOT_IN_THE_GRAPH"), ("generation", "g9", "GENERATION_NOT_IN_THE_GRAPH")):
             s = new(); self.assertEqual(code(s.consume, ancestry=anc(), expected=dict(good, **{k: bad})), "SIM_MLSA_ANCESTRY_" + c + "_HELD", k); self.assertEqual((keys(s), s._writes), ([], 0), k)
         s = new(); self.assertEqual(code(s.consume, ancestry=anc(), expected=dict(good, extra="x")), "SIM_MLSA_EXPECTED_BINDING_MALFORMED_HELD"); self.assertEqual(s.consume(ancestry=anc(), expected=good)["writes"], 1)

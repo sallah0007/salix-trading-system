@@ -4,7 +4,15 @@ from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_ml_standalone as S, sim_ancestry as AN, sim_fw_ml as FM, sim_assembly as A
 from .test_r92_ancestry import base, CASES, FW
 ST, WH = AN.STANDALONE, AN.WITHHELD
-def anc(**kw): g = base(**copy.deepcopy(kw)); return g, AN.Pin.of(g)
+FEAT_HEX, DSID, GENID = "303132333435363738393a3b3c3d3e3f", "D-a", "GEN-STANDALONE-SYN"      # R95: THIS world's actual feature / dataset / generation (S.SimMlStandalone.world_identity()); asserted in test_r95_ancestry
+def bound(g):
+    """R95: rename the synthetic R92 graph's names/values to THIS world's real identity (the graph SHAPE and every case remain the R92 literal ones)"""
+    g = copy.deepcopy(g); ren = lambda n: FEAT_HEX if n == "FEAT" else n
+    val = lambda kd, v: DSID if (kd, v) == ("DATASET", "d1") else (GENID if (kd, v) == ("GENERATION", "g1") else v)      # ONLY the base graph's own values are renamed; every R92 mismatch case stays a mismatch
+    g.nodes = {ren(k): (kd, val(kd, v)) for k, (kd, v) in g.nodes.items()}; g.edges = [(ren(a), ren(b)) + tuple(e[2:]) for (a, b, *_), e in ((e, e) for e in g.edges)]
+    g.versions = {ren(k): (GENID if (g.nodes.get(ren(k), (0,))[0], v) == ("GENERATION", "g1") else v) for k, v in g.versions.items()}; g.subject = ren(g.subject); g.issuances = tuple(tuple(ren(x) for x in i) for i in g.issuances); g.mg = tuple(ren(x) for x in g.mg) if g.mg else None
+    return g
+def anc(**kw): g = bound(base(**copy.deepcopy(kw))); return g, AN.Pin.of(g)
 def code(f, *a, **k):
     try: f(*a, **k)
     except Refusal as e: return e.code
@@ -37,8 +45,8 @@ class Ancestry(unittest.TestCase):
         g, pin = anc(declared="ML_FW_AUGMENTED", **{"nodes": FW, "edges": [("FWR", "FEAT", "FW_PREDICTIVE_EDGE", True)]}); self.assertTrue(code(s.consume, ancestry=(g, pin)).startswith("SIM_MLSA_ANCESTRY_HELD:FW_AUGMENTED")); self.assertEqual(keys(s), [])
     def test_8_a_changed_pin_or_graph_across_replay_is_held_and_a_replay_without_a_source_is_not_a_replay(self):
         s = S.SimMlStandalone.new(); g, pin = anc(); s.consume(ancestry=(g, pin)); b = dict(s.st._d)
-        g2 = base(nodes={"X": ("DATASET", "d2")}); self.assertTrue(code(s.consume, ancestry=(g2, pin)).startswith("SIM_MLSA_ANCESTRY_HELD:WITHHELD"))      # the graph changed under the ORIGINAL pin
-        g3 = base(nodes={"X": ("DATASET", "d2")}, edges=[("X", "DS", "DATASET_SOURCE_EDGE", True)]); p3 = AN.Pin.of(g3); r = code(s.consume, ancestry=(g3, p3))      # a different but self-consistent graph and pin
+        g2 = bound(base(nodes={"X": ("DATASET", "d2")})); self.assertTrue(code(s.consume, ancestry=(g2, pin)).startswith("SIM_MLSA_ANCESTRY_HELD:WITHHELD"))      # the graph changed under the ORIGINAL pin
+        g3 = bound(base(nodes={"X": ("DATASET", "d2")}, edges=[("X", "DS", "DATASET_SOURCE_EDGE", True)])); p3 = AN.Pin.of(g3); r = code(s.consume, ancestry=(g3, p3))      # a different but self-consistent graph and pin
         self.assertEqual(r, "SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD"); self.assertEqual(code(s.consume, ancestry=None), "SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD"); self.assertEqual(s.st._d, b)
     def test_14_a_graph_object_changed_in_place_after_the_first_check_is_held_at_the_effect_boundary_with_nothing_written(self):
         s = S.SimMlStandalone.new(); g, pin = anc()
