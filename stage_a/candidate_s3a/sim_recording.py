@@ -164,11 +164,14 @@ class SimRecorder:
         """the formula identity/version and source view of the ACTUAL strict route + pinned derivation: (formula id, formula version, source view). Never taken from the caller."""
         pd = route.chain.pd; _need(type(pd) is str and pd, "program digest", "SIM_RECORDING_ROUTE_IDENTITY_UNAVAILABLE_HELD")
         return "PROGRAM:" + pd, pd, d.binding_hash
-    def save_from_route(self, route, d, ref, version, inst, tf, formula, original_t, wall, *, approvals=(), formula_version=None, source_view=None):
+    def save_from_route(self, route, d, ref, version, inst, tf, formula, original_t, wall, *, approvals=(), formula_version=None, source_view=None, inputs_available=None):
         """persist the value the ACTUAL strict chain evaluates for the pinned derivation `d`. The formula identity, formula version and source view are DERIVED from the route (program digest, binding hash); a caller-supplied label that differs (even one that agrees with the approvals) is refused, as are a scope that is not the derivation's instrument/timeframe, an unknown policy, missing rights and missing approvals - ALL BEFORE the calculation (`route.evaluate`) and again before persistence. A value the caller supplies is never taken."""
         fid, fver, sview = self.route_identity(route, d)
         _need(formula == fid, str(formula), "SIM_RECORDING_FORMULA_NOT_THE_ROUTES_HELD"); _need(formula_version in (None, fver), str(formula_version), "SIM_RECORDING_FORMULA_VERSION_NOT_THE_ROUTES_HELD"); _need(source_view in (None, sview), str(source_view), "SIM_RECORDING_SOURCE_VIEW_NOT_THE_ROUTES_HELD")
         _need((inst, tf) == (d.selected.instrument, d.selected.timeframe), inst + tf, "SIM_RECORDING_SCOPE_NOT_THE_DERIVATIONS_HELD")
+        if inputs_available is not None:      # R88: the value is only knowable from the latest availability of the inputs it was derived from: neither its claimed time nor its actual save time may precede it (no backdating); a legitimate historical replay supplies a later wall time and a BACKFILL, never an earlier original time
+            _need(_int(inputs_available) and inputs_available >= 0, "inputs_available", "SIM_RECORDING_ARGUMENTS_MALFORMED")
+            _need(original_t >= inputs_available, "%s<%s" % (original_t, inputs_available), "SIM_RECORDING_ORIGINAL_BEFORE_INPUTS_AVAILABLE_HELD"); _need(wall >= inputs_available, "%s<%s" % (wall, inputs_available), "SIM_RECORDING_SAVE_BEFORE_INPUTS_AVAILABLE_HELD")
         p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=fver, source_view=sview)                   # policy, pair, rights at both times, expiry: BEFORE calculation
         _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         _need(self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_PERSIST_NOT_APPROVED")
