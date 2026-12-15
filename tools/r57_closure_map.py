@@ -459,3 +459,7 @@ if __name__ == "__main__":
     print("no holds:", [o["row"] for o in out if not any(o[k] for k in ("hold_source_decision","hold_operational_qualification","hold_manager_act","hold_owner_appointment"))])
     print("unresolved:", {o["row"]: o["unresolved_symbol_files"] for o in out if o["unresolved_symbol_files"]})
     print("no code paths but present!=NONE:", [o["row"] for o in out if o["implemented_candidate_subparts_present"] != "NONE" and not o["code_paths_at_head"]])
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r92_recording.py", "tests/trk_stage_a/test_r92_write_interval.py", "tests/trk_stage_a/test_r92_authority.py", "tests/trk_stage_a/test_r92_bootstrap.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r92_provider.py", "tests/trk_stage_a/test_r92_eight.py", "tests/trk_stage_a/test_r92_ancestry.py", "tests/trk_stage_a/test_r92_persistence_map.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r92_c1.py")
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r92_arithmetic.py")
