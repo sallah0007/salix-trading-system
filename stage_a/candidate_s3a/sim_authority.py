@@ -80,6 +80,17 @@ class DurableAuthority(SC.SimJointAuthority):
             p = dataclasses.replace(self._bp, **self._d_program); c = dataclasses.replace(self._bc, **self._d_ceiling)
             self._p[(p.ref_type, p.target_id)] = p; self._c[(c.ref_type, c.target_id)] = c
     def evidence(self): return AuthorityEvidence(self._epoch, self._digest)
+    def effect_state(self):
+        """R88: the JOINT current-use state at ONE instant (one lock hold): program, ceiling and rights are read together with the epoch they belong to. -> (AuthorityEvidence, problems tuple). Equal fresh evidence alone never authorises an effect; this joint state must be empty of problems."""
+        with self._lock:
+            pr, ce, ri = dict(self._d_program), dict(self._d_ceiling), dict(self._d_rights); ev = AuthorityEvidence(self._epoch, self._digest)
+        out = []
+        if pr.get("revoked") is True: out.append("SIM_EFFECT_PROGRAM_REVOKED_HELD")
+        if pr.get("current") is False: out.append("SIM_EFFECT_PROGRAM_NOT_CURRENT_HELD")
+        if ce.get("revoked") is True: out.append("SIM_EFFECT_CEILING_REVOKED_HELD")
+        if ce.get("current") is False: out.append("SIM_EFFECT_CEILING_NOT_CURRENT_HELD")
+        if ri.get("state") != "ALLOWED": out.append("SIM_EFFECT_RIGHTS_NOT_ALLOWED_HELD")
+        return ev, tuple(out)
     @property
     def epoch(self): return self._epoch
     def put_program(self, art): _refuse("SIM_AUTHORITY_PUT_REFUSED_HELD", "state is rebuilt only from the durable log")

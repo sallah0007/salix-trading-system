@@ -87,10 +87,22 @@ class Feed:
         finally: r.ledger.op_leg = ledger_op
         self.out = o; self.status = dict(r.status); self._progress("consumed", self._identities())
         fid, approvals = self._approvals(d)
-        self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals); self._progress("recorded"); st("recorded")
-        self.issue(); self._progress("issued"); st("issued")
+        self.rec_result = self._effect("record", lambda: self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals)); self._progress("recorded", extra={"recording": fid}); st("recorded")
+        self._effect("issue", self.issue); self._progress("issued"); st("issued")
         return o
     # ---- R87 plan (witnessed, per operation, versioned; written BEFORE the first effect) ----
+    def _gate(self, name):
+        ev, problems = self.w.auth.effect_state()
+        if problems: raise Refusal(name, code=problems[0])
+        return ev
+    def _effect(self, name, fn):
+        """R88: a NEW external effect (recording, issuance) runs under the route's serialization with the JOINT authority state (program, ceiling, rights) checked at the effect instant and again after it; a move between the two (ABA included: the epoch is non-repeating) is a typed hold. The pure read never calls this."""
+        with self.r.chain.hold():
+            ev, problems = self.w.auth.effect_state()
+            if problems: raise Refusal(name, code=problems[0])
+            out = fn()
+            if self.w.auth.evidence() != ev: raise Refusal(name, code="SIM_EFFECT_AUTHORITY_MOVED_DURING_EFFECT_HELD")
+            return out
     def plan(self):
         got = self.ledger_store.get(PLAN_KEY)
         if got is None: return None
@@ -105,12 +117,13 @@ class Feed:
             cur = self.plan()
             if {k: v for k, v in cur.items() if k not in ("progress", "identities")} != {k: v for k, v in p.items() if k not in ("progress", "identities")}: raise Refusal(OP, code="SIM_FEED_PLAN_DIFFERS_HELD")
         return self.plan()
-    def _progress(self, flag, identities=None):
+    def _progress(self, flag, identities=None, extra=None):
         for _ in range(8):
             got = self.ledger_store.get(PLAN_KEY); p = self.plan()
-            if p["progress"][flag] and (identities is None or p["identities"] == identities): return p
+            if p["progress"][flag] and (identities is None or p["identities"] == identities) and (extra is None or all(p["identities"].get(k) == v for k, v in extra.items())): return p
             p["progress"][flag] = True
             if identities is not None: p["identities"] = identities
+            if extra is not None: p["identities"] = dict(p["identities"], **extra)
             if self.ledger_store.put_if_match(PLAN_KEY, _dump(p), got[1]): return p
         raise Refusal(OP, code="SIM_FEED_PLAN_STATE_RACE_HELD")
     def _identities(self):
@@ -123,6 +136,7 @@ class Feed:
         fs = self.w.o["B"][1].gateway.final_store; plan = plan if plan is not None else self.plan(); allf = [i for i, _ in fs.outcomes()]; ident = {}
         if plan is not None and plan["identities"]:
             for kind, names in plan["identities"].items():
+                if kind not in ("FW", "ML"): continue      # R88: other plan identities (recording) are not Gateway finals
                 hit = [i for i in allf if "%s|%s|%s" % (i.consumer_id, i.scope, i.window_fence_id) in names]
                 if len(hit) != len(names) or len(hit) != 1: raise Refusal(kind, code="SIM_FEED_FINAL_IDENTITY_NOT_UNIQUE_HELD")
                 ident[kind] = hit[0]
@@ -173,18 +187,24 @@ class Feed:
         op = r.ledger.op_get(OP)
         if op is None: self._resume_pipeline(plan, calls); op = r.ledger.op_get(OP)
         if op is None or not op["complete"]:
+            self._gate("use")      # R88: the consumer use is a NEW effect; the joint state is checked before any re-derivation consults current rights
             d = r.pinned_view(op["key"]) if op is not None else self.d; h = op["row"] if op is not None else self.h
             v = r.rehydrate(d, h, 1, OP) if op is not None else self.v; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); calls["use"] += 1
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=OP); self.status = dict(r.status); op = r.ledger.op_get(OP)
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
         if rd["fields"].get("recorded") is None:
-            d = r.pinned_view(op["key"]); self.d = d; fid, approvals = self._approvals(d); calls["record"] += 1; self.rec_result = self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals)
-        self._progress("recorded")
-        if self.read()["fields"].get("issuance") is None: calls["issue"] += 1; self._issue_from_store()
+            self._gate("record")      # hold BEFORE any re-derivation: a re-derivation consults CURRENT rights
+            d = r.pinned_view(op["key"]); self.d = d; fid, approvals = self._approvals(d)
+            if self.rec.read_derived("XAUUSD", "H1", fid, 10) is None:      # a crash after the save and before the plan write: the saved record is found by its identity, never saved twice
+                calls["record"] += 1; self.rec_result = self._effect("record", lambda: self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, 10, 10, approvals=approvals))
+            self._progress("recorded", extra={"recording": fid})
+        else: self._progress("recorded")
+        if self.read()["fields"].get("issuance") is None: calls["issue"] += 1; self._effect("issue", self._issue_from_store)
         self._progress("issued"); return calls
     def _resume_pipeline(self, plan, calls):
         """cuts BEFORE the first consumer effect: continue the deterministic pipeline by durable predicates (committed row -> never re-recorded; accept/publish are idempotent); admission is idempotent by exact identity"""
+        self._gate("pipeline")      # R88: admission/derivation/commit are NEW effects: the joint authority state is checked before the first one (a denied resume used to add Core journal records first)
         w, r = self.w, self.r; calls["pipeline"] += 1; out = []
         for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
             prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
@@ -221,12 +241,14 @@ class Feed:
                 if fin is None: out["missing"].append("final:" + kind); continue
                 b = _entry_bits(fin); f["finals"][kind] = {"identity": "%s|%s|%s" % (ident[kind].consumer_id, ident[kind].scope, ident[kind].window_fence_id), "step": b.step_index, "bits": b.published_projection_bits.hex(), "value": struct.unpack(">d", b.published_projection_bits)[0]}
             if op is not None:
-                d = r.pinned_view(op["key"]); fid = REC.SimRecorder.route_identity(r, d)[0]; got = self.rec.read_derived("XAUUSD", "H1", fid, 10)
+                fid = (plan["identities"].get("recording") if plan is not None else None)      # R88: the recording identity is the one STORED in the plan when it was saved; the pure read never re-derives the use (a re-derivation consults CURRENT rights and made a historical read depend on current permission)
+                got = None if fid is None else self.rec.read_derived("XAUUSD", "H1", fid, 10)
                 f["recorded"] = None if got is None else [got[0], got[1]]
                 if got is None: out["missing"].append("recording")
             got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", "ret-r86"); f["issuance"] = None if got is None else got.issuance_id
             if got is None: out["missing"].append("issuance")
             f["authority"] = {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}
+            f["current_use"] = list(self.w.auth.effect_state()[1])      # R88: CURRENT permission is reported SEPARATELY from the historical status (a denied current use never turns a complete history CORRUPT)
         except Refusal as e: out["status"] = "CORRUPT"; out["problems"].append(getattr(e, "code", "REFUSAL")); return out
         except Exception as e: out["status"] = "CORRUPT"; out["problems"].append("UNEXPECTED_" + type(e).__name__); return out
         if not out["missing"]: out["status"] = "COMPLETE_VERIFIED"
