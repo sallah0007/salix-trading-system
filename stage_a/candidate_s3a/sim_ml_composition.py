@@ -205,7 +205,7 @@ class SimFwMlConsume:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
         self._anc = ancestry      # R92 B: the SIM ancestry source (opt-in) for this call: a fresh effect classifies it, a retry re-checks it against the frozen request
         if pre is not None or com is not None: return self._retry(ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0)
-        self.f._gate("ml_consume"); accepted = self._basis(accepted_upstream); dec = self._decision(issued, accepted)
+        ev0 = self.f._gate("ml_consume"); accepted = self._basis(accepted_upstream); dec = self._decision(issued, accepted)
         _hook("before_consume"); z, calls = self._stage(readback=readback, accepted=accepted, feature_view=feature_view, row_id=row_id)
         if z.blockers: return Result(z.blockers, False, None, z)
         if not calls: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_NOT_CONSULTED_HELD")
@@ -221,6 +221,7 @@ class SimFwMlConsume:
         with _fence(readback), self.f.r.chain.hold():
             self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt"); self._final_read(readback, req)      # R96: the provider is read ONCE MORE immediately before the writes, under its fence
             self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec); _hook("after_consume")      # the REAL prepared effects are durable here
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); self._final_read(readback, req); self._same_epoch(ev0, self._joint_now("ml_consume"))      # R97: ONE defined effect instant THROUGH the commit: authority, Health and the provider are re-read after the prepared prefix and before the commit; a change holds the commit and leaves the RECOVERABLE prepared prefix
             self._put(self._k(ident, "commit"), self._commit_body(ident, rec)); _hook("after_commit")
         return Result((), False, rec, z, self._writes - w0)
     def _final_read(self, readback, req):

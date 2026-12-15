@@ -42,7 +42,7 @@ def check_governed(rb, *, event, construction=None, require_all=False, classes=C
             if k in rb and rb[k] != v: P.append(k + "_DIFFERS_FROM_THE_CONSTRUCTION")
     return P, (_d(ext) if ext else "")
 FENCE_WAIT = 3.0      # R96: the BOUNDED wait of a ledger append behind an active USE fence (never an unbounded block: a withdrawal that cannot enter is REFUSED with a typed reason and may be retried)
-_FENCES = {}; _FENCES_G = threading.Lock()
+_FENCES = {}; _FENCES_G = threading.Lock(); _USES = {}      # R97: (store id, source) -> {thread id: active-use depth}
 def _fence_for(store, src):
     """R96 SIM serialisation: one reentrant fence per (store object, source id), in-process only (the SIM store has no cross-process conditional write; stated limit, not a durability claim)"""
     with _FENCES_G: return _FENCES.setdefault((id(store), src), threading.RLock())
@@ -62,11 +62,19 @@ class ProviderLedger:
     def head(self): r = self.records(); return (len(r), _d(r[-1]) if r else "")
     @contextlib.contextmanager
     def use_fence(self):
-        """held by a consumer from its strict read through its commit; an append from ANOTHER thread waits at most FENCE_WAIT and is then refused (typed); the holding thread itself may append (its own change is caught by the final read before the writes)"""
-        f = _fence_for(self.st, self.src); f.acquire()
+        """held by a consumer from its strict read through its commit. R97: an append is refused from EVERY thread while a use is active, INCLUDING the holding thread (a change inside the use is never a successful intervening change): another thread waits at most FENCE_WAIT and is then refused (typed); the holding thread is refused at once (typed, `..._BY_THE_SAME_THREAD`). Reentrant USES (nested) are counted per thread."""
+        key = (id(self.st), self.src); f = _fence_for(self.st, self.src); f.acquire()
+        with _FENCES_G: d = _USES.setdefault(key, {}); t = threading.get_ident(); d[t] = d.get(t, 0) + 1
         try: yield
-        finally: f.release()
+        finally:
+            with _FENCES_G:
+                d[t] -= 1
+                if d[t] == 0: del d[t]
+            f.release()
     def append(self, kind, body):
+        key = (id(self.st), self.src)
+        with _FENCES_G: mine = _USES.get(key, {}).get(threading.get_ident(), 0)
+        if mine: _held("LEDGER_APPEND_INSIDE_AN_ACTIVE_USE_BY_THE_SAME_THREAD", kind)
         f = _fence_for(self.st, self.src)
         if not f.acquire(timeout=FENCE_WAIT): _held("LEDGER_APPEND_FENCED_BY_AN_ACTIVE_USE", kind)
         try: return self._append(kind, body)
