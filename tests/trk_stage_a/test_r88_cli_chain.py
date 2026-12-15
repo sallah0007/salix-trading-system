@@ -19,7 +19,7 @@ class Chain(unittest.TestCase):
             src = self.rdir if label == "final" else os.path.join(self.rdir, "cut_" + label)
             o1, o2 = os.path.join(self.t, label + "_1"), os.path.join(self.t, label + "_2")
             a = cmd("resume", src, o1, *self.auth); r1 = last(a); self.assertEqual((a.returncode, r1.get("resumed"), r1.get("generation")), (0, True, 1), (label, a.stderr[-300:], a.stdout[-200:]))
-            self.assertEqual(sorted(os.listdir(o1)), ["expected.json", "images.json", "witness.json"], label)
+            self.assertEqual(sorted(os.listdir(o1)), [".claim", "expected.json", "images.json", "witness.json"], label)
             b = cmd("reopen", o1, r1["witness_hash"]); rb = last(b); self.assertEqual((b.returncode, rb["read_status"], rb["images_byte_identical_after_read"]), (0, "COMPLETE_VERIFIED", True), (label, b.stderr[-300:]))      # opened under the ANCHOR printed by the previous process
             c = cmd("resume", o1, o2, *self.auth, r1["witness_hash"]); r2 = last(c); self.assertEqual((c.returncode, r2.get("generation"), r2["calls"]), (0, 2, {"derive": 0, "issue": 0, "pipeline": 0, "record": 0, "use": 0}), (label, c.stderr[-300:], c.stdout[-200:]))      # the second resume has NOTHING left: exact effect counts zero
             e2 = json.load(open(os.path.join(o2, "expected.json"))); self.assertEqual(e2["source_witness_hash"], r1["witness_hash"]); self.assertEqual(e2["generation"], 2)

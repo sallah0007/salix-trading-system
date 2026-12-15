@@ -398,6 +398,10 @@ def _expected_fields(rep):
     """the fields the pure read is compared against: values, finals identities and bits, receipts, recording, issuance (status included)"""
     return {"op": rep["op"], "recorded": rep["recorded"], "issuance": rep["issuance"], "finals": rep["finals_full"]}
 
+HOOKS = {}      # R89 test seam ONLY: named barrier points inside `main` (never set by the CLI itself)
+def _hook(name):
+    h = HOOKS.get(name)
+    if h is not None: h()
 def main(argv):
     """python -B -m stage_a.candidate_s3a.sim_feed run DIR | reopen DIR | resume DIR OUT AUTH_EPOCH AUTH_DIGEST   (reopen is the PURE read and needs no authority; resume needs the CURRENT authority head supplied on the command line, writes ONLY into OUT and leaves DIR intact, and fails closed (non-zero, no OUT) on partial or inconsistent evidence)"""
     if len(argv) < 3 or argv[1] not in ("run", "reopen", "resume") or (argv[1] == "resume" and len(argv) not in (6, 7)) or (argv[1] == "reopen" and len(argv) not in (3, 4)) or (argv[1] == "run" and len(argv) != 3): print(main.__doc__); return 2
@@ -414,6 +418,7 @@ def main(argv):
     except (OSError, ValueError, KeyError, TypeError) as e: print(json.dumps({"opened": False, "code": "SIM_FEED_GENERATION_INCOMPLETE_HELD", "detail": type(e).__name__})); return 1      # a partial/garbled generation is a typed hold, never a traceback
     if trusted is not None and trusted != exp["witness_hash"]: print(json.dumps({"opened": False, "code": "CAND_OPEN_TRUSTED_ANCHOR_DIFFERS_HELD"})); return 1
     if cmd == "resume" and os.path.exists(argv[3]) and os.listdir(argv[3]): print(json.dumps({"resumed": False, "code": "SIM_FEED_OUT_EXISTS_HELD"})); return 1      # no overwrite, no partial-generation reuse
+    if cmd == "resume": _hook("after_out_check")
     src_images = copy.deepcopy(images)
     ow = O.open_replay(images, wit, trusted_hash=exp["witness_hash"], latest_hash=exp["witness_hash"], expect_namespace=exp["namespace"], compose=Feed.compose, readers_of=lambda f: f.readers(), expected_roles=tuple(exp["roles"]))
     f = ow.world; before = copy.deepcopy(f.images())
@@ -425,6 +430,10 @@ def main(argv):
     rd = f.read()
     if rd["status"] != "COMPLETE_VERIFIED": print(json.dumps({"resumed": True, "calls": calls, "read_status": rd["status"], "written": False})); return 1
     out = argv[3]; os.makedirs(out, exist_ok=True); gen = (exp.get("generation") or 0) + 1
+    _hook("before_claim")
+    try: cfd = os.open(os.path.join(out, ".claim"), os.O_CREAT | os.O_EXCL | os.O_WRONLY)      # R89: EXCLUSIVE publication: exactly one process creates the claim; the loser writes NOTHING and gets a typed hold (the check-then-write race of R88 let both succeed and the last writer clobber the first)
+    except FileExistsError: print(json.dumps({"resumed": False, "code": "SIM_FEED_OUT_CLAIMED_HELD"})); return 1
+    os.write(cfd, ("%d:%s" % (os.getpid(), wit.witness_hash)).encode("ascii")); os.close(cfd)
     nw = f.witness("W-resume-%d-%s" % (gen, wit.witness_hash[:8]), prior=wit, prior_bytes=src_images)      # the NEW generation is witnessed and CHAINED to its source witness
     files = {"images.json": json.dumps(dump_images(f.images())), "witness.json": json.dumps(witness_json(nw)), "expected.json": json.dumps({"namespace": NS, "roles": list(ROLES), "witness_hash": nw.witness_hash, "report": f.report(), "read": rd, "generation": gen, "source_witness_hash": wit.witness_hash, "source_images_sha256": {n: _h(json.dumps(sorted((k, _h(v)) for k, v in im.items())).encode()) for n, im in sorted(src_images.items())}}, indent=1, sort_keys=True)}
     for name in ("images.json", "witness.json", "expected.json"):      # expected.json LAST: its presence is the commit marker; each file lands atomically (tmp + replace), so a crash leaves NO coherent generation
