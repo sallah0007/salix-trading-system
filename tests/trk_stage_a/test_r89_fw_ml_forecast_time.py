@@ -29,4 +29,9 @@ class T(unittest.TestCase):
     def test_5_the_bound_forecast_time_is_persisted_with_the_issuance_and_seen_by_a_fresh_adapter(self):
         c = C.Conn(); iss = c.issue(); self.assertEqual(iss.result.forecast_time, 60); fresh = X.SimPredictiveIssuer(c.store).lookup("fw-a", "ret-r87"); self.assertEqual(fresh.result.forecast_time, 60); self.assertEqual(fresh.issuance_id, iss.issuance_id)
         self.assertTrue(c.adapter().resolve("ml", c.aug, as_of=c.asof()).usable_for_simulation)
+    def test_6_the_feed_default_ml_leg_has_no_h1_so_its_issuance_binds_no_forecast_time_and_stays_held_after_a_cold_open(self):
+        from stage_a.candidate_s3a import sim_feed as F
+        f = F.Feed.new(); f.run(); rep = f.report(); self.assertEqual(rep["fw_ml_edge"] if "fw_ml_edge" in rep else f.fw_ml_edge, "SIM_FEED_ML_LEG_HAS_NO_H1_HELD")
+        iss = X.SimPredictiveIssuer(f.issuer_store).lookup("fw-a", f.ret); self.assertIsNone(iss.result.forecast_time)      # typed edge, not hidden: no H1 on the ML leg -> nothing bound
+        fs, ident = f._fw_ids(); self.assertIsNone(f._pinned_forecast_time(fs, ident))
 if __name__ == "__main__": unittest.main()
