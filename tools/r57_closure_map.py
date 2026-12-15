@@ -469,6 +469,10 @@ EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r96_ancestry.p
 EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r96_publisher.py")      # R96: provider use fence / final read / strictness by type
 EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r96_decision.py")      # R96: witnessed historical decision read
 EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r96_arithmetic.py", "tests/trk_stage_a/test_r96_evidence.py"])      # R96: arithmetic controls and fingerprint / run-binding evidence
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r97_sqrt.py"])      # R97: independent binary64 sqrt reference, common-injection and scalar expected-byte controls
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r97_witness.py", "tests/trk_stage_a/test_r97_ancestry.py", "tests/trk_stage_a/test_r97_c1_model.py"])      # R97: pinned witness source, exact ancestry structure, C1 exact-kind model
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r97_publisher.py")      # R97: no append inside an active use, pre-commit effect-instant re-read
+EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r97_connected.py")      # R97: one labelled connected synthetic path
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
