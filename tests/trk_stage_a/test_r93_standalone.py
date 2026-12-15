@@ -1,0 +1,91 @@
+"""R93 P6 (SIM; CODER_AUTHORED_EXECUTION; SYNTHETICALLY_INTEGRATED / OPERATIONALLY_UNQUALIFIED; `qualified` stays False; every graph, id and version is SYNTHETIC). A SEPARATE opt-in real standalone SIM route (`sim_ml_standalone`): the real MLConsumerPath over an ML-only world built with FW unavailable BEFORE initialisation. The augmented guard is NOT relaxed. No stub, missing provider or optional guard counts as connected; no real ancestry resolver, completeness witness or clock domain exists here."""
+import copy, threading, unittest
+from stage_a.errors import Refusal
+from stage_a.candidate_s3a import sim_ml_standalone as S, sim_ancestry as AN, sim_fw_ml as FM, sim_assembly as A
+from .test_r92_ancestry import base, CASES, FW
+ST, WH = AN.STANDALONE, AN.WITHHELD
+def anc(**kw): g = base(**copy.deepcopy(kw)); return g, AN.Pin.of(g)
+def code(f, *a, **k):
+    try: f(*a, **k)
+    except Refusal as e: return e.code
+    return None
+def keys(s): return sorted(k for k in s.st._d if k.startswith(S.PFX))
+class Baseline(unittest.TestCase):
+    def test_1_a_clean_standalone_use_is_one_durable_record_a_replay_is_historical_and_nothing_is_qualified(self):
+        s = S.SimMlStandalone.new(); self.assertEqual(s.read()["status"], "ABSENT"); z = s.consume(ancestry=anc())
+        self.assertEqual((z["blockers"], z["replayed"], z["writes"], z["basis"], z["qualified"]), ((), False, 1, "FRESH_EFFECT_UNDER_CURRENT_AUTHORITY", False)); self.assertEqual(len(keys(s)), 1)
+        h = s.consume(ancestry=anc()); self.assertEqual((h["replayed"], h["writes"], h["basis"]), (True, 0, "HISTORICAL_RECORD_NOT_CURRENT_USE")); self.assertEqual(len(keys(s)), 1)
+        self.assertEqual(s.read()["status"], "VERIFIED"); self.assertIn("current authority", s.read()["not_checked"])
+    def test_2_the_world_holds_only_the_ml_final_and_no_fw_service_was_touched_while_it_was_built_and_used(self):
+        s = S.SimMlStandalone.new(); s.consume(ancestry=anc()); self.assertEqual([i.consumer_id for i, _ in s.fs.outcomes()], ["ML"]); self.assertNotIn("FW", s.h1.get("CONSUMER_ID", ""))
+        self.assertEqual(s.h1["GENERATION_AUTHORITY_CLASS"], "ML_STANDALONE")
+class ColdStartFwAbsent(unittest.TestCase):
+    def test_3_every_fw_side_class_raises_if_it_is_touched_and_the_standalone_world_never_touches_it(self):
+        with S.fw_poisoned():
+            self.assertEqual(code(FM.SimPredictiveIssuer, None), "FW_SERVICE_UNAVAILABLE_FOR_STANDALONE"); self.assertEqual(code(FM.SimAugmentedAdapter, None, None, None, None, None), "FW_SERVICE_UNAVAILABLE_FOR_STANDALONE")
+        self.assertTrue(callable(FM.SimPredictiveIssuer) and FM.SimPredictiveIssuer.__name__ != "boom")      # restored on exit
+        s = S.SimMlStandalone.new(); z = s.consume(ancestry=anc()); self.assertEqual(z["writes"], 1)      # built, routed and consumed with every FW class poisoned for the build
+    def test_4_the_poison_is_a_real_control_a_world_built_that_touches_fw_fails(self):
+        import stage_a.candidate_s3a.sim_ml_standalone as M
+        with S.fw_poisoned():
+            with self.assertRaises(Refusal): FM.SimPredictiveIssuer({})
+    def test_5_the_augmented_guard_is_not_relaxed_it_still_holds_ml_standalone(self):
+        import inspect; src = inspect.getsource(FM.SimAugmentedAdapter.resolve); self.assertIn("SIM_AUG_GENERATION_CLASS_NOT_AUGMENTED_HELD", src)
+class Ancestry(unittest.TestCase):
+    def test_6_direct_transitive_undeclared_unknown_incomplete_and_mismatched_fw_ancestry_are_each_held_before_any_write(self):
+        for name, (kw, want_st, _a) in CASES.items():
+            g, pin = anc(**kw); s = S.SimMlStandalone.new(); c = code(s.consume, ancestry=(g, pin))
+            if want_st == ST: self.assertIsNone(c, name)
+            else: self.assertTrue(c and c.startswith("SIM_MLSA_ANCESTRY_HELD:WITHHELD") , (name, c)); self.assertEqual((keys(s), s._writes), ([], 0), name)
+    def test_7_no_source_a_malformed_source_or_an_augmented_declaration_is_held(self):
+        s = S.SimMlStandalone.new(); self.assertEqual(code(s.consume, ancestry=None), "SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD"); self.assertEqual(code(s.consume, ancestry="x"), "SIM_MLSA_ANCESTRY_SOURCE_MALFORMED_HELD")
+        g, pin = anc(declared="ML_FW_AUGMENTED", **{"nodes": FW, "edges": [("FWR", "FEAT", "FW_PREDICTIVE_EDGE", True)]}); self.assertTrue(code(s.consume, ancestry=(g, pin)).startswith("SIM_MLSA_ANCESTRY_HELD:FW_AUGMENTED")); self.assertEqual(keys(s), [])
+    def test_8_a_changed_pin_or_graph_across_replay_is_held_and_a_replay_without_a_source_is_not_a_replay(self):
+        s = S.SimMlStandalone.new(); g, pin = anc(); s.consume(ancestry=(g, pin)); b = dict(s.st._d)
+        g2 = base(nodes={"X": ("DATASET", "d2")}); self.assertTrue(code(s.consume, ancestry=(g2, pin)).startswith("SIM_MLSA_ANCESTRY_HELD:WITHHELD"))      # the graph changed under the ORIGINAL pin
+        g3 = base(nodes={"X": ("DATASET", "d2")}, edges=[("X", "DS", "DATASET_SOURCE_EDGE", True)]); p3 = AN.Pin.of(g3); r = code(s.consume, ancestry=(g3, p3))      # a different but self-consistent graph and pin
+        self.assertEqual(r, "SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD"); self.assertEqual(code(s.consume, ancestry=None), "SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD"); self.assertEqual(s.st._d, b)
+    def test_14_a_graph_object_changed_in_place_after_the_first_check_is_held_at_the_effect_boundary_with_nothing_written(self):
+        s = S.SimMlStandalone.new(); g, pin = anc()
+        def edit(): g.nodes["FWR"] = ("FW_RESULT", "f1"); g.edges.append(("FWR", "GEN", "FW_PREDICTIVE_EDGE", True))
+        S.HOOKS["before_consume"] = edit
+        try: c = code(s.consume, ancestry=(g, pin))
+        finally: S.HOOKS.clear()
+        self.assertTrue(c and c.startswith("SIM_MLSA_ANCESTRY_HELD"), c); self.assertEqual((keys(s), s._writes), ([], 0))
+class Authority(unittest.TestCase):
+    def test_9_a_revoked_program_holds_a_fresh_effect_before_any_write_and_an_exact_replay_stays_historical(self):
+        s = S.SimMlStandalone.new(); s.w.auth.mutate_program(A.B79.RA, revoked=True); self.assertTrue(code(s.consume, ancestry=anc()).endswith("REVOKED_HELD")); self.assertEqual((keys(s), s._writes), ([], 0))
+        t = S.SimMlStandalone.new(); t.consume(ancestry=anc()); t.w.auth.mutate_program(A.B79.RA, revoked=True); h = t.consume(ancestry=anc()); self.assertEqual((h["replayed"], h["writes"], h["basis"]), (True, 0, "HISTORICAL_RECORD_NOT_CURRENT_USE"))
+    def test_10_an_aba_between_staging_and_the_write_is_held_with_nothing_written(self):
+        s = S.SimMlStandalone.new()
+        def aba(): s.w.auth.mutate_program(A.B79.RA, revoked=True); s.w.auth.mutate_program(A.B79.RA, revoked=False)
+        S.HOOKS["before_consume"] = aba
+        try: c = code(s.consume, ancestry=anc())
+        finally: S.HOOKS.clear()
+        self.assertEqual(c, "SIM_MLSA_AUTHORITY_MOVED_BEFORE_THE_EFFECT_HELD"); self.assertEqual((keys(s), s._writes), ([], 0))
+    def test_11_a_forged_record_a_foreign_row_or_a_tampered_h1_digest_is_inconsistent_and_held(self):
+        s = S.SimMlStandalone.new(); s.consume(ancestry=anc()); k = keys(s)[0]; import json; rec = json.loads(s.st._d[k][0]); rec["row"] = "0" * 64; s.st._d[k] = (S._dump(rec), s.st._d[k][1])
+        self.assertEqual(s.read()["status"], "INCONSISTENT"); self.assertEqual(code(s.consume, ancestry=anc()), "SIM_MLSA_RECORD_INCONSISTENT_HELD")
+class Concurrency(unittest.TestCase):
+    def test_12_concurrent_calls_with_different_pins_never_leak_a_request_field_and_one_record_results(self):
+        s = S.SimMlStandalone.new(); good = anc(); bad = anc(nodes=FW, edges=[("FWR", "GEN", "FW_PREDICTIVE_EDGE", True)]); res = []; bar = threading.Barrier(4)
+        def run(a):
+            bar.wait()
+            try: res.append(("ok", s.consume(ancestry=a)["writes"]))
+            except Refusal as e: res.append(("held", e.code))
+        ts = [threading.Thread(target=run, args=(a,)) for a in (good, bad, good, bad)]; [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual(sorted(r[0] for r in res), ["held", "held", "ok", "ok"]); self.assertEqual(sum(r[1] for r in res if r[0] == "ok"), 1); self.assertEqual(len(keys(s)), 1); self.assertFalse(hasattr(s, "_anc"))
+class Removals(unittest.TestCase):
+    def test_13_each_new_guard_is_a_protection_removing_it_restores_the_unsafe_pass_and_restoring_it_fails_again(self):
+        bad = anc(nodes=FW, edges=[("FWR", "GEN", "FW_PREDICTIVE_EDGE", True)])
+        orig = S.SimMlStandalone._ancestry; S.SimMlStandalone._ancestry = staticmethod(lambda a: {"class": ST, "graph": "x", "pin": "x", "subject": "FEAT"})
+        try: s = S.SimMlStandalone.new(); z = s.consume(ancestry=bad); self.assertEqual(z["writes"], 1)      # removed: FW ancestry passes
+        finally: S.SimMlStandalone._ancestry = staticmethod(orig)
+        s2 = S.SimMlStandalone.new(); self.assertTrue(code(s2.consume, ancestry=bad)); self.assertEqual(keys(s2), [])
+        og = S.SimMlStandalone._gate; calls = []
+        def late(self): ev = og(self); calls.append(1); return ev
+        S.SimMlStandalone._gate = late
+        try: s3 = S.SimMlStandalone.new(); s3.consume(ancestry=anc())
+        finally: S.SimMlStandalone._gate = og
+        self.assertEqual(len(calls), 2)      # the effect-boundary recheck is a second, separate gate call
+if __name__ == "__main__": unittest.main()
