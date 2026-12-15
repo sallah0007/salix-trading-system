@@ -472,7 +472,8 @@ EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r96_arithmetic
 EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r97_sqrt.py"])      # R97: independent binary64 sqrt reference, common-injection and scalar expected-byte controls
 EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r97_witness.py", "tests/trk_stage_a/test_r97_ancestry.py", "tests/trk_stage_a/test_r97_c1_model.py"])      # R97: pinned witness source, exact ancestry structure, C1 exact-kind model
 EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r97_publisher.py")      # R97: no append inside an active use, pre-commit effect-instant re-read
-EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r97_connected.py")      # R97: one labelled connected synthetic path
+EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r97_connected.py")
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r96_c1_controls.py")      # R96 C1 controls (added after the R96 receipts; included from R97)      # R97: one labelled connected synthetic path
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
