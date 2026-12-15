@@ -27,7 +27,7 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
-DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
 def check_steps(steps):
     """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
     import math
@@ -55,6 +55,8 @@ def check_cfg(cfg):
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
     if not ok: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
+    from . import sim_learned as LN
+    if out["learned"] is not None: LN.LearnedSpec.from_cfg(out["learned"])      # R91: opt-in learned feature [model, generation]; malformed is a typed hold
     req, ex = out["required"], out["extras"]
     if not (type(req) in (list, tuple) and all(x == "H4" for x in req) and len(set(req)) == len(req)): raise Refusal("required", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # unknown requirement kinds are held, never ignored
     if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and e[4] >= 0 and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
@@ -82,11 +84,17 @@ def _mk(img):
     return R.restore_store(dict(img))
 def _entry_bits(b): return (b.entry if hasattr(b, "entry") else b.bindings[0].entry)
 
-def _fixtures():
+def _fixtures(learned=None):
     """EXTERNAL fixtures only (pure functions of the synthetic package definition and constants; no durable state): feature key, health binding, entry"""
     oid = OA.order_id_for("cand-2"); pkg = A.package(A.momentum_manifest(feature_id="base7", window=5), order_id=oid, request_id="REQ-2", attempt_id="ATT-2", package_id="PKG-REQ-2")
-    a = admit(pkg, accepted_fit_generations={}, conformance=A.SIM_CONF); fk = a.feature_key
-    return fk, G.HealthBinding(A.FB, fk.feature_version, A.I, A.I), A._entry(fid=A.FB, ver=fk.feature_version)
+    wire = A.FB
+    if learned is not None:      # R91: the learned construction has its OWN symbol and wire id (never base7)
+        from . import sim_learned as LN
+        pkg = learned.apply(A.package(A.momentum_manifest(feature_id=LN.SYMBOL, window=5, fit_refs=LN.FR), order_id=oid, request_id="REQ-2", attempt_id="ATT-2", package_id="PKG-REQ-2")); wire = LN.WIRE
+        a = admit(pkg, accepted_fit_generations=LN.FITS, conformance=A.SIM_CONF)
+    else: a = admit(pkg, accepted_fit_generations={}, conformance=A.SIM_CONF)
+    fk = a.feature_key
+    return fk, G.HealthBinding(wire, fk.feature_version, A.I, A.I), A._entry(fid=wire, ver=fk.feature_version)
 
 class Feed:
     """the seven-role world; `new()` builds from scratch, `compose()` rebuilds over detached image copies"""
@@ -102,7 +110,8 @@ class Feed:
         wit = self.witness("W-" + label, prior=prior[1] if prior else None, prior_bytes=prior[2] if prior else None); self.cuts.append((label, wit, copy.deepcopy(self.images()))); return wit
     @classmethod
     def new(cls, steps=STEPS, config=None):
-        f = cls(steps, config); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (InMemoryObjectStore() for _ in range(5))
+        from . import sim_learned as LN
+        f = cls(steps, config); w = f.w = A.RouteWorld(); w.learned_spec = LN.LearnedSpec.from_cfg(f.cfg["learned"]); w.setUp(); f.anchors = w.a.anchors; f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (InMemoryObjectStore() for _ in range(5))
         w.auth = AU.DurableAuthority.bootstrap(f.authority_store, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port      # R87: the authority is the DURABLE source (its own role), never a re-minted in-memory object
         f.r = w.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(w); f.rec = f._recorder(); return f
     def _set_h1(self, w):
@@ -310,15 +319,21 @@ class Feed:
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(self.op)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
     @classmethod
-    def compose(cls, images):
+    def compose(cls, images, anchors=None):
         """rebuild Composition + Gateway + route over DETACHED COPIES of the seven roles (no retained world, no re-admission); only EXTERNAL fixtures are re-derived"""
-        f = cls(); fk, b, e = _fixtures(); rig2 = A.Rig(store=_mk(images["rows"])); raws = _mk(images["outcomes"]); cs = _mk(images["core"])
+        from . import sim_learned as LN
+        f = cls(); f.anchors = anchors if anchors is not None else LN.AnchorLedger(); learned = None
+        pk = sorted(k for k in images["ledger"] if k.startswith("sim-feed/plan/"))
+        if len(pk) == 1:
+            try: learned = LN.LearnedSpec.from_cfg(check_cfg(json.loads(images["ledger"][pk[0]]).get("config"))["learned"])
+            except (ValueError, KeyError, TypeError, AttributeError): learned = None      # a malformed plan is typed below
+        fk, b, e = _fixtures(learned); rig2 = A.Rig(store=_mk(images["rows"])); raws = _mk(images["outcomes"]); cs = _mk(images["core"])
         j2 = ObjectStoreJournal(SimulationStore(cs), "rv", "reopen"); j2.acquire_epoch(); c2 = TrackerCore(j2, simulation=True, timeframes=A.REG())
         sj = ObjectStoreJournal(rig2.store, "SIMPUB-%s-B" % fk.scope.instrument, "w"); sj.acquire_epoch()
         path = SP.SimulationPublicationPath(rig2.store, rig2.journals.journal(fk.namespace()), sj, A.SPEC)
         co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
-        n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
+        n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=(LN.WIRE if learned is not None else A.FB)); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
         n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.Time(20), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(_mk(images["authority"]), A.B79.art(), A.B79.cart())      # R87: rebuilt ONLY from the authority ROLE of the image (never re-minted as allowed)
         n.rights = n.auth.rights_port; n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}      # the committed rows are READ from the rows role by their durable keys

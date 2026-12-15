@@ -49,11 +49,17 @@ def _gr(proj, c, raw):
 T_BOUND = _BT
 
 class Assembly:
-    def build(self, declare_base=True, base_raw=False, stored=True, separate_base_source=False):
-        rig = Rig(); c = core(); out = {}; raw = None; self.base_series = [x + 7 for x in SER]; self.rig, self.raws, self.fks, self.pkgs = rig, {}, {}, {}
+    def build(self, declare_base=True, base_raw=False, stored=True, separate_base_source=False, learned=None):
+        """R91: `learned` (a sim_learned.LearnedSpec, opt-in) replaces the BASE feature (tag B) by a LEARNED construction with its own symbol and wire id; None = the neutral base7, exactly as before"""
+        from . import sim_learned as LN
+        self.learned = learned; self.wire_b = LN.WIRE if learned else FB; self.anchors = LN.AnchorLedger()
+        rig = Rig(fits=LN.FITS, ancestry_resolver=LN.genuine_resolver, upstream_metadata_source=learned.metadata_source) if learned else Rig()
+        if learned: self.anchors.capture(rig.pipe)
+        c = core(); out = {}; raw = None; self.base_series = [x + 7 for x in SER]; self.rig, self.raws, self.fks, self.pkgs = rig, {}, {}, {}
         if base_raw: adm(c, bar_identity="raw"); raw = c.obs_key(facts(bar_identity="raw"))                          # a persisted RAW observation the BASE derives from (recorded closure)
-        for tag, cand, fid, rid, att, win, F in (("A", "cand-1", "mom3", "REQ-1", "ATT-1", 3, FA), ("B", "cand-2", "base7", "REQ-2", "ATT-2", 5, FB)):
-            oid = OA.order_id_for(cand); pkg = package(momentum_manifest(feature_id=fid, window=win), order_id=oid, request_id=rid, attempt_id=att, package_id="PKG-" + rid); a = admit(pkg, accepted_fit_generations=rig.fits, conformance=SIM_CONF)
+        for tag, cand, fid, rid, att, win, F in (("A", "cand-1", "mom3", "REQ-1", "ATT-1", 3, FA), ("B", "cand-2", LN.SYMBOL if learned else "base7", "REQ-2", "ATT-2", 5, self.wire_b)):
+            lrn = learned if (learned and tag == "B") else None
+            oid = OA.order_id_for(cand); pkg = package(momentum_manifest(feature_id=fid, window=win, **({"fit_refs": LN.FR} if lrn else {})), order_id=oid, request_id=rid, attempt_id=att, package_id="PKG-" + rid); pkg = lrn.apply(pkg) if lrn else pkg; a = admit(pkg, accepted_fit_generations=rig.fits, conformance=SIM_CONF)
             issue(rig.claims, rec(CANDIDATE_IDENTITY=cand), subject_key=a.subject_key); abs_(rig.claims, oid, br(CANDIDATE_IDENTITY=cand)); fk = a.feature_key
             sj = ObjectStoreJournal(rig.store, "SIMPUB-%s-%s" % (fk.scope.instrument, tag), "w"); sj.acquire_epoch(); path = SP.SimulationPublicationPath(rig.store, rig.journals.journal(fk.namespace()), sj, SPEC)
             co = CO.Composition(pipeline=rig.pipe, journals=rig.journals, store=rig.store, core=c, path=path, gateway_factory=lambda proj, c=c, rw=self.raws.setdefault(tag, InMemoryObjectStore()): _gr(proj, c, rw), upstream={fk.key(): ("UP",)} if tag == "A" else ({fk.key(): (raw,)} if raw else {}))
@@ -79,7 +85,7 @@ def rights_allowed(key, f, avail, asof): return V.RightsEvidence("ALLOWED", 0, "
 class Chain:
     """`setUp` builds the world WITHOUT pre-built rows (R86: the former test-world class, no TestCase base, no test import)"""
     def setUp(self):
-        a = self.a = Assembly(); self.c, o = a.build(); self.o = o; rig = a.rig
+        a = self.a = Assembly(); self.c, o = a.build(learned=getattr(self, "learned_spec", None)); self.o = o; rig = a.rig
         self.rows = RS.PendingRowStore(rig.store, T); self.acc = RA.RowAcceptor(rig.journals, self.rows, T, Time(20), CP()); self.chain = {}; self.obs = TrackerCore(self.c._j, simulation=True, timeframes=REG())
         self.auth = SC.SimJointAuthority(); self.auth.put_program(B79.art()); self.auth.put_ceiling(B79.cart()); self.rights = rights_allowed; self.wm = {"H4": 9, "H1": 20}; self.deriv = {}; self.chains = {}
         self.step_log = []
@@ -107,7 +113,7 @@ class Chain:
     def build_chain(self, tag, steps):
         """steps: [(bar, x, y, avail, fence)] - each step admits its bar, derives, evaluates and commits the row from the EVALUATED value"""
         fk = self.o[tag][0]; mh = AM.read_accepted_manifest(self.a.rig.journals.journal(fk.namespace()), self.a.rig.store, fk).manifest_hash
-        fixed = dict(FX, feature_id=FA if tag == "A" else FB, feature_version=fk.feature_version, quant_manifest_hash=bytes.fromhex(mh), instrument_id=I, timeframe_id=I, materialization_version="mrow")
+        fixed = dict(FX, feature_id=FA if tag == "A" else self.a.wire_b, feature_version=fk.feature_version, quant_manifest_hash=bytes.fromhex(mh), instrument_id=I, timeframe_id=I, materialization_version="mrow")
         ch = RS.CommittedRowChain(StateRowBuilder(SCHEMA, T, enc, dec, fixed), self.rows); out, ph = [], None; self.values = []
         for i, (bar, x, y, av, fence) in enumerate(steps):
             self.admit(bar, x, y, av); self.admit("P4", 1.0, 1.0, 5, "H4"); d = self.derive(fence); v, rep = self.evaluate(d); self.values.append(v); ref, hh = self.row_ref(d, i, v)
@@ -165,7 +171,7 @@ class RouteWorld(Chain):
     def make(self, tag="B", n="a", step=0, pending=True, ledger_store=None):
         """-> (route, row_hashes) ; the route's ports are the world's actual owning calls"""
         fk, co = self.o[tag][0], self.o[tag][1]; mh = AM.read_accepted_manifest(self.a.rig.journals.journal(fk.namespace()), self.a.rig.store, fk).manifest_hash
-        fixed = dict(FX, feature_id=FA if tag == "A" else FB, feature_version=fk.feature_version, quant_manifest_hash=bytes.fromhex(mh), instrument_id=I, timeframe_id=I, materialization_version="mrow")
+        fixed = dict(FX, feature_id=FA if tag == "A" else self.a.wire_b, feature_version=fk.feature_version, quant_manifest_hash=bytes.fromhex(mh), instrument_id=I, timeframe_id=I, materialization_version="mrow")
         self.rc = RS.CommittedRowChain(StateRowBuilder(SCHEMA, T, enc, dec, fixed), self.rows); self.ph = None; self.hashes = []; self.row_tag = tag
         rp = RP.RowPublication(co._path, self.a.rig.journals, self.rows, T, self.a.rig.store); ch = self.chain_obj(strict=True)
         def commit(i, d, v):
