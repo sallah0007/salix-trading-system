@@ -193,6 +193,9 @@ EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r88_effect_aut
 EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r88_calc_corpus24.py")
 EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r88_fw_ml_types_causal.py", "tests/trk_stage_a/test_r88_cross_store.py", "tests/trk_stage_a/test_r88_feed_matrix.py"])
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r88_c1_obligation.py")
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r89_shared_authority.py", "tests/trk_stage_a/test_r89_approvals.py", "tests/trk_stage_a/test_r89_pre_seal.py", "tests/trk_stage_a/test_r89_cli_race.py"])
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r89_corpus_run_binding.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r89_fw_ml_forecast_time.py", "tests/trk_stage_a/test_r89_feed_matrix.py"])
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }

@@ -4,6 +4,7 @@ ONE runnable assembly, from supplied synthetic observation bytes to both consume
 Reproducible (fresh interpreter, repository root as the working directory, no test on the path):
   python -B -m stage_a.candidate_s3a.sim_feed run <DIR>        build, run the feed to the final cut, write the images, the witness and the EXTERNAL expectation
   python -B -m stage_a.candidate_s3a.sim_feed reopen <DIR>     a NEW process: verify the externally expected role set and witness, rebuild Composition+Gateway+route over COPIES, replay READ-ONLY by exact durable identity
+R89 notes: the Feed issuance now binds the ML-leg pinned forecast time when that leg carries an H1 (default Feed: none, typed edge SIM_FEED_ML_LEG_HAS_NO_H1_HELD); a REAL MLConsumerPath.consume over THIS Gateway is not built here (its R56 consume world owns its own Gateway/authority/registries: external dependency, see test_r89_fw_ml_forecast_time).
 No caller-returned assembled Composition, no retained world between the two processes, no second Gateway, no supplied expected value used as an output."""
 import base64, copy, hashlib, json, os, struct, sys, types
 from ..errors import Refusal
