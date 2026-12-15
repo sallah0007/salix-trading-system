@@ -75,7 +75,7 @@ _R67 = ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998", "b595bdd1
 _R74 = ("929a7864", "27f8ee46", "b2d8331a", "dd4b6de3", "3df44e1c", "d3738c12")
 _R88 = ("b0cc8474", "e09e4e5b", "efc7e7b3", "acfa192a", "37f0971f")
 _R91 = ('d946fad8', 'd3cb8e7e', '678b93a4', '65cc71d0', '5f0df4ff')
-_R92 = ("4f339a79", "5f8f6ddd", "89384c6a", "3a54d0dd", "5e78ddc4")
+_R92 = ("1fd07ef3", "2af0dab5", "89384c6a", "3a54d0dd", "9acb9072")
 _R90 = ("aa787f21", "6f43addd", "6b240bc6", "e12ae8d7", "e4a586f0")
 _R89 = ("9181cac0", "1a2e662f", "efb3f424", "2efe6b61", "bd0c9b83")
 _R87 = ("fdd1da04", "d92ad649", "47c09206", "dd905d19", "d4185f02")
@@ -148,9 +148,9 @@ def _coherence_problems(cur, h91, h90, h89, h88, h87, h86, h85, h84, h83, h82, h
     if not all(v in h67 for v in ("d7fa352e", "03c8db1d", "7a7522d4", "bbcd84ee", "49227545998")): out.append("R67 historical section lost its own tuple")
     for h in set(_HEX64.findall(dg)) | set(_HEX40.findall(dg)):
         if h not in cur: out.append("DG-18.1 identity %s is not in the current snapshot" % h[:8])
-    for h in ("4f339a79f795a120bb1985ef82d8f4c356bec31a", "5f8f6ddd867d76eb041a44c23e566bb368eeebb8", "89384c6a7ff3a675fd13541f1b9ea1e25947e72e"):
+    for h in ("1fd07ef31cf5c77310fdd8014197020922968ae3", "2af0dab54c9ad9fdd6c583e471988bb32f030613", "89384c6a7ff3a675fd13541f1b9ea1e25947e72e"):
         if h not in cur or h not in dg: out.append("identity %s must be in both views" % h[:8])
-    for need in ("5e78ddc4", "3a54d0dd", "41d420d3"):
+    for need in ("9acb9072", "3a54d0dd", "41d420d3"):
         if need not in cur or need not in dg: out.append("%s must be in both views" % need)
     return out
 
