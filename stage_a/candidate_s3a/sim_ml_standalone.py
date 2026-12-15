@@ -22,6 +22,7 @@ REQ_ML, GEN = "ml-a", "GEN-STANDALONE-SYN"
 SCHEMA = "sim-mlsa-effect/1"
 PFX = "SIMULATION/mlsa/"
 HOOKS = {}
+_NULL = object()      # R94
 def _hook(n):
     h = HOOKS.get(n)
     if h is not None: h()
@@ -72,20 +73,30 @@ class SimMlStandalone:
     def _load(self, key):
         got = self.st.get(key)
         if got is None: return None
-        try: return json.loads(got[0])
+        try: v = json.loads(got[0]); return _NULL if v is None else v      # a stored JSON null is a PRESENT but invalid record, never an absent one
         except ValueError as e: raise Refusal(key, code="SIM_MLSA_RECORD_MALFORMED_HELD") from e
     def _gate(self):
         ev, problems = self.w.auth.effect_state()
         if problems: raise Refusal("ml_standalone", code=problems[0])
         return ev
     # ---- ancestry: passed per call, classified, bound ----
-    @staticmethod
-    def _ancestry(ancestry):
+    EXPECTED_KEYS = ("subject", "version", "dataset", "generation")
+    def _ancestry(self, ancestry, expected=None):
         if ancestry is None: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD")      # a standalone use is never assumed clean
         try: g, pin = ancestry
         except Exception as e: raise Refusal("ancestry", code="SIM_MLSA_ANCESTRY_SOURCE_MALFORMED_HELD") from e
         cls, why, ev = AN.classify(g, pin)
         if cls != AN.STANDALONE: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_HELD:" + cls + ":" + ",".join(why or ["CLASS_NOT_STANDALONE"])[:160])
+        # R94: a self-consistent graph with its OWN pin is not THIS row's ancestry. The subject's version is bound to the WORLD's actual feature version (never to the graph), and an independently held `expected` (subject / version / dataset / generation) is compared with the graph's nodes.
+        sub = g.nodes.get(g.subject)
+        if sub is None or sub[0] != "FEATURE" or sub[1] != str(self.entry.feature_version): raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_SUBJECT_NOT_THIS_ROW_HELD")
+        if expected is not None:
+            if type(expected) is not dict or set(expected) - set(self.EXPECTED_KEYS) or any(type(v) is not str for v in expected.values()): raise Refusal("expected", code="SIM_MLSA_EXPECTED_BINDING_MALFORMED_HELD")
+            kinds = {"dataset": "DATASET", "generation": "GENERATION"}
+            if "subject" in expected and g.subject != expected["subject"]: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_SUBJECT_NOT_THE_EXPECTED_HELD")
+            if "version" in expected and sub[1] != expected["version"]: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_VERSION_NOT_THE_EXPECTED_HELD")
+            for k, kind in kinds.items():
+                if k in expected and not any(v[0] == kind and v[1] == expected[k] for v in g.nodes.values()): raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_" + k.upper() + "_NOT_IN_THE_GRAPH_HELD")
         return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
     def _registries(self):
         dsid = self.mlid.manifest_or_dataset_binding_id; reg = GL.GenerationRegistry(); wf = WF.GenerationAuthority(reg, {"MANIFEST_WRITER": {"w1"}, "FINALIZER": {"f1"}}, "SIM-LABELS-NOT-PRINCIPALS"); dsr = DM.DatasetRegistry({"w"}, "SIM-GRANT-LABEL"); auth = DA.DatasetAuthority(dsr, reg)
@@ -105,28 +116,47 @@ class SimMlStandalone:
                          e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=GEN, event=ev, request_start_ts=ft, fence=elig, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
                          health=HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                          upstream_forecast_relation=None, feature_view=None)
+    @staticmethod
+    def _shape(rec):
+        """R94: the stored record's SHAPE (type-checked before any field is trusted); -> problems"""
+        if type(rec) is not dict: return ["RECORD_NOT_AN_OBJECT"]
+        pr = []; rq = rec.get("request"); au = rec.get("authority")
+        if type(rq) is not dict or type(rq.get("row_id")) is not str or type(rq.get("ancestry")) is not dict: pr.append("REQUEST_MISSING_OR_MALFORMED")
+        if not (type(au) is list and len(au) == 2 and type(au[0]) is int and type(au[0]) is not bool and au[0] >= 1 and type(au[1]) is str and len(au[1]) == 64 and all(c in "0123456789abcdef" for c in au[1]) and au[1] != "0" * 64): pr.append("AUTHORITY_EVIDENCE_MALFORMED")
+        return pr
     def read(self):
         """PURE read of the durable record: status VERIFIED / ABSENT / INCONSISTENT; never checks CURRENT authority (labelled)"""
-        ident, body = self.identity(); rec = self._load(self._k(ident))
+        ident, body = self.identity()
+        try: rec = self._load(self._k(ident))
+        except Refusal as e: return {"status": "INVALID", "effects": 0, "problems": [e.code]}      # R94: a malformed record is a typed status, never an exception
         if rec is None: return {"status": "ABSENT", "effects": 0}
+        pr = self._shape(rec)
+        if pr: return {"status": "INVALID", "effects": 0, "problems": pr}
+        try: ep = AU.DurableAuthority.eligibility_at(self.astore, rec["authority"][0], rec["authority"][1])      # R94: the recorded epoch must be a member of the durable log and eligible then
+        except Exception as e: return {"status": "INVALID", "effects": 0, "problems": ["AUTHORITY_EPOCH_UNREADABLE_" + type(e).__name__]}
+        if ep: return {"status": "INVALID", "effects": 0, "problems": ["AUTHORITY_" + str(x) for x in ep]}
+        if rec.get("request_sha") != _d(_dump(rec["request"]).decode()): return {"status": "INCONSISTENT", "effects": 0, "problems": ["REQUEST_DIGEST_DIFFERS_FROM_THE_STORED_REQUEST"]}      # R94: an edited request field (e.g. row_id) no longer matches the digest written with it
         ok = rec.get("schema") == SCHEMA and rec.get("key") == ident and rec.get("identity") == body and rec.get("qualified") is False and rec.get("h1_sha") == _d(_dump(self.h1).decode()) and rec.get("row") == self._row_digest()
         return {"status": "VERIFIED" if ok else "INCONSISTENT", "effects": 1 if ok else 0, "not_checked": ["current authority", "ancestry source"]}
-    def consume(self, *, ancestry, row_id="row-a"):
+    def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""
         with self._lock:
-            req_anc = self._ancestry(ancestry)      # classified BEFORE any effect, whether fresh or replay
+            req_anc = self._ancestry(ancestry, expected)      # classified BEFORE any effect, whether fresh or replay
             ident, body = self.identity(); key = self._k(ident); rec = self._load(key); w0 = self._writes
+            if rec is not None and not isinstance(rec, dict): raise Refusal(key, code="SIM_MLSA_RECORD_INVALID_HELD")
             if rec is not None:
-                if self.read()["status"] != "VERIFIED": raise Refusal(key, code="SIM_MLSA_RECORD_INCONSISTENT_HELD")
+                st = self.read()["status"]
+                if st == "INVALID": raise Refusal(key, code="SIM_MLSA_RECORD_INVALID_HELD")      # R94: typed, zero effect, the irreversible history stays as it is
+                if st != "VERIFIED": raise Refusal(key, code="SIM_MLSA_RECORD_INCONSISTENT_HELD")
                 if rec["request"]["ancestry"] != req_anc or rec["request"]["row_id"] != row_id: raise Refusal(key, code="SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD")      # a changed pin or graph across recheck and replay
                 return {"blockers": (), "replayed": True, "writes": 0, "basis": "HISTORICAL_RECORD_NOT_CURRENT_USE", "qualified": False}
             ev = self._gate(); _hook("before_consume"); z = self._consume(row_id)
             if z.blockers: return {"blockers": tuple(z.blockers), "replayed": False, "writes": 0, "basis": "FRESH_EFFECT_UNDER_CURRENT_AUTHORITY", "qualified": False}
-            rec = {"schema": SCHEMA, "key": ident, "identity": body, "request": {"row_id": row_id, "ancestry": req_anc}, "authority": [ev.epoch, ev.digest], "h1_sha": _d(_dump(self.h1).decode()), "row": self._row_digest(), "qualified": False}
+            rec = {"schema": SCHEMA, "key": ident, "identity": body, "request": {"row_id": row_id, "ancestry": req_anc}, "request_sha": _d(_dump({"row_id": row_id, "ancestry": req_anc}).decode()), "authority": [ev.epoch, ev.digest], "h1_sha": _d(_dump(self.h1).decode()), "row": self._row_digest(), "qualified": False}
             with self.r.chain.hold():
                 ev2 = self._gate()      # recheck at the effect boundary under the fence: an ABA or revocation since the staging is a hold, nothing written
                 if (ev2.epoch, ev2.digest) != (ev.epoch, ev.digest): raise Refusal(key, code="SIM_MLSA_AUTHORITY_MOVED_BEFORE_THE_EFFECT_HELD")
-                if self._ancestry(ancestry) != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
+                if self._ancestry(ancestry, expected) != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
                 _hook("before_write"); raw = _dump(rec)
                 if self.st.put_if_absent(key, raw): self._writes += 1
                 got = self.st.get(key)

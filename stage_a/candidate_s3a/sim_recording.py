@@ -272,7 +272,11 @@ class SimRecorder:
         if old is not None:
             if old[2] != content: self._release_own(excl, opd); raise Refusal(formula, code="SIM_RECORDING_DERIVED_CONFLICT_HELD")      # a different value at the key: the original stands (a crashed earlier attempt's own reservations are released by its owner)
             held, op = self._group_claim(excl, shared, "DERIVED", None, self._okey(key).rsplit("/", 1)[1]); self._finish(held, op)
-            if self._astore is not None: self._out_move(self._okey(key), opd, ("R", "K"), "C")      # R93: a retry that finds the value durable settles its own decision
+            if self._astore is not None:
+                self._out_move(self._okey(key), opd, ("R", "K"), "C")      # R93: a retry that finds the value durable settles its own decision
+                try: gone = self._astore.get(self._okey(key)) is None
+                except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+                if gone: self._astore.put_if_absent(self._okey(key), self._orec(opd, self._adigest(content), "C", content))      # R94: the durable output equals the exact content but its decision record is ABSENT: the exact retry re-establishes it as settled (nothing is guessed: the content is the one already durable)
             return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
         for i, c in excl + shared: self._peek(i, c)      # contradictions determinable now are held BEFORE anything is written (no decision, no reservation)
         cd = self._adigest(content); box = []
@@ -348,6 +352,29 @@ class SimRecorder:
             if d["digest"] != self._ddigest(content, d["bits"], d["wall"]) or content[-1] != d["bits"] or content[-2] != d["wall"] or type(d["wall"]) is not int: raise ValueError("record does not bind its own content")      # R86: content, bits and wall are bound BEFORE exposure
             return (v, d["wall"], content)
         except (ValueError, KeyError, TypeError, struct.error) as e: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_RECORD_MALFORMED_HELD") from e
+    def read_decision(self, inst, tf, formula, original_t):
+        """R94 PURE READ (no write, no claim, no evaluation) of the output-key decision relation for a durable derived record: -> (verdict, detail). VERIFIED only when the decision is C, its digest is the digest of the EXACT durable content (and the stored original content, when carried, equals it), and its operation is one that really COMPLETED a reservation for this very output (the operation's own, or another grant set's valid shared completion). R/K with the output complete is INCOMPLETE (recoverable by the exact original operation); everything else is INCONSISTENT."""
+        if self._astore is None: return ("NO_STORE", "")
+        key = (inst, tf, formula, original_t); k = self._okey(key)
+        try: cur = self._astore.get(k); got = self._read_derived(key)
+        except Exception as e: return ("INCONSISTENT", "DECISION_OR_RECORD_UNREADABLE_" + type(e).__name__)
+        if got is None: return ("INCONSISTENT", "NO_DURABLE_OUTPUT")
+        if cur is None: return ("INCONSISTENT", "DECISION_MISSING")
+        try: d = json.loads(cur[0].decode("ascii") if isinstance(cur[0], bytes) else cur[0])
+        except Exception: return ("INCONSISTENT", "DECISION_UNREADABLE")
+        if type(d) is not dict or not isinstance(d.get("op"), str) or not isinstance(d.get("cd"), str) or d.get("st") not in ("R", "K", "C", "X"): return ("INCONSISTENT", "DECISION_MALFORMED")
+        if d["cd"] != self._adigest(got[2]): return ("INCONSISTENT", "DECISION_DIGEST_NOT_THE_DURABLE_CONTENT")
+        if d.get("ct") is not None and d["ct"] != json.loads(json.dumps(got[2], default=repr)): return ("INCONSISTENT", "DECISION_ORIGINAL_CONTENT_NOT_THE_DURABLE_CONTENT")
+        use = k.rsplit("/", 1)[1]; ok = False
+        try:
+            for rk in self._astore.list_prefix("sim-recording/reserve/"):
+                rc = self._astore.get(rk); r = json.loads(rc[0])
+                if type(r) is dict and r.get("st") in (("C",) if d["st"] == "C" else ("R", "C")) and r.get("use") == use and r.get("op") == d["op"]: ok = True; break
+        except Exception as e: return ("INCONSISTENT", "RESERVATIONS_UNREADABLE_" + type(e).__name__)
+        if not ok: return ("INCONSISTENT", "DECISION_OPERATION_NOT_A_COMPLETED_RESERVATION_FOR_THIS_OUTPUT")
+        if d["st"] in ("R", "K"): return ("INCOMPLETE", "DECISION_" + d["st"] + "_OUTPUT_COMPLETE")
+        if d["st"] == "X": return ("INCONSISTENT", "DECISION_RELEASED_BUT_OUTPUT_DURABLE")
+        return ("VERIFIED", "")
     def read_derived(self, inst, tf, formula, original_t):
         """R87 PURE READ of the durable derived record for (instrument, timeframe, formula, original time): (value, wall, content) or None; no cache write, no approval, no claim, no evaluation"""
         return self._read_derived((inst, tf, formula, original_t))

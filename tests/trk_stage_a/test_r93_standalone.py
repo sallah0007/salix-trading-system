@@ -78,9 +78,9 @@ class Concurrency(unittest.TestCase):
 class Removals(unittest.TestCase):
     def test_13_each_new_guard_is_a_protection_removing_it_restores_the_unsafe_pass_and_restoring_it_fails_again(self):
         bad = anc(nodes=FW, edges=[("FWR", "GEN", "FW_PREDICTIVE_EDGE", True)])
-        orig = S.SimMlStandalone._ancestry; S.SimMlStandalone._ancestry = staticmethod(lambda a: {"class": ST, "graph": "x", "pin": "x", "subject": "FEAT"})
+        orig = S.SimMlStandalone._ancestry; S.SimMlStandalone._ancestry = lambda self, a, expected=None: {"class": ST, "graph": "x", "pin": "x", "subject": "FEAT"}
         try: s = S.SimMlStandalone.new(); z = s.consume(ancestry=bad); self.assertEqual(z["writes"], 1)      # removed: FW ancestry passes
-        finally: S.SimMlStandalone._ancestry = staticmethod(orig)
+        finally: S.SimMlStandalone._ancestry = orig
         s2 = S.SimMlStandalone.new(); self.assertTrue(code(s2.consume, ancestry=bad)); self.assertEqual(keys(s2), [])
         og = S.SimMlStandalone._gate; calls = []
         def late(self): ev = og(self); calls.append(1); return ev

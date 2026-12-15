@@ -365,11 +365,13 @@ class Feed:
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
         if rd["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(rd["problems"])[:200])      # R88: never complete, publish or repair on top of stores that do not bind to each other
-        if rd["fields"].get("recorded") is None:
+        unsettled = any(m.startswith("decision_settled:") for m in rd["missing"])      # R94: the output is durable but its decision is still R/K: completed by the exact idempotent retry under freshly checked authority, never blessed as verified
+        if rd["fields"].get("recorded") is None or unsettled:
             self._gate("record")      # hold BEFORE any re-derivation: a re-derivation consults CURRENT rights
             d = r.pinned_view(op["key"]); self.d = d; fid, approvals = self._approvals(d)
             missing = self._pre_seal(plan, d, fid, approvals)      # R89: the partial evidence is VALIDATED against the intent BEFORE it is accepted or sealed; foreign or differing bytes are a typed hold, never blessed by sealing them
-            if missing:      # a crash after the claims/save and before the plan write: what is missing is completed by the exact idempotent retry (claims repaired, nothing saved twice)
+            unsettled = unsettled or self.rec.read_decision("XAUUSD", "H1", fid, self.cfg["save"][0])[0] == "INCOMPLETE"      # the plan may not carry the recording identity yet (a cut before the plan write): the decision is read by the identity just derived
+            if missing or unsettled:      # a crash after the claims/save and before the plan write: what is missing is completed by the exact idempotent retry (claims repaired, nothing saved twice)
                 calls["record"] += 1; self.rec_result = self._effect("record", lambda: self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, self.cfg["save"][0], self.cfg["save"][1], approvals=approvals, inputs_available=self._inputs_available()))
             self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]})
         else: self._progress("recorded")
@@ -426,6 +428,10 @@ class Feed:
             if plan is not None and plan["identities"].get("recording"):      # R90: a FOREIGN record in a witnessed role is a typed problem (one operation per world; the set of audit claims is exactly the plan's)
                 want = {REC.SimRecorder._akey(a_) for a_ in plan["identities"].get("audit", [])} | {REC.SimRecorder._rkey(a_) for a_ in plan["identities"].get("audit", [])} | {REC.SimRecorder._okey(("XAUUSD", "H1", plan["identities"]["recording"], self.cfg["save"][0]))}; extra = sorted(set(self.audit_store._d) - want)      # R92: the durable group RESERVATION keys of the plan's own ids are part of its record
                 if extra: out["problems"].append("SIM_FEED_CROSS_STORE_FOREIGN_AUDIT_RECORD:%d" % len(extra))
+            if plan is not None and plan["identities"].get("recording") and f.get("recorded") is not None:      # R94: the output-key DECISION relation is verified on the direct read (not only on the witnessed replay)
+                v, det = self.rec.read_decision("XAUUSD", "H1", plan["identities"]["recording"], self.cfg["save"][0])
+                if v == "INCONSISTENT": out["problems"].append("SIM_FEED_CROSS_STORE_DECISION_" + det)
+                elif v == "INCOMPLETE": out["missing"].append("decision_settled:" + det)
             if sum(1 for k_ in self.issuer_store._d if k_.startswith("SIMULATION/predictive/")) > 1: out["problems"].append("SIM_FEED_CROSS_STORE_FOREIGN_ISSUANCE_RECORD")
             got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", self.ret); f["issuance"] = None if got is None else got.issuance_id
             if got is None: out["missing"].append("issuance")
