@@ -28,7 +28,7 @@ class Restart(unittest.TestCase):
         self.assertEqual(epoch_of(cut_of(f, "legFW_done")[2]), 2); self.assertEqual(epoch_of(cut_of(f, "finalFW_before_receipt")[2]), 1)        # R86: byte-identical; R87: the revocation is a durable authority record the witness covers
         self.assertNotEqual(cut_of(f, "legFW_done")[2]["authority"], cut_of(f, "finalFW_before_receipt")[2]["authority"])
         g = open_cut(f, "legFW_done"); before = counts(g); ev = g.w.auth.evidence()
-        self.assertEqual(code(g.resume, ev), "CAND_BOUND_ARTIFACT_REVOKED"); self.assertEqual(counts(g), before); self.assertEqual((before["outcomes"], before["issuer"], before["derived"]), (5, 0, 0))   # R86 gave outcomes 10 + recording + issuance
+        self.assertEqual(code(g.resume, ev), "SIM_EFFECT_PROGRAM_REVOKED_HELD")      # R88: the joint effect gate fires first (the route own CAND_BOUND_ARTIFACT_REVOKED check stays as the second layer); self.assertEqual(counts(g), before); self.assertEqual((before["outcomes"], before["issuer"], before["derived"]), (5, 0, 0))   # R86 gave outcomes 10 + recording + issuance
     def test_2_revoked_at_the_cut_and_still_a_clean_pure_read_of_the_history(self):
         f = run_with("legFW_done", lambda f: f.w.auth.mutate_program(RA, revoked=True)); g = open_cut(f, "legFW_done"); b = copy.deepcopy(g.images()); rd = g.read()
         self.assertEqual((rd["status"], g.images() == b), ("INCOMPLETE", True)); self.assertIn("final:ML", rd["missing"]); self.assertEqual(rd["fields"]["finals"]["FW"]["value"], 1106.0)       # historical FW evidence stays identifiable with NO authority evidence
