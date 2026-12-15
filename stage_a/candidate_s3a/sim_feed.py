@@ -320,7 +320,7 @@ class Feed:
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(self.op)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
     @classmethod
-    def compose(cls, images, anchors=None, historical=None):
+    def compose(cls, images, anchors=None, historical=None, witness_source=None):
         """rebuild Composition + Gateway + route over DETACHED COPIES of the seven roles (no retained world, no re-admission); only EXTERNAL fixtures are re-derived"""
         from . import sim_learned as LN
         if type(images) is not dict or set(images) != set(ROLES): raise Refusal("roles", code="SIM_FEED_ROLE_SET_DIFFERS_HELD")      # R96: the EXACT role set (symmetric with the ML-only Feed): a missing role (R95: untyped KeyError 'issuer' for an ML-only image) and an EXTRA role (R95: silently discarded, read COMPLETE_VERIFIED) are typed holds BEFORE any effect
@@ -349,7 +349,7 @@ class Feed:
             except (ValueError, KeyError, TypeError) as e: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD") from e
             f.op, f.ret, f.plan_key = f.cfg["op"], f.cfg["ret"], keys[0]
             if keys[0] != "sim-feed/plan/" + f.op: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD")
-        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; return f
+        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
         AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority

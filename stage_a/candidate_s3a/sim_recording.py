@@ -1,6 +1,6 @@
 """R83 SIM recording-policy REHEARSAL (isolated, NON-AUTHORITATIVE; CAND_*/SIM_* codes are candidate codes). It adopts NO schedule, field, retention, rights, backfill or approval policy: every parameter (policy ref/version/pairs/times/expiry/pause, approval kinds, ids) is SUPPLIED by the caller and exists only to exercise the checks. SOURCE LIMIT: no governing source was opened in R83 (the Composer mutant-83 and Registry citations remain Manager-cited, unread).
 ALL checks run BEFORE the first effect (`admit`/derived store). Order: types -> policy known/mode/version -> pair -> contemporaneous rights at the ORIGINAL and the WALL time (exact `True`) -> expiry -> schedule or typed on-demand approval -> pause (an explicit typed override for that exact time; an empty/absent/bool 'authorization' is nothing) -> approval-id uniqueness (same content = idempotent retry returning the first result; different content = refused). Raw admission, approval to CALCULATE and approval to PERSIST a derived formula are three separate things: raw admission needs neither; saving a derived formula needs BOTH; an on-demand calculation persists nothing."""
-import dataclasses as dc, hashlib, json, math, struct
+import dataclasses as dc, hashlib, json, math, re, struct, types
 from ..errors import Refusal
 
 MODES = ("AUTOMATIC", "ON_DEMAND")
@@ -23,9 +23,35 @@ def _need(ok, why, code):
     if not ok: raise Refusal(why, code=code)
 
 class HistoricalWitness:
-    """R96: INDEPENDENT provenance for output-key decisions written BEFORE the `fmt` marker existed (R93: no original content; R94: original content present, no marker). Supplied from OUTSIDE the image (never read from it): `entries` = {decision store key: (format label "R93" | "R94", sha256 of the EXACT stored decision bytes)}. Without it a marker-less decision is AMBIGUOUS (it is also what a CURRENT decision looks like with `fmt`/`ct` stripped) and is held; with it the bytes must be the witnessed ones AND the operation is still reconstructed from the durable claims and reservations. SIM: the witness is a synthetic capture, not an appointed provenance source."""
+    """R96/R97: INDEPENDENT provenance for output-key decisions written BEFORE the `fmt` marker existed (R93: no original content; R94: original content present, no marker). Supplied from OUTSIDE the image (never read from it).
+    R97: the object is IMMUTABLE after construction (read-only properties; the content digest is fixed at construction and re-computed at every check, so a mutated private field is detected), the source id must be a non-empty exact `str`
+    (None, "", False, 123 are malformed) and every entry must be (key under sim-recording/decision/, label in LABELS, 64 lower-hex sha256). A malformed witness never raises at construction; `problems()` names the first defect (fail closed at use)."""
     LABELS = ("R93", "R94")
-    def __init__(self, source_id, entries): self.source_id = source_id; self.entries = {k: (v[0], v[1]) for k, v in dict(entries).items()}
+    _HEX = re.compile(r"[0-9a-f]{64}")
+    def __init__(self, source_id, entries):
+        bad = None
+        try: items = tuple(sorted((k, (v[0], v[1])) for k, v in dict(entries).items()))
+        except Exception: items = (); bad = "ENTRIES_SHAPE"
+        object.__setattr__(self, "_sid", source_id); object.__setattr__(self, "_items", items); object.__setattr__(self, "_bad", bad)
+        object.__setattr__(self, "_fixed", self._digest_now())
+    def __setattr__(self, n, v): raise AttributeError("HistoricalWitness is immutable")
+    def _digest_now(self):
+        try: return hashlib.sha256(json.dumps([self._sid, self._items], sort_keys=True).encode("utf-8")).hexdigest()
+        except Exception: return None
+    @property
+    def source_id(self): return self._sid
+    @property
+    def entries(self): return types.MappingProxyType(dict(self._items))
+    def problems(self):
+        if self._bad: return self._bad
+        if type(self._sid) is not str or not self._sid: return "SOURCE_ID"
+        for k, v in self._items:
+            if type(k) is not str or not k.startswith("sim-recording/decision/"): return "ENTRY_KEY"
+            if type(v) is not tuple or len(v) != 2 or type(v[0]) is not str or v[0] not in self.LABELS: return "ENTRY_LABEL"
+            if type(v[1]) is not str or not self._HEX.fullmatch(v[1]): return "ENTRY_DIGEST"
+        if self._digest_now() != self._fixed: return "MUTATED_AFTER_CONSTRUCTION"
+        return None
+    def digest(self): return self._fixed
     @classmethod
     def capture(cls, source_id, astore):
         """a trusted capture of the CURRENT stored marker-less decisions (a test stands in for the external capture made when the image was written)"""
@@ -34,6 +60,22 @@ class HistoricalWitness:
             raw = astore.get(k)[0]; d = json.loads(raw.decode("ascii") if isinstance(raw, bytes) else raw)
             if "fmt" not in d: out[k] = ("R94" if "ct" in d else "R93", hashlib.sha256(raw if isinstance(raw, bytes) else raw.encode("ascii")).hexdigest())
         return cls(source_id, out)
+class WitnessSource:
+    """R97 EXPLICIT OPT-IN SIMULATION of an external pinned-provenance source (NOT a real authority: no real historical provenance source is appointed; that stays with Sallah and the storage/publisher owner). It pins a witness's
+    (source_id, content digest) OUTSIDE the image and revokes by source id. `verify` is re-run on EVERY read (nothing is cached across a restart). Without a WitnessSource the recorder is UNBOUND and a marker-less decision stays INCOMPLETE."""
+    def __init__(self): self._pin = {}; self._old = {}; self._revoked = set()
+    def pin(self, w):
+        if type(w) is not HistoricalWitness or w.problems(): raise ValueError("witness malformed")
+        if w.source_id in self._pin and self._pin[w.source_id] != w.digest(): self._old.setdefault(w.source_id, set()).add(self._pin[w.source_id])
+        self._pin[w.source_id] = w.digest(); self._revoked.discard(w.source_id); return self
+    def revoke(self, source_id): self._revoked.add(source_id)
+    def verify(self, w):
+        """-> None (pinned, current, not revoked) or MISSING / REVOKED / STALE / WRONG"""
+        sid = w.source_id
+        if sid not in self._pin: return "MISSING"
+        if sid in self._revoked: return "REVOKED"
+        if w.digest() == self._pin[sid]: return None
+        return "STALE" if w.digest() in self._old.get(sid, ()) else "WRONG"
 class SimRecorder:
     def __init__(self, admit, policies, rights, derived_store=None, audit_store=None):
         _need(callable(admit) and callable(rights) and type(policies) is dict, "ports", "SIM_RECORDING_PORTS_INCOMPLETE_HELD")
@@ -368,7 +410,8 @@ class SimRecorder:
     @staticmethod
     def _strict(x): return json.dumps(x, sort_keys=True, default=repr)      # exact typed comparison: 10 and 10.0 and True are different here
     historical = None      # R96: an optional HistoricalWitness (supplied from outside the image)
-    def read_decision(self, inst, tf, formula, original_t, claim_ids=None, historical=None):
+    witness_source = None      # R97: the (SIM, opt-in) pinned source of witnesses; None = UNBOUND = fail closed
+    def read_decision(self, inst, tf, formula, original_t, claim_ids=None, historical=None, witness_source=None):
         """PURE READ (no write, no claim, no evaluation) of the output-key decision relation for a durable derived record: -> (verdict, detail). R95: with `claim_ids` (the operation's approval ids, e.g. the plan's audit ids) the operation digest is RECONSTRUCTED independently from the durable claims and reservations (never read back from the decision) and every own reservation must be `kind == DERIVED`, for this very output (`use`) and carry that digest; the decision must be (a) the own operation, or (b) another operation that really completed a DERIVED reservation for this output with the same content digest (a valid shared completion). The stored original content is compared EXACTLY TYPED. A decision without `fmt` is the HISTORICAL R93 format: verified by the same reconstruction and labelled `HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT` (not an error, not migrated). Without `claim_ids` nothing can be reconstructed: the verdict is INCOMPLETE `NO_CLAIM_IDS_TO_RECONSTRUCT_THE_OPERATION`, never VERIFIED. VERIFIED -> ("VERIFIED", "") or ("VERIFIED", "HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT"). R/K with the output durable = INCOMPLETE (recoverable by the exact original operation); everything contradictory = INCONSISTENT."""
         if self._astore is None: return ("NO_STORE", "")
         key = (inst, tf, formula, original_t); k = self._okey(key)
@@ -384,7 +427,13 @@ class SimRecorder:
         if legacy:      # R96: a marker-less decision is AMBIGUOUS (R93 / R94 historical, or a current decision with fmt/ct stripped): it is verified ONLY against an independent witness of the exact bytes
             w = historical if historical is not None else self.historical; raw = cur[0] if isinstance(cur[0], bytes) else cur[0].encode("ascii")
             if type(w) is not HistoricalWitness: return ("INCOMPLETE", "DECISION_HISTORICAL_FORMAT_NEEDS_AN_INDEPENDENT_WITNESS")
-            e = w.entries.get(k)
+            pb = w.problems()
+            if pb: return ("INCOMPLETE", "DECISION_HISTORICAL_WITNESS_MALFORMED_" + pb)      # R97: exact shape, frozen, non-empty exact-str source
+            src = witness_source if witness_source is not None else self.witness_source
+            if type(src) is not WitnessSource: return ("INCOMPLETE", "DECISION_HISTORICAL_SOURCE_UNBOUND")      # R97: no pinned source supplied from outside: nothing real is appointed, so FAIL CLOSED
+            bad = src.verify(w)
+            if bad: return (("INCONSISTENT" if bad in ("WRONG", "STALE") else "INCOMPLETE"), "DECISION_HISTORICAL_WITNESS_" + bad)      # wrong/stale content conflicts; missing/revoked cannot be verified
+            e = dict(w.entries).get(k)      # frozen at entry: the pinned, validated snapshot is what is read
             if e is None or e[0] not in HistoricalWitness.LABELS: return ("INCOMPLETE", "DECISION_HISTORICAL_FORMAT_NOT_WITNESSED")
             if e[1] != hashlib.sha256(raw).hexdigest(): return ("INCONSISTENT", "DECISION_BYTES_NOT_THE_WITNESSED_ONES")
             if (e[0] == "R94") != ("ct" in d): return ("INCONSISTENT", "DECISION_FORMAT_NOT_THE_WITNESSED_ONE")

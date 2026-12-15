@@ -2,6 +2,12 @@
 import copy, hashlib, json, unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_open as O, sim_recording as REC
+def PIN(*ws):      # R97 (dated 2026-12-16, documented edit): the SIM opt-in pinned source for the witnesses these R95/R96 tests already construct; WITHOUT it a marker-less decision is now INCOMPLETE (unbound), see test_r97_witness.py
+    s = REC.WitnessSource()
+    for w in ws:
+        if type(w) is REC.HistoricalWitness and not w.problems(): s.pin(w)
+    return s
+
 from . import test_r90_matrix as M
 def dkey(img): return next(k for k in img["audit"] if k.startswith("sim-recording/decision/"))
 def rkeys(img): return [k for k in img["audit"] if k.startswith("sim-recording/reserve/")]
@@ -51,10 +57,10 @@ class Direct(unittest.TestCase):
     def test_5_the_historical_r93_format_is_verified_by_reconstruction_ONLY_WITH_AN_INDEPENDENT_WITNESS_and_reported(self):
         f, img, wit = fresh(); k = dkey(img); d = json.loads(img["audit"][k]); del d["ct"]; del d["fmt"]; put(img, k, d)      # exactly the R93 record shape
         r = F.Feed.compose(copy.deepcopy(img)).read(); self.assertNotEqual(r["status"], "COMPLETE_VERIFIED"); self.assertIn("decision_settled:DECISION_HISTORICAL_FORMAT_NEEDS_AN_INDEPENDENT_WITNESS", r["missing"])      # R96 (dated 2026-12-16): without a witness it is AMBIGUOUS (also what a current decision looks like with fmt/ct stripped); R95 verified it unwitnessed
-        w = REC.HistoricalWitness("SRC-SYN-W", {k: ("R93", hashlib.sha256(img["audit"][k]).hexdigest())}); g = F.Feed.compose(copy.deepcopy(img), historical=w); r = g.read(); self.assertEqual((r["status"], r["fields"].get("decision_format")), ("COMPLETE_VERIFIED", "HISTORICAL_FORMAT_R93_NO_ORIGINAL_CONTENT_WITNESSED"))
+        w = REC.HistoricalWitness("SRC-SYN-W", {k: ("R93", hashlib.sha256(img["audit"][k]).hexdigest())}); g = F.Feed.compose(copy.deepcopy(img), historical=w, witness_source=PIN(w)); r = g.read(); self.assertEqual((r["status"], r["fields"].get("decision_format")), ("COMPLETE_VERIFIED", "HISTORICAL_FORMAT_R93_NO_ORIGINAL_CONTENT_WITNESSED"))
     def test_6_a_legacy_record_with_a_forged_operation_is_still_inconsistent_by_reconstruction(self):
         f, img, wit = fresh(); k = dkey(img); d = json.loads(img["audit"][k]); del d["ct"]; del d["fmt"]; d["op"] = "7" * 64; put(img, k, d)
-        w = REC.HistoricalWitness("SRC-SYN-W", {k: ("R93", hashlib.sha256(img["audit"][k]).hexdigest())}); self.assertEqual(F.Feed.compose(copy.deepcopy(img), historical=w).read()["status"], "INCONSISTENT")      # R96: the witness covers these exact bytes; the operation is still reconstructed from the durable claims
+        w = REC.HistoricalWitness("SRC-SYN-W", {k: ("R93", hashlib.sha256(img["audit"][k]).hexdigest())}); self.assertEqual(F.Feed.compose(copy.deepcopy(img), historical=w, witness_source=PIN(w)).read()["status"], "INCONSISTENT")      # R96: the witness covers these exact bytes; the operation is still reconstructed from the durable claims
     def test_7_a_valid_shared_completion_by_another_grant_set_is_still_verified(self):
         a, b = M.done(), M.done(M.B2); self.assertEqual((a.read()["status"], b.read()["status"]), ("COMPLETE_VERIFIED", "COMPLETE_VERIFIED"))
 class Removal(unittest.TestCase):
