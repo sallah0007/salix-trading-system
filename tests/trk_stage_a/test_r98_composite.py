@@ -123,9 +123,9 @@ class Faults(unittest.TestCase):
 class Numeric(unittest.TestCase):
     """item 8 wired into the connected path: numeric success is credited only when every materialised program verifies on every path against the independent reference"""
     def test_1_a_numeric_mismatch_holds_the_seal_before_any_record_and_reads_inconsistent_after(self):
-        f, c = world(True); L, ver = ledger_for(c, available_at=9); g, p = expected(c, "direct"); k = K.Composite(f, c, L, ver, AN.AuthoritativeSource(g, p).get); k.run(); keep = K.NUM.check
+        f, c = world(True); L, ver = ledger_for(c, available_at=9); g, p = expected(c, "direct"); k = K.Composite(f, c, L, ver, AN.AuthoritativeSource(g, p).get); keep = K.NUM.check
         K.NUM.check = lambda mf, series, **kw: {"status": K.NUM.MISMATCH, "prefix": 30, "paths": {"batch": (3, 1.0, 2.0)}}
-        try: out = code(k.seal); self.assertEqual(out, "SIM_COMPOSITE_NUMERIC_NOT_VERIFIED_HELD"); self.assertEqual(len(k.evidence._d), 0)
+        try: out = code(k.run); self.assertEqual(out, "SIM_COMPOSITE_NUMERIC_NOT_VERIFIED_HELD"); self.assertEqual((len(k.evidence._d), c.effects()), (0, (1, 1))); self.assertEqual(k.read(None)["status"], "INCOMPLETE")      # the LOCAL effect exists but no numeric success or joint record is credited
         finally: K.NUM.check = keep
         a = k.seal(); self.assertEqual(k.read(a)["status"], "COMPLETE_VERIFIED"); K.NUM.check = lambda mf, series, **kw: {"status": K.NUM.NO_ORACLE, "prefix": 0, "paths": {}}
         try: r = k.read(a); self.assertEqual(r["status"], "INCONSISTENT"); self.assertTrue(any(x.startswith("numeric:NUMERIC_NOT_VERIFIED") for x in r["problems"]), r["problems"])      # re-verified on every read
