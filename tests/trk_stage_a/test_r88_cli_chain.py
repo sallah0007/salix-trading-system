@@ -23,6 +23,7 @@ class Chain(unittest.TestCase):
             b = cmd("reopen", o1, r1["witness_hash"]); rb = last(b); self.assertEqual((b.returncode, rb["read_status"], rb["images_byte_identical_after_read"]), (0, "COMPLETE_VERIFIED", True), (label, b.stderr[-300:]))      # opened under the ANCHOR printed by the previous process
             c = cmd("resume", o1, o2, *self.auth, r1["witness_hash"]); r2 = last(c); self.assertEqual((c.returncode, r2.get("generation"), r2["calls"]), (0, 2, {"derive": 0, "issue": 0, "pipeline": 0, "record": 0, "use": 0}), (label, c.stderr[-300:], c.stdout[-200:]))      # the second resume has NOTHING left: exact effect counts zero
             e2 = json.load(open(os.path.join(o2, "expected.json"))); self.assertEqual(e2["source_witness_hash"], r1["witness_hash"]); self.assertEqual(e2["generation"], 2)
+            self.assertEqual(json.load(open(os.path.join(o2, "witness.json")))["prior_hash"], r1["witness_hash"], label); e1 = json.load(open(os.path.join(o1, "expected.json"))); self.assertEqual(json.load(open(os.path.join(o1, "witness.json")))["prior_hash"], e1["source_witness_hash"], label)      # each generation is CHAINED to its source
             self.assertEqual(json.load(open(os.path.join(o1, "expected.json")))["read"]["fields"]["finals"], e2["read"]["fields"]["finals"], label)
     def test_2_partial_garbled_rolled_back_and_differing_anchor_generations_hold_typed(self):
         src = os.path.join(self.rdir, "cut_legFW_done"); o1 = os.path.join(self.t, "neg_1"); r1 = last(cmd("resume", src, o1, *self.auth))
