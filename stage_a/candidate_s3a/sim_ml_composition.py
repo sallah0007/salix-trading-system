@@ -164,6 +164,7 @@ class SimFwMlConsume:
     def _prepared(self, reg, dsr): return {"links": sorted([k, v] for k, v in dsr._links.items()), "issues": [self._snap(k, v) for k, v in sorted(reg._issued.items())]}
     def _request(self, row_id, feature_view, calls, accepted):
         return {"row_id": row_id, "view": _d(_canon(feature_view)), "h1_sha": _d(_dump(self.h1ml).decode()), "readback_args": list(calls[0][0]), "readback_digest": calls[0][1], "accepted": list(accepted)}
+    require_ancestry_when_strict = False      # R97: opt-in; set True by an integrated strict run. Default False keeps the R92-R96 optional demonstrations unchanged (labelled PARTIAL in the R97 closeout)
     def _ancestry_check(self, ancestry):
         """R92 B: classify the pinned synthetic ancestry graph and require it to match the Feed's configured consumer class. WITHHELD / mismatch is held BEFORE both effects. -> the evidence bound into the durable request, or None when no ancestry source was supplied (the pre-R92 behaviour)."""
         if ancestry is None: return None
@@ -211,6 +212,7 @@ class SimFwMlConsume:
         if len({c[1] for c in calls}) != 1: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_UNSTABLE_HELD")
         prep = self._prepared(self.last["reg"], self.last["dsr"]); req = self._request(row_id, feature_view, calls, accepted)
         anc = self._ancestry_check(ancestry)
+        if anc is None and self.require_ancestry_when_strict and _pv().is_strict(readback): raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_REQUIRED_FOR_A_STRICT_RUN_HELD")      # R97: a STRICT integrated run requires ancestry evidence (opt-in per composition; the older optional demonstrations stay PARTIAL)
         if anc is not None: req["ancestry"] = anc
         if _pv().is_strict(readback): req["provider_strict"] = True      # R94: a request made through a STRICT provider is never retried through a plain callable (downgrade) and its provider identity is in the digested extension fields (substitution)
         if self._ext: req["governed_ext"] = self._ext      # R92 A: the digest of the documented extension (X_) fields is bound into the durable request; they are never read as governed

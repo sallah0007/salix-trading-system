@@ -32,6 +32,36 @@ def _record(g, taint_declared):
     nodes = tuple(CL.ClosureNode(k, v[0], v[1], "SYN:" + k) for k, v in sorted(g.nodes.items()))
     edges = tuple(CL.ClosureEdge(p, c, cls, "SYN-EVIDENCE", bool(content)) for p, c, cls, content in g.edges)
     return CL.ClosureRecord("CL-SYN", g.subject, "FEATURE", g.nodes[g.subject][1], "POL-SYN", "1", "h" * 8, nodes, edges, tuple(g.unresolved), tuple(), tuple(g.missing), not (g.missing or g.unresolved), taint_declared, ("SYN-FW",) if taint_declared else (), taint_declared, "PASS" if not taint_declared else "FAIL_CLOSED", (), 0, "R", "1", "h" * 8, "f" * 8)
+
+ROLES = {"MODEL_GENERATION_INPUT_EDGE": (("MODEL",), ("GENERATION",)), "DATASET_SOURCE_EDGE": (("DATASET",), ("MODEL", "FEATURE", "DATASET")), "LEARNED_DERIVED_MODEL_EDGE": (("GENERATION",), ("FEATURE", "MODEL"))}
+def structure_problems(g):
+    """R97: EXACT structural validity, checked BEFORE any coercion or traversal: every edge is (str, str, str-class, bool) with the Boolean EXACT (the string 'False' and the integer 1 are malformed, never coerced to True); the learned
+    classes carry the right node CLASSES and DIRECTION; the model/generation pair `mg` is a real MODEL->GENERATION link; every issuance is a real live (MODEL, GENERATION) link; the subject's OWN producing pair (its generation and that generation's models)
+    carries an issuance and node versions. Upstream learned-parent chains stay legitimate (classes/direction validated; an issuance is required only for the subject's own producing pair, a named limit). Returns a sorted list of tags."""
+    out = set(); E = []
+    for e in g.edges:
+        if type(e) is not tuple or len(e) != 4 or not all(type(x) is str for x in e[:3]) or type(e[3]) is not bool: out.add("EDGE_MALFORMED")
+        else: E.append(e)
+    if "EDGE_MALFORMED" in out: return sorted(out)
+    kind = lambda n: g.nodes.get(n, ("", ""))[0]; live = lambda e: e[3] and e[2] != "ADMINISTRATIVE_NON_CONTENT_EDGE"
+    for p, c, cls, content in E:
+        if content and cls in ROLES and not (kind(p) in ROLES[cls][0] and kind(c) in ROLES[cls][1]): out.add("EDGE_ROLE_OR_DIRECTION")
+    links = {(p, c) for p, c, cls, content in E if live((p, c, cls, content)) and cls == "MODEL_GENERATION_INPUT_EDGE" and kind(p) == "MODEL" and kind(c) == "GENERATION"}
+    for i in g.issuances:
+        if type(i) is not tuple or len(i) != 2 or i not in links: out.add("ISSUANCE_NOT_A_LINK")
+    if g.mg is not None:
+        if type(g.mg) is not tuple or len(g.mg) != 2 or g.mg not in links: out.add("MODEL_GENERATION_PAIR_NOT_A_LINK")
+    gens = {p for p, c, cls, content in E if live((p, c, cls, content)) and c == g.subject and cls == "LEARNED_DERIVED_MODEL_EDGE" and kind(p) == "GENERATION"}
+    if gens and g.mg is None: out.add("MODEL_GENERATION_PAIR_MISSING")
+    for ge in gens:
+        pairs = [(m, x) for (m, x) in links if x == ge]
+        if not pairs: out.add("PRODUCING_GENERATION_HAS_NO_MODEL_LINK")
+        for pr in pairs:
+            if pr not in g.issuances: out.add("NO_ISSUANCE_FOR_THE_MODEL_GENERATION_PAIR")
+            for n in pr:
+                if n not in g.versions: out.add("PRODUCING_NODE_VERSION_MISSING")
+        if ge not in g.versions: out.add("PRODUCING_NODE_VERSION_MISSING")
+    return sorted(out)
 def classify(g, pin):
     """-> (class, reasons, evidence). Every doubt is WITHHELD."""
     R = []
@@ -46,6 +76,8 @@ def classify(g, pin):
         if (p, c) in keys and keys[(p, c)] != (cls, content): R.append("CONTRADICTORY_EDGES")
         keys[(p, c)] = (cls, content)
         if p not in g.nodes or c not in g.nodes: R.append("EDGE_ENDPOINT_NOT_A_NODE")
+    sp = structure_problems(g); R.extend(sp)
+    if "EDGE_MALFORMED" in sp: return WITHHELD, sorted(set(R)), None      # R97: nothing below may coerce a malformed edge
     if g.missing: R.append("MISSING_EDGES")
     if g.unresolved: R.append("UNRESOLVED_EDGES")
     seen, fw, cyc = oracle(g)
@@ -69,10 +101,12 @@ def classify(g, pin):
 
 def world_problem(g, want):
     """R96: the FIRST problem (a short tag) binding the graph's CONTENT relationships to an INDEPENDENT world identity `want` = {subject, version, dataset, generation}, or None. The binding is on the producing chain of the SUBJECT, never on "some node somewhere in the graph" (R95 accepted a disconnected `outside` node as the match while the connected one was another dataset): exactly one GENERATION feeds the subject by a content LEARNED_DERIVED_MODEL_EDGE and it is the world's; the DATASET source(s) of that generation's model(s) are exactly the world's (a second dataset into the same model is a wrong/extra branch); a DATASET/GENERATION node not connected to the subject at all is held; recorded versions must agree. Further upstream ancestors (the legitimate learned-parent chain) are allowed. Administrative / non-content edges never connect. NOT a real ancestry resolver or completeness witness."""
+    sp = structure_problems(g)
+    if sp: return "STRUCTURE_" + sp[0]
     sub = g.nodes.get(g.subject)
     if sub is None or sub[0] != "FEATURE" or g.subject != want["subject"] or sub[1] != want["version"]: return "SUBJECT_NOT_THIS_ROW"
     seen = oracle(g)[0]; kind = lambda n: g.nodes.get(n, ("", ""))[0]; val = lambda n: g.nodes[n][1]
-    live = lambda e: bool(e[3]) and e[2] != "ADMINISTRATIVE_NON_CONTENT_EDGE"
+    live = lambda e: e[3] is True and e[2] != "ADMINISTRATIVE_NON_CONTENT_EDGE"
     for k, kd in (("dataset", "DATASET"), ("generation", "GENERATION")):
         if [n for n, v in g.nodes.items() if v[0] == kd and n not in seen]: return kd + "_NODE_NOT_CONNECTED_TO_THE_SUBJECT"
     gens = {e[0] for e in g.edges if live(e) and e[1] == g.subject and e[2] == "LEARNED_DERIVED_MODEL_EDGE" and kind(e[0]) == "GENERATION"}
