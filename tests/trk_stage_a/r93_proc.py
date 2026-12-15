@@ -1,0 +1,78 @@
+"""R93 S2: a CROSS-PROCESS harness for the SIM recording writer. Every child is a multiprocessing SPAWN process over ONE shared `FileObjectStore` directory (a flock-serialised Linux TEST adapter; no fsync, no durability claim). Children never share memory: the audit and derived stores are shared files, the raw Core stays local.
+The schedule is deterministic and sleep-free: a two-party Barrier at the child's first `sim-recording/reserve/` insert (both children have read the empty derived key), then the CHOSEN child runs on while the other waits on an Event the chosen child sets in `finally`. A cut (`cut=k`) kills the child with `os._exit` right AFTER its k-th SUCCESSFUL insert (a False duplicate put is not counted) and before the writer can act on the acknowledgement."""
+import multiprocessing as mp, os, struct
+from dataclasses import replace
+
+RESERVE = "sim-recording/reserve/"
+GATE = ("sim-recording/reserve/", "sim-recording/decision/")
+
+
+def child(path, j, value, order, bar, done, q, cut, t=20, ids=None, kind="SD", gate_at=GATE, mut=None):
+    import tests.trk_stage_a.conftest  # noqa: F401  (the package's fixture scope, as in the in-process tests)
+    from tests.trk_stage_a import test_r89_approvals as A
+    from stage_a.errors import Refusal
+    from stage_a.storage.authority_class import SimulationStore, approve_test_adapter
+    from stage_a.storage.file_object_store import FileObjectStore
+    approve_test_adapter(FileObjectStore)
+    st = SimulationStore(FileObjectStore(path)); who = j[0]
+    if mut == "NO_DECISION":      # a deliberate removal: the output-key decision is skipped (the R92 behaviour)
+        from stage_a.candidate_s3a.sim_recording import SimRecorder as _SR
+        _og = _SR._group_claim; _SR._group_claim = lambda self, pairs, shared=(), kind="RAW", gate=None: _og(self, pairs, shared, kind, None)      # no decision, no recheck, no fence
+    w = A.W(st, st, pol=replace(A.POL, paused=(15, 20)))
+    orig = st.put_if_absent; state = {"n": 0, "gated": bar is None}
+
+    def put(k, b):
+        if not state["gated"] and k.startswith(gate_at):
+            state["gated"] = True
+            try: bar.wait(timeout=30)
+            except Exception: pass
+            if order[0] != j[0]: done.wait(timeout=30)
+        r = orig(k, b)
+        if r:
+            state["n"] += 1
+            if cut is not None and state["n"] == cut: os._exit(7)
+        return r
+    st.put_if_absent = put
+    try:
+        try:
+            if kind == "SD":
+                appr = (A.dap("CALCULATE", t, "C" + who), A.dap("PERSIST_DERIVED", t, "P" + who), A.ap("PAUSE_OVERRIDE", t, "O" + who)); res = w.sd(t, appr, value)
+            elif kind == "CROSS":      # the same two ids in crossed roles
+                x, y = ("X", "Y") if who == "A" else ("Y", "X"); res = w.rec("bar" + who, 15, approvals=(A.ap("ON_DEMAND", 15, x), A.ap("PAUSE_OVERRIDE", 15, y)))
+            elif kind == "BACKFILL":      # ONE backfill approval id used for two different bars
+                res = w.r.backfill("POLICY-SIM-1", 1, "XAUUSD", "H1", "bar" + who, 15, 15, A.ap("BACKFILL", 15, "BF1", "bar" + who))
+            else: raise ValueError(kind)
+        except Refusal as e: res = e.code
+        q.put((j, repr(res)))
+    finally:
+        if order[0] == j[0]: done.set()
+
+
+def run(path, plan, values=None, cuts=None, order="AB", timeout=60, gate_at=GATE, kind="SD", mut=None, ts=None):
+    """plan: children in launch order, e.g. 'AB'; order[0] is the chosen first writer. Returns {child: result-or-'EXIT'}"""
+    ctx = mp.get_context("spawn"); mgr = ctx.Manager(); bar = ctx.Barrier(len(plan)); done = ctx.Event(); q = ctx.Queue()
+    values = values or {"A": 113.0, "B": 993.0, "A2": 113.0}; ts = ts or {}; cuts = cuts or {}; ps = {}
+    for j in plan:
+        ps[j] = ctx.Process(target=child, args=(str(path), j, values[j], order, bar, done, q, cuts.get(j), ts.get(j, 20), None, kind, gate_at, mut))
+        ps[j].start()
+    out = {}
+    for j, p in ps.items():
+        p.join(timeout)
+        if p.is_alive(): p.terminate(); out[j] = "TIMEOUT"
+        elif p.exitcode == 7: out[j] = "EXIT"
+    while not q.empty():
+        j, r = q.get(); out[j] = r
+    mgr.shutdown(); return out
+
+
+def snapshot(path):
+    from stage_a.storage.authority_class import SimulationStore, approve_test_adapter
+    from stage_a.storage.file_object_store import FileObjectStore
+    import json
+    approve_test_adapter(FileObjectStore); st = SimulationStore(FileObjectStore(path))
+    claims = st.list_prefix("sim-recording/audit/"); res = {}; dec = [json.loads(st.get(k)[0])["st"] for k in st.list_prefix("sim-recording/decision/")]
+    for k in st.list_prefix(RESERVE):
+        d = json.loads(st.get(k)[0]); res[k] = (d.get("kind"), d["st"])
+    der = [json.loads(st.get(k)[0]) for k in st.list_prefix("sim-recording/derived/")]
+    vals = sorted(struct.unpack(">d", bytes.fromhex(d["bits"]))[0] for d in der)
+    return {"claims": len(claims), "res": sorted(v[1] for v in res.values()), "kinds": sorted(v[0] for v in res.values()), "values": vals, "dec": sorted(dec)}

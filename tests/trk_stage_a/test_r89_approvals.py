@@ -36,7 +36,7 @@ class T(unittest.TestCase):
         w = W(); ap3 = (dap("CALCULATE", 20, "C-1"), dap("PERSIST_DERIVED", 20, "P-1"), ap("PAUSE_OVERRIDE", 20, "OV-1")); st = w.audit; o = st.put_if_absent; n = [0]
         def flaky(k, b):
             n[0] += 1
-            if n[0] == 4: raise OSError("interrupted after the first claim")      # R92: puts 1-2 are the two exclusive RESERVATIONS, put 3 is the first claim, put 4 the second claim
+            if n[0] == 5: raise OSError("interrupted after the first claim")      # R93: puts 1-2 are the two exclusive RESERVATIONS, put 3 the output-key DECISION, put 4 the first claim, put 5 the second claim
             return o(k, b)
         st.put_if_absent = flaky
         try: self.assertEqual(code(w.sd, 20, ap3), "SIM_RECORDING_STORE_WRITE_FAILED_HELD")

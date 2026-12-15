@@ -142,13 +142,66 @@ class SimRecorder:
                 cur = self._astore.get(k)
                 if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "C", "kind": json.loads(cur[0]).get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
             except Exception: pass
-    def _group_claim(self, pairs, shared=(), kind="RAW"):
+    # ---- R93 P4: ONE recoverable decision per LOGICAL OUTPUT KEY, written before any irreversible claim ----
+    # record {op, cd, st}: op = the approvals operation digest, cd = the digest of the exact saved content. R = decided, nothing irreversible yet (a competitor with a DIFFERENT value may take it over by CAS); K = claims begun (never taken over; only the owner's exact retry resumes it, a competitor is CONTENDED, a retryable hold); C = persisted; X = released by its owner before any claim.
+    @staticmethod
+    def _okey(key): return "sim-recording/decision/" + hashlib.sha256(("OUT|" + _dkey(key)).encode("utf-8")).hexdigest()
+    @staticmethod
+    def _orec(op, cd, st): return json.dumps({"op": op, "cd": cd, "st": st}, sort_keys=True).encode("ascii")
+    def _out_begin(self, key, cd, op, content):
+        """-> the decision key this operation OWNS, or None (no store, or the same value is already decided under other grants: idempotent shared completion). A different committed value is CONFLICT; a live competing decision is CONTENDED."""
+        if self._astore is None: return None
+        k = self._okey(key); want = self._orec(op, cd, "R")
+        try:
+            for _ in range(4):
+                cur = self._astore.get(k)
+                if cur is None:
+                    if self._astore.put_if_absent(k, want): return k
+                    continue
+                d = json.loads(cur[0])
+                if d["cd"] == cd and d["op"] == op:
+                    if d["st"] != "X": return k      # our own decision (R/K/C): an exact retry resumes it
+                    if self._astore.put_if_match(k, want, cur[1]): return k
+                    continue
+                if d["cd"] == cd: return None        # the same value decided under other grants: both complete idempotently
+                old = self._read_derived(key)
+                if old is not None:
+                    if old[2] == content: return None
+                    raise Refusal(str(key), code="SIM_RECORDING_DERIVED_CONFLICT_HELD")      # a different value is durable: nothing of ours was reserved or claimed
+                if d["st"] in ("R", "X"):
+                    if self._astore.put_if_match(k, want, cur[1]): return k      # nothing irreversible had begun: take the decision over atomically
+                    continue
+                break
+        except Refusal: raise
+        except Exception as e: raise Refusal("decision", code="SIM_RECORDING_STORE_WRITE_FAILED_HELD") from e
+        raise Refusal(str(key), code="SIM_RECORDING_APPROVAL_CONTENDED_HELD")
+    def _release_own(self, pairs, op):
+        """the OWNER's cleanup of its own leftover reservations (state R, same operation digest): a reservation of another operation, or a committed one, is never touched"""
+        if self._astore is None: return
+        for i, _ in pairs:
+            try:
+                k = self._rkey(i); cur = self._astore.get(k)
+                if cur is None: continue
+                d = json.loads(cur[0])
+                if d.get("op") == op and d.get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "X", "kind": d.get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
+            except Exception: pass
+    def _out_move(self, k, op, frm, to):
+        """CAS this operation's own decision frm -> to; False when it is no longer ours or not in `frm` (a competitor took an R decision over)."""
+        try:
+            cur = self._astore.get(k)
+            if cur is None: return False
+            d = json.loads(cur[0])
+            if d["op"] != op or d["st"] not in frm: return False
+            return bool(self._astore.put_if_match(k, self._orec(op, d["cd"], to), cur[1]))
+        except Exception: return False
+    def _group_claim(self, pairs, shared=(), kind="RAW", gate=None):
         """ONE operation's authorisations: exclusive `pairs` (reserved) + `shared` grants (idempotent by digest). Peek everything, reserve the exclusive ids, peek again under the reservation, then claim. -> (held, op). A refusal BEFORE the first claim lands releases every reservation."""
         ids = [i for i, _ in list(pairs) + list(shared)]; _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
         for i, c in list(pairs) + list(shared): self._peek(i, c)
         op = self._opdg(pairs, shared); held = self._reserve(pairs, op, kind); landed = 0
         try:
             for i, c in list(pairs) + list(shared): self._peek(i, c)
+            if gate is not None: gate()      # R93: the output-key decision is fenced (R -> K) after the reservation and BEFORE the first irreversible claim
             for i, c in list(pairs) + list(shared): self._claim(i, c); landed += 1
         except Refusal:
             if not landed: self._release(held, op)
@@ -198,15 +251,32 @@ class SimRecorder:
         old = self._get_derived(key)
         grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)      # the CALCULATE id is bound to its GRANT (a period grant legitimately serves many times)
         excl = [(pa.approval_id, content)] + ovp; shared = [(ca.approval_id, grant)]
+        opd = self._opdg(excl, shared)
         if old is not None:
-            _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD")                                    # a different value at the key: the original stands
+            if old[2] != content: self._release_own(excl, opd); raise Refusal(formula, code="SIM_RECORDING_DERIVED_CONFLICT_HELD")      # a different value at the key: the original stands (a crashed earlier attempt's own reservations are released by its owner)
             held, op = self._group_claim(excl, shared, "DERIVED"); self._finish(held, op)
+            if self._astore is not None: self._out_move(self._okey(key), opd, ("R", "K"), "C")      # R93: a retry that finds the value durable settles its own decision
             return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
-        held, op = self._group_claim(excl, shared, "DERIVED")      # R92: ONE group reservation (persist id + override exclusive, the calculate grant shared); a loser leaves nothing behind
+        for i, c in excl + shared: self._peek(i, c)      # contradictions determinable now are held BEFORE anything is written (no decision, no reservation)
+        cd = self._adigest(content); box = []
+        def gate():
+            o2 = self._read_derived(key)      # recheck under the reservation: a value that became durable meanwhile holds before the first claim
+            if o2 is not None and o2[2] != content: raise Refusal(str(key), code="SIM_RECORDING_DERIVED_CONFLICT_HELD")
+            k = self._out_begin(key, cd, opd, content); box.append(k)      # R93 P4: the OUTPUT KEY is decided (one recoverable record) after our ids are reserved and BEFORE the first irreversible claim
+            if k is not None and not self._out_move(k, opd, ("R", "K", "C"), "K"): raise Refusal(str(key), code="SIM_RECORDING_APPROVAL_CONTENDED_HELD")      # a competitor took the decision over: we stop before any claim
+        try: held, op = self._group_claim(excl, shared, "DERIVED", gate)      # R92: ONE group reservation (persist id + override exclusive, the calculate grant shared); a loser leaves nothing behind
+        except Refusal as e:
+            ok = box[0] if box else None
+            if ok is not None: self._out_move(ok, opd, ("R",), "X")      # only while nothing irreversible began; once claims landed the decision stays K for the owner's exact retry
+            if e.code == "SIM_RECORDING_DERIVED_CONFLICT_HELD": self._release_own(excl, opd)
+            raise
+        ok = box[0] if box else None
         def run():
             res = self._persist(key, value, wall, content)                                   # DURABLE FIRST; the local cache is published only after durable success, always with the DURABLE winner's result
             self.derived[key] = res; self._contents[key] = content; return res
-        r = self._once(pa, content, run); self._finish(held, op); return r
+        r = self._once(pa, content, run); self._finish(held, op)
+        if ok is not None: self._out_move(ok, opd, ("R", "K"), "C")
+        return r
     @staticmethod
     def _value(value):
         """EXACT numeric domain of a saved derived value: a finite float, or an int exactly representable as one (|x| <= 2**53); a bool, nan, inf, an int outside the exact range (e.g. 10**400) or any other type is a TYPED refusal. Signed zero is kept as given (its bits are part of the content)."""
