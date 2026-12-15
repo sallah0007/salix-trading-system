@@ -32,6 +32,12 @@ def check_cfg(cfg):
     try: chk = F.check_cfg(common)
     except Refusal as e: raise Refusal("config", code=e.code.replace("SIM_FEED_", "SIM_MLFEED_")) from e
     res = {k: chk[k] for k in common if k != "ret"}; res["row_id"] = out["row_id"]; return res
+def _freeze(ancestry):
+    """R96: the admitted ancestry is FROZEN (deep-copied) at entry and the frozen copy is used through the receipt: a caller that mutates its own graph / pin object after the plan (R95: add an `outside` DATASET node, re-pin, the run still succeeded with one receipt and read() then said INCONSISTENT) changes nothing the run uses"""
+    if ancestry is None: return None
+    try: g, pin = ancestry
+    except Exception: return ancestry      # malformed: left for _pre_check to hold with its typed reason
+    return (copy.deepcopy(g), copy.deepcopy(pin))
 def _graph_digests(ancestry):
     g, pin = ancestry; return {"graph": g.digest(), "pin": pin.digest}
 class MlFeed(F.Feed):
@@ -99,7 +105,9 @@ class MlFeed(F.Feed):
         self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]}); return out
     def _receive(self, ancestry):
         """the REAL consumer path via the standalone route over the durable receipt role (a fresh effect needs current joint authority; a committed receipt replays with zero writes)"""
-        self._gate("receive"); self._adopt_final()
+        self._gate("receive"); pl = self.plan()
+        if pl is None or _graph_digests(ancestry) != pl["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")      # R96: the plan is verified immediately before the effect
+        self._adopt_final()
         res = self._sa().consume(ancestry=ancestry, row_id=self.cfg["row_id"]); self.receipt_result = res
         if res["blockers"]: raise Refusal(self.op, code="SIM_MLFEED_CONSUMER_BLOCKED_HELD:" + ",".join(map(str, res["blockers"]))[:160])
         return res
@@ -114,7 +122,7 @@ class MlFeed(F.Feed):
     # ---- run ----
     def run(self, ancestry=None, stages=None):
         """admit -> derive -> evaluate -> commit -> accept -> publish -> recover -> RECORD (approved) -> Gateway ML final (`use(kinds=("ML",))`) -> consumer path receipt. `stages(label)` is called at every durable boundary"""
-        anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
+        ancestry = _freeze(ancestry); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
@@ -214,7 +222,7 @@ class MlFeed(F.Feed):
         return {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": F._h(json.dumps(sorted((k, F._h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())}, "status": rd["status"], "inputs": inputs, "values": [x + y for x, y in inputs], "stored_result": rd["fields"].get("recorded"), "finals": rd["fields"].get("finals"), "op": rd["fields"].get("op"), "receipt": rd["fields"].get("receipt"), "qualified": False, "fw": "NOT_APPLICABLE", "issuance": "NOT_APPLICABLE", "cuts": [c[0] for c in self.cuts]}
     # ---- cold open ----
     @classmethod
-    def compose(cls, images, anchors=None):
+    def compose(cls, images, anchors=None, historical=None):
         from . import sim_learned as LN
         if set(images) != set(ROLES): raise Refusal("roles", code="SIM_MLFEED_ROLE_SET_DIFFERS_HELD")
         f = cls(); f.anchors = anchors if anchors is not None else LN.AnchorLedger()
@@ -238,11 +246,11 @@ class MlFeed(F.Feed):
             except (ValueError, KeyError, TypeError) as e: raise Refusal(keys[0], code="SIM_MLFEED_PLAN_MALFORMED_HELD") from e
             f.op, f.plan_key = f.cfg["op"], keys[0]
             if keys[0] != PFX + f.op: raise Refusal(keys[0], code="SIM_MLFEED_PLAN_MALFORMED_HELD")
-        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
+        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; return f
     # ---- resume ----
     def resume(self, current_authority, ancestry=None):
         """RECOVERY (separate from the pure read): completes ONLY what is not durable, by exact durable identity, after FRESH authority evidence AND the same ancestry the plan recorded. Missing/conflicting evidence makes no new effect."""
-        AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
+        AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority; ancestry = _freeze(ancestry)
         plan = self.plan(); calls = {"use": 0, "record": 0, "receive": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0); r = self.r
         if plan is None: raise Refusal(self.op, code="SIM_MLFEED_NO_PLAN_TO_RESUME_HELD")
         if self._pre_check(ancestry) != plan["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")

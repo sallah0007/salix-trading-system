@@ -33,7 +33,7 @@ class Complete(unittest.TestCase):
     def test_4_a_foreign_world_identity_ancestry_is_held_before_any_write(self):
         g = AN.Graph("OTHER", {"OTHER": ("FEATURE", "1")}, [], declared="ML_STANDALONE", versions={"OTHER": "1"}, issuances=[], model_generation=None); f = M.MlFeed.new(); b = copy.deepcopy(f.images())
         self.assertEqual(code(f.run, ancestry=(g, AN.Pin.of(g))), "SIM_MLSA_ANCESTRY_SUBJECT_NOT_THIS_ROW_HELD"); self.assertEqual(f.images(), b); self.assertEqual(code(f.run, ancestry=None), "SIM_MLFEED_ANCESTRY_REQUIRED_HELD"); self.assertEqual(f.images(), b)
-        saved = M.MlFeed._pre_check; M.MlFeed._pre_check = lambda self, a: {"graph": "x", "pin": "x"}      # REMOVAL control: without the up-front binding the run writes the plan, the recording and the Gateway final BEFORE the consumer path finally holds
+        saved = M.MlFeed._pre_check; M.MlFeed._pre_check = lambda self, a: M._graph_digests(a)      # R96 (dated 2026-12-16): the control returns the REAL digests so the new plan-before-effect check does not mask the consumer path's own binding. REMOVAL control: without the up-front binding the run writes the plan, the recording and the Gateway final BEFORE the consumer path finally holds
         try: f2 = M.MlFeed.new(); c = code(f2.run, ancestry=(g, AN.Pin.of(g))); w = sum(len(v) for v in f2.images().values())
         finally: M.MlFeed._pre_check = saved
         self.assertEqual(c, "SIM_MLSA_ANCESTRY_SUBJECT_NOT_THIS_ROW_HELD"); self.assertGreater(w, sum(len(v) for v in b.values()) + 5); self.assertEqual(f2.images()["mlreceipt"], {})
@@ -75,7 +75,7 @@ class Boundaries(unittest.TestCase):
             g = opened(f.images()); rd = g.read(); self.assertIn("progress:" + flag, rd["missing"], flag); self.assertNotEqual(rd["status"], "COMPLETE_VERIFIED")
             c = g.resume(g.w.auth.evidence(), ancestry=anc()); self.assertEqual(c[key], 0, (flag, c)); self.assertEqual(g.read()["status"], "COMPLETE_VERIFIED", flag)
     def test_8_resume_with_a_different_same_world_ancestry_or_none_is_held_and_writes_nothing(self):
-        im = self.got["recorded"]; g = opened(im); b = copy.deepcopy(g.images()); other, _ = anc(); other = copy.deepcopy(other); other.nodes["EXTRA"] = ("DATASET", "D-extra"); alt = (other, AN.Pin.of(other))
+        im = self.got["recorded"]; g = opened(im); b = copy.deepcopy(g.images()); other, _ = anc(); other = copy.deepcopy(other); other.nodes["EXTRA"] = ("MODEL", "m9"); alt = (other, AN.Pin.of(other))      # R96 (dated 2026-12-16): the "different" graph must be world-VALID; an extra DATASET is now a wrong branch held by the world binding (test_r96_ancestry)
         self.assertEqual(code(g.resume, g.w.auth.evidence(), ancestry=alt), "SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD"); self.assertEqual(code(g.resume, g.w.auth.evidence(), ancestry=None), "SIM_MLFEED_ANCESTRY_REQUIRED_HELD"); self.assertEqual(g.images(), b)
     def test_9_stale_or_absent_authority_evidence_is_held_before_any_effect(self):
         g = opened(self.got["recorded"]); b = copy.deepcopy(g.images()); ev0 = g.w.auth.evidence(); g.w.auth.mutate_program(RA, revoked=True); g.w.auth.mutate_program(RA, revoked=False); b = copy.deepcopy(g.images())
@@ -100,7 +100,7 @@ class Opening(unittest.TestCase):
         pk = self.f.plan_key
         v = copy.deepcopy(self.im); p = json.loads(v["ledger"][pk]); p["version"] = 1; v["ledger"][pk] = F._dump(p); self.assertEqual(opened(v).read()["status"], "CORRUPT")      # a plan whose version is the FW plan's `1` is malformed here
         fw = copy.deepcopy(self.im); fw["ledger"]["sim-feed/plan/o"] = F._dump({"x": 1}); self.assertEqual(code(opened, fw), "SIM_MLFEED_FOREIGN_FW_PLAN_HELD")
-        self.assertRaises(KeyError, F.Feed.compose, self.im)      # the UNCHANGED FW+ML Feed cannot open an ML-only image (it has no issuer role); its own untyped KeyError is the pre-existing behaviour, recorded not changed
+        self.assertEqual(code(F.Feed.compose, self.im), "SIM_FEED_ROLE_SET_DIFFERS_HELD")      # R96 (dated 2026-12-16, edited OPENLY): R95 recorded an untyped KeyError("issuer") here as pre-existing behaviour; the FW+ML Feed now rejects a wrong role set with a TYPED hold, symmetric with the ML-only Feed (test_r96_recovery)
         r = copy.deepcopy(self.im); k = next(iter(r["mlreceipt"])); rec = json.loads(r["mlreceipt"][k]); rec["request"]["row_id"] = "row-z"; r["mlreceipt"][k] = F._dump(rec); self.assertNotEqual(opened(r).read()["status"], "COMPLETE_VERIFIED")
         e = copy.deepcopy(self.im); k = next(iter(e["mlreceipt"])); del e["mlreceipt"][k]; self.assertNotEqual(opened(e).read()["status"], "COMPLETE_VERIFIED"); x = copy.deepcopy(self.im); x["mlreceipt"]["sim-mlsa/effect/zz"] = b"{}"; self.assertNotEqual(opened(x).read()["status"], "COMPLETE_VERIFIED")
 class Binding(unittest.TestCase):

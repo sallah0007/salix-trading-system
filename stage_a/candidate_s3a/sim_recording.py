@@ -22,6 +22,18 @@ def _dkey(key): return "sim-recording/derived/" + hashlib.sha256(json.dumps(key,
 def _need(ok, why, code): 
     if not ok: raise Refusal(why, code=code)
 
+class HistoricalWitness:
+    """R96: INDEPENDENT provenance for output-key decisions written BEFORE the `fmt` marker existed (R93: no original content; R94: original content present, no marker). Supplied from OUTSIDE the image (never read from it): `entries` = {decision store key: (format label "R93" | "R94", sha256 of the EXACT stored decision bytes)}. Without it a marker-less decision is AMBIGUOUS (it is also what a CURRENT decision looks like with `fmt`/`ct` stripped) and is held; with it the bytes must be the witnessed ones AND the operation is still reconstructed from the durable claims and reservations. SIM: the witness is a synthetic capture, not an appointed provenance source."""
+    LABELS = ("R93", "R94")
+    def __init__(self, source_id, entries): self.source_id = source_id; self.entries = {k: (v[0], v[1]) for k, v in dict(entries).items()}
+    @classmethod
+    def capture(cls, source_id, astore):
+        """a trusted capture of the CURRENT stored marker-less decisions (a test stands in for the external capture made when the image was written)"""
+        out = {}
+        for k in astore.list_prefix("sim-recording/decision/"):
+            raw = astore.get(k)[0]; d = json.loads(raw.decode("ascii") if isinstance(raw, bytes) else raw)
+            if "fmt" not in d: out[k] = ("R94" if "ct" in d else "R93", hashlib.sha256(raw if isinstance(raw, bytes) else raw.encode("ascii")).hexdigest())
+        return cls(source_id, out)
 class SimRecorder:
     def __init__(self, admit, policies, rights, derived_store=None, audit_store=None):
         _need(callable(admit) and callable(rights) and type(policies) is dict, "ports", "SIM_RECORDING_PORTS_INCOMPLETE_HELD")
@@ -355,7 +367,8 @@ class SimRecorder:
     FMT = 2      # R95: the decision record format that carries the exact original content (`ct`). Records WITHOUT `fmt` are the R93 HISTORICAL format (no original content): verified only by reconstruction and reported with the explicit label below; never migrated.
     @staticmethod
     def _strict(x): return json.dumps(x, sort_keys=True, default=repr)      # exact typed comparison: 10 and 10.0 and True are different here
-    def read_decision(self, inst, tf, formula, original_t, claim_ids=None):
+    historical = None      # R96: an optional HistoricalWitness (supplied from outside the image)
+    def read_decision(self, inst, tf, formula, original_t, claim_ids=None, historical=None):
         """PURE READ (no write, no claim, no evaluation) of the output-key decision relation for a durable derived record: -> (verdict, detail). R95: with `claim_ids` (the operation's approval ids, e.g. the plan's audit ids) the operation digest is RECONSTRUCTED independently from the durable claims and reservations (never read back from the decision) and every own reservation must be `kind == DERIVED`, for this very output (`use`) and carry that digest; the decision must be (a) the own operation, or (b) another operation that really completed a DERIVED reservation for this output with the same content digest (a valid shared completion). The stored original content is compared EXACTLY TYPED. A decision without `fmt` is the HISTORICAL R93 format: verified by the same reconstruction and labelled `HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT` (not an error, not migrated). Without `claim_ids` nothing can be reconstructed: the verdict is INCOMPLETE `NO_CLAIM_IDS_TO_RECONSTRUCT_THE_OPERATION`, never VERIFIED. VERIFIED -> ("VERIFIED", "") or ("VERIFIED", "HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT"). R/K with the output durable = INCOMPLETE (recoverable by the exact original operation); everything contradictory = INCONSISTENT."""
         if self._astore is None: return ("NO_STORE", "")
         key = (inst, tf, formula, original_t); k = self._okey(key)
@@ -368,10 +381,17 @@ class SimRecorder:
         if type(d) is not dict or type(d.get("op")) is not str or type(d.get("cd")) is not str or d.get("st") not in ("R", "K", "C", "X"): return ("INCONSISTENT", "DECISION_MALFORMED")
         if d["cd"] != self._adigest(got[2]): return ("INCONSISTENT", "DECISION_DIGEST_NOT_THE_DURABLE_CONTENT")
         legacy = "fmt" not in d
+        if legacy:      # R96: a marker-less decision is AMBIGUOUS (R93 / R94 historical, or a current decision with fmt/ct stripped): it is verified ONLY against an independent witness of the exact bytes
+            w = historical if historical is not None else self.historical; raw = cur[0] if isinstance(cur[0], bytes) else cur[0].encode("ascii")
+            if type(w) is not HistoricalWitness: return ("INCOMPLETE", "DECISION_HISTORICAL_FORMAT_NEEDS_AN_INDEPENDENT_WITNESS")
+            e = w.entries.get(k)
+            if e is None or e[0] not in HistoricalWitness.LABELS: return ("INCOMPLETE", "DECISION_HISTORICAL_FORMAT_NOT_WITNESSED")
+            if e[1] != hashlib.sha256(raw).hexdigest(): return ("INCONSISTENT", "DECISION_BYTES_NOT_THE_WITNESSED_ONES")
+            if (e[0] == "R94") != ("ct" in d): return ("INCONSISTENT", "DECISION_FORMAT_NOT_THE_WITNESSED_ONE")
+            if e[0] == "R94" and (type(d["ct"]) is not list or self._strict(d["ct"]) != self._strict(json.loads(json.dumps(got[2], default=repr)))): return ("INCONSISTENT", "DECISION_ORIGINAL_CONTENT_NOT_THE_DURABLE_CONTENT")
         if not legacy:
             if d.get("fmt") != self.FMT or type(d.get("fmt")) is not int or type(d.get("ct")) is not list: return ("INCONSISTENT", "DECISION_FORMAT_OR_ORIGINAL_CONTENT_MALFORMED")
             if self._strict(d["ct"]) != self._strict(json.loads(json.dumps(got[2], default=repr))): return ("INCONSISTENT", "DECISION_ORIGINAL_CONTENT_NOT_THE_DURABLE_CONTENT")
-        elif "ct" in d: return ("INCONSISTENT", "DECISION_FORMAT_MARKER_MISSING_BUT_ORIGINAL_CONTENT_PRESENT")
         use = k.rsplit("/", 1)[1]
         if claim_ids is None: return ("INCOMPLETE", "NO_CLAIM_IDS_TO_RECONSTRUCT_THE_OPERATION")
         try:
@@ -399,7 +419,7 @@ class SimRecorder:
         except Exception as e: return ("INCONSISTENT", "RECONSTRUCTION_UNREADABLE_" + type(e).__name__)
         if d["st"] in ("R", "K"): return ("INCOMPLETE", "DECISION_" + d["st"] + "_OUTPUT_COMPLETE")
         if d["st"] == "X": return ("INCONSISTENT", "DECISION_RELEASED_BUT_OUTPUT_DURABLE")
-        return ("VERIFIED", "HISTORICAL_FORMAT_NO_ORIGINAL_CONTENT" if legacy else "")
+        return ("VERIFIED", ("HISTORICAL_FORMAT_" + ("R94_WITNESSED" if "ct" in d else "R93_NO_ORIGINAL_CONTENT_WITNESSED")) if legacy else "")
     def read_derived(self, inst, tf, formula, original_t):
         """R87 PURE READ of the durable derived record for (instrument, timeframe, formula, original time): (value, wall, content) or None; no cache write, no approval, no claim, no evaluation"""
         return self._read_derived((inst, tf, formula, original_t))

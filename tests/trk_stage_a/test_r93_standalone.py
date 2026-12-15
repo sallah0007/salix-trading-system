@@ -47,7 +47,8 @@ class Ancestry(unittest.TestCase):
         s = S.SimMlStandalone.new(); g, pin = anc(); s.consume(ancestry=(g, pin)); b = dict(s.st._d)
         g2 = bound(base(nodes={"X": ("DATASET", "d2")})); self.assertTrue(code(s.consume, ancestry=(g2, pin)).startswith("SIM_MLSA_ANCESTRY_HELD:WITHHELD"))      # the graph changed under the ORIGINAL pin
         g3 = bound(base(nodes={"X": ("DATASET", "d2")}, edges=[("X", "DS", "DATASET_SOURCE_EDGE", True)])); p3 = AN.Pin.of(g3); r = code(s.consume, ancestry=(g3, p3))      # a different but self-consistent graph and pin
-        self.assertEqual(r, "SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD"); self.assertEqual(code(s.consume, ancestry=None), "SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD"); self.assertEqual(s.st._d, b)
+        self.assertEqual(r, "SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD")      # R96 note (2026-12-16): X feeds DS (an upstream dataset lineage), not the model, so it is a legitimate upstream ancestor and still reaches the replay comparison; a SECOND dataset into the model is a wrong branch (test_r96_ancestry)
+        self.assertEqual(code(s.consume, ancestry=None), "SIM_MLSA_ANCESTRY_SOURCE_REQUIRED_HELD"); self.assertEqual(s.st._d, b)
     def test_14_a_graph_object_changed_in_place_after_the_first_check_is_held_at_the_effect_boundary_with_nothing_written(self):
         s = S.SimMlStandalone.new(); g, pin = anc()
         def edit(): g.nodes["FWR"] = ("FW_RESULT", "f1"); g.edges.append(("FWR", "GEN", "FW_PREDICTIVE_EDGE", True))

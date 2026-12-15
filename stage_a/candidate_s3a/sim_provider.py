@@ -2,7 +2,7 @@
 
 1. `check_governed(rb, ...)`: the governed fields of an accepted-feature READBACK are validated, not just the five that the R56 relation reads. R91 characterisation (Manager-reproduced, re-run here): UPSTREAM_PREDICTION_TS=61 (or the bool True), UPSTREAM_TRAIN_WINDOW=(61,62), INSTRUMENT_ID='EURUSD', UPSTREAM_EVIDENCE_CLASS='UNKNOWN' and an alien field all still passed `consume` (blockers (), effects (1,1)). Rules (all STRICT; nothing is turned into <= without evidence; exact types, bool/float times refused): present governed fields must be exactly typed and consistent; prediction < the event's knowledge boundary AND < its forecast time; train_end < prediction; the instrument is the event's; the evidence class is in the CLOSED synthetic set; when the Feed has an accepted learned construction the readback's prediction time, training window, model and generation EQUAL the stored construction. Unrecognised fields are held unless they carry the documented extension prefix `X_` (digested into the durable decision, never read as governed).
 2. `ProviderLedger` / `StrictProvider`: a SYNTHETIC strict event/readback source built from separately created, versioned, append-only observations persisted OUTSIDE the request (their own object store), with a hash chain, an INDEPENDENT carried anchor (source id + expected head digest + exact version), and resolution AT USE. TRUST BOUNDARY (labelled): the ledger bytes and the carried anchor are SIM fixtures; the provider is trusted only if its store head recomputes to the anchor's digest; two equal strings or a different Python object establish no authority, and a plain callable that merely returns a dict is not a provider."""
-import copy, hashlib, json
+import copy, hashlib, json, threading, contextlib
 from stage_a.errors import Refusal
 GOVERNED = ("FEATURE", "EVENT", "UPSTREAM_MODEL_ID", "UPSTREAM_GENERATION_ID", "CAUSAL_FOR_EVALUATED_FORECAST", "UPSTREAM_PREDICTION_TS", "UPSTREAM_TRAIN_WINDOW", "INSTRUMENT_ID", "UPSTREAM_EVIDENCE_CLASS", "UPSTREAM_CLOCK_DOMAIN")
 CORE = ("FEATURE", "EVENT", "UPSTREAM_MODEL_ID", "UPSTREAM_GENERATION_ID", "CAUSAL_FOR_EVALUATED_FORECAST")
@@ -41,6 +41,11 @@ def check_governed(rb, *, event, construction=None, require_all=False, classes=C
         for k, v in (("UPSTREAM_MODEL_ID", construction.upstream[0]), ("UPSTREAM_GENERATION_ID", construction.upstream[1])):
             if k in rb and rb[k] != v: P.append(k + "_DIFFERS_FROM_THE_CONSTRUCTION")
     return P, (_d(ext) if ext else "")
+FENCE_WAIT = 3.0      # R96: the BOUNDED wait of a ledger append behind an active USE fence (never an unbounded block: a withdrawal that cannot enter is REFUSED with a typed reason and may be retried)
+_FENCES = {}; _FENCES_G = threading.Lock()
+def _fence_for(store, src):
+    """R96 SIM serialisation: one reentrant fence per (store object, source id), in-process only (the SIM store has no cross-process conditional write; stated limit, not a durability claim)"""
+    with _FENCES_G: return _FENCES.setdefault((id(store), src), threading.RLock())
 class ProviderLedger:
     """append-only hash-chained observation records in the provider's OWN store: kind PUBLISH / REVOKE / RESTORE. `head()` is what an independent anchor pins."""
     PFX = "SIMULATION/provider/"
@@ -55,7 +60,18 @@ class ProviderLedger:
             prev = _d(rec); out.append(rec)
         return out
     def head(self): r = self.records(); return (len(r), _d(r[-1]) if r else "")
+    @contextlib.contextmanager
+    def use_fence(self):
+        """held by a consumer from its strict read through its commit; an append from ANOTHER thread waits at most FENCE_WAIT and is then refused (typed); the holding thread itself may append (its own change is caught by the final read before the writes)"""
+        f = _fence_for(self.st, self.src); f.acquire()
+        try: yield
+        finally: f.release()
     def append(self, kind, body):
+        f = _fence_for(self.st, self.src)
+        if not f.acquire(timeout=FENCE_WAIT): _held("LEDGER_APPEND_FENCED_BY_AN_ACTIVE_USE", kind)
+        try: return self._append(kind, body)
+        finally: f.release()
+    def _append(self, kind, body):
         r = self.records(); rec = dict(body, kind=kind, seq=len(r) + 1, prev=_d(r[-1]) if r else "", source_id=self.src)
         if not self.st.put_if_absent(self._key(rec["seq"]), json.dumps(rec, sort_keys=True).encode("utf-8")): _held("LEDGER_APPEND_RACED", rec["seq"])
         return rec
@@ -86,8 +102,9 @@ class Anchor:
     def of(cls, ledger, version, clock_domain=SYN_CLOCK): s, h = ledger.head(); return cls(ledger.src, s, h, version, clock_domain)
 class StrictProvider:
     """the readback callable. Resolves AT USE from the ledger bytes; builds the governed dict from the STORED observation (never from caller data); checks the head against the carried anchor."""
-    strict_governed = True
+    strict_governed = True      # R96: informational only; a strict provider is recognised by its TYPE (`is_strict`), never by this attribute
     def __init__(self, ledger, anchor): self.ledger, self.anchor = ledger, anchor
+    def use_fence(self): return self.ledger.use_fence()
     def __call__(self, fid, ver, ev):
         if type(self.anchor) is not Anchor or self.anchor.source_id != self.ledger.src: _held("ANCHOR_MISSING_OR_FOREIGN", self.ledger.src)
         if ver != self.anchor.version: _held("STALE_VERSION", ver)
@@ -103,3 +120,5 @@ class StrictProvider:
         if not (type(bound) is int and o["available_at"] < bound): _held("AVAILABLE_AT_NOT_BEFORE_THE_USE_BOUNDARY", o["available_at"])      # R94: the PROVIDER availability (not the Tracker's durable canonical acceptance stamp) must be strictly before every applicable use boundary; equality is held
         return {"FEATURE": (fid, ver), "EVENT": ev, "UPSTREAM_MODEL_ID": o["model"], "UPSTREAM_GENERATION_ID": o["generation"], "CAUSAL_FOR_EVALUATED_FORECAST": True, "UPSTREAM_PREDICTION_TS": o["prediction_ts"], "UPSTREAM_TRAIN_WINDOW": tuple(o["train_window"]), "INSTRUMENT_ID": o["instrument"], "UPSTREAM_EVIDENCE_CLASS": o["evidence_class"], "UPSTREAM_CLOCK_DOMAIN": o["clock_domain"],
                 "X_PROVIDER_ID": self.ledger.src, "X_OBSERVATION_VERSION": o.get("observation_version", ""), "X_PROOF_MODE": o.get("proof_mode", ""), "X_CAUSAL_METHOD": o.get("causal_method", ""), "X_UPSTREAM_MODEL_VERSION": o.get("model_version", ""), "X_PROVIDER_AVAILABLE_AT": o["available_at"]}      # R94: extension identity fields, digested into the request (never read as governed)
+
+def is_strict(readback): return isinstance(readback, StrictProvider)      # R96: an attribute a callback sets is self-attestation and never counts

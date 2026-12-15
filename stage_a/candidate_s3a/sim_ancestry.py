@@ -66,3 +66,22 @@ def classify(g, pin):
         if v.derived_fw_taint != fw and not cyc: R.append("TAINT_DISAGREEMENT")
     cls = WITHHELD if R else (AUGMENTED if declared_aug else STANDALONE)
     return cls, sorted(set(R)), {"graph": g.digest(), "ancestors": sorted(seen), "fw": fw, "declared": g.declared, "qualified": False}
+
+def world_problem(g, want):
+    """R96: the FIRST problem (a short tag) binding the graph's CONTENT relationships to an INDEPENDENT world identity `want` = {subject, version, dataset, generation}, or None. The binding is on the producing chain of the SUBJECT, never on "some node somewhere in the graph" (R95 accepted a disconnected `outside` node as the match while the connected one was another dataset): exactly one GENERATION feeds the subject by a content LEARNED_DERIVED_MODEL_EDGE and it is the world's; the DATASET source(s) of that generation's model(s) are exactly the world's (a second dataset into the same model is a wrong/extra branch); a DATASET/GENERATION node not connected to the subject at all is held; recorded versions must agree. Further upstream ancestors (the legitimate learned-parent chain) are allowed. Administrative / non-content edges never connect. NOT a real ancestry resolver or completeness witness."""
+    sub = g.nodes.get(g.subject)
+    if sub is None or sub[0] != "FEATURE" or g.subject != want["subject"] or sub[1] != want["version"]: return "SUBJECT_NOT_THIS_ROW"
+    seen = oracle(g)[0]; kind = lambda n: g.nodes.get(n, ("", ""))[0]; val = lambda n: g.nodes[n][1]
+    live = lambda e: bool(e[3]) and e[2] != "ADMINISTRATIVE_NON_CONTENT_EDGE"
+    for k, kd in (("dataset", "DATASET"), ("generation", "GENERATION")):
+        if [n for n, v in g.nodes.items() if v[0] == kd and n not in seen]: return kd + "_NODE_NOT_CONNECTED_TO_THE_SUBJECT"
+    gens = {e[0] for e in g.edges if live(e) and e[1] == g.subject and e[2] == "LEARNED_DERIVED_MODEL_EDGE" and kind(e[0]) == "GENERATION"}
+    if {val(n) for n in gens} != {want["generation"]} or len(gens) != 1: return "GENERATION_NOT_THIS_ROW"
+    models = {e[0] for e in g.edges if live(e) and e[1] in gens and e[2] == "MODEL_GENERATION_INPUT_EDGE"}
+    dss = {e[0] for e in g.edges if live(e) and e[1] in models and e[2] == "DATASET_SOURCE_EDGE" and kind(e[0]) == "DATASET"}
+    if not models or {val(n) for n in dss} != {want["dataset"]}: return "DATASET_NOT_THIS_ROW"
+    for n, w in ((n, want["generation"]) for n in gens): 
+        if n in g.versions and g.versions[n] != w: return "GENERATION_VERSION_NOT_THIS_ROW"
+    for n in dss:
+        if n in g.versions and g.versions[n] != want["dataset"]: return "DATASET_VERSION_NOT_THIS_ROW"
+    return None

@@ -19,7 +19,7 @@ class Foreign(unittest.TestCase):
     def test_3_a_changed_graph_between_the_recheck_and_a_replay_still_holds_and_two_reopened_handles_agree(self):
         s = new(); s.consume(ancestry=anc()); before = dict(s.st._d)
         g3 = anc(nodes={"X": ("DATASET", "d2")}, edges=[("X", "DS", "DATASET_SOURCE_EDGE", True)])
-        self.assertEqual(code(s.consume, ancestry=g3), "SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD"); self.assertEqual(before, dict(s.st._d))
+        self.assertEqual(code(s.consume, ancestry=g3), "SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD"); self.assertEqual(before, dict(s.st._d))      # R96 note (2026-12-16): X feeds DS (upstream lineage), a legitimate ancestor
         t = S.SimMlStandalone(s.w, s.r, s.st, s.mlid, s.e); t.astore = s.astore; self.assertEqual((s.read()["status"], t.read()["status"]), ("VERIFIED", "VERIFIED")); self.assertEqual(t.consume(ancestry=anc())["writes"], 0)
 class Records(unittest.TestCase):
     def forge(self, how):

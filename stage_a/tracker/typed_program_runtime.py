@@ -81,34 +81,38 @@ def _vector_copy(value):
 
 
 def golden_vector_gate(vectors, impl_a, impl_b):
+    st, why, _outs = golden_vector_gate_traced(vectors, impl_a, impl_b); return st, why
+def golden_vector_gate_traced(vectors, impl_a, impl_b):
     """vectors: list of {id, category, inputs, expect}; expect = ("OK", bytes) canonical bits, or ("REFUSE", code). Each implementation takes `inputs` and returns bytes or raises Refusal(code). Both must match the expectation BIT-EXACTLY. HELD unless all five categories are present and the two
     implementations are distinct function objects with distinct code objects (an IDENTITY check only: it cannot prove independent authorship). Returns (status, reasons)."""
     why = []
-    if not callable(impl_a) or not callable(impl_b): return HELD, ["IMPLEMENTATION_MISSING"]
+    if not callable(impl_a) or not callable(impl_b): return HELD, ["IMPLEMENTATION_MISSING"], ()
     ca, cb = getattr(impl_a, "__code__", None), getattr(impl_b, "__code__", None)
-    if impl_a is impl_b or ca is None or cb is None or ca is cb: return HELD, ["IMPLEMENTATIONS_NOT_DISTINCT"]
-    if vectors is None: return HELD, ["VECTORS_ABSENT"]
-    if type(vectors) not in (list, tuple): return FAIL, ["VECTOR_MALFORMED"]
+    if impl_a is impl_b or ca is None or cb is None or ca is cb: return HELD, ["IMPLEMENTATIONS_NOT_DISTINCT"], ()
+    if vectors is None: return HELD, ["VECTORS_ABSENT"], ()
+    if type(vectors) not in (list, tuple): return FAIL, ["VECTOR_MALFORMED"], ()
     try:
         vectors = _vector_copy(vectors)
     except (TypeError, RuntimeError):
-        return FAIL, ["VECTOR_MALFORMED"]
-    if not vectors: return HELD, ["VECTORS_ABSENT"]
+        return FAIL, ["VECTOR_MALFORMED"], ()
+    if not vectors: return HELD, ["VECTORS_ABSENT"], ()
     seen = set()
     for v in vectors:
-        if not (isinstance(v, dict) and set(v) == {"id", "category", "inputs", "expect"}): return FAIL, ["VECTOR_MALFORMED"]
-        if type(v["category"]) is not str or not v["category"]: return FAIL, ["VECTOR_MALFORMED"]
+        if not (isinstance(v, dict) and set(v) == {"id", "category", "inputs", "expect"}): return FAIL, ["VECTOR_MALFORMED"], ()
+        if type(v["category"]) is not str or not v["category"]: return FAIL, ["VECTOR_MALFORMED"], ()
         e = v["expect"]
-        if not (type(e) is tuple and len(e) == 2 and type(e[0]) is str and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % (_idtext(v["id"]),)]
+        if not (type(e) is tuple and len(e) == 2 and type(e[0]) is str and ((e[0] == "OK" and type(e[1]) is bytes) or (e[0] == "REFUSE" and type(e[1]) is str))): return FAIL, ["VECTOR_EXPECTATION_MALFORMED:%s" % (_idtext(v["id"]),)], ()
         seen.add(v["category"])
-    if not set(CATEGORIES) <= seen: return HELD, ["CATEGORIES_MISSING:" + ",".join(c for c in CATEGORIES if c not in seen)]
+    if not set(CATEGORIES) <= seen: return HELD, ["CATEGORIES_MISSING:" + ",".join(c for c in CATEGORIES if c not in seen)], ()
+    outs = []
     for tag, impl in (("A", impl_a), ("B", impl_b)):
         for v in vectors:
             try: got = ("OK", impl(_snap(v["inputs"])))
             except Refusal as r: got = ("REFUSE", r.code)
             except Exception as ex: got = ("RAISED", type(ex).__name__)
+            outs.append((tag, v["id"], got))
             if type(got[1]) is not type(v["expect"][1]) or got != v["expect"]: why.append("%s_MISMATCH:%s" % (tag, _idtext(v["id"])))
-    return (FAIL, why) if why else (PASS, [])
+    return (FAIL, why, tuple(outs)) if why else (PASS, [], tuple(outs))
 
 def _idtext(x):
     """R86: a SAFE, setting-independent diagnostic text for a vector id (a huge integer id must not raise ValueError from str() under the interpreter's digit limit, nor print differently under another limit)"""
@@ -131,11 +135,37 @@ def _typed_bytes(x):
     if t is dict: items = sorted((_typed_bytes(k), _typed_bytes(v)) for k, v in x.items()); return b"D%d{" % len(items) + b"".join(k + v for k, v in items) + b"}"
     raise TypeError("non-data vector member")
 
-def _impl_fingerprint(f):
-    """R89: a SUPPLIED-ONLY fingerprint of one implementation callback (module, qualified name, code bytes, constants, defaults); it identifies what was RUN, it does not certify it, and a closure's captured state is NOT covered (stated limit)"""
+def _const_bytes(x, seen, depth):
+    """R96: a constant of a code object; a NESTED code object is hashed by CONTENT (never by repr, which carries a memory address)"""
+    if type(x) is type((lambda: 0).__code__): return b"C" + _code_bytes(x, seen, depth)
+    if type(x) in (tuple, list): return b"T%d[" % len(x) + b"".join(_const_bytes(i, seen, depth) for i in x) + b"]"
+    try: return _typed_bytes(x)
+    except TypeError: return b"R" + repr(x).encode("utf-8", "replace")      # frozenset / complex / Ellipsis: repr is stable for these
+def _code_bytes(c, seen, depth, g=None):
+    """R96: EVERYTHING in a code object that changes what it does: opcodes, the NAMES the opcodes index (co_names: a `clean(x)` and an `other(x)` call share identical opcodes), locals, cell/free variables, arity, flags, constants (nested code by content). Before R96 the fingerprint omitted co_names, so two different callees gave one fingerprint."""
+    parts = [bytes(c.co_code), repr(c.co_names).encode(), repr(c.co_varnames).encode(), repr(c.co_freevars).encode(), repr(c.co_cellvars).encode(), b"%d:%d:%d:%d" % (c.co_argcount, c.co_kwonlyargcount, c.co_flags, getattr(c, "co_posonlyargcount", 0))]
+    parts += [_const_bytes(k, seen, depth) for k in c.co_consts]
+    if g is not None and depth > 0:
+        for n in sorted(set(c.co_names)):      # a referenced module-level PYTHON function is part of what ran (its own code, bounded depth, cycle-safe); builtins, C functions, methods and attribute targets are NOT covered (stated limit)
+            t = g.get(n)
+            if type(t) is type(_code_bytes) and id(t) not in seen:
+                seen.add(id(t)); parts.append(b"G" + n.encode() + b"=" + _fn_bytes(t, seen, depth - 1))
+    return __import__("hashlib").sha256(b"\x00".join(parts)).digest()
+def _fn_bytes(f, seen, depth):
     c = getattr(f, "__code__", None)
+    cells = []
+    for cell in (getattr(f, "__closure__", None) or ()):
+        try: v = cell.cell_contents
+        except ValueError: cells.append(b"EMPTY"); continue
+        if type(v) is type(_code_bytes) and id(v) not in seen: seen.add(id(v)); cells.append(b"F" + _fn_bytes(v, seen, depth - 1))
+        else:
+            try: cells.append(_typed_bytes(v))
+            except TypeError: cells.append(b"OPAQUE:" + type(v).__name__.encode())
+    return _typed_bytes([getattr(f, "__module__", None) or "", getattr(f, "__qualname__", None) or "", _code_bytes(c, seen, depth, getattr(f, "__globals__", None)) if c is not None else b"", repr(getattr(f, "__defaults__", None)), repr(getattr(f, "__kwdefaults__", None)), b"".join(cells)])
+def _impl_fingerprint(f):
+    """R89/R96: a SUPPLIED-ONLY fingerprint of one implementation callback; it identifies what was RUN, it does not certify it and is NOT evidence of independence. R96 adds co_names/locals/flags, nested code by content, bound closure data and the code of referenced module-level Python functions (depth 3). NOT covered: builtins and C functions, attribute targets (`mod.f`), opaque closure objects, global DATA, and the interpreter itself."""
     if not callable(f): return None
-    try: return __import__("hashlib").sha256(_typed_bytes([getattr(f, "__module__", None) or "", getattr(f, "__qualname__", None) or "", bytes(c.co_code) if c is not None else b"", repr(c.co_consts) if c is not None else "", repr(getattr(f, "__defaults__", None))])).hexdigest()
+    try: return __import__("hashlib").sha256(_fn_bytes(f, {id(f)}, 3)).hexdigest()
     except Exception: return None
 
 def golden_corpus_evidence(vectors, impl_a, impl_b):
@@ -143,7 +173,7 @@ def golden_corpus_evidence(vectors, impl_a, impl_b):
     from ..storage.byte_primitives import domain_hash
     try: frozen = _vector_copy(vectors)
     except (TypeError, RuntimeError): frozen = None
-    status, why = golden_vector_gate(vectors if frozen is None else frozen, impl_a, impl_b)
+    status, why, outs = golden_vector_gate_traced(vectors if frozen is None else frozen, impl_a, impl_b)
     ev = {"gate_status": status, "gate_reasons": tuple(why), "labels": ("CANDIDATE_EVIDENCE", "NOT_THE_GOVERNED_CERTIFICATE", "NO_ASSURANCE_AWARDED")}
     ev["run_binding"] = None      # R89: set below only when the corpus and BOTH implementation fingerprints exist; `corpus_identity` alone describes the supplied vectors, NOT what ran against them
     vs = frozen
@@ -157,5 +187,5 @@ def golden_corpus_evidence(vectors, impl_a, impl_b):
         except Exception: continue
     shared = tuple(sorted(c for c, ex in cats.items() if all(len(pairs[e]) > 1 for e in ex)))
     fa, fb = _impl_fingerprint(impl_a), _impl_fingerprint(impl_b)
-    ev.update(corpus_identity=ident, vector_count=len(vs), distinct_input_expect_pairs=len(pairs), categories_sharing_one_example=shared, impl_fingerprints=(fa, fb), run_binding=None if ident is None or fa is None or fb is None else domain_hash("TRK/GOLDEN_RUN_V1", _typed_bytes([ident, fa, fb, status, tuple(why)])))
+    ev.update(corpus_identity=ident, vector_count=len(vs), distinct_input_expect_pairs=len(pairs), categories_sharing_one_example=shared, impl_fingerprints=(fa, fb), executed_results=None if not outs else domain_hash("TRK/GOLDEN_EXECUTED_V1", _typed_bytes([[t, _idtext(i), g[0], g[1]] for t, i, g in outs])), evidence_version="golden-evidence-2", run_binding=None if ident is None or fa is None or fb is None else domain_hash("TRK/GOLDEN_RUN_V2", _typed_bytes([ident, fa, fb, status, tuple(why), tuple((t, _idtext(i), g[0], g[1]) for t, i, g in outs)])))
     return ev

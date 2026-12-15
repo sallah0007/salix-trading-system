@@ -465,6 +465,10 @@ EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r95_isolation.
 EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r95_provider.py")
 EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r95_decision.py", "tests/trk_stage_a/test_r95_recording_processes.py"])
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r95_s1.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r96_ancestry.py", "tests/trk_stage_a/test_r96_recovery.py"])      # R96: world-bound ancestry on both paths, symmetric recovery
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r96_publisher.py")      # R96: provider use fence / final read / strictness by type
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r96_decision.py")      # R96: witnessed historical decision read
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r96_arithmetic.py", "tests/trk_stage_a/test_r96_evidence.py"])      # R96: arithmetic controls and fingerprint / run-binding evidence
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

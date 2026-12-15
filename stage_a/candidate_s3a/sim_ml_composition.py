@@ -5,7 +5,7 @@ ONE Feed, ONE Gateway: the FW outcome desk, the augmented desk, the reverse-H1 a
   - forecast time: the pinned H1 `ELIGIBILITY_AS_OF_T` (three-record agreement is enforced by the adapter);
   - generation manifest id / dataset manifest id: the issued generation id and the issued window binding id; finalization time: the issuance's own `eligible_from`.
 LIMITS (stated): the registries, grants and manifests are SYNTHETIC SIM values (labels, not principals); the feature consumed here is the Feed's synthetic base feature, which has NO learned construction: the strict relation therefore REQUIRES a supplied `accepted_upstream` port reading a STORED accepted construction basis and an INDEPENDENT `readback`; without either the consume is held (never invented lineage). The accepted construction in the tests lives in a different Core/journal (its own Rig); no module relates that feature to the Feed's ML entry, and that join is the first broken connection reported in R90."""
-import copy, dataclasses, hashlib, json, types
+import contextlib, copy, dataclasses, hashlib, json, types
 from ..errors import Refusal
 from ..gateway.h1_record import TypedH1
 from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF, augmented_desk as AD, receiver as R2
@@ -18,6 +18,9 @@ from .sim_fixtures import fx_r53_row_route_delivery as RD, fx_r81_fw_ml_matrix a
 from .sim_feed import SNAP
 
 REQ_ML, REQ_FW, MANIFEST = "ml-a", "fw-a", "ml"
+def _pv():
+    from . import sim_provider as PV; return PV
+def _fence(readback): return readback.use_fence() if _pv().is_strict(readback) else contextlib.nullcontext()      # R96: a strict provider's ledger fence is held from the strict read through the commit; a plain callable has none (it cannot be fenced and is never treated as strict)
 HOOKS = {}      # test seam (named cut points); empty in production use
 def _hook(name):
     h = HOOKS.get(name)
@@ -169,11 +172,14 @@ class SimFwMlConsume:
         except Exception as e: raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_SOURCE_MALFORMED_HELD") from e
         cls, why, ev = AN.classify(g, pin); want = {"ML_STANDALONE": AN.STANDALONE, "ML_FW_AUGMENTED": AN.AUGMENTED}[self.f.cfg["fw_ml"]]
         if cls != want: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_HELD:" + cls + ":" + ",".join(why or ["CLASS_NOT_THE_FEEDS"])[:160])
+        wid = {"subject": bytes(self.entry.feature_id).hex(), "version": str(self.entry.feature_version), "dataset": self.mlid.manifest_or_dataset_binding_id, "generation": self._issued().result.generation_id}      # R96: the REQUIRED binding is THIS world's own identity (never the graph's, a self-pin's or a callback's)
+        bad = AN.world_problem(g, wid)
+        if bad: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_WORLD_HELD:" + bad)
         return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
     def _governed(self, r, ev, readback):
-        """R92 A: the governed fields of the readback are checked BEFORE any effect (see sim_provider). A strict provider must supply ALL of them; a plain callable only the core five (the R56 relation reads those) but nothing it adds may be wrong or unknown."""
+        """R96: a CLAIM of strictness (the attribute) only TIGHTENS the field check (all governed fields required); it never earns the strict status (the type does: fence, `provider_strict`, no downgrade). R92 A: the governed fields of the readback are checked BEFORE any effect (see sim_provider). A strict provider must supply ALL of them; a plain callable only the core five (the R56 relation reads those) but nothing it adds may be wrong or unknown."""
         from . import sim_provider as PV
-        con = self.construction(); probs, ext = PV.check_governed(r, event=ev, construction=con, require_all=bool(getattr(readback, "strict_governed", False)), clock_domain=PV.SYN_CLOCK)
+        con = self.construction(); probs, ext = PV.check_governed(r, event=ev, construction=con, require_all=(PV.is_strict(readback) or bool(getattr(readback, "strict_governed", False))), clock_domain=PV.SYN_CLOCK)
         if probs: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_GOVERNED_FIELD_HELD:" + ",".join(probs)[:200])
         return ext
     def _stage(self, *, readback, accepted, feature_view, row_id):
@@ -206,21 +212,27 @@ class SimFwMlConsume:
         prep = self._prepared(self.last["reg"], self.last["dsr"]); req = self._request(row_id, feature_view, calls, accepted)
         anc = self._ancestry_check(ancestry)
         if anc is not None: req["ancestry"] = anc
-        if getattr(readback, "strict_governed", False): req["provider_strict"] = True      # R94: a request made through a STRICT provider is never retried through a plain callable (downgrade) and its provider identity is in the digested extension fields (substitution)
+        if _pv().is_strict(readback): req["provider_strict"] = True      # R94: a request made through a STRICT provider is never retried through a plain callable (downgrade) and its provider identity is in the digested extension fields (substitution)
         if self._ext: req["governed_ext"] = self._ext      # R92 A: the digest of the documented extension (X_) fields is bound into the durable request; they are never read as governed
         if not self._effects_match(prep, self._expected_effects(issued)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_EFFECTS_DIFFER_FROM_THE_RECOMPUTED_IDENTITY_HELD")
         rec = {"schema": SCHEMA, "key": ident, "identity": self.identity(issued)[1], "request": req, "decision": dec, "desk": self.desk_record(), "effects": prep, "qualified": False, "blockers": []}
-        with self.f.r.chain.hold():
-            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt")
+        with _fence(readback), self.f.r.chain.hold():
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt"); self._final_read(readback, req)      # R96: the provider is read ONCE MORE immediately before the writes, under its fence
             self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec); _hook("after_consume")      # the REAL prepared effects are durable here
             self._put(self._k(ident, "commit"), self._commit_body(ident, rec)); _hook("after_commit")
         return Result((), False, rec, z, self._writes - w0)
+    def _final_read(self, readback, req):
+        """R96: the last provider read before the writes: any change since the frozen request (withdrawal, head move, other answer) is a typed hold with ZERO writes"""
+        try: r = readback(req["readback_args"][0], req["readback_args"][1], self._event())
+        except Refusal: raise
+        except Exception as e: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_RAISED_BEFORE_ADOPTION_HELD") from e
+        if _d(_canon(r)) != req["readback_digest"]: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_CHANGED_BEFORE_ADOPTION_HELD")
     def _commit_body(self, ident, rec):
         ev = self.f.w.auth.evidence(); return {"schema": SCHEMA, "key": ident, "prepared_sha": _d(_canon(rec)), "authority": [ev.epoch, ev.digest]}
     def _recheck(self, dec, accepted_upstream, readback, req, issued, *, strict_authority):
         """INSIDE the adoption section: callbacks FIRST (each exactly once), then the SIM-owned rechecks. A callback that mutates the authority on this thread is refused by the coordinator; one that mutates other SIM state is seen by the rechecks that follow it"""
         pair = self._basis(accepted_upstream)
-        if req.get("provider_strict") is True and getattr(readback, "strict_governed", False) is not True: raise Refusal("readback", code="SIM_ML_CONSUME_STRICT_PROVIDER_DOWNGRADED_TO_A_PLAIN_CALLABLE_HELD")
+        if req.get("provider_strict") is True and _pv().is_strict(readback) is not True: raise Refusal("readback", code="SIM_ML_CONSUME_STRICT_PROVIDER_DOWNGRADED_TO_A_PLAIN_CALLABLE_HELD")
         if list(pair) != req["accepted"]: raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_CHANGED_BEFORE_ADOPTION_HELD")
         try: r = readback(req["readback_args"][0], req["readback_args"][1], self._event())
         except Refusal: raise
@@ -286,10 +298,10 @@ class SimFwMlConsume:
             return Result((), True, pre, None, self._writes - w0)
         ev0 = self.f._gate("ml_consume")      # completing a prepared-but-uncommitted effect IS a new effect: current authority required
         _hook("after_gate")
-        with self.f.r.chain.hold():
+        with _fence(readback), self.f.r.chain.hold():
             ev1 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev1)      # R94: the gate ran BEFORE the fence; the joint state is proven again INSIDE it
             self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False); ev2 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev2)      # after the callbacks
-            _hook("before_adopt"); ev3 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev3)      # the single defined effect instant: immediately before the writes, under the fence
+            _hook("before_adopt"); self._final_read(readback, rq); ev3 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev3)      # the single defined effect instant: immediately before the writes, under the fence
             self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre)); _hook("after_commit")
         return Result((), False, pre, None, self._writes - w0)
     def _joint_now(self, name):

@@ -46,13 +46,24 @@ class Classify(unittest.TestCase):
         self.assertEqual(AN.classify(g, pin)[0], WH)
 def feed_world(cls):
     return T90.world(cls)
+def world_of(c):
+    """R96 (dated 2026-12-16): THIS world's own feature / version / dataset / generation (the augmented composition now binds the ancestry to them, as the standalone route does since R95)"""
+    return {"subject": bytes(c.entry.feature_id).hex(), "version": str(c.entry.feature_version), "dataset": c.mlid.manifest_or_dataset_binding_id, "generation": c._issued().result.generation_id}
+def bind(c, g):
+    """rename ONLY the R92 base graph's own literal names/values (FEAT / d1 / g1) to the world's; every R92 mismatch case stays a mismatch (a different dataset / generation keeps its own value)"""
+    w = world_of(c); g = copy.deepcopy(g); ren = lambda n: w["subject"] if n == "FEAT" else n
+    val = lambda kd, v: w["dataset"] if (kd, v) == ("DATASET", "d1") else (w["generation"] if (kd, v) == ("GENERATION", "g1") else v)
+    g.nodes = {ren(k): (kd, val(kd, v)) for k, (kd, v) in g.nodes.items()}; g.edges = [(ren(e[0]), ren(e[1])) + tuple(e[2:]) for e in g.edges]
+    g.versions = {ren(k): (w["generation"] if v == "g1" else v) for k, v in g.versions.items()}; g.subject = ren(g.subject); g.issuances = tuple(tuple(ren(x) for x in i) for i in g.issuances); g.mg = tuple(ren(x) for x in g.mg) if g.mg else None
+    return g
 def consume(c, anc, **k):
+    if anc is not None: g = bind(c, anc[0]); anc = (g, AN.Pin.of(g))      # R96: bound to the world, re-pinned (every R92 case used Pin.of(g))
     kw = dict(readback=RB(), accepted_upstream=lambda: PAIR, ancestry=anc); kw.update(k); return c.consume(**kw)
 class Consume(unittest.TestCase):
     """SCOPE (stated): the composition's real consume (MLConsumerPath on the Feed's Gateway/final store, `SimFwMlConsume`) accepts ONLY the ML_FW_AUGMENTED generation class (the pre-existing `SIM_AUG_GENERATION_CLASS_NOT_AUGMENTED_HELD`); a standalone ML consumer reaches the Gateway through the Feed's own `run()` leg (Composition.deliver_ml, covered by test_r81_fw_ml_matrix/R86-R91 feed tests). The standalone class is therefore proven by the classifier (above) and by the held cross-class cases here; no standalone consume path is invented."""
     def test_1_valid_augmented_passes_and_binds_the_ancestry_into_the_durable_record(self):
         f, c = feed_world("ML_FW_AUGMENTED"); g = base(declared="ML_FW_AUGMENTED", **copy.deepcopy(CASES["direct_fw"][0])); pin = AN.Pin.of(g); z = consume(c, (g, pin))
-        self.assertEqual((z.blockers, c.effects(), c.read()["status"]), ((), (1, 1), "VERIFIED")); self.assertEqual(z.evidence["request"]["ancestry"], {"class": AN.AUGMENTED, "graph": g.digest(), "pin": pin.digest, "subject": "FEAT"})
+        self.assertEqual((z.blockers, c.effects(), c.read()["status"]), ((), (1, 1), "VERIFIED")); self.assertEqual(z.evidence["request"]["ancestry"], {"class": AN.AUGMENTED, "graph": bind(c, g).digest(), "pin": AN.Pin.of(bind(c, g)).digest, "subject": world_of(c)["subject"]})      # R96: the world-bound graph
         f2, c2 = feed_world("ML_FW_AUGMENTED"); n = consume(c2, None); self.assertNotIn("ancestry", n.evidence["request"])      # no source supplied: the pre-R92 record, unchanged
     def test_2_every_withheld_or_mismatched_case_is_held_before_both_effects_with_the_bytes_unchanged_and_unaffected_scope_still_works(self):
         for name, spec in CASES.items():
