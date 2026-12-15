@@ -159,12 +159,21 @@ class SimFwMlConsume:
     def _prepared(self, reg, dsr): return {"links": sorted([k, v] for k, v in dsr._links.items()), "issues": [self._snap(k, v) for k, v in sorted(reg._issued.items())]}
     def _request(self, row_id, feature_view, calls, accepted):
         return {"row_id": row_id, "view": _d(_canon(feature_view)), "h1_sha": _d(_dump(self.h1ml).decode()), "readback_args": list(calls[0][0]), "readback_digest": calls[0][1], "accepted": list(accepted)}
+    def _governed(self, r, ev, readback):
+        """R92 A: the governed fields of the readback are checked BEFORE any effect (see sim_provider). A strict provider must supply ALL of them; a plain callable only the core five (the R56 relation reads those) but nothing it adds may be wrong or unknown."""
+        from . import sim_provider as PV
+        con = self.construction(); probs, ext = PV.check_governed(r, event=ev, construction=con, require_all=bool(getattr(readback, "strict_governed", False)), clock_domain=PV.SYN_CLOCK)
+        if probs: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_GOVERNED_FIELD_HELD:" + ",".join(probs)[:200])
+        return ext
     def _stage(self, *, readback, accepted, feature_view, row_id):
         """the REAL consume on DISPOSABLE registries (nothing visible); every readback answer is captured"""
-        calls = []
+        calls = []; self._held_by_readback = None
         def cap(fid, ver, ev):
-            r = readback(fid, ver, ev); calls.append(((fid, ver), _d(_canon(r)))); return copy.deepcopy(r)
+            try: r = readback(fid, ver, ev); self._governed(r, ev, readback)
+            except Refusal as e: self._held_by_readback = e; raise      # the R56 relation turns a raised readback into a blocker: the TYPED reason is kept and re-raised after staging
+            calls.append(((fid, ver), _d(_canon(r)))); return copy.deepcopy(r)
         z = self._consume_effect(readback=cap, accepted_upstream=lambda: accepted, feature_view=feature_view, row_id=row_id)
+        if self._held_by_readback is not None: raise self._held_by_readback
         return z, calls
     def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None):
         """fresh effect OR strict retry of the SAME frozen request. fresh: decision snapshot -> disposable staging of the REAL consume -> ONE adoption section (callbacks first, then SIM-owned rechecks, then the writes). A refusal anywhere leaves the durable state byte-identical. Historical, side-effect-free reading is `read()`/`observe()`, never this call"""
