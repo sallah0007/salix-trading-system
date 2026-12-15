@@ -475,6 +475,12 @@ EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r97_publisher.p
 EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r97_connected.py")
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r96_c1_controls.py")      # R96 C1 controls (added after the R96 receipts; included from R97)      # R97: one labelled connected synthetic path
 
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r98_numeric.py")      # R98: successful-value check on the same program (both paths, prefix, lazy, retry), fail-closed
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r98_ancestry.py", "tests/trk_stage_a/test_r98_witness.py"])      # R98: strict integrated ancestry on both paths, withdrawal/swap at every final read, witness re-pin characterisation
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r98_c1_model.py")      # R98: C1 model repaired (grant valid at issuance, obligation/generation/history binding, independent anchor, joint token)
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r98_matrix_evidence.py")      # R98: instrumented 12-call matrix evidence
+EXTRA_PATHS.setdefault("B21", []).extend(["tests/trk_stage_a/test_r98_integrated.py", "tests/trk_stage_a/test_r98_composite.py"])      # R98: opt-in strict integrated entry; world-bound anchored composite, per-key faults, exact traces
+
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
 
