@@ -159,6 +159,15 @@ class SimFwMlConsume:
     def _prepared(self, reg, dsr): return {"links": sorted([k, v] for k, v in dsr._links.items()), "issues": [self._snap(k, v) for k, v in sorted(reg._issued.items())]}
     def _request(self, row_id, feature_view, calls, accepted):
         return {"row_id": row_id, "view": _d(_canon(feature_view)), "h1_sha": _d(_dump(self.h1ml).decode()), "readback_args": list(calls[0][0]), "readback_digest": calls[0][1], "accepted": list(accepted)}
+    def _ancestry_check(self, ancestry):
+        """R92 B: classify the pinned synthetic ancestry graph and require it to match the Feed's configured consumer class. WITHHELD / mismatch is held BEFORE both effects. -> the evidence bound into the durable request, or None when no ancestry source was supplied (the pre-R92 behaviour)."""
+        if ancestry is None: return None
+        from . import sim_ancestry as AN
+        try: g, pin = ancestry
+        except Exception as e: raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_SOURCE_MALFORMED_HELD") from e
+        cls, why, ev = AN.classify(g, pin); want = {"ML_STANDALONE": AN.STANDALONE, "ML_FW_AUGMENTED": AN.AUGMENTED}[self.f.cfg["fw_ml"]]
+        if cls != want: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_HELD:" + cls + ":" + ",".join(why or ["CLASS_NOT_THE_FEEDS"])[:160])
+        return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
     def _governed(self, r, ev, readback):
         """R92 A: the governed fields of the readback are checked BEFORE any effect (see sim_provider). A strict provider must supply ALL of them; a plain callable only the core five (the R56 relation reads those) but nothing it adds may be wrong or unknown."""
         from . import sim_provider as PV
@@ -167,15 +176,15 @@ class SimFwMlConsume:
         return ext
     def _stage(self, *, readback, accepted, feature_view, row_id):
         """the REAL consume on DISPOSABLE registries (nothing visible); every readback answer is captured"""
-        calls = []; self._held_by_readback = None
+        calls = []; self._held_by_readback = None; self._ext = ""
         def cap(fid, ver, ev):
-            try: r = readback(fid, ver, ev); self._governed(r, ev, readback)
+            try: r = readback(fid, ver, ev); self._ext = self._governed(r, ev, readback)
             except Refusal as e: self._held_by_readback = e; raise      # the R56 relation turns a raised readback into a blocker: the TYPED reason is kept and re-raised after staging
             calls.append(((fid, ver), _d(_canon(r)))); return copy.deepcopy(r)
         z = self._consume_effect(readback=cap, accepted_upstream=lambda: accepted, feature_view=feature_view, row_id=row_id)
         if self._held_by_readback is not None: raise self._held_by_readback
         return z, calls
-    def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None):
+    def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None, ancestry=None):
         """fresh effect OR strict retry of the SAME frozen request. fresh: decision snapshot -> disposable staging of the REAL consume -> ONE adoption section (callbacks first, then SIM-owned rechecks, then the writes). A refusal anywhere leaves the durable state byte-identical. Historical, side-effect-free reading is `read()`/`observe()`, never this call"""
         if not callable(readback): raise Refusal("readback", code="SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD")
         if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
@@ -185,6 +194,7 @@ class SimFwMlConsume:
         w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
         for k in self.st._d:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
+        self._anc = ancestry      # R92 B: the SIM ancestry source (opt-in) for this call: a fresh effect classifies it, a retry re-checks it against the frozen request
         if pre is not None or com is not None: return self._retry(ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0)
         self.f._gate("ml_consume"); accepted = self._basis(accepted_upstream); dec = self._decision(issued, accepted)
         _hook("before_consume"); z, calls = self._stage(readback=readback, accepted=accepted, feature_view=feature_view, row_id=row_id)
@@ -192,6 +202,9 @@ class SimFwMlConsume:
         if not calls: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_NOT_CONSULTED_HELD")
         if len({c[1] for c in calls}) != 1: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_UNSTABLE_HELD")
         prep = self._prepared(self.last["reg"], self.last["dsr"]); req = self._request(row_id, feature_view, calls, accepted)
+        anc = self._ancestry_check(ancestry)
+        if anc is not None: req["ancestry"] = anc
+        if self._ext: req["governed_ext"] = self._ext      # R92 A: the digest of the documented extension (X_) fields is bound into the durable request; they are never read as governed
         if not self._effects_match(prep, self._expected_effects(issued)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_EFFECTS_DIFFER_FROM_THE_RECOMPUTED_IDENTITY_HELD")
         rec = {"schema": SCHEMA, "key": ident, "identity": self.identity(issued)[1], "request": req, "decision": dec, "desk": self.desk_record(), "effects": prep, "qualified": False, "blockers": []}
         with self.f.r.chain.hold():
@@ -209,6 +222,9 @@ class SimFwMlConsume:
         except Refusal: raise
         except Exception as e: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_RAISED_BEFORE_ADOPTION_HELD") from e
         if _d(_canon(r)) != req["readback_digest"]: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_CHANGED_BEFORE_ADOPTION_HELD")
+        if "ancestry" in req or getattr(self, "_anc", None) is not None:
+            cur = self._ancestry_check(getattr(self, "_anc", None))
+            if cur != req.get("ancestry"): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_" + ("REQUIRED_FOR_THE_FROZEN_REQUEST" if cur is None else "CHANGED_BEFORE_ADOPTION") + "_HELD")
         now = self._decision(self._issued(), pair, authority=True)
         if not strict_authority: now["authority"] = dec["authority"]
         if now != dec: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_DECISION_CHANGED_BEFORE_ADOPTION_HELD:" + ",".join(sorted(k for k in dec if dec[k] != now.get(k)))[:160])
@@ -229,7 +245,7 @@ class SimFwMlConsume:
         if rec["qualified"] is not False: P.append("qualified")
         if rec["blockers"] != [] or type(rec["blockers"]) is not list: P.append("blockers")
         rq = rec["request"]
-        if not (type(rq) is dict and set(rq) == self.REQ_KEYS and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
+        if not (type(rq) is dict and set(rq) - {"ancestry", "governed_ext"} == self.REQ_KEYS and (("governed_ext" not in rq) or self._hex64(rq["governed_ext"])) and (("ancestry" not in rq) or (type(rq["ancestry"]) is dict and set(rq["ancestry"]) == {"class", "graph", "pin", "subject"} and rq["ancestry"]["class"] in ("STANDALONE", "FW_AUGMENTED") and self._hex64(rq["ancestry"]["graph"]) and self._hex64(rq["ancestry"]["pin"]))) and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
                 and self._hex64(rq["readback_digest"]) and type(rq["accepted"]) is list and len(rq["accepted"]) == 2 and all(type(x) is str and x for x in rq["accepted"])): P.append("request")
         dc = rec["decision"]
         if not (type(dc) is dict and set(dc) == set(self.DEC_KEYS)): P.append("decision_shape")

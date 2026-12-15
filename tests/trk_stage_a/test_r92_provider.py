@@ -28,7 +28,8 @@ class Governed(unittest.TestCase):
                 self.assertEqual((c.effects(), changed(before, snap(f))), (e0, {}), (learned, name))      # R91: effects (1,1) for these
     def test_2_controls_the_valid_readback_and_documented_extension_data_pass_and_the_extension_is_digested(self):
         for learned in (False, True):
-            f, c = world(learned); z = go(c, readback=RB(PAIR, UPSTREAM_PREDICTION_TS=8, X_note="n1")); self.assertEqual((z.blockers, c.effects(), c.read()["status"]), ((), (1, 1), "VERIFIED"))
+            f, c = world(learned); z = go(c, readback=RB(PAIR, UPSTREAM_PREDICTION_TS=8, X_note="n1")); self.assertEqual((z.blockers, c.effects(), c.read()["status"]), ((), (1, 1), "VERIFIED")); self.assertEqual(len(z.evidence["request"]["governed_ext"]), 64)      # bound into the durable request
+            f2, c2 = world(learned); z2 = go(c2, readback=RB(PAIR, UPSTREAM_PREDICTION_TS=8, X_note="n2")); self.assertNotEqual(z.evidence["request"]["governed_ext"], z2.evidence["request"]["governed_ext"])
         self.assertEqual(PV.check_governed(dict(FEATURE=1, X_a=1), event=ids()[2])[1] != PV.check_governed(dict(FEATURE=1, X_a=2), event=ids()[2])[1], True)      # the extension is bound by digest, never read as governed
     def test_3_the_learned_world_binds_the_readback_to_the_stored_construction(self):
         for name, o in (("pred", dict(UPSTREAM_PREDICTION_TS=9)), ("window", dict(UPSTREAM_TRAIN_WINDOW=(0, 6))), ("model", dict(UPSTREAM_MODEL_ID="OTHER"))):
