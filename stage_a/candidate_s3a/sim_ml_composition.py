@@ -225,9 +225,9 @@ class SimFwMlConsume:
         if "ancestry" in req or getattr(self, "_anc", None) is not None:
             cur = self._ancestry_check(getattr(self, "_anc", None))
             if cur != req.get("ancestry"): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_" + ("REQUIRED_FOR_THE_FROZEN_REQUEST" if cur is None else "CHANGED_BEFORE_ADOPTION") + "_HELD")
-        now = self._decision(self._issued(), pair, authority=True)
+        now = self._decision(self._issued(), pair, authority=strict_authority)      # R92: an exact replay of a COMMITTED request is HISTORICAL (zero writes, labelled): it does not demand CURRENT authority; any fresh effect (including completing a prepared record) is gated before this point and uses strict_authority=True / the gate
         if not strict_authority: now["authority"] = dec["authority"]
-        if now != dec: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_DECISION_CHANGED_BEFORE_ADOPTION_HELD:" + ",".join(sorted(k for k in dec if dec[k] != now.get(k)))[:160])
+        if _canon(now) != _canon(dec): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_DECISION_CHANGED_BEFORE_ADOPTION_HELD:" + ",".join(sorted(k for k in dec if _canon(dec[k]) != _canon(now.get(k))))[:160])
     # ---- strict record validation (closed field sets, exact types, recomputed identity) ----
     REC_KEYS = {"schema", "key", "identity", "request", "decision", "desk", "effects", "qualified", "blockers"}
     REQ_KEYS = {"row_id", "view", "h1_sha", "readback_args", "readback_digest", "accepted"}
@@ -254,7 +254,7 @@ class SimFwMlConsume:
             except Refusal as e: now = None; P.append("decision_recompute:" + e.code)
             if now is not None:
                 for k in self.DEC_KEYS:
-                    if k != "authority" and dc[k] != now[k]: P.append("decision." + k)
+                    if k != "authority" and _canon(dc[k]) != _canon(now[k]): P.append("decision." + k)      # R92: TYPED equality (60.0 == 60 in Python, but a float time is not the int the SIM recomputes)
             a = dc["authority"]
             if not (type(a) is list and len(a) == 2 and type(a[0]) is int and a[0] >= 1 and type(a[1]) is str): P.append("decision.authority")
             else:
@@ -292,6 +292,13 @@ class SimFwMlConsume:
         if com["prepared_sha"] != _d(_canon(pre)): P.append("prepared_sha")
         a = com["authority"]
         if not (type(a) is list and len(a) == 2 and type(a[0]) is int and type(a[1]) is str): P.append("authority")
+        else:
+            from . import sim_authority as AU
+            log = AU.DurableAuthority.read_log(self.f.authority_store)
+            if not (1 <= a[0] <= len(log) and log[a[0] - 1][1] == a[1]): P.append("authority_not_in_the_durable_log")      # R92: EXACT historical log membership for the commit authority too (R91 accepted [-1,''], [999,'0'*64], [old,'f'*64])
+            else:
+                pa = pre.get("decision", {}).get("authority") if type(pre) is dict else None
+                if type(pa) is list and len(pa) == 2 and type(pa[0]) is int and a[0] < pa[0]: P.append("authority_older_than_the_prepared_decision")      # ordering: the commit is made at or after the prepared decision (a later epoch is legitimate after a prepared retry)
         return P
     def read(self):
         """PURE historical read (no write, no callback, no registry, no evaluation). -> {"status": VERIFIED | INCOMPLETE | INCONSISTENT, "missing": [...], "problems": [...], "effects": (links, issues)}. An incomplete PREFIX (desk only, prepared without commit) is INCOMPLETE; a commit with no prepared record, a body that is not its key, a foreign key or any recomputation difference is INCONSISTENT"""
@@ -319,10 +326,11 @@ class SimFwMlConsume:
         except Refusal as e: out["problems"].append(e.code)
         if out["problems"]: out["status"] = "INCONSISTENT"
         elif not out["missing"]: out["status"] = "VERIFIED"
+        out["evidence"] = {"RECOMPUTED_FROM_CURRENT_STATE": ["identity", "decision.*(except authority)", "effects", "desk", "authority (exact membership in the durable log)"], "SELF_CONSISTENT_ONLY": ["request.row_id (a caller label; the identity derives from the actual row)", "request.view", "request.readback_digest (needs the callback to verify)", "request.accepted"], "NOT_CHECKED_BY_A_PURE_READ": ["current authority", "callbacks", "ancestry source"]}      # R92: what a VERIFIED read does and does not establish
         return out
     def effects(self):
         """the COMMITTED effects observed BY IDENTITY from the durable record (no retained registry object; a new process sees the same)"""
-        r = self.read(); return r["effects"]
+        r = self.read(); return r["effects"] if r["status"] == "VERIFIED" else (0, 0)      # R92: counts are reported ONLY for a VERIFIED history; any other status is (0,0) here and the problems are in read() (never a count taken from a record that failed validation)
     def _consume_effect(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a"):
         """the REAL `MLConsumerPath.consume` over DISPOSABLE registries: the relation is built with the accepted-basis callback; the H1 is the Gateway PIN"""
         issued = self._issued()
