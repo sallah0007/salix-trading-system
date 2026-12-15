@@ -31,8 +31,9 @@ class Comp(unittest.TestCase):
     def test_4_missing_ports_unissued_and_unknown_are_held_before_any_effect(self):
         f, c = world(); self.assertEqual(code(c.consume, readback=None, accepted_upstream=lambda: PAIR), "SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD"); self.assertEqual(code(c.consume, readback=RB(), accepted_upstream=None), "SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
         f2, c2 = world(issue=False); f2.issuer_store._d.clear(); self.assertEqual(code(c2.consume, readback=RB(), accepted_upstream=lambda: PAIR), "SIM_ML_CONSUME_NO_ISSUANCE_HELD"); self.assertEqual((c.effects(), c2.effects()), ((0, 0), (0, 0)))
-        for bad in (lambda: None, lambda: ("MODEL-R86",), lambda: 1 / 0, lambda: ("", "x"), lambda: ("MODEL-X", "GEN-X")):
-            f3, c3 = world(); z = c3.consume(readback=RB(), accepted_upstream=bad); self.assertEqual(z.blockers, ("UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE",)); self.assertEqual(c3.effects(), (0, 0))
+        for bad, want in ((lambda: None, "SIM_ML_CONSUME_ACCEPTED_BASIS_UNKNOWN_HELD"), (lambda: ("MODEL-R86",), "SIM_ML_CONSUME_ACCEPTED_BASIS_UNKNOWN_HELD"), (lambda: 1 / 0, "SIM_ML_CONSUME_ACCEPTED_BASIS_RAISED_HELD"), (lambda: ("", "x"), "SIM_ML_CONSUME_ACCEPTED_BASIS_UNKNOWN_HELD")):
+            f3, c3 = world(); self.assertEqual(code(c3.consume, readback=RB(), accepted_upstream=bad), want); self.assertEqual(c3.effects(), (0, 0))      # R91: an unusable basis is a typed hold at the DECISION, before any staging
+        f3, c3 = world(); z = c3.consume(readback=RB(), accepted_upstream=lambda: ("MODEL-X", "GEN-X")); self.assertEqual(z.blockers, ("UPSTREAM_FORECAST_RELATION_HELD:EXPECTED_BASIS_UNAVAILABLE",)); self.assertEqual(c3.effects(), (0, 0))
     def test_5_the_accepted_basis_is_reread_at_the_effect_instant_loss_substitution_and_mutation_hold(self):
         f, c = world(); state = {"v": PAIR}; calls = []
         def acc(): calls.append(1); return state["v"]
@@ -42,7 +43,7 @@ class Comp(unittest.TestCase):
         z = c.consume(readback=RB(), accepted_upstream=lambda: PAIR); self.assertEqual(z.blockers, ())
         f2, c2 = world(); flips = {"n": 0}
         def flaky(): flips["n"] += 1; return PAIR if flips["n"] == 1 else ("MODEL-B", "GEN-B")      # changes DURING the consume (a second read would differ): one read per effect instant
-        self.assertEqual(c2.consume(readback=RB(), accepted_upstream=flaky).blockers, ()); self.assertEqual(flips["n"], 1)
+        self.assertEqual(code(c2.consume, readback=RB(), accepted_upstream=flaky), "SIM_ML_CONSUME_ACCEPTED_BASIS_CHANGED_BEFORE_ADOPTION_HELD"); self.assertEqual(c2.effects(), (0, 0))      # R91: the basis is re-read inside the adoption section; a changed answer is held with zero writes
     def test_6_issuance_changed_after_the_relation_is_held(self):
         f, c = world(); rel = c.adapter().upstream_relation("ml", c.aug, RB(), as_of=c.asof(), accepted_upstream=lambda: PAIR)
         k = [k for k in c.f.issuer_store._d if "issu" in str(k).lower() or "sim" in str(k).lower()]; self.assertTrue(k)

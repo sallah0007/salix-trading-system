@@ -5,7 +5,7 @@ ONE Feed, ONE Gateway: the FW outcome desk, the augmented desk, the reverse-H1 a
   - forecast time: the pinned H1 `ELIGIBILITY_AS_OF_T` (three-record agreement is enforced by the adapter);
   - generation manifest id / dataset manifest id: the issued generation id and the issued window binding id; finalization time: the issuance's own `eligible_from`.
 LIMITS (stated): the registries, grants and manifests are SYNTHETIC SIM values (labels, not principals); the feature consumed here is the Feed's synthetic base feature, which has NO learned construction: the strict relation therefore REQUIRES a supplied `accepted_upstream` port reading a STORED accepted construction basis and an INDEPENDENT `readback`; without either the consume is held (never invented lineage). The accepted construction in the tests lives in a different Core/journal (its own Rig); no module relates that feature to the Feed's ML entry, and that join is the first broken connection reported in R90."""
-import hashlib, json, types
+import copy, dataclasses, hashlib, json, types
 from ..errors import Refusal
 from ..gateway.h1_record import TypedH1
 from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF, augmented_desk as AD, receiver as R2
@@ -25,8 +25,10 @@ def _hook(name):
 PFX = "SIMULATION/fwml/"
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 class Result:
-    """what `consume` returns: the consumer's blockers and `qualified` (always False) plus whether this call REPLAYED a stored evidence record (no new effect)"""
-    def __init__(self, blockers, replayed, evidence, raw=None): self.blockers, self.qualified, self.replayed, self.evidence, self.raw = tuple(blockers), False, replayed, evidence, raw
+    """what `consume` returns: the consumer's blockers and `qualified` (always False), whether this call REPLAYED a committed record (no new effect), the record itself and the exact number of durable writes this call made"""
+    def __init__(self, blockers, replayed, evidence, raw=None, writes=0): self.blockers, self.qualified, self.replayed, self.evidence, self.raw, self.writes = tuple(blockers), False, replayed, evidence, raw, writes
+SCHEMA = "sim-fwml-effect/1"
+def _canon(o): return json.dumps(o, sort_keys=True, separators=(",", ":"), default=repr)
 NONE_, EXCL = ("ENUM", "REASON", "NONE"), ("ENUM", "REASON", "REQUIRED_DEPENDENCY_NOT_DELIVERED")
 
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
@@ -75,68 +77,230 @@ class SimFwMlConsume:
         comps = tuple((n, "h-" + n + gid) for n in GL.MIN_COMPONENTS); wf.write_manifest("w1", GL.CertifiedGenerationManifest(gid, "mh-" + gid, comps, "gen-" + gid, ("XAUUSD",))); wf.finalize("f1", gid, issued.result.eligible_from, "cert")
         dsr.register("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1")); auth.declare_union("w", dsid, ())
         return reg, wf, dsr, auth, gid, dsid
-    # ---- durable evidence (put-if-absent, first writer wins; the issuer role) ----
-    def _put(self, kind, body):
-        k = PFX + kind; raw = _dump(body); self.st.put_if_absent(k, raw); got = self.st.get(k)
-        if got is None or got[0] != raw: raise Refusal(kind, code="SIM_ML_COMPOSITION_PERSISTED_RECORD_DIFFERS_HELD")      # a different record already stands: never overwritten, never accepted
-        return body
-    def _get(self, kind):
-        got = self.st.get(PFX + kind)
+    # ---- durable evidence: the issuer role; put-if-absent, first writer wins ----
+    def _put(self, key, body):
+        raw = _dump(body); created = self.st.put_if_absent(key, raw); got = self.st.get(key)
+        if got is None or got[0] != raw: raise Refusal(key, code="SIM_ML_COMPOSITION_PERSISTED_RECORD_DIFFERS_HELD")      # a different record already stands: never overwritten, never accepted
+        if created: self._writes += 1      # `writes` counts NEW durable records only (an idempotent identical put is not a write)
+    def _load(self, key):
+        got = self.st.get(key)
         if got is None: return None
         try: return json.loads(got[0])
-        except ValueError as e: raise Refusal(kind, code="SIM_ML_COMPOSITION_PERSISTED_RECORD_MALFORMED_HELD") from e
+        except ValueError as e: raise Refusal(key, code="SIM_ML_COMPOSITION_PERSISTED_RECORD_MALFORMED_HELD") from e
+    _writes = 0
     def desk_record(self):
         """what the desk, the association and the H1 carriers ARE for this history, recomputed from the Gateway pins and the Feed's own predictive result (never read back from the record under test)"""
         pr = self.f._expected()[0]; rj = pr.to_json()
         return {"fw_request_id": REQ_FW, "return_id": self.f.ret, "manifest": MANIFEST, "association": {"manifest": MANIFEST, "identity": [self.mlid.consumer_id, self.mlid.manifest_or_dataset_binding_id, self.mlid.scope, self.mlid.window_fence_id], "h1_sha": _d(_dump(self.h1ml).decode())},
                 "h1_fw_sha": _d(_dump(self.h1fw).decode()), "refs": {k: rj[k] for k in ("lineage_ref", "uncertainty_ref", "ood_ref", "dependency_interval_ref", "generation_identity_ref", "research_exposure_ref", "support_ref")}, "fw_binding_digest": FM.binding_digest(self.fwb), "ml_binding_digest": FM.binding_digest(self.mlb)}
-    def ensure_desk(self):
-        _hook("before_desk"); rec = self._put("desk", self.desk_record()); _hook("after_desk"); return rec
+    def _issued(self):
+        try: issued = FM.SimPredictiveIssuer(self.st).lookup(REQ_FW, self.f.ret)
+        except Refusal: issued = None
+        if issued is None: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_NO_ISSUANCE_HELD")
+        return issued
+    def _row_digest(self):
+        e = self.entry; b = getattr(e, "published_projection_bits", b"")
+        return _d("row", bytes(e.feature_id).hex(), e.feature_version, bytes(e.quant_manifest_hash).hex(), e.event_time, bytes(b).hex() if isinstance(b, (bytes, bytearray)) else repr(b))
+    def identity(self, issued=None):
+        """the idempotency identity of the EFFECT: derived from the ACTUAL row content, dataset, generation, event and operation (never from the caller's row label)"""
+        issued = issued or self._issued(); ft = self.h1ml["ELIGIBILITY_AS_OF_T"]
+        body = {"schema": SCHEMA, "op": self.f.op, "request_id": REQ_ML, "dataset": self.mlid.manifest_or_dataset_binding_id, "generation": issued.result.generation_id, "event": [ft, "XAUUSD", "T1"], "row": self._row_digest()}
+        return _d(_dump(body).decode()), body
+    def _k(self, ident, part): return PFX + "effect/" + ident + "/" + part
+    def construction(self):
+        """the accepted construction of the feature the Feed delivers (None for the neutral base7), read through a DIRECT read-only handle over the Feed's own rows store, anchored to the INDEPENDENT ledger"""
+        if self.f.cfg["learned"] is None: return None
+        from . import sim_learned as LN
+        c = LN.read_construction(self.f.stores()["rows"], self.f.w.o["B"][0], self.f.anchors)
+        if c.wire_feature_id != bytes(self.entry.feature_id).hex() or c.symbol != LN.SYMBOL: raise Refusal(c.symbol, code="SIM_ML_CONSUME_CONSTRUCTION_NOT_THE_DELIVERED_FEATURE_HELD")
+        return c
+    def learned_basis(self):
+        """a SIM-OWNED accepted-basis port for a learned Feed: reads the STORED accepted construction through a read-only handle (no caller callback)"""
+        def port():
+            c = self.construction()
+            if c is None: raise Refusal("construction", code="SIM_ML_CONSUME_FEED_HAS_NO_LEARNED_CONSTRUCTION_HELD")
+            return tuple(c.upstream)
+        return port
+    def _basis(self, port):
+        try: v = port()
+        except Refusal: raise
+        except Exception as e: raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_RAISED_HELD") from e
+        if not (type(v) in (tuple, list) and len(v) == 2 and all(type(x) is str and x for x in v)): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_UNKNOWN_HELD")
+        return tuple(v)
+    def _event(self):
+        ft = self.h1ml["ELIGIBILITY_AS_OF_T"]; return GL.EventIdentity(forecast_ts=ft, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=ft)
+    DEC_KEYS = ("authority", "issuance_id", "generation_id", "eligible_from", "forecast_time", "event_time", "h1_sha", "h1_fw_sha", "ml_binding_digest", "fw_binding_digest", "accepted", "issued_pair", "construction", "basis_source", "dataset", "row")
+    def _decision(self, issued, accepted, *, authority=True):
+        """the immutable decision snapshot: every SIM-owned fact the adoption depends on; compared AGAIN, field by field, at the adoption point"""
+        ev = None
+        if authority:
+            ev, problems = self.f.w.auth.effect_state()
+            if problems: raise Refusal("ml_consume", code=problems[0])
+        con = self.construction(); ft = self.h1ml["ELIGIBILITY_AS_OF_T"]; res = self.adapter().resolve(MANIFEST, self.aug, as_of=self.asof())
+        if con is not None:
+            if tuple(con.upstream) != tuple(accepted): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_DIFFERS_FROM_THE_STORED_CONSTRUCTION_HELD")
+            from . import sim_learned as LN
+            bad = LN.causality_problems(con, feature_event_time=self.entry.event_time, forecast_time=ft, result_eligible_from=issued.result.eligible_from)
+            if bad: raise Refusal(bad[0], code="SIM_ML_CONSUME_CONSTRUCTION_CAUSALITY_HELD:" + bad[0])
+        return {"authority": [ev.epoch, ev.digest] if ev is not None else None, "issuance_id": issued.issuance_id, "generation_id": issued.result.generation_id, "eligible_from": issued.result.eligible_from, "forecast_time": ft, "event_time": self.entry.event_time, "h1_sha": _d(_dump(self.h1ml).decode()), "h1_fw_sha": _d(_dump(self.h1fw).decode()),
+                "ml_binding_digest": FM.binding_digest(self.mlb), "fw_binding_digest": FM.binding_digest(self.fwb), "accepted": list(accepted), "issued_pair": [res.model_id, res.generation_id], "construction": None if con is None else con.as_dict(),
+                "basis_source": "STORED_ACCEPTED_CONSTRUCTION" if con is not None else "CALLER_SUPPLIED_NOT_BOUND_TO_A_STORED_CONSTRUCTION", "dataset": self.mlid.manifest_or_dataset_binding_id, "row": self._row_digest()}
+    def _expected_effects(self, issued):
+        gid = issued.result.generation_id; dsid = self.mlid.manifest_or_dataset_binding_id; ft = self.h1ml["ELIGIBILITY_AS_OF_T"]
+        return {"links": [[dsid, self.mlid.manifest_or_dataset_binding_id]], "issues": [{"request_id": REQ_ML, "forecast_ts": ft, "instrument_id": "XAUUSD", "target_horizon_id": "T1", "manifest_id": gid}]}
+    def _effects_match(self, eff, exp):
+        if not (type(eff) is dict and set(eff) == {"links", "issues"} and type(eff["links"]) is list and type(eff["issues"]) is list): return False
+        if eff["links"] != exp["links"] or len(eff["issues"]) != len(exp["issues"]): return False
+        want = {"request_id", "forecast_ts", "instrument_id", "target_horizon_id", "manifest_id", "manifest_hash", "generation_id", "epoch_at_snapshot", "request_start_ts"}
+        return all(type(i) is dict and set(i) == want and all(i[k] == e[k] and type(i[k]) is type(e[k]) for k in e) and type(i["epoch_at_snapshot"]) is int and type(i["request_start_ts"]) is int for i, e in zip(eff["issues"], exp["issues"]))
+    @staticmethod
+    def _snap(k, v):
+        ev = v.event; return {"request_id": k, "forecast_ts": ev.forecast_ts, "instrument_id": ev.instrument_id, "target_horizon_id": ev.target_horizon_id, "manifest_id": v.manifest_id, "manifest_hash": v.manifest_hash, "generation_id": v.generation_id, "epoch_at_snapshot": v.epoch_at_snapshot, "request_start_ts": v.request_start_ts}
+    def _prepared(self, reg, dsr): return {"links": sorted([k, v] for k, v in dsr._links.items()), "issues": [self._snap(k, v) for k, v in sorted(reg._issued.items())]}
+    def _request(self, row_id, feature_view, calls, accepted):
+        return {"row_id": row_id, "view": _d(_canon(feature_view)), "h1_sha": _d(_dump(self.h1ml).decode()), "readback_args": list(calls[0][0]), "readback_digest": calls[0][1], "accepted": list(accepted)}
+    def _stage(self, *, readback, accepted, feature_view, row_id):
+        """the REAL consume on DISPOSABLE registries (nothing visible); every readback answer is captured"""
+        calls = []
+        def cap(fid, ver, ev):
+            r = readback(fid, ver, ev); calls.append(((fid, ver), _d(_canon(r)))); return copy.deepcopy(r)
+        z = self._consume_effect(readback=cap, accepted_upstream=lambda: accepted, feature_view=feature_view, row_id=row_id)
+        return z, calls
+    def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None):
+        """fresh effect OR strict retry of the SAME frozen request. fresh: decision snapshot -> disposable staging of the REAL consume -> ONE adoption section (callbacks first, then SIM-owned rechecks, then the writes). A refusal anywhere leaves the durable state byte-identical. Historical, side-effect-free reading is `read()`/`observe()`, never this call"""
+        if not callable(readback): raise Refusal("readback", code="SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD")
+        if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
+        if type(row_id) is not str or not row_id: raise Refusal("row_id", code="SIM_ML_CONSUME_ROW_ID_MALFORMED_HELD")
+        if readback is accepted_upstream or (getattr(readback, "__self__", None) is not None and getattr(readback, "__self__", None) is getattr(accepted_upstream, "__self__", 0)): raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_NOT_INDEPENDENT_HELD")
+        if consumer_h1 is not None and dict(consumer_h1) != dict(self.h1ml): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_H1_DIFFERS_FROM_THE_GATEWAY_PIN_HELD")
+        w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
+        for k in self.st._d:
+            if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
+        if pre is not None or com is not None: return self._retry(ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0)
+        self.f._gate("ml_consume"); accepted = self._basis(accepted_upstream); dec = self._decision(issued, accepted)
+        _hook("before_consume"); z, calls = self._stage(readback=readback, accepted=accepted, feature_view=feature_view, row_id=row_id)
+        if z.blockers: return Result(z.blockers, False, None, z)
+        if not calls: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_NOT_CONSULTED_HELD")
+        if len({c[1] for c in calls}) != 1: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_READBACK_UNSTABLE_HELD")
+        prep = self._prepared(self.last["reg"], self.last["dsr"]); req = self._request(row_id, feature_view, calls, accepted)
+        if not self._effects_match(prep, self._expected_effects(issued)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_EFFECTS_DIFFER_FROM_THE_RECOMPUTED_IDENTITY_HELD")
+        rec = {"schema": SCHEMA, "key": ident, "identity": self.identity(issued)[1], "request": req, "decision": dec, "desk": self.desk_record(), "effects": prep, "qualified": False, "blockers": []}
+        with self.f.r.chain.hold():
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt")
+            self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec); _hook("after_consume")      # the REAL prepared effects are durable here
+            self._put(self._k(ident, "commit"), self._commit_body(ident, rec)); _hook("after_commit")
+        return Result((), False, rec, z, self._writes - w0)
+    def _commit_body(self, ident, rec):
+        ev = self.f.w.auth.evidence(); return {"schema": SCHEMA, "key": ident, "prepared_sha": _d(_canon(rec)), "authority": [ev.epoch, ev.digest]}
+    def _recheck(self, dec, accepted_upstream, readback, req, issued, *, strict_authority):
+        """INSIDE the adoption section: callbacks FIRST (each exactly once), then the SIM-owned rechecks. A callback that mutates the authority on this thread is refused by the coordinator; one that mutates other SIM state is seen by the rechecks that follow it"""
+        pair = self._basis(accepted_upstream)
+        if list(pair) != req["accepted"]: raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_CHANGED_BEFORE_ADOPTION_HELD")
+        try: r = readback(req["readback_args"][0], req["readback_args"][1], self._event())
+        except Refusal: raise
+        except Exception as e: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_RAISED_BEFORE_ADOPTION_HELD") from e
+        if _d(_canon(r)) != req["readback_digest"]: raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_CHANGED_BEFORE_ADOPTION_HELD")
+        now = self._decision(self._issued(), pair, authority=True)
+        if not strict_authority: now["authority"] = dec["authority"]
+        if now != dec: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_DECISION_CHANGED_BEFORE_ADOPTION_HELD:" + ",".join(sorted(k for k in dec if dec[k] != now.get(k)))[:160])
+    # ---- strict record validation (closed field sets, exact types, recomputed identity) ----
+    REC_KEYS = {"schema", "key", "identity", "request", "decision", "desk", "effects", "qualified", "blockers"}
+    REQ_KEYS = {"row_id", "view", "h1_sha", "readback_args", "readback_digest", "accepted"}
+    def _hex64(self, v): return type(v) is str and len(v) == 64 and all(c in "0123456789abcdef" for c in v)
+    def _validate_prepared(self, ident, rec):
+        """-> list of typed problem names (empty = valid). Every deterministic field is compared with a value RECOMPUTED now from stored finals, pins, the issuance and the stored construction"""
+        P = []
+        if type(rec) is not dict or set(rec) != self.REC_KEYS: return ["shape"]
+        issued = self._issued(); want_ident, want_body = self.identity(issued)
+        if ident != want_ident: P.append("key_is_not_this_history")
+        if rec["schema"] != SCHEMA: P.append("schema")
+        if rec["key"] != ident: P.append("body_key_differs_from_the_record_key")
+        if rec["identity"] != want_body: P.append("identity")
+        if rec["desk"] != self.desk_record(): P.append("desk")
+        if rec["qualified"] is not False: P.append("qualified")
+        if rec["blockers"] != [] or type(rec["blockers"]) is not list: P.append("blockers")
+        rq = rec["request"]
+        if not (type(rq) is dict and set(rq) == self.REQ_KEYS and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
+                and self._hex64(rq["readback_digest"]) and type(rq["accepted"]) is list and len(rq["accepted"]) == 2 and all(type(x) is str and x for x in rq["accepted"])): P.append("request")
+        dc = rec["decision"]
+        if not (type(dc) is dict and set(dc) == set(self.DEC_KEYS)): P.append("decision_shape")
+        else:
+            try: now = self._decision(issued, tuple(rq["accepted"]) if P.count("request") == 0 else ("x", "y"), authority=False)
+            except Refusal as e: now = None; P.append("decision_recompute:" + e.code)
+            if now is not None:
+                for k in self.DEC_KEYS:
+                    if k != "authority" and dc[k] != now[k]: P.append("decision." + k)
+            a = dc["authority"]
+            if not (type(a) is list and len(a) == 2 and type(a[0]) is int and a[0] >= 1 and type(a[1]) is str): P.append("decision.authority")
+            else:
+                from . import sim_authority as AU
+                log = AU.DurableAuthority.read_log(self.f.authority_store)
+                if a[0] > len(log) or log[a[0] - 1][1] != a[1]: P.append("decision.authority_not_in_the_durable_log")
+        if not self._effects_match(rec["effects"], self._expected_effects(issued)): P.append("effects")
+        return P
+    def _retry(self, ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0):
+        if pre is None: raise Refusal(ident, code="SIM_ML_COMPOSITION_PREPARED_LOST_AFTER_COMMIT_HELD")      # a commit marker with no prepared record: loss AFTER commitment, never completed by guessing
+        bad = self._validate_prepared(ident, pre)
+        if bad: raise Refusal(ident, code="SIM_ML_COMPOSITION_RECORD_INVALID_HELD:" + bad[0])
+        if com is not None:
+            cb = self._commit_problems(ident, pre, com)
+            if cb: raise Refusal(ident, code="SIM_ML_COMPOSITION_COMMIT_INVALID_HELD:" + cb[0])
+        dk = self._load(PFX + "desk")
+        if dk is not None and dk != pre["desk"]: raise Refusal(ident, code="SIM_ML_COMPOSITION_RECORD_INVALID_HELD:desk")
+        if dk is None and com is not None: raise Refusal(ident, code="SIM_ML_COMPOSITION_RECORD_INVALID_HELD:desk_lost_after_prepared")
+        rq = pre["request"]
+        for name, got, want in (("row_id", row_id, rq["row_id"]), ("view", _d(_canon(feature_view)), rq["view"])):
+            if got != want: raise Refusal(ident, code="SIM_ML_CONSUME_REQUEST_DIFFERS_FROM_THE_FROZEN_ONE_HELD:" + name)
+        if com is not None:
+            with self.f.r.chain.hold(): self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False)      # the callbacks must still agree with the frozen request; NO write
+            return Result((), True, pre, None, self._writes - w0)
+        self.f._gate("ml_consume")      # completing a prepared-but-uncommitted effect IS a new effect: current authority required
+        with self.f.r.chain.hold():
+            self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False)
+            self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre)); _hook("after_commit")
+        return Result((), False, pre, None, self._writes - w0)
+    def _commit_problems(self, ident, pre, com):
+        P = []
+        if not (type(com) is dict and set(com) == {"schema", "key", "prepared_sha", "authority"}): return ["shape"]
+        if com["schema"] != SCHEMA: P.append("schema")
+        if com["key"] != ident: P.append("key")
+        if com["prepared_sha"] != _d(_canon(pre)): P.append("prepared_sha")
+        a = com["authority"]
+        if not (type(a) is list and len(a) == 2 and type(a[0]) is int and type(a[1]) is str): P.append("authority")
+        return P
     def read(self):
-        """PURE: no write, no registry, no evaluation. -> {"status": VERIFIED | INCOMPLETE | INCONSISTENT, "missing": [...], "problems": [...]}: the persisted desk record and each consume evidence record are compared with values RECOMPUTED from this cold Gateway's stored finals, the pins and the issuance"""
-        out = {"status": "INCOMPLETE", "missing": [], "problems": []}
+        """PURE historical read (no write, no callback, no registry, no evaluation). -> {"status": VERIFIED | INCOMPLETE | INCONSISTENT, "missing": [...], "problems": [...], "effects": (links, issues)}. An incomplete PREFIX (desk only, prepared without commit) is INCOMPLETE; a commit with no prepared record, a body that is not its key, a foreign key or any recomputation difference is INCONSISTENT"""
+        out = {"status": "INCOMPLETE", "missing": [], "problems": [], "effects": (0, 0)}
         try:
-            d = self._get("desk")
-            if d is None: out["missing"].append("desk")
-            elif d != self.desk_record(): out["problems"].append("SIM_ML_COMPOSITION_DESK_RECORD_DIFFERS_FROM_RECOMPUTED")
-            ev = [k for k in self.st._d if k.startswith(PFX + "consume/")]
-            if not ev: out["missing"].append("consume")
-            for k in ev:
-                e = self._get(k[len(PFX):]); exp = self._expected_evidence(e["row_id"]) if isinstance(e, dict) and "row_id" in e else None
-                if exp is None or {k2: e.get(k2) for k2 in exp} != exp: out["problems"].append("SIM_ML_COMPOSITION_CONSUME_EVIDENCE_DIFFERS_FROM_RECOMPUTED")
+            d = self._load(PFX + "desk")
+            if d is not None and d != self.desk_record(): out["problems"].append("desk")
+            keys = sorted(k for k in self.st._d if k.startswith(PFX) and k != PFX + "desk"); want_ident = self.identity()[0]; seen = {}
+            for k in keys:
+                parts = k[len(PFX):].split("/")
+                if len(parts) != 3 or parts[0] != "effect" or parts[2] not in ("prepared", "commit"): out["problems"].append("unknown_key:" + k[len(PFX):][:60]); continue
+                seen.setdefault(parts[1], {})[parts[2]] = self._load(k)
+            if not seen: out["missing"].append("effect")
+            for ident, parts in seen.items():
+                if ident != want_ident: out["problems"].append("effect_key_is_not_this_history"); continue
+                pre, com = parts.get("prepared"), parts.get("commit")
+                if pre is None: out["problems"].append("prepared_lost_after_commit"); continue
+                bad = self._validate_prepared(ident, pre); out["problems"] += ["prepared." + b for b in bad]
+                if d is None: out["problems"].append("desk_lost_after_prepared")
+                if com is None: out["missing"].append("commit")
+                else:
+                    cb = self._commit_problems(ident, pre, com); out["problems"] += ["commit." + b for b in cb]
+                    if not bad and not cb: out["effects"] = (len(pre["effects"]["links"]), len(pre["effects"]["issues"]))
+            if d is None and not seen: out["missing"].insert(0, "desk")
         except Refusal as e: out["problems"].append(e.code)
         if out["problems"]: out["status"] = "INCONSISTENT"
         elif not out["missing"]: out["status"] = "VERIFIED"
         return out
-    def _expected_evidence(self, row_id):
-        issued = FM.SimPredictiveIssuer(self.st).lookup(REQ_FW, self.f.ret)
-        if issued is None: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_NO_ISSUANCE_HELD")
-        return {"request_id": REQ_ML, "row_id": row_id, "forecast_time": self.h1ml["ELIGIBILITY_AS_OF_T"], "h1_sha": _d(_dump(self.h1ml).decode()), "generation_id": issued.result.generation_id, "dataset_binding_id": self.mlid.manifest_or_dataset_binding_id,
-                "issuance_id": issued.issuance_id, "ml_binding_digest": FM.binding_digest(self.mlb), "effects": {"dataset_links": 1, "generation_issues": 1}, "qualified": False, "blockers": []}
-    def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None):
-        """persisted + idempotent: the desk record is ensured, then the consume EFFECT runs once and its evidence is written put-if-absent; a repeat (same process or a cold one) re-verifies the stored evidence against recomputed values and the CURRENT accepted basis and REPLAYS it with no new effect"""
-        if not callable(readback): raise Refusal("readback", code="SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD")
-        if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
-        self.ensure_desk(); stored = self._get("consume/%s/%s" % (REQ_ML, row_id))
-        if stored is not None:
-            exp = self._expected_evidence(row_id)
-            if {k: stored.get(k) for k in exp} != exp: raise Refusal(row_id, code="SIM_ML_COMPOSITION_CONSUME_EVIDENCE_DIFFERS_FROM_RECOMPUTED_HELD")
-            rel = self.adapter().upstream_relation(MANIFEST, self.aug, readback, as_of=self.asof(), accepted_upstream=accepted_upstream)
-            try: rel["expected_upstream"]()
-            except Refusal as e: raise Refusal(row_id, code="SIM_ML_COMPOSITION_REPLAY_BASIS_NOT_CURRENT_HELD:" + e.code) from e
-            return Result((), True, stored)
-        self.f._gate("ml_consume")      # a NEW effect needs CURRENT joint authority (a replay of stored evidence above does not)
-        _hook("before_consume"); z = self._consume_effect(readback=readback, accepted_upstream=accepted_upstream, feature_view=feature_view, row_id=row_id, consumer_h1=consumer_h1); _hook("after_consume")
-        if z.blockers: return Result(z.blockers, False, None, z)
-        ev = dict(self._expected_evidence(row_id)); self._put("consume/%s/%s" % (REQ_ML, row_id), ev); return Result((), False, ev, z)
-    def _consume_effect(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None):
-        """strict consume: the relation is built with the accepted-basis callback (a missing port or readback is held BEFORE any effect); the H1 is the Gateway PIN; a supplied H1 must equal it"""
-        if not callable(readback): raise Refusal("readback", code="SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD")
-        if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
-        if consumer_h1 is not None and dict(consumer_h1) != dict(self.h1ml): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_H1_DIFFERS_FROM_THE_GATEWAY_PIN_HELD")
-        try: issued = FM.SimPredictiveIssuer(self.f.issuer_store).lookup(REQ_FW, self.f.ret)      # the PERSISTED issuance, read back from the issuer role (never an in-memory attribute)
-        except Refusal: issued = None
-        if issued is None: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_NO_ISSUANCE_HELD")
+    def effects(self):
+        """the COMMITTED effects observed BY IDENTITY from the durable record (no retained registry object; a new process sees the same)"""
+        r = self.read(); return r["effects"]
+    def _consume_effect(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a"):
+        """the REAL `MLConsumerPath.consume` over DISPOSABLE registries: the relation is built with the accepted-basis callback; the H1 is the Gateway PIN"""
+        issued = self._issued()
         rel = self.adapter().upstream_relation(MANIFEST, self.aug, readback, as_of=self.asof(), accepted_upstream=accepted_upstream)
         reg, wf, dsr, auth, gid, dsid = self.registries(issued); e = self.entry; ft = self.h1ml["ELIGIBILITY_AS_OF_T"]
         gm = reg.manifest_of(gid); bind = self.mlid.manifest_or_dataset_binding_id; dh = _d("def", bytes(e.feature_id).hex(), e.feature_version, bytes(e.quant_manifest_hash).hex())
@@ -145,10 +309,9 @@ class SimFwMlConsume:
                  "J3_BIND_TIME_HEALTH": {"EVIDENCE_REF": self.h1ml["BOUND_HEALTH_RESOLUTION_REF"]}, "J4_GENERATION_COMPONENTS": {"manifest_id": gid, "manifest_hash": gm.manifest_hash, "components": dict(gm.components)},
                  "J5_LIFECYCLE_LEDGER": {"manifest_id": gid, "manifest_hash": gm.manifest_hash, "epoch": reg.epoch}, "J6_RESEARCH_FAMILY_EXPOSURE": {"family_ref": "fam", "ledger_ref": "l", "ledger_version": "1", "ledger_hash": "lh", "consulted_available_asof": issued.result.eligible_from - 1}}
         p = CP.MLConsumerPath(gateway=self.gw, final_store=self.fs, authority=auth, generations=reg, writer=wf, tables=RD.GTAB)
-        ev = GL.EventIdentity(forecast_ts=ft, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=ft)
+        ev = self._event()
         z = p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
                       e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=gid, event=ev, request_start_ts=ft, fence=issued.result.eligible_from, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
                       health=HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), consumer_h1=TypedH1(self.h1ml), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                       upstream_forecast_relation=rel, feature_view=feature_view)
         self.last = dict(reg=reg, dsr=dsr, wf=wf, auth=auth); return z
-    def effects(self): return (len(self.last["dsr"]._links), len(self.last["reg"]._issued)) if hasattr(self, "last") else (0, 0)
