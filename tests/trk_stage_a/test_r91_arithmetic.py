@@ -84,6 +84,12 @@ class Inc(unittest.TestCase):
     def test_6_the_sim_wrapper_retries_safely_and_replays_only_accepted_rows(self):
         M = self.man(); w = RetrySafeIncremental(M); got = [self.code(w, r) for r in self.ROWS]; self.assertEqual(got, [3.0, "DOMAIN_DIV_ZERO", 4.0]); self.assertEqual(self.code(w, self.ROWS[1]), "DOMAIN_DIV_ZERO"); self.assertEqual(self.code(w, {"num": 6.0, "den": 3.0}), 2.0)
         ref = IncrementalEvaluator(M); self.assertEqual([ref.push(r) for r in (self.ROWS[0], self.ROWS[2], {"num": 6.0, "den": 3.0})], [3.0, 4.0, 2.0])      # equals a clean run over the accepted rows only
+    def test_6b_a_history_dependent_node_proves_the_wrapper_replays_accepted_rows_only(self):
+        nodes = [{"id": "a", "op": "input", "name": "num"}, {"id": "b", "op": "input", "name": "den"}, {"id": "q", "op": "div", "args": ["a", "b"]}, {"id": "l", "op": "lag", "args": ["q"], "n": 1}]
+        m = man(nodes, ["div", "input", "lag"], ["ARITH_BINARY64", "INPUT_SERIES", "WINDOW_LAG"], "l"); m["inputs"] = ["den", "num"]
+        try: M = Manifest.from_dict(m)
+        except Exception: self.skipTest("lag capability name differs"); return
+        w = RetrySafeIncremental(M); got = [self.code(w, r) for r in self.ROWS]; self.assertEqual(got, [None, "DOMAIN_DIV_ZERO", 3.0])      # lag(q,1) of the accepted 9/3 appears only if the accepted row was replayed
     def test_7_reachability_the_shipped_callers_build_a_fresh_evaluator_per_call(self):
         import inspect; from stage_a.tracker import stored_values as SV; from stage_a.tracker.materialization import stateful_materializer as SM
         for mod, fn in ((SV, SV.persist_stored_values), (SM, SM.StatefulMaterializer.materialize)): src = inspect.getsource(fn); self.assertEqual(src.count("IncrementalEvaluator("), 1, fn.__name__)

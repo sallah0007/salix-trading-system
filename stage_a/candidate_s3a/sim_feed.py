@@ -27,7 +27,7 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
-DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
 def check_steps(steps):
     """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
     import math
@@ -56,6 +56,7 @@ def check_cfg(cfg):
     if not ok: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
+    if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
     if out["learned"] is not None: LN.LearnedSpec.from_cfg(out["learned"])      # R91: opt-in learned feature [model, generation]; malformed is a typed hold
     req, ex = out["required"], out["extras"]
     if not (type(req) in (list, tuple) and all(x == "H4" for x in req) and len(set(req)) == len(req)): raise Refusal("required", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # unknown requirement kinds are held, never ignored
@@ -298,7 +299,7 @@ class Feed:
         """the predictive result this history's STORED finals determine (pure; refs DERIVED from the actual Gateway-issued FW Binding, never a supplied pair) -> (PredictiveResult, fw Binding, ml Binding)"""
         fs, ident = self._fw_ids(plan); fwb = fs.outcome_for(ident["FW"]); mlb = fs.outcome_for(ident["ML"]); mlb = mlb.bindings[0] if hasattr(mlb, "bindings") else mlb
         ref = lambda n: FM.Ref("SIM_FEED", n.encode(), b"v", hashlib.sha256(n.encode() + FM.binding_digest(fwb).encode()).digest()); ob = b"synthetic-predictive-output-r86"
-        pr = FM.PredictiveResult("fw-a", self.ret, "ml", "MODEL-R86", "GEN-R86", hashlib.sha256(ob).hexdigest(), ref("lineage"), ref("uncertainty"), ref("ood"), ref("interval"), ref("generation"), ref("exposure"), ref("support"),
+        pr = FM.PredictiveResult("fw-a", self.ret, "ml", *(self.cfg["issued"] or ("MODEL-R86", "GEN-R86")), hashlib.sha256(ob).hexdigest(), ref("lineage"), ref("uncertainty"), ref("ood"), ref("interval"), ref("generation"), ref("exposure"), ref("support"),
                                  output_bytes=ob, upstream_feature_ref=FM.derive_feature_ref(fwb), window_ref=FM.derive_window_ref(ident["FW"], fwb), eligible_from=fwb.entry.event_time + 1, forecast_time=self._pinned_forecast_time(fs, ident))
         return pr, fwb, mlb
     def issue(self, from_stored=False):
