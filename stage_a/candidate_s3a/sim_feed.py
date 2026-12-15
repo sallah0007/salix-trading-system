@@ -142,6 +142,23 @@ class Feed:
         self._effect("issue", self.issue); self._progress("issued"); st("issued")
         return o
     # ---- R87 plan (witnessed, per operation, versioned; written BEFORE the first effect) ----
+    def _pre_seal(self, plan, d, fid, approvals):
+        """R89 (PURE): the expected recording is derived from the PLAN and the pinned derivation (value = the last step's x+y, exact content incl. formula version, source view, versions, times, purpose-bound claims). The stores may hold NOTHING, a PREFIX (claims only, a record without all claims) or the exact expectation; any other derived key, any extra claim, a differing record or a differing claim digest is a typed hold. -> True when something is still missing (the retry completes it)"""
+        fid_, fver, sv = REC.SimRecorder.route_identity(self.r, d); inst, tf, orig, wall = "XAUUSD", "H1", self.cfg["save"][0], self.cfg["save"][1]
+        val = float(plan["steps"][-1][1]) + float(plan["steps"][-1][2]); bits = struct.pack(">d", val).hex()
+        content = ("DERIVED", "POLICY-SIM-1", 1, inst, tf, fid, fver, sv, orig, wall, bits); ca, pa = approvals
+        grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)
+        want_claims = {REC.SimRecorder._akey(pa.approval_id): REC.SimRecorder._adigest(content), REC.SimRecorder._akey(ca.approval_id): REC.SimRecorder._adigest(grant)}
+        dkeys = [k for k in self.derived_store.list_prefix("sim-recording/derived/")]; ek = REC._dkey(("XAUUSD", "H1", fid, orig))
+        if any(k != ek for k in dkeys): raise Refusal(self.op, code="SIM_FEED_PRE_SEAL_FOREIGN_DERIVED_HELD")
+        akeys = list(self.audit_store.list_prefix("sim-recording/audit/"))
+        if any(k not in want_claims for k in akeys): raise Refusal(self.op, code="SIM_FEED_PRE_SEAL_FOREIGN_AUDIT_HELD")
+        for k in akeys:
+            got = self.audit_store.get(k)
+            if got is None or got[0] != want_claims[k].encode("ascii"): raise Refusal(self.op, code="SIM_FEED_PRE_SEAL_AUDIT_DIFFERS_FROM_INTENT_HELD")
+        rec = self.rec.read_derived(inst, tf, fid, orig)
+        if rec is not None and (tuple(rec[2]) != content or rec[1] != wall or struct.pack(">d", float(rec[0])).hex() != bits): raise Refusal(self.op, code="SIM_FEED_PRE_SEAL_DERIVED_DIFFERS_FROM_INTENT_HELD")
+        return rec is None or len(akeys) != len(want_claims)
     def _bind_check(self, plan, out):
         """R88 (PURE; never repairs): every sealed stage is recomputed from the stores and compared with the seal bound in the plan; values are also re-derived arithmetically from the PLAN's own steps (independent of every other role); the stored issuance must equal the one the stored finals determine. A difference is INCONSISTENT (typed with stage and role), never silently COMPLETE."""
         pr = out["problems"]; vals = [float(x) + float(y) for _, x, y, _, _ in plan["steps"]]; fin = out["fields"].get("finals", {})
@@ -305,7 +322,8 @@ class Feed:
         if rd["fields"].get("recorded") is None:
             self._gate("record")      # hold BEFORE any re-derivation: a re-derivation consults CURRENT rights
             d = r.pinned_view(op["key"]); self.d = d; fid, approvals = self._approvals(d)
-            if self.rec.read_derived("XAUUSD", "H1", fid, self.cfg["save"][0]) is None:      # a crash after the save and before the plan write: the saved record is found by its identity, never saved twice
+            missing = self._pre_seal(plan, d, fid, approvals)      # R89: the partial evidence is VALIDATED against the intent BEFORE it is accepted or sealed; foreign or differing bytes are a typed hold, never blessed by sealing them
+            if missing:      # a crash after the claims/save and before the plan write: what is missing is completed by the exact idempotent retry (claims repaired, nothing saved twice)
                 calls["record"] += 1; self.rec_result = self._effect("record", lambda: self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, self.cfg["save"][0], self.cfg["save"][1], approvals=approvals, inputs_available=self._inputs_available()))
             self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]})
         else: self._progress("recorded")
