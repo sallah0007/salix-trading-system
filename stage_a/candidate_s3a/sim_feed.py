@@ -60,6 +60,7 @@ def check_cfg(cfg):
     if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and e[4] >= 0 and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
     out["required"] = tuple(req); out["extras"] = tuple(tuple(e) for e in ex)
     out["p4"] = None if p4 is None else tuple(p4); out["save"] = tuple(out["save"]); out["approval_ids"] = tuple(out["approval_ids"]); return out
+SEAL_KEYS = {"consumed": {"finals", "op"}, "recorded": {"derived", "audit"}, "issued": {"issuer"}}
 def plan_transition_ok(old, new):
     """`sim-feed/plan/*` (R87 witnessed per-operation plan): identity, steps and the authority epoch at start are FIXED; the three progress flags only move false -> true; identities are written once (empty -> full) and never change"""
     try: o, n = json.loads(old), json.loads(new)
@@ -175,10 +176,16 @@ class Feed:
                 if kind in fin and fin[kind]["value"] != want: pr.append("SIM_FEED_CROSS_STORE_VALUE_DIFFERS_FROM_PLAN:final:" + kind)
             rec = out["fields"].get("recorded")
             if rec is not None and rec[0] != vals[-1]: pr.append("SIM_FEED_CROSS_STORE_VALUE_DIFFERS_FROM_PLAN:recording")
+            pg = plan["progress"]
+            if (pg["recorded"] and not pg["consumed"]) or (pg["issued"] and not pg["recorded"]): pr.append("SIM_FEED_CROSS_STORE_STAGE_ORDER_VIOLATED")      # R90: ordered transitions (consumed -> recorded -> issued); a later flag without its predecessor is never a state this program writes
+            have = self._stored_observations()
+            for bar, x, y, av, _fe in plan["steps"]:
+                if (bar, float(x), float(y), int(av)) not in have: pr.append("SIM_FEED_CROSS_STORE_STEP_PROVENANCE_DIFFERS:" + str(bar))      # R90: the plan's inputs are compared with the observations the CORE role actually stored (equal sums are not equal provenance)
             for stage in ("consumed", "recorded", "issued"):
-                if not plan["progress"][stage]: continue
+                if not pg[stage]: continue
                 sealed = plan.get("seals", {}).get(stage)
                 if sealed is None: pr.append("SIM_FEED_CROSS_STORE_SEAL_MISSING:" + stage); continue
+                if not (isinstance(sealed, dict) and set(sealed) == SEAL_KEYS[stage]): pr.append("SIM_FEED_CROSS_STORE_SEAL_INCOMPLETE:" + stage); continue      # R90: the FULL expected component set; an emptied or partial seal never passes
                 cur = self._components(stage, plan); diff = sorted(k for k in sealed if sealed[k] != cur.get(k))
                 if diff: pr.append("SIM_FEED_CROSS_STORE_BINDING_DIFFERS:%s:%s" % (stage, ",".join(diff)))
             got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", self.ret)
@@ -187,6 +194,16 @@ class Feed:
                 if got.result.to_json() != exp.to_json() or got.fw_digest != FM.binding_digest(fwb) or got.rebind_digest != FM.binding_digest(mlb): pr.append("SIM_FEED_CROSS_STORE_BINDING_DIFFERS:issuance:finals")
         except Refusal as e: pr.append("SIM_FEED_CROSS_STORE_UNCHECKABLE:" + getattr(e, "code", "REFUSAL"))
         except (KeyError, TypeError, ValueError, AttributeError) as e: pr.append("SIM_FEED_CROSS_STORE_UNCHECKABLE:" + type(e).__name__)
+    def _stored_observations(self):
+        """R90: (bar, x, y, availability) of every ORIGINAL/CORRECTED observation the Core role stored (payload `x=..;y=..;`), read from the role itself (a pure read)"""
+        out = set()
+        for v in list(self.stores()["core"]._d.values()):
+            try: b = json.loads(json.loads(v[0])["body_json"]); facts, pay = b["facts"], bytes.fromhex(b["payload_hex"]).decode("ascii")
+            except (ValueError, KeyError, TypeError): continue
+            kv = dict(t.split("=", 1) for t in pay.split(";") if "=" in t)
+            try: out.add((facts["bar_identity"], float(kv["x"]), float(kv["y"]), int(b["available_asof"])))
+            except (KeyError, ValueError): continue
+        return out
     def _components(self, stage, plan):
         """R88 CROSS-STORE BINDING: one digest per role-owned artifact of THIS operation's stage, over content and FULL identity (never a delimiter-joined string): consumed -> finals (outcomes) and op receipts (ledger); recorded -> derived record and audit claims; issued -> issuer record. A role swapped in from another history changes its own component."""
         if stage == "consumed":
@@ -239,7 +256,7 @@ class Feed:
             if identities is not None: p["identities"] = identities
             if extra is not None: p["identities"] = dict(p["identities"], **extra)
             if flag not in p.get("seals", {}): p["seals"] = dict(p.get("seals", {}), **{flag: self._components(flag, p)})      # R88: the cross-store SEAL of this stage, bound to the plan in the same conditional write
-            if self.ledger_store.put_if_match(self.plan_key, _dump(p), got[1]): return p
+            if self.ledger_store.put_if_match(self.plan_key, _dump(p), got[1]): self._pw = getattr(self, "_pw", 0) + 1; return p
         raise Refusal(self.op, code="SIM_FEED_PLAN_STATE_RACE_HELD")
     def _identities(self):
         fs = self.w.o["B"][1].gateway.final_store; out = {}
@@ -285,9 +302,10 @@ class Feed:
         if not hasattr(self, "rec_result"): self.rec_result = tuple(rd["fields"]["recorded"])
         if not hasattr(self, "issued"): self.issued = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", self.ret)
         if not hasattr(self, "fw_ml_edge"): self.fw_ml_edge = self._ml_h1()
-        if not hasattr(self, "v"): self.v = fin["ML"]["value"]
+        pl = self.plan(); stp = pl["steps"] if pl else []
+        inputs = [[x, y] for _b, x, y, _av, _fe in stp]; vals = [x + y for x, y in inputs]      # R90: the ACTUAL inputs and their derived values come from the stored plan (live and cold alike); the stored result and the projected output are DIFFERENT quantities and are reported under their own names
         rep = {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": _h(json.dumps(sorted((k, _h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())},
-               "status": self.status, "value": self.v, "values": self.values, "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
+               "status": self.status, "value": self.rec_result[0], "values": vals, "inputs": inputs, "stored_result": list(self.rec_result), "projected_output": fin["ML"]["value"], "fw": {"step": _entry_bits(self.out["FW"]).step_index, "bits": _entry_bits(self.out["FW"]).published_projection_bits.hex()}, "ml": {"step": _entry_bits(self.out["ML"]).step_index, "bits": _entry_bits(self.out["ML"]).published_projection_bits.hex()},
                "finals": sorted("%s#%s" % (_ident(i), _h(repr(i).encode())[:12]) for i, _ in fs.outcomes()),
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(self.op)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
@@ -317,7 +335,7 @@ class Feed:
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
         AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
-        w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0}
+        w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0)
         if plan is None: raise Refusal(self.op, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
         pre = self.read()
         if pre["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(pre["problems"])[:200])      # R88: checked BEFORE the first effect
@@ -340,7 +358,7 @@ class Feed:
             self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]})
         else: self._progress("recorded")
         if self.read()["fields"].get("issuance") is None: calls["issue"] += 1; self._effect("issue", self._issue_from_store)
-        self._progress("issued"); return calls
+        self._progress("issued"); calls["progress"] = getattr(self, "_pw", 0) - pw0; return calls
     def _resume_pipeline(self, plan, calls):
         """cuts BEFORE the first consumer effect: continue the deterministic pipeline by durable predicates (committed row -> never re-recorded; accept/publish are idempotent); admission is idempotent by exact identity"""
         self._gate("pipeline")      # R88: admission/derivation/commit are NEW effects: the joint authority state is checked before the first one (a denied resume used to add Core journal records first)
@@ -384,6 +402,11 @@ class Feed:
                 got = None if fid is None else self.rec.read_derived("XAUUSD", "H1", fid, self.cfg["save"][0])
                 f["recorded"] = None if got is None else [got[0], got[1]]
                 if got is None: out["missing"].append("recording")
+            if plan is not None:
+                for stage in ("consumed", "recorded", "issued"):
+                    if not plan["progress"][stage]: out["missing"].append("progress:" + stage)      # R90: the stores may be complete while the plan flag lags (a cut before the flag): that is INCOMPLETE with this exact name, never COMPLETE_VERIFIED
+                for a in plan["identities"].get("audit", []) if plan["identities"].get("recording") else []:
+                    if self.audit_store.get(REC.SimRecorder._akey(a)) is None: out["missing"].append("recording_audit:" + str(a))      # R90: the FULL audit claim set
             got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", self.ret); f["issuance"] = None if got is None else got.issuance_id
             if got is None: out["missing"].append("issuance")
             f["authority"] = {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}
