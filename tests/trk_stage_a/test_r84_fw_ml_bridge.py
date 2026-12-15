@@ -24,7 +24,7 @@ AUGCLS = "ML_FW_AUGMENTED"
 def rig(structural="pass", cls=AUGCLS, associate=True, ml_as_of=100):
     """R85: the ML request is resolved WITH its H1 (so the Gateway pin holds the ISSUED class); a FW return is recorded and rebound through the real desk"""
     gw = _gw(avail=9); gw.final_store = FinalResolutionStore(); ref = B.R("lin"); g = A.FWML(); od = OD2.OutcomeSeriesDesk(gw); fw = FW_ID
-    gw.resolve_window("fw-req", fw, _entry(), I, I, 3, 10, _health()); od.register_h1(TypedH1(A.h1(REQUEST_ID="fw-req")), identity=fw)
+    fwh = A.h1(REQUEST_ID="fw-req", ELIGIBILITY_AS_OF_T=ml_as_of); gw.resolve_window("fw-req", fw, _entry(), I, I, 3, 10, _health(), consumer_h1=fwh); od.register_h1(TypedH1(fwh), identity=fw)      # R89: the FW pin carries the window time the ML forecast time must agree with
     p, c = {"pass": (pkg(), ctx()), "undetermined": (pkg(), ctx(authorized_segments=None)), "withheld": (pkg(series_id=None), ctx())}[structural]
     out = od.request("fw-req", p, c, identity=fw)
     ml = FI("ML", "MM1", "XAUUSD", "W2"); h = A.mlh1(GENERATION_AUTHORITY_CLASS=cls, ELIGIBILITY_AS_OF_T=ml_as_of); bd = gw.resolve_window("ml-rq", ml, _entry(), I, I, 3, 10, _health(), consumer_h1=h)
@@ -35,7 +35,7 @@ def rig(structural="pass", cls=AUGCLS, associate=True, ml_as_of=100):
 def result(ret, aug, **k):
     ob = k.pop("output_bytes", b"synthetic-output-1"); import hashlib
     d = dict(fw_request_id=ret.fw_request_id, return_id=ret.return_id, ml_manifest_id="ml", model_id="MODEL-A", generation_id="GEN-A", output_hash=hashlib.sha256(ob).hexdigest(), output_bytes=ob, lineage_ref=aug.fw_lineage_ref, uncertainty_ref=aug.uncertainty_ref, ood_ref=aug.ood_ref,
-             dependency_interval_ref=aug.dependency_interval_ref, generation_identity_ref=aug.fw_generation_identity_ref, research_exposure_ref=aug.research_exposure_ref, support_ref=aug.support_ref, upstream_feature_ref=X.derive_feature_ref(FWB[0]), window_ref=X.derive_window_ref(FWID[0], FWB[0]), eligible_from=10); d.update(k); return X.PredictiveResult(**d)
+             dependency_interval_ref=aug.dependency_interval_ref, generation_identity_ref=aug.fw_generation_identity_ref, research_exposure_ref=aug.research_exposure_ref, support_ref=aug.support_ref, upstream_feature_ref=X.derive_feature_ref(FWB[0]), window_ref=X.derive_window_ref(FWID[0], FWB[0]), eligible_from=10, forecast_time=100); d.update(k); return X.PredictiveResult(**d)
 def issuer(store=None): return X.SimPredictiveIssuer(store if store is not None else InMemoryObjectStore())
 FWB, FWID = [None], [None]
 def issued(iss, gw, ret, aug, **k):

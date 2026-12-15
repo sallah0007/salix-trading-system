@@ -40,16 +40,20 @@ class PredictiveResult:
     fw_request_id: str; return_id: str; ml_manifest_id: str; model_id: str; generation_id: str; output_hash: str
     lineage_ref: Ref; uncertainty_ref: Ref; ood_ref: Ref; dependency_interval_ref: Ref; generation_identity_ref: Ref; research_exposure_ref: Ref; support_ref: Ref
     output_bytes: bytes = b""; upstream_feature_ref: object = None; window_ref: object = None; eligible_from: object = None
+    forecast_time: object = None      # R89: the forecast time BOUND AT ISSUANCE (an independent decision record, distinct from the source availability fence); optional so earlier Feed issuance bytes are unchanged, REQUIRED by the adapter
     def __post_init__(self):
         if not all(_s(getattr(self, n)) for n in _STRS) or not all(isinstance(getattr(self, n), Ref) for n in _ALLREFS) \
                 or type(self.output_bytes) is not bytes or not self.output_bytes or type(self.eligible_from) is not int or self.eligible_from < 0:
             raise Refusal("predictive", code="SIM_AUG_PREDICTIVE_RESULT_MALFORMED_HELD")
+        if self.forecast_time is not None and (type(self.forecast_time) is not int or self.forecast_time < 0): raise Refusal("predictive", code="SIM_AUG_PREDICTIVE_RESULT_MALFORMED_HELD")
         if self.output_hash != hashlib.sha256(self.output_bytes).hexdigest(): raise Refusal("predictive", code="SIM_AUG_PREDICTIVE_OUTPUT_HASH_DIFFERS_HELD")
     def to_json(self):
-        d = {n: getattr(self, n) for n in _STRS}; d.update({n: _refj(getattr(self, n)) for n in _ALLREFS}); d["output_bytes"] = self.output_bytes.hex(); d["eligible_from"] = self.eligible_from; return d
+        d = {n: getattr(self, n) for n in _STRS}; d.update({n: _refj(getattr(self, n)) for n in _ALLREFS}); d["output_bytes"] = self.output_bytes.hex(); d["eligible_from"] = self.eligible_from
+        if self.forecast_time is not None: d["forecast_time"] = self.forecast_time
+        return d
     @staticmethod
     def from_json(d):
-        try: return PredictiveResult(**{n: d[n] for n in _STRS}, **{n: _refr(d[n]) for n in _ALLREFS}, output_bytes=bytes.fromhex(d["output_bytes"]), eligible_from=d["eligible_from"])
+        try: return PredictiveResult(**{n: d[n] for n in _STRS}, **{n: _refr(d[n]) for n in _ALLREFS}, output_bytes=bytes.fromhex(d["output_bytes"]), eligible_from=d["eligible_from"], forecast_time=d.get("forecast_time"))
         except Refusal: raise
         except Exception as e: raise Refusal("predictive", code="SIM_AUG_PREDICTIVE_RESULT_MALFORMED_HELD") from e
 
@@ -147,6 +151,11 @@ class SimAugmentedAdapter:
         if r.eligible_from > as_of: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_NOT_CAUSALLY_ELIGIBLE_HELD")
         ft = h1.get("ELIGIBILITY_AS_OF_T")                                                                               # R88: the ACTUAL evaluated forecast time of the ML window is the issued H1's as-of; FW evidence, its availability and the predictive eligibility must all be knowable AT it (an `as_of` argument never moves it)
         if type(ft) is not int or type(ft) is bool: raise Refusal(manifest_id, code="SIM_AUG_ML_FORECAST_TIME_NOT_TYPED_HELD")
+        if type(r.forecast_time) is not int: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_FORECAST_TIME_NOT_BOUND_HELD")      # R89: the forecast time must be bound by the ISSUED decision itself
+        fw_pin = fs.pin_of(fw_id); fw_h1 = fw_pin[-1].get("H1") if isinstance(fw_pin, (list, tuple)) and fw_pin and isinstance(fw_pin[-1], dict) else None
+        fw_ft = fw_h1.get("ELIGIBILITY_AS_OF_T") if isinstance(fw_h1, dict) else None
+        if type(fw_ft) is not int or type(fw_ft) is bool: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_WINDOW_TIME_NOT_AVAILABLE_HELD")
+        if not (ft == r.forecast_time == fw_ft): raise Refusal("ml %s / issued %s / fw window %s" % (ft, r.forecast_time, fw_ft), code="SIM_AUG_FORECAST_TIME_CONFLICT_HELD")      # three independent records of ONE window: the ML pin, the issued decision and the FW pin must agree; a supplied time never decides
         if fw_b.entry.event_time > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_EVENT_AFTER_THE_ML_FORECAST_TIME_HELD")
         if fw_b.entry.available_asof > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_NOT_AVAILABLE_AT_THE_ML_FORECAST_TIME_HELD")
         if r.eligible_from > ft: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_AFTER_THE_ML_FORECAST_TIME_HELD")

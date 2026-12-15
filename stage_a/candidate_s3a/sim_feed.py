@@ -256,12 +256,16 @@ class Feed:
     def _ml_h1(self):
         fs, ident = self._fw_ids(); pin = fs.pin_of(ident["ML"]); last = pin[-1] if pin else None
         return "H1_PRESENT" if isinstance(last, dict) and last.get("H1") else "SIM_FEED_ML_LEG_HAS_NO_H1_HELD"
+    def _pinned_forecast_time(self, fs, ident):
+        """R89: the forecast time BOUND INTO the issuance = the H1 `ELIGIBILITY_AS_OF_T` the Gateway pinned for the ML leg (None while that leg carries no H1: the issuance then stays unbound and the augmented adapter holds it); the adapter separately requires the FW pin and the issuance to agree"""
+        pin = fs.pin_of(ident["ML"]); h1 = pin[-1].get("H1") if pin and isinstance(pin[-1], dict) else None; t = h1.get("ELIGIBILITY_AS_OF_T") if isinstance(h1, dict) else None
+        return t if type(t) is int and t >= 0 else None
     def _expected(self, plan=None):
         """the predictive result this history's STORED finals determine (pure; refs DERIVED from the actual Gateway-issued FW Binding, never a supplied pair) -> (PredictiveResult, fw Binding, ml Binding)"""
         fs, ident = self._fw_ids(plan); fwb = fs.outcome_for(ident["FW"]); mlb = fs.outcome_for(ident["ML"]); mlb = mlb.bindings[0] if hasattr(mlb, "bindings") else mlb
         ref = lambda n: FM.Ref("SIM_FEED", n.encode(), b"v", hashlib.sha256(n.encode() + FM.binding_digest(fwb).encode()).digest()); ob = b"synthetic-predictive-output-r86"
         pr = FM.PredictiveResult("fw-a", self.ret, "ml", "MODEL-R86", "GEN-R86", hashlib.sha256(ob).hexdigest(), ref("lineage"), ref("uncertainty"), ref("ood"), ref("interval"), ref("generation"), ref("exposure"), ref("support"),
-                                 output_bytes=ob, upstream_feature_ref=FM.derive_feature_ref(fwb), window_ref=FM.derive_window_ref(ident["FW"], fwb), eligible_from=fwb.entry.event_time + 1)
+                                 output_bytes=ob, upstream_feature_ref=FM.derive_feature_ref(fwb), window_ref=FM.derive_window_ref(ident["FW"], fwb), eligible_from=fwb.entry.event_time + 1, forecast_time=self._pinned_forecast_time(fs, ident))
         return pr, fwb, mlb
     def issue(self, from_stored=False):
         """SYNTHETIC predictive issuance bound to the ACTUAL stored FW and ML Bindings of this history. The default Feed's ML leg carries NO H1 unless `w.h1` supplies one, so the augmented adapter cannot lawfully resolve it: the typed edge is recorded, not hidden"""

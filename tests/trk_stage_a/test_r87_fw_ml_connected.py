@@ -16,10 +16,10 @@ def code(f, *a, **k):
     except Refusal as e: return e.code
     return None
 class Conn:
-    def __init__(self, cls="ML_FW_AUGMENTED", fw_h1=True, ml_h1=True, structural="pass", ml_as_of="default"):
+    def __init__(self, cls="ML_FW_AUGMENTED", fw_h1=True, ml_h1=True, structural="pass", ml_as_of="default", fw_as_of="default"):
         self.f = F.Feed.new(); w = self.f.w; self.fk, self.co, _, _, self.e = w.o["B"]
         self.fwid = FI("FW", "M-a", "XAUUSD", "Wa"); self.mlid = FI("ML", "D-a", "XAUUSD", "Wa")
-        self.h1fw = X.h1_carrier("FW", "fw-a", self.fwid, self.e, FENCE); self.h1ml = X.h1_carrier("ML", "ml-a", self.mlid, self.e, FENCE if ml_as_of == "default" else 60, authority_class=cls if cls in ("ML_FW_AUGMENTED", "ML_STANDALONE") else "ML_FW_AUGMENTED")
+        self.h1fw = X.h1_carrier("FW", "fw-a", self.fwid, self.e, FENCE if fw_as_of == "default" else fw_as_of); self.h1ml = X.h1_carrier("ML", "ml-a", self.mlid, self.e, FENCE if ml_as_of == "default" else 60, authority_class=cls if cls in ("ML_FW_AUGMENTED", "ML_STANDALONE") else "ML_FW_AUGMENTED")
         if cls not in ("ML_FW_AUGMENTED", "ML_STANDALONE"): self.h1ml["GENERATION_AUTHORITY_CLASS"] = cls
         if ml_as_of != "default": self.h1ml["ELIGIBILITY_AS_OF_T"] = ml_as_of      # R88: a distinct, explicitly typed forecast time
         w.h1 = {}
@@ -35,7 +35,7 @@ class Conn:
         self.fwb = self.gw.outcome("fw-a", "FW"); self.fwident = self.gw.final_store.identity_of("FW", "fw-a"); self.store = InMemoryObjectStore()
     def result(self, **k):
         ob = k.pop("output_bytes", b"r87-output"); d = dict(fw_request_id="fw-a", return_id="ret-r87", ml_manifest_id="ml", model_id="MODEL-A", generation_id="GEN-A", output_hash=hashlib.sha256(ob).hexdigest(), output_bytes=ob, lineage_ref=self.ref, uncertainty_ref=self.ref, ood_ref=self.ref,
-            dependency_interval_ref=self.ref, generation_identity_ref=self.ref, research_exposure_ref=self.ref, support_ref=self.ref, upstream_feature_ref=X.derive_feature_ref(self.fwb), window_ref=X.derive_window_ref(self.fwident, self.fwb), eligible_from=self.fwb.entry.event_time + 1)
+            dependency_interval_ref=self.ref, generation_identity_ref=self.ref, research_exposure_ref=self.ref, support_ref=self.ref, upstream_feature_ref=X.derive_feature_ref(self.fwb), window_ref=X.derive_window_ref(self.fwident, self.fwb), eligible_from=self.fwb.entry.event_time + 1, forecast_time=self.h1ml["ELIGIBILITY_AS_OF_T"] if type(self.h1ml["ELIGIBILITY_AS_OF_T"]) is int else FENCE)
         d.update(k); return X.PredictiveResult(**d)
     def issue(self, **k): return X.SimPredictiveIssuer(self.store).issue(self.result(**k), rebind=self.aug.gateway_rebind, fw_binding=self.fwb)
     def asof(self): return self.fwb.entry.event_time + 2
