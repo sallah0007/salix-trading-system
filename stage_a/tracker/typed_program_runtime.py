@@ -131,6 +131,13 @@ def _typed_bytes(x):
     if t is dict: items = sorted((_typed_bytes(k), _typed_bytes(v)) for k, v in x.items()); return b"D%d{" % len(items) + b"".join(k + v for k, v in items) + b"}"
     raise TypeError("non-data vector member")
 
+def _impl_fingerprint(f):
+    """R89: a SUPPLIED-ONLY fingerprint of one implementation callback (module, qualified name, code bytes, constants, defaults); it identifies what was RUN, it does not certify it, and a closure's captured state is NOT covered (stated limit)"""
+    c = getattr(f, "__code__", None)
+    if not callable(f): return None
+    try: return __import__("hashlib").sha256(_typed_bytes([getattr(f, "__module__", None) or "", getattr(f, "__qualname__", None) or "", bytes(c.co_code) if c is not None else b"", repr(c.co_consts) if c is not None else "", repr(getattr(f, "__defaults__", None))])).hexdigest()
+    except Exception: return None
+
 def golden_corpus_evidence(vectors, impl_a, impl_b):
     """R81/R82 SEPARATE CANDIDATE EVIDENCE (not the governed certificate, whose bytes and digest are unchanged). The corpus is FROZEN ONCE, before any implementation callback runs; the gate verdict, the identity and every count are computed over that SAME frozen content, so an implementation that mutates the caller's vectors while it runs cannot make the verdict and the identity describe different corpora (R81 defect: verdict over a copy, identity over the later-mutated original). `corpus_identity` is a domain hash of a deterministic TYPE-TAGGED encoding (R81 used repr). An unfreezable corpus keeps the gate's own refusal and has no identity."""
     from ..storage.byte_primitives import domain_hash
@@ -138,6 +145,7 @@ def golden_corpus_evidence(vectors, impl_a, impl_b):
     except (TypeError, RuntimeError): frozen = None
     status, why = golden_vector_gate(vectors if frozen is None else frozen, impl_a, impl_b)
     ev = {"gate_status": status, "gate_reasons": tuple(why), "labels": ("CANDIDATE_EVIDENCE", "NOT_THE_GOVERNED_CERTIFICATE", "NO_ASSURANCE_AWARDED")}
+    ev["run_binding"] = None      # R89: set below only when the corpus and BOTH implementation fingerprints exist; `corpus_identity` alone describes the supplied vectors, NOT what ran against them
     vs = frozen
     if type(vs) not in (list, tuple) or not vs:
         ev.update(corpus_identity=None, vector_count=0, distinct_input_expect_pairs=0, categories_sharing_one_example=()); return ev
@@ -148,4 +156,6 @@ def golden_corpus_evidence(vectors, impl_a, impl_b):
         try: k = _typed_bytes((v["inputs"], v["expect"])); pairs.setdefault(k, set()).add(v["category"]); cats.setdefault(v["category"], set()).add(k)
         except Exception: continue
     shared = tuple(sorted(c for c, ex in cats.items() if all(len(pairs[e]) > 1 for e in ex)))
-    ev.update(corpus_identity=ident, vector_count=len(vs), distinct_input_expect_pairs=len(pairs), categories_sharing_one_example=shared); return ev
+    fa, fb = _impl_fingerprint(impl_a), _impl_fingerprint(impl_b)
+    ev.update(corpus_identity=ident, vector_count=len(vs), distinct_input_expect_pairs=len(pairs), categories_sharing_one_example=shared, impl_fingerprints=(fa, fb), run_binding=None if ident is None or fa is None or fb is None else domain_hash("TRK/GOLDEN_RUN_V1", _typed_bytes([ident, fa, fb, status, tuple(why)])))
+    return ev
