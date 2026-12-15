@@ -95,7 +95,7 @@ class Feed:
         return fid, (RP.ap("CALCULATE", self.cfg["approval_t"], self.cfg["approval_ids"][0], fid, source_view=sv, formula_version=fver), RP.ap("PERSIST_DERIVED", self.cfg["approval_t"], self.cfg["approval_ids"][1], fid, source_view=sv, formula_version=fver))
     def run(self, stages=None):
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
-        w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); st("planned")
+        w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._admit_p4(); st("admitted%d" % i); d = r.derive(fence); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
@@ -151,12 +151,18 @@ class Feed:
     def _gate(self, name):
         ev, problems = self.w.auth.effect_state()
         if problems: raise Refusal(name, code=problems[0])
-        return ev
+        self._moved(name, ev); return ev
+    def _moved(self, name, ev):
+        """R89: the authority epoch must be the one this run last observed: a revoke-then-restore between two effects (ABA) leaves the CURRENT state clean but is a different epoch, so it is held (fresh evidence is required to continue; a restored approval is never silently current)"""
+        seen = getattr(self, "_ev_seen", None)
+        if seen is not None and ev != seen: raise Refusal(name, code="SIM_EFFECT_AUTHORITY_MOVED_SINCE_LAST_CHECK_HELD")
+        self._ev_seen = ev
     def _effect(self, name, fn):
         """R88: a NEW external effect (recording, issuance) runs under the route's serialization with the JOINT authority state (program, ceiling, rights) checked at the effect instant and again after it; a move between the two (ABA included: the epoch is non-repeating) is a typed hold. The pure read never calls this."""
         with self.r.chain.hold():
             ev, problems = self.w.auth.effect_state()
             if problems: raise Refusal(name, code=problems[0])
+            self._moved(name, ev)
             out = fn()
             if self.w.auth.evidence() != ev: raise Refusal(name, code="SIM_EFFECT_AUTHORITY_MOVED_DURING_EFFECT_HELD")
             return out
@@ -255,7 +261,7 @@ class Feed:
         f.r = n.make("B", ledger_store=f.ledger_store); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
-        AU.require_current(self.w.auth.evidence(), current_authority)
+        AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
         w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0}
         if plan is None: raise Refusal(self.op, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
         pre = self.read()
