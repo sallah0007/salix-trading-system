@@ -11,7 +11,9 @@ def code(fn):
 class Namespaces(unittest.TestCase):
     def test_1_two_operations_in_two_worlds_have_disjoint_audit_and_issuance_namespaces_and_the_same_content_addressed_derived_key(self):
         a, b = done(), done(B2); ia, ib = a.images(), b.images()
-        for role in ("audit", "issuer"): self.assertEqual(set(ia[role]) & set(ib[role]), set(), role)
+        dec = lambda i: {k for k in i["audit"] if k.startswith("sim-recording/decision/")}      # R93: the output-key decision is addressed by the LOGICAL output key, exactly like the derived key, so it is shared by design (a different value for the same key is a conflict)
+        self.assertEqual(dec(ia), dec(ib)); self.assertEqual(len(dec(ia)), 1)
+        for role in ("audit", "issuer"): self.assertEqual((set(ia[role]) - dec(ia)) & (set(ib[role]) - dec(ib)), set(), role)
         self.assertEqual(set(ia["derived"]), set(ib["derived"])); self.assertNotEqual(set(ia["ledger"]) - set(ib["ledger"]), set())      # plan + op keys are per operation
         self.assertEqual((a.read()["status"], b.read()["status"]), ("COMPLETE_VERIFIED", "COMPLETE_VERIFIED"))
     def test_2_two_operations_in_one_ledger_are_an_ambiguity_hold_never_a_guess(self):
