@@ -13,6 +13,12 @@ LIT2 = [("two_minus_one", "signed_zero", ("SUBTRACT", 2.0, 1.0), H("3ff000000000
         ("three_sub_half", "subnormal", ("MULTIPLY", 3 * MINSUB, 0.5), H("0000000000000002")),
         ("inf_plus_one", "domain_failure", ("ADD", math.inf, 1.0), ("REFUSE", "NON_FINITE_INPUT")),
         ("neg1_minus_neg1", "signed_zero", ("SUBTRACT", -1.0, -1.0), H("0000000000000000"))]
+# R88 (supplied by the Manager, independent literal expectations): four more cases on DIVIDE_GUARDED / SUBTRACT
+LIT3 = [("div_min_normal_half", "subnormal", ("DIVIDE_GUARDED", 2.0 ** -1022, 2.0), H("0008000000000000")),
+        ("div_neg_min_sub_half", "signed_zero", ("DIVIDE_GUARDED", -(2.0 ** -1074), 2.0), H("0000000000000000")),
+        ("sub_max_minus_neg_max", "overflow", ("SUBTRACT", MAXF, -MAXF), ("REFUSE", "NON_FINITE_RESULT")),
+        ("sub_one_minus_inf", "domain_failure", ("SUBTRACT", 1.0, math.inf), ("REFUSE", "NON_FINITE_INPUT"))]
+def corpus24(): return corpus20() + [dict(id=i, category=c, inputs=inp, expect=e) for i, c, inp, e in LIT3]
 def corpus20(): return X5.corpus14() + [dict(id=i, category=c, inputs=inp, expect=e) for i, c, inp, e in LIT2]
 KILL2 = {"reverse_sub": "two_minus_one", "abs_divisor": "one_over_neg_two", "div_inf": "max_over_half", "round_down": "three_sub_half", "accept_inf": "inf_plus_one", "neg_zero_sub": "neg1_minus_neg1"}
 def mutate2(name, base, inp):
