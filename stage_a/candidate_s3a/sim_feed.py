@@ -407,6 +407,10 @@ class Feed:
                     if not plan["progress"][stage]: out["missing"].append("progress:" + stage)      # R90: the stores may be complete while the plan flag lags (a cut before the flag): that is INCOMPLETE with this exact name, never COMPLETE_VERIFIED
                 for a in plan["identities"].get("audit", []) if plan["identities"].get("recording") else []:
                     if self.audit_store.get(REC.SimRecorder._akey(a)) is None: out["missing"].append("recording_audit:" + str(a))      # R90: the FULL audit claim set
+            if plan is not None and plan["identities"].get("recording"):      # R90: a FOREIGN record in a witnessed role is a typed problem (one operation per world; the set of audit claims is exactly the plan's)
+                want = {REC.SimRecorder._akey(a_) for a_ in plan["identities"].get("audit", [])}; extra = sorted(set(self.audit_store._d) - want)
+                if extra: out["problems"].append("SIM_FEED_CROSS_STORE_FOREIGN_AUDIT_RECORD:%d" % len(extra))
+            if sum(1 for k_ in self.issuer_store._d if k_.startswith("SIMULATION/predictive/")) > 1: out["problems"].append("SIM_FEED_CROSS_STORE_FOREIGN_ISSUANCE_RECORD")
             got = FM.SimPredictiveIssuer(self.issuer_store).lookup("fw-a", self.ret); f["issuance"] = None if got is None else got.issuance_id
             if got is None: out["missing"].append("issuance")
             f["authority"] = {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}
