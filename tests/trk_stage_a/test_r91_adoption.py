@@ -12,7 +12,10 @@ def act_raise(f, c, st): raise ZeroDivisionError("supplier down")
 def _kcalls():
     f, c = world(False); n = {"n": 0}; rb = RB()
     def r(*a): n["n"] += 1; return rb(*a)
-    go(c, readback=r); return n["n"] - 1      # staging calls = total - the one adoption-round call
+    seen = {}; saved = dict(M.HOOKS); M.HOOKS["before_adopt"] = lambda: seen.__setitem__("n", n["n"])      # R97 (2026-12-16, edited openly): the pre-commit effect-instant re-read (item 9) adds callback rounds AFTER the adoption round, so the staging count is the number of calls made BEFORE the adoption section, measured at the hook, not total-1
+    try: go(c, readback=r)
+    finally: M.HOOKS.clear(); M.HOOKS.update(saved)
+    return seen["n"]      # staging calls = the calls made before the adoption-round call
 KCALLS = _kcalls()
 def run(act, via, learned=False):
     f, c = world(learned); st = {"v": PAIR}; b = snap(f); rb = RB()
