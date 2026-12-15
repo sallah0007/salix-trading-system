@@ -79,6 +79,11 @@ class SimRecorder:
         if not won:
             if cur is None: raise Refusal(aid, code="SIM_RECORDING_STORE_WRITE_FAILED_HELD")
             _need(cur[0] == dg.encode("ascii"), aid, "SIM_RECORDING_APPROVAL_ID_REUSED")
+    def _claim_all(self, pairs):
+        """R89: EVERY applicable authorisation of ONE effect is claimed once. (1) the ids must be pairwise DISTINCT (one id never serves two roles of an effect); (2) ALL are peeked first, so a conflict claims NOTHING; (3) then each is claimed (an interrupted sequence is completed by the exact retry, because a claim of the same digest is idempotent). pairs: [(approval_id, content)]"""
+        ids = [i for i, _ in pairs]; _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
+        for i, c in pairs: self._peek(i, c)
+        for i, c in pairs: self._claim(i, c)
     def _once(self, a, content, run):
         self._claim(a.approval_id, content)
         got = self.audit.get(a.approval_id)
@@ -90,11 +95,13 @@ class SimRecorder:
         p = self._common(ref, version, inst, tf, original_t, wall); _need(type(bar) is str and bar, "bar", "SIM_RECORDING_ARGUMENTS_MALFORMED"); a = None
         if p.mode == "ON_DEMAND" or original_t not in p.times:
             a = self._approval(approvals, "ON_DEMAND", p, inst, tf, original_t); _need(a is not None, str(original_t), "SIM_RECORDING_ON_DEMAND_APPROVAL_REQUIRED" if p.mode == "ON_DEMAND" else "SIM_RECORDING_NOT_A_SCHEDULED_TIME")
-        if original_t in p.paused:
-            ov = self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t); _need(ov is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD"); a = a or ov
+        ov = None
+        if original_t in p.paused: ov = self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t); _need(ov is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
         content = ("RAW", ref, version, inst, tf, bar, original_t, wall)
-        if a is None: return self._admit(inst, tf, bar, wall)                                                          # a scheduled, unpaused bar: the Core's own idempotency governs repeats
-        return self._once(a, content, lambda: self._admit(inst, tf, bar, wall))
+        pairs = ([(a.approval_id, content)] if a is not None else []) + ([(ov.approval_id, ("PAUSE_OVERRIDE", ref, version, inst, tf, original_t, "RAW", bar))] if ov is not None else [])
+        if a is None:
+            self._claim_all(pairs); return self._admit(inst, tf, bar, wall)                                          # a scheduled bar: the Core's own idempotency governs repeats (a pause override, if any, is claimed once first)
+        self._claim_all(pairs); return self._once(a, content, lambda: self._admit(inst, tf, bar, wall))
     def backfill(self, ref, version, inst, tf, bar, original_t, wall, approval):
         """audited backfill: a typed BACKFILL approval; availability is the WALL time of the write (no backdating); rights at BOTH times"""
         p = self._common(ref, version, inst, tf, original_t, wall); a = self._approval((approval,), "BACKFILL", p, inst, tf, original_t, bar); _need(a is not None, "backfill", "SIM_BACKFILL_NOT_AUTHORIZED")
@@ -109,15 +116,22 @@ class SimRecorder:
         value = self._value(value)
         ca = self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, **kw); _need(ca is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         pa = self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, formula, **kw); _need(pa is not None, formula, "SIM_RECORDING_PERSIST_NOT_APPROVED")
-        if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
+        ov = None
+        if original_t in p.paused: ov = self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t); _need(ov is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
         key = (inst, tf, formula, original_t); content = ("DERIVED", ref, version, inst, tf, formula, formula_version, source_view, original_t, wall, struct.pack(">d", float(value)).hex())
         self._peek(pa.approval_id, content)                                                                           # an id already used for OTHER content is REUSED (before any conflict question)
+        ovp = [(ov.approval_id, ("PAUSE_OVERRIDE", ref, version, inst, tf, original_t, "DERIVED", formula))] if ov is not None else []
+        _need(len({pa.approval_id, ca.approval_id} | {i for i, _ in ovp}) == 2 + len(ovp), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
+        for i, c in ovp: self._peek(i, c)
         old = self._get_derived(key)
         grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)      # the CALCULATE id is bound to its GRANT (a period grant legitimately serves many times)
         if old is not None:
             _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD")                                    # a different value at the key: the original stands
-            self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant); return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
-        self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant)      # R86: claims FIRST (atomic), derived write second: a loser leaves nothing
+            self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant)
+            for i, c in ovp: self._claim(i, c)
+            return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
+        self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant)
+        for i, c in ovp: self._claim(i, c)      # R89: the pause override is claimed once, bound to its purpose and subject      # R86: claims FIRST (atomic), derived write second: a loser leaves nothing
         def run():
             res = self._persist(key, value, wall, content)                                   # DURABLE FIRST; the local cache is published only after durable success, always with the DURABLE winner's result
             self.derived[key] = res; self._contents[key] = content; return res
