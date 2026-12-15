@@ -1,0 +1,49 @@
+"""R98 item 8 (OPT-IN SIMULATION; imports no test; no protocol, certificate, cert_hash or production gate change; CODER_AUTHORED; NOT a Tracker readiness claim; D4 and Parent independent assurance stay the Manager's).
+WHY. The verifier's edge probe contains negatives; for a program like plain `sqrt(close)` the FIRST domain failure (probe index 4) is an admissible, identically recorded refusal and it HIDES any earlier successful-value error (R98 reproduction: a one-ULP sqrt error in the producer, in the verifier, or in both is accepted). The refusal evidence is KEPT as refusal-only evidence.
+WHAT THIS ADDS. A SEPARATE check of the SUCCESSFUL VALUES of the SAME program over the longest successful PREFIX of a supplied series, on every producer path (batch, lazy, incremental, retry-safe incremental), against the verifier's independent reference (`independent_traversal.reference_evaluate`, which uses the integer-only `independent_sqrt`), byte for byte (so +0/-0 and one ULP differ).
+It is FAIL-CLOSED: no successful prefix, an opcode the reference does not know, or any path mismatch is a HOLD, never a pass. LIMIT (named): the reference is an independent RE-IMPLEMENTATION, not a governed general positive oracle; `GOVERNED_GENERAL_POSITIVE_ORACLE` is False and the status says BOUNDED_SIM."""
+import copy, struct
+from ..composer.expression import evaluator as EV
+from ..composer.expression.manifest import Manifest
+from ..tracker.materialization.stateful_materializer import IncrementalEvaluator
+from ..tracker.verification import independent_traversal as IT
+from ..tracker.verification.independent_encoding import enc_bytes, parse
+from .sim_incremental import RetrySafeIncremental
+
+GOVERNED_GENERAL_POSITIVE_ORACLE = False
+VERIFIED = "NUMERIC_VERIFIED_SIM_BOUNDED"; MISMATCH = "NUMERIC_MISMATCH_HELD"; NO_ORACLE = "NO_POSITIVE_ORACLE_HELD"
+PATHS = ("batch", "lazy", "incremental", "retry")
+B = lambda x: None if x is None else struct.pack(">d", x)
+
+def reference_prefix(mf, series):
+    """-> (expected values over the longest successful prefix, number of successful rows, first failure (index, class) or None). Pure; evaluates the SAME manifest with the independent reference."""
+    M = Manifest.from_dict(copy.deepcopy(mf)); p = parse(enc_bytes(M.data)); names = list(series); n = len(series[names[0]]); good = []; fail = None
+    if any(len(series[k]) != n for k in names): raise ValueError("series lengths differ")
+    for k in range(1, n + 1):
+        try: good = IT.reference_evaluate(p, {nm: list(series[nm][:k]) for nm in names})
+        except IT.RefEvalError as e: fail = (k - 1, str(e)); break
+    return good, len(good), fail
+def _paths(mf, series, k):
+    M = Manifest.from_dict(copy.deepcopy(mf)); pre = {nm: list(v[:k]) for nm, v in series.items()}; names = list(series)
+    out = {"batch": EV.evaluate(M, pre), "lazy": EV.evaluate_lazy(M, pre, k)}
+    inc = IncrementalEvaluator(M); out["incremental"] = [inc.push({nm: series[nm][i] for nm in names}) for i in range(k)]
+    r = RetrySafeIncremental(M); got = []
+    for i in range(k):      # the retry path: a poisoned push (a non-finite row the evaluator refuses) between good rows must not change any later value
+        if i == k // 2 and k > 1:
+            try: r.push({nm: float("nan") for nm in names})
+            except Exception: pass
+        got.append(r.push({nm: series[nm][i] for nm in names}))
+    out["retry"] = got
+    return out
+def check(mf, series, paths=PATHS):
+    """-> {"status", "prefix", "refusal_only", "paths": {path: None | (index, got, expected)}}. Fail-closed."""
+    try: want, k, fail = reference_prefix(mf, series)
+    except Exception as e: return {"status": NO_ORACLE, "prefix": 0, "refusal_only": None, "paths": {}, "why": "reference: " + type(e).__name__}
+    if k == 0: return {"status": NO_ORACLE, "prefix": 0, "refusal_only": fail, "paths": {}, "why": "no successful prefix to compare"}
+    res = {}
+    try: got = _paths(mf, series, k)
+    except Exception as e: return {"status": MISMATCH, "prefix": k, "refusal_only": fail, "paths": {}, "why": "producer raised on the successful prefix: " + type(e).__name__}
+    for p in paths:
+        g = got[p]; bad = next((i for i in range(k) if B(g[i]) != B(want[i])), None) if len(g) == k else -1
+        res[p] = None if bad is None else (bad, None if bad < 0 else g[bad], None if bad < 0 else want[bad])
+    return {"status": VERIFIED if all(v is None for v in res.values()) else MISMATCH, "prefix": k, "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}
