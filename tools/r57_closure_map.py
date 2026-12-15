@@ -461,6 +461,10 @@ EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r94_provider.py
 EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r94_recording.py", "tests/trk_stage_a/test_r94_feed_decision.py"])
 EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r94_standalone.py")
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r94_discrimination.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r95_isolation.py", "tests/trk_stage_a/test_r95_ancestry.py", "tests/trk_stage_a/test_r95_mlfeed.py"])
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r95_provider.py")
+EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r95_decision.py", "tests/trk_stage_a/test_r95_recording_processes.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r95_s1.py")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
