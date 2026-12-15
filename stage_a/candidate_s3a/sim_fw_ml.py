@@ -160,11 +160,21 @@ class SimAugmentedAdapter:
         if fw_b.entry.available_asof > ft: raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_NOT_AVAILABLE_AT_THE_ML_FORECAST_TIME_HELD")
         if r.eligible_from > ft: raise Refusal(ret.return_id, code="SIM_AUG_PREDICTIVE_AFTER_THE_ML_FORECAST_TIME_HELD")
         return AugmentedEvidence(manifest_id, ret.return_id, ret.fw_request_id, r.model_id, r.generation_id, r.output_hash, cur.lane, got.issuance_id)
-    def upstream_relation(self, manifest_id, aug, readback, *, as_of=None):
-        """the `upstream_forecast_relation` for `MLConsumerPath.consume`: the supplied RECORD readback stays the caller's, the EXPECTED pair is the PERSISTED issuance's (never supplied)"""
+    def upstream_relation(self, manifest_id, aug, readback, *, as_of=None, accepted_upstream=None):
+        """the `upstream_forecast_relation` for `MLConsumerPath.consume`: the supplied RECORD readback stays the caller's, the EXPECTED pair is the PERSISTED issuance's (never supplied).
+        R90: with `accepted_upstream` (a zero-argument callable that reads the STORED accepted construction basis, e.g. `upstream_basis.expected_upstream_from_retained`) the expected value is an effect-time callback: it re-resolves the persisted issuance, reads the accepted basis, and REFUSES (the consumer reports `EXPECTED_BASIS_UNAVAILABLE`, zero effects) unless the accepted basis equals the issued exact pair. The accepted basis is never copied from the answer under test; a loss, substitution or mutation between construction and the callback is re-read. Without it the legacy relation is returned and is LABELLED `accepted_basis_bound=False` (default behaviour preserved; never strict evidence)"""
         ev = self.resolve(manifest_id, aug, as_of=as_of)
         if not callable(readback): raise Refusal("readback", code="SIM_AUG_RELATION_READBACK_MISSING_HELD")
-        return dict(readback=readback, expected_upstream=(ev.model_id, ev.generation_id))
+        if accepted_upstream is None: return dict(readback=readback, expected_upstream=(ev.model_id, ev.generation_id), accepted_basis_bound=False)
+        if not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_AUG_ACCEPTED_BASIS_PORT_MALFORMED_HELD")
+        def expected():
+            now = self.resolve(manifest_id, aug, as_of=as_of); issued = (now.model_id, now.generation_id)      # re-resolved at the effect instant: a changed or withdrawn issuance refuses here
+            if issued != (ev.model_id, ev.generation_id) or now.issuance_id != ev.issuance_id: raise Refusal(manifest_id, code="SIM_AUG_ISSUANCE_CHANGED_SINCE_RELATION_HELD")
+            acc = accepted_upstream()
+            if not (isinstance(acc, tuple) and len(acc) == 2 and all(type(x) is str and x for x in acc)): raise Refusal(manifest_id, code="SIM_AUG_ACCEPTED_BASIS_UNKNOWN_HELD")
+            if acc != issued: raise Refusal(manifest_id, code="SIM_AUG_ACCEPTED_BASIS_DIFFERS_FROM_ISSUED_HELD")
+            return issued
+        return dict(readback=readback, expected_upstream=expected, accepted_basis_bound=True)
 
 
 def h1_carrier(kind, request_id, identity, entry, fence, *, authority_class=None, resolved_at=0):

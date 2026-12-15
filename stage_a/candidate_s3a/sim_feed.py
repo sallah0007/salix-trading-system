@@ -27,7 +27,7 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
-DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": []}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
 def check_steps(steps):
     """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
     import math
@@ -54,6 +54,7 @@ def check_cfg(cfg):
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
     if not ok: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+    if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     req, ex = out["required"], out["extras"]
     if not (type(req) in (list, tuple) and all(x == "H4" for x in req) and len(set(req)) == len(req)): raise Refusal("required", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # unknown requirement kinds are held, never ignored
     if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and e[4] >= 0 and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
@@ -102,7 +103,13 @@ class Feed:
     def new(cls, steps=STEPS, config=None):
         f = cls(steps, config); w = f.w = A.RouteWorld(); w.setUp(); f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (InMemoryObjectStore() for _ in range(5))
         w.auth = AU.DurableAuthority.bootstrap(f.authority_store, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port      # R87: the authority is the DURABLE source (its own role), never a re-minted in-memory object
-        f.r = w.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f.rec = f._recorder(); return f
+        f.r = w.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(w); f.rec = f._recorder(); return f
+    def _set_h1(self, w):
+        """R90: when the pinned config names a generation authority class, BOTH legs carry H1 carriers built from the ACTUAL request ids, the window identities (`sim_assembly.window_identities`, one definition) and the entry, at the assembly's window fence; absent: the former call exactly"""
+        cls = self.cfg["fw_ml"]
+        if cls is None: return
+        fwid, mlid = A.window_identities("a"); e = w.o["B"][4]
+        w.h1 = {"FW": FM.h1_carrier("FW", "fw-a", fwid, e, A.FENCE), "ML": FM.h1_carrier("ML", "ml-a", mlid, e, A.FENCE, authority_class=cls)}
     def _recorder(self): return REC.SimRecorder(_refuse_admit, {RP.POL.ref: RP.POL}, lambda i, tf, t, th=self.cfg["rights_through"]: t <= th, derived_store=self.derived_store, audit_store=self.audit_store)
     def _selected(self, d, bar, av):
         """R89: the member the derivation actually SELECTED must be the planned step's bar and availability; a quarantined (conflicting) later bar makes the Core fall back to an OLDER eligible bar, which must be a typed hold BEFORE any consumer effect, never an issued result that only a later read finds inconsistent"""
@@ -306,7 +313,7 @@ class Feed:
             except (ValueError, KeyError, TypeError) as e: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD") from e
             f.op, f.ret, f.plan_key = f.cfg["op"], f.cfg["ret"], keys[0]
             if keys[0] != "sim-feed/plan/" + f.op: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD")
-        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
+        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
         AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority

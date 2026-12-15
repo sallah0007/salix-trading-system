@@ -66,7 +66,10 @@ class Assembly:
         return c, out
 
 REG = lambda: TF.TimeframeRegistry([("H4", "H1"), ("H1", "M15"), ("M15", None)])
-FENCE, S, LAG, FIRST, OBS, NOW = 60, 2, 1, 54, 62, 20          # the R80 SYNTHETIC strict-settlement control values (not official)
+FENCE, S, LAG, FIRST, OBS, NOW = 60, 2, 1, 54, 62, 20
+def window_identities(n="a"):
+    """R90: the FW and ML window identities of operation suffix `n`, defined ONCE (the deliver calls below use the same construction)"""
+    return FI("FW", "M-" + n, "XAUUSD", "W" + n), FI("ML", "D-" + n, "XAUUSD", "W" + n)          # the R80 SYNTHETIC strict-settlement control values (not official)
 def payload(x, y=3.0, tag=""): return ("x=%r;y=%r;%s" % (x, y, tag)).encode()
 def decoder(b, f):
     """SYNTHETIC explicit decoder port (SIM_PAYLOAD_V0 ascii `x=<float>;y=<float>;<tag>`): NOT an adopted wire format"""
