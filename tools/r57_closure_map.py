@@ -451,7 +451,7 @@ EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r92_recording.
 EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r92_provider.py", "tests/trk_stage_a/test_r92_eight.py", "tests/trk_stage_a/test_r92_ancestry.py", "tests/trk_stage_a/test_r92_persistence_map.py"])
 EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r92_c1.py")
 EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r92_arithmetic.py")
-EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r93_recording_processes.py", "tests/trk_stage_a/r93_proc.py"])
+EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r93_recording_processes.py"])
 EXTRA_PATHS.setdefault("B01", []).append("tests/trk_stage_a/test_r93_authority.py")
 EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r93_standalone.py")
 EXTRA_PATHS.setdefault("B16", []).extend(["tests/trk_stage_a/test_r93_c1.py", "tests/trk_stage_a/test_r93_incremental.py"])
