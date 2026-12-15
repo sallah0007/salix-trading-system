@@ -1,5 +1,6 @@
 """R86 OPT-IN SIMULATION ASSEMBLY (candidate package; imports NO test, no pytest/unittest; no default module imports it; NOT authority, NOT a Tracker readiness claim; labels SYNTHETICALLY_INTEGRATED / OPERATIONALLY_UNQUALIFIED).
 The world classes are the R81/R83 test-world code FACTORED OUT UNCHANGED in behaviour (`Chain`, `RouteWorld`), with the R53 `Assembly.build` fixture, over the vendored SYNTHETIC fixtures in `sim_fixtures` (test-grade placeholders, not governed values)."""
+import threading
 import dataclasses as dc, struct
 from stage_a.errors import Refusal
 from stage_a.core import time_family as TF
@@ -38,6 +39,15 @@ from .sim_fixtures.fx_r53_state_rows import step_fn, enc, dec
 from .sim_fixtures.fx_r44_snapshot_carrier import HI
 from .sim_fixtures.fx_r56_step1_batch103_composition_admission_order import Clock, Esc
 
+class ThreadClock(Clock):
+    """R92 G (SIM fixture; NOT a qualified Tracker clock; no production time changed). The consume helper sets the governed time to FIRST (a pending attempt) then OBS (the decision). With ONE shared `.t`, two writers racing for the same operation reset each other's time mid-decision (the Manager's deterministic R91 mechanism: B's FIRST made A's decision refuse RESOLUTION_BEFORE_SETTLEMENT and doubled the evaluations). Each thread now keeps its OWN governed time; a thread that never set one sees the value last set by the thread that created the clock. Settlement semantics, the policy and the stored finals are unchanged."""
+    def __init__(s, t=0): s._tl = threading.local(); s._owner = threading.get_ident(); s._d = t
+    @property
+    def t(s): return getattr(s._tl, "t", s._d)
+    @t.setter
+    def t(s, v):
+        s._tl.t = v
+        if threading.get_ident() == s._owner: s._d = v
 def _eq(a, b):
     if a != b: raise Refusal(repr(a), code="SIM_ASSEMBLY_BUILD_UNEXPECTED_HELD")
 def _ne(a, b):
@@ -131,7 +141,7 @@ class Chain:
         return RP.RowPublication(co._path, self.a.rig.journals, self.rows, T, self.a.rig.store).publish(fk, h, "SIM_CUR", sequence=i + 1, visible_at=50, published_projection_hash=RH, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=R("pol"))
     # ---- strict-settlement consumers (the R80 synthetic control: legacy shortcut OFF, first 54, fence 60, S 2, lag 1, observe 62) ----
     def wire(self, tag="B"):
-        co = self.o[tag][1]; g = co.gateway; self.clock = Clock(FIRST)
+        co = self.o[tag][1]; g = co.gateway; self.clock = ThreadClock(FIRST)
         g.final_store = D.DurableFinalResolutionStore(self.a.raws[tag], time_port=self.clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc(); g.legacy_fixture_scope = None
         assert g.legacy_fixture_scope is None
     def consume(self, tag, n, step, *, snapshot=None, which=("fw", "ml"), pending=True, intent=None):

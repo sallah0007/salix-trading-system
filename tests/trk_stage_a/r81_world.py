@@ -21,6 +21,7 @@ from .test_r53_row_acceptance import T, FX, CP, Time, kw as rkw, SCHEMA, enc, de
 from .test_r24_core import facts
 from .test_r44_snapshot_carrier import HI
 from .test_r56_step1_batch103_composition_admission_order import Clock, Esc
+from stage_a.candidate_s3a.sim_assembly import ThreadClock
 
 REG = lambda: TF.TimeframeRegistry([("H4", "H1"), ("H1", "M15"), ("M15", None)])
 FENCE, S, LAG, FIRST, OBS, NOW = 60, 2, 1, 54, 62, 20          # the R80 SYNTHETIC strict-settlement control values (not official)
@@ -79,7 +80,7 @@ class Chain(RR.RowRoute):
         return RP.RowPublication(co._path, self.a.rig.journals, self.rows, T, self.a.rig.store).publish(fk, h, "SIM_CUR", sequence=i + 1, visible_at=50, published_projection_hash=RH, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=R("pol"))
     # ---- strict-settlement consumers (the R80 synthetic control: legacy shortcut OFF, first 54, fence 60, S 2, lag 1, observe 62) ----
     def wire(self, tag="B"):
-        co = self.o[tag][1]; g = co.gateway; self.clock = Clock(FIRST)
+        co = self.o[tag][1]; g = co.gateway; self.clock = ThreadClock(FIRST)
         g.final_store = D.DurableFinalResolutionStore(self.a.raws[tag], time_port=self.clock); g.set_settlement_authority(G.SettlementPolicy(S, LAG)); g.health_escalation = Esc(); g.legacy_fixture_scope = None
         assert g.legacy_fixture_scope is None
     def consume(self, tag, n, step, *, snapshot=None, which=("fw", "ml"), pending=True, intent=None):
