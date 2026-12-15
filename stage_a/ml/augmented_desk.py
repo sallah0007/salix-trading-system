@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from ..errors import Refusal
 from ..gateway.exact_content import exact_equal
 from ..schema.encoding import Ref
-from ..fw.return_lineage import check_fw_return_classes, check_ml_input_origin
 from . import receiver as R
 
 
@@ -35,6 +34,7 @@ class AugmentedDesk:
         self._g, self._graph, self._od, self._ret, self._lin, self._done = gateway, graph, outcome_desk, {}, {}, {}
     def record_fw_return(self, ret):
         if not isinstance(ret, FWReturnRecord): raise Refusal(type(ret).__name__, code="FW_RETURN_RECORD_MALFORMED")
+        from ..fw.return_lineage import check_fw_return_classes      # R95: FW-only helper, imported only on the actual FW-return branch
         check_fw_return_classes(ret.classes)
         if self._od is None: raise Refusal(ret.return_id, code="FW_RESULT_SOURCE_HELD")                                  # no owning FW outcome desk: an issued FW result cannot be established
         from ..fw.outcome_desk import OutcomeReturn
@@ -54,6 +54,7 @@ class AugmentedDesk:
         if self._lin.get(ret.lineage_ref, ret.return_id) != ret.return_id: raise Refusal(ret.return_id, code="FW_RETURN_LINEAGE_ALREADY_RETURNED_BY_ANOTHER")
         self._ret[ret.return_id] = ret; self._lin[ret.lineage_ref] = ret.return_id; return ret
     def rebind(self, m, aug, target, *, return_id, fw_derived_predictive=True):
+        from ..fw.return_lineage import check_ml_input_origin      # R95: FW-only helper, imported only on the augmented branch
         check_ml_input_origin(fw_derived_predictive, aug)                           # FW-derived predictive input with no lineage+rebind refuses before anything else
         ret = self._ret.get(return_id)
         if ret is None: raise Refusal(str(return_id), code="FW_RETURN_UNKNOWN")

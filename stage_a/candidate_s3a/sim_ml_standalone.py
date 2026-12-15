@@ -1,20 +1,20 @@
 """R93 P6 OPT-IN SIM (isolated candidate package; imports NO test; no default module imports it; NOT authority; NOT a readiness claim; SYNTHETICALLY_INTEGRATED / OPERATIONALLY_UNQUALIFIED; every input is SYNTHETIC).
 A SEPARATE real standalone route: ML_STANDALONE consumed through the REAL `MLConsumerPath.consume` over an ML-ONLY world. It is NOT a relaxation of the augmented guard (`sim_fw_ml.SimAugmentedAdapter.resolve` still holds ML_STANDALONE: SIM_AUG_GENERATION_CLASS_NOT_AUGMENTED_HELD) and it never touches the FW desk, the augmented adapter, the predictive issuer or an FW outcome.
-  - The world is built with FW services UNAVAILABLE BEFORE INITIALISATION: `fw_poisoned()` makes every FW-side class of this repository raise if it is constructed or called while the world is built, routed and consumed, and the Gateway final store is asserted to hold NO FW identity.
+  - R95: the world is built from NEUTRAL modules only. No FW package is imported or substituted at runtime (the R93 process-wide `fw_poisoned()` substitution was REMOVED: it leaked into concurrent users of the same interpreter). Isolation is proved in separate cold interpreters in which `stage_a.fw` is unimportable BEFORE startup (`tests/trk_stage_a/test_r95_isolation.py`).
   - The route runs `use(kinds=("ML",))`: one ML Gateway final only, no fabricated FW result or desk.
   - The ancestry (a pinned synthetic graph, sim_ancestry) must classify STANDALONE; WITHHELD, augmented or no source is held BEFORE the effect. The graph and its independent Pin are PASSED PER CALL (never an instance field) and are bound, with the pinned H1 and the exact row, into ONE durable request record; a replay re-checks the supplied graph/pin against it (a different pin is held, an omitted source is not a replay).
   - A fresh effect needs CURRENT joint authority under the fence (the same durable authority the Feed uses); an exact replay of the committed record is historical (zero writes, labelled).
 NOT DONE / BARRIERS (named): the Feed's plan, seals, `read()`, `report()` and predictive issuance are FW+ML-bound (a standalone Feed needs a design decision on what its recorded/issued stages are: Manager); there is NO predictive provider here because ML_STANDALONE has no FW predictive readback to read: the strict provider is therefore NOT APPLICABLE and is not counted as connected; no real ancestry resolver, completeness witness or clock domain is appointed (Manager / Parent assurance)."""
-import contextlib, copy, hashlib, json, threading
+import copy, hashlib, json, threading
 from ..errors import Refusal
 from ..gateway.h1_record import TypedH1
-from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF, augmented_desk as AD
-from ..fw import lanes as LN
+from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF
+from ..shared import consumer_lanes as LN
 from ..tracker.health_wiring import make_supplier as HS
 from ..schema.encoding import Ref
 from ..storage.object_store import InMemoryObjectStore
 from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN, sim_authority as AU
-from .sim_fixtures import fx_r50_h1_augmented as A50, fx_r53_row_route_delivery as RD, fx_r81_fw_ml_matrix as MX
+from .sim_fixtures import fx_r53_row_route_delivery as RD, fx_r81_fw_ml_matrix as MX
 from .sim_ml_composition import NONE_, EXCL, SCHEMA as _S
 from .sim_feed import STEPS, SNAP
 
@@ -28,17 +28,6 @@ def _hook(n):
     if h is not None: h()
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
-@contextlib.contextmanager
-def fw_poisoned():
-    """every FW-side class a standalone world must never touch raises FW_SERVICE_UNAVAILABLE_FOR_STANDALONE on construction or use, for the whole `with` block (restored on exit)"""
-    names = [(FM, "SimPredictiveIssuer"), (FM, "SimAugmentedAdapter"), (FM, "SimForecastDecisions"), (AD, "AugmentedDesk"), (A50, "FWML")]
-    saved = []
-    def boom(*a, **k): raise Refusal("FW", code="FW_SERVICE_UNAVAILABLE_FOR_STANDALONE")
-    for mod, n in names:
-        if hasattr(mod, n): saved.append((mod, n, getattr(mod, n))); setattr(mod, n, boom)
-    try: yield
-    finally:
-        for mod, n, v in saved: setattr(mod, n, v)
 class SimMlStandalone:
     def __init__(self, w, r, store, mlid, e):
         self.w, self.r, self.st, self.mlid, self.e = w, r, store, mlid, e; self._lock = threading.RLock(); self._writes = 0
@@ -50,18 +39,17 @@ class SimMlStandalone:
         if not isinstance(self.h1, dict) or self.h1.get("GENERATION_AUTHORITY_CLASS") != "ML_STANDALONE": raise Refusal(REQ_ML, code="SIM_MLSA_PINNED_H1_NOT_ML_STANDALONE_HELD")
     @classmethod
     def new(cls, steps=STEPS, store=None):
-        """ML-only world; FW unavailable BEFORE initialisation (`fw_poisoned` is active while everything is built and routed)"""
-        with fw_poisoned():
-            w = A.RouteWorld(); w.setUp(); astore = InMemoryObjectStore()
-            w.auth = AU.DurableAuthority.bootstrap(astore, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port
-            r = w.make("B", ledger_store=InMemoryObjectStore()); r.chain.required = (); _fw, mlid = A.window_identities("a"); e = w.o["B"][4]
-            w.h1 = {"ML": FM.h1_carrier("ML", "ml-a", mlid, e, A.FENCE, authority_class="ML_STANDALONE")}      # NO "FW" carrier at all
-            out = []
-            for i, (bar, x, y, av, fence) in enumerate(steps):
-                w.admit(bar, x, y, av); d = r.derive(fence); v, _ = r.evaluate(d); h = r.record(i, d, v); r.accept(d, v, h); r.publish(d, v, h); out.append((d, v, h))
-            w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
-            d, v, h = out[1]; sn = MX.snap(w, SNAP); r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation="op-mlsa")
-            s = cls(w, r, store if store is not None else InMemoryObjectStore(), mlid, e); s.astore = astore; return s
+        """ML-only world built from neutral modules only (R95: no FW package is imported or substituted; the cold-interpreter tests block `stage_a.fw` before startup)"""
+        w = A.RouteWorld(); w.setUp(); astore = InMemoryObjectStore()
+        w.auth = AU.DurableAuthority.bootstrap(astore, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port
+        r = w.make("B", ledger_store=InMemoryObjectStore()); r.chain.required = (); _fw, mlid = A.window_identities("a"); e = w.o["B"][4]
+        w.h1 = {"ML": FM.h1_carrier("ML", "ml-a", mlid, e, A.FENCE, authority_class="ML_STANDALONE")}      # NO "FW" carrier at all
+        out = []
+        for i, (bar, x, y, av, fence) in enumerate(steps):
+            w.admit(bar, x, y, av); d = r.derive(fence); v, _ = r.evaluate(d); h = r.record(i, d, v); r.accept(d, v, h); r.publish(d, v, h); out.append((d, v, h))
+        w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
+        d, v, h = out[1]; sn = MX.snap(w, SNAP); r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation="op-mlsa")
+        s = cls(w, r, store if store is not None else InMemoryObjectStore(), mlid, e); s.astore = astore; return s
     # ---- identity / row ----
     def _row_digest(self):
         e = self.entry; b = getattr(e, "published_projection_bits", b"")

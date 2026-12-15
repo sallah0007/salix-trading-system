@@ -11,7 +11,6 @@ from ..gateway import outcome_series as H
 from ..gateway import durable_final_store as DF
 from ..schema.encoding import Ref
 from ..ml.augmented_desk import AugmentedBinding
-from ..fw.outcome_desk import OutcomeReturn
 
 REFS = ("uncertainty_ref", "ood_ref", "dependency_interval_ref", "generation_identity_ref", "research_exposure_ref", "support_ref")
 _STRS = ("fw_request_id", "return_id", "ml_manifest_id", "model_id", "generation_id", "output_hash")
@@ -144,6 +143,7 @@ class SimAugmentedAdapter:
         if h1.get("GENERATION_AUTHORITY_CLASS") != "ML_FW_AUGMENTED": raise Refusal(str(h1.get("GENERATION_AUTHORITY_CLASS")), code="SIM_AUG_GENERATION_CLASS_NOT_AUGMENTED_HELD")
         if (h1.get("CONSUMER_BINDING_ID"), getattr(ident, "manifest_or_dataset_binding_id", None)) != (cur.consumer_binding_id, cur.manifest_or_dataset_binding_id): raise Refusal(manifest_id, code="SIM_AUG_BINDING_IDS_DIFFER_FROM_ISSUED_H1_HELD")
         out = self._od.return_for(ret.fw_request_id)
+        from ..fw.outcome_desk import OutcomeReturn      # R95: FW-only class, imported only where an FW return is checked
         if not isinstance(out, OutcomeReturn): raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_RETURN_NOT_ISSUED_HELD")
         if out.decision.status != H.PASS_STRUCTURAL: raise Refusal(out.decision.status, code="SIM_AUG_FW_STRUCTURAL_OUTCOME_NOT_PASS_HELD")      # WITHHELD / UNDETERMINED_HELD never feed ML
         if not isinstance(self._g.outcome(ret.fw_request_id, "FW"), Binding): raise Refusal(ret.fw_request_id, code="SIM_AUG_FW_TRACKER_DELIVERY_NOT_ISSUED_HELD")   # H3 structure is not Tracker delivery

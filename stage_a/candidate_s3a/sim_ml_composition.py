@@ -9,7 +9,7 @@ import copy, dataclasses, hashlib, json, types
 from ..errors import Refusal
 from ..gateway.h1_record import TypedH1
 from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF, augmented_desk as AD, receiver as R2
-from ..fw import lanes as LN
+from ..shared import consumer_lanes as LN
 from ..tracker.health_wiring import make_supplier as HS
 from ..schema.encoding import Ref
 from . import sim_fw_ml as FM, sim_assembly as A

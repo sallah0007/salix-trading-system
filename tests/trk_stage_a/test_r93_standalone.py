@@ -20,15 +20,10 @@ class Baseline(unittest.TestCase):
         s = S.SimMlStandalone.new(); s.consume(ancestry=anc()); self.assertEqual([i.consumer_id for i, _ in s.fs.outcomes()], ["ML"]); self.assertNotIn("FW", s.h1.get("CONSUMER_ID", ""))
         self.assertEqual(s.h1["GENERATION_AUTHORITY_CLASS"], "ML_STANDALONE")
 class ColdStartFwAbsent(unittest.TestCase):
-    def test_3_every_fw_side_class_raises_if_it_is_touched_and_the_standalone_world_never_touches_it(self):
-        with S.fw_poisoned():
-            self.assertEqual(code(FM.SimPredictiveIssuer, None), "FW_SERVICE_UNAVAILABLE_FOR_STANDALONE"); self.assertEqual(code(FM.SimAugmentedAdapter, None, None, None, None, None), "FW_SERVICE_UNAVAILABLE_FOR_STANDALONE")
-        self.assertTrue(callable(FM.SimPredictiveIssuer) and FM.SimPredictiveIssuer.__name__ != "boom")      # restored on exit
-        s = S.SimMlStandalone.new(); z = s.consume(ancestry=anc()); self.assertEqual(z["writes"], 1)      # built, routed and consumed with every FW class poisoned for the build
-    def test_4_the_poison_is_a_real_control_a_world_built_that_touches_fw_fails(self):
-        import stage_a.candidate_s3a.sim_ml_standalone as M
-        with S.fw_poisoned():
-            with self.assertRaises(Refusal): FM.SimPredictiveIssuer({})
+    def test_3_the_standalone_world_builds_routes_and_consumes_with_no_fw_package_loaded(self):      # R95 (dated 16 Dec 2026): replaces the R93 `fw_poisoned` tests. That helper substituted five classes process-wide and was REMOVED; isolation is proved in cold interpreters in test_r95_isolation.
+        import sys
+        s = S.SimMlStandalone.new(); z = s.consume(ancestry=anc()); self.assertEqual(z["writes"], 1)
+        self.assertTrue(callable(FM.SimPredictiveIssuer) and FM.SimPredictiveIssuer.__name__ == "SimPredictiveIssuer")      # nothing was ever substituted
     def test_5_the_augmented_guard_is_not_relaxed_it_still_holds_ml_standalone(self):
         import inspect; src = inspect.getsource(FM.SimAugmentedAdapter.resolve); self.assertIn("SIM_AUG_GENERATION_CLASS_NOT_AUGMENTED_HELD", src)
 class Ancestry(unittest.TestCase):

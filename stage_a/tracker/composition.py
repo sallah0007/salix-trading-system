@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from typing import Optional
 from ..errors import Refusal
 from ..gateway import contracts as G
-from ..fw import receiver as FWR
 from ..ml import receiver as MLR
 from . import reverification as RV
 from . import stored_values as SV
@@ -465,6 +464,7 @@ class Composition:
                 if use == "BLOCK_PROVEN_DEPENDENCY" or use.startswith("REFUSE_"): raise G.HealthImpactBlocked(use, _imp)      # O-9: a Refusal with the same code; the Gateway judges it at T on the settlement route
             return self._core.gateway_health(fk.key(), fk.feature_version, now, ref, resolved_at, binding=binding, require_ancestry=True)
         d = self.gateway.resolve_window(request_id, identity, entry, instrument_id, timeframe_id, step_index, event_time, G.HealthSupplier(_dependency_work), request_basis=request_basis, data_vintage_mode=data_vintage_mode, intent=intent, **({} if consumer_h1 is None else {"consumer_h1": consumer_h1}))      # R87: optional H1 forwarding (omitted => the call is byte-for-byte the former one); STEP 1 G4: the exact request basis (mode, source/vintage basis, causal policy) and any second mode representation travel to the Gateway decision; the admitted manifest's own requirement is read there
+        from ..fw import receiver as FWR      # R95: FW-only receiver, imported only on the actual FW delivery branch (the ML-only path never reaches it)
         got = FWR.receive_verified(d, entry, instrument_id, timeframe_id, tables, self.gateway)
         if snapshot is not None:                                             # R53: the FW receiver refuses a delivered ROW the Core's resolved per-timeframe composition contradicts (the Gateway's final outcome stays immutable)
             from .row_snapshot import row_snapshot_blockers

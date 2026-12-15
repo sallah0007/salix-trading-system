@@ -8,7 +8,7 @@ from ..errors import Refusal
 from ..gateway.outcome_binding import check_dependency_outcome
 from ..gateway.contracts import Binding, NonDeliveryResolution, AbsenceApplied, DependencyEntry, REQUIRED, OPTIONAL
 from ..schema.encoding import Ref
-from ..fw.lanes import ConsumerManifest, classify, BASELINE
+from ..shared.consumer_lanes import ConsumerManifest, classify, BASELINE
 
 def _pin_reason(v, tables):
     """R56 Root235/239: returns the reason VALUE the row will carry. With supplied tables a REF reason has its byte fields pinned ONCE to plain immutable bytes (a caller-owned bytearray can no longer change the returned row), the pinned value is run through the EXISTING Annex nested-REF encoder (primitive widths: HASH256 32 raw bytes ...) and that encoder's own refusal propagates (e.g. BAD_HASH256). The returned row holds exactly the checked value. No tables -> unchanged, not claimed."""
