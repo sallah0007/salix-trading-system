@@ -469,6 +469,7 @@ def main(argv):
     try: cfd = os.open(os.path.join(out, ".claim"), os.O_CREAT | os.O_EXCL | os.O_WRONLY)      # R89: EXCLUSIVE publication: exactly one process creates the claim; the loser writes NOTHING and gets a typed hold (the check-then-write race of R88 let both succeed and the last writer clobber the first)
     except FileExistsError: print(json.dumps({"resumed": False, "code": "SIM_FEED_OUT_CLAIMED_HELD"})); return 1
     os.write(cfd, ("%d:%s" % (os.getpid(), wit.witness_hash)).encode("ascii")); os.close(cfd)
+    _hook("after_claim")      # R90 test seam: a real crash HERE leaves a partial claim
     nw = f.witness("W-resume-%d-%s" % (gen, wit.witness_hash[:8]), prior=wit, prior_bytes=src_images)      # the NEW generation is witnessed and CHAINED to its source witness
     files = {"images.json": json.dumps(dump_images(f.images())), "witness.json": json.dumps(witness_json(nw)), "expected.json": json.dumps({"namespace": NS, "roles": list(ROLES), "witness_hash": nw.witness_hash, "report": f.report(), "read": rd, "generation": gen, "source_witness_hash": wit.witness_hash, "source_images_sha256": {n: _h(json.dumps(sorted((k, _h(v)) for k, v in im.items())).encode()) for n, im in sorted(src_images.items())}}, indent=1, sort_keys=True)}
     for name in ("images.json", "witness.json", "expected.json"):      # expected.json LAST: its presence is the commit marker; each file lands atomically (tmp + replace), so a crash leaves NO coherent generation
