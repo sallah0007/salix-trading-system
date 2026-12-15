@@ -446,3 +446,8 @@ if __name__ == "__main__":
     print("no holds:", [o["row"] for o in out if not any(o[k] for k in ("hold_source_decision","hold_operational_qualification","hold_manager_act","hold_owner_appointment"))])
     print("unresolved:", {o["row"]: o["unresolved_symbol_files"] for o in out if o["unresolved_symbol_files"]})
     print("no code paths but present!=NONE:", [o["row"] for o in out if o["implemented_candidate_subparts_present"] != "NONE" and not o["code_paths_at_head"]])
+# R88: effect-instant authority, chained CLI resume, cross-store seals, explicit SIM config + recording-time binding, calc corpus24, FW/ML types and causal timing, C1 obligation model (SIM, opt-in; no runtime adoption)
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r88_effect_authority.py", "tests/trk_stage_a/test_r88_cli_chain.py"])
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r88_calc_corpus24.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r88_fw_ml_types_causal.py", "tests/trk_stage_a/test_r88_cross_store.py", "tests/trk_stage_a/test_r88_feed_matrix.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r88_c1_obligation.py")
