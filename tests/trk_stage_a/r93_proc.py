@@ -14,7 +14,7 @@ def child(path, j, value, order, bar, done, q, cut, t=20, ids=None, kind="SD", g
     from stage_a.storage.authority_class import SimulationStore, approve_test_adapter
     from stage_a.storage.file_object_store import FileObjectStore
     approve_test_adapter(FileObjectStore)
-    st = SimulationStore(FileObjectStore(path)); who = j[0]
+    st = SimulationStore(FileObjectStore(path)); who = ids or j[0]      # R95: `ids` lets a THIRD writer present another writer's exact approval ids (an exact retry of that operation)
     if mut == "NO_DECISION":      # a deliberate removal: the output-key decision is skipped (the R92 behaviour)
         from stage_a.candidate_s3a.sim_recording import SimRecorder as _SR
         _og = _SR._group_claim; _SR._group_claim = lambda self, pairs, shared=(), kind="RAW", gate=None, use=None: _og(self, pairs, shared, kind, None, use)      # no decision, no recheck, no fence
@@ -33,6 +33,27 @@ def child(path, j, value, order, bar, done, q, cut, t=20, ids=None, kind="SD", g
             if cut is not None and state["n"] == cut: os._exit(7)
         return r
     st.put_if_absent = put
+    if isinstance(cut, tuple):      # R95: (n, mode) over EVERY write, insert AND compare-and-set, counted in one sequence: "before" = exit before the n-th write, "after" = exit right after it is durable, "lost" = it IS durable but the caller gets UnknownCommit (acknowledgement lost)
+        from stage_a.errors import UnknownCommit
+        n_cut, mode = cut; cnt = {"n": 0}; o_cas = st.put_if_match; st.put_if_absent = orig      # the gated wrapper above is re-installed below around the counted one
+        def counted(fn):
+            def w2(*a):
+                cnt["n"] += 1; hit = cnt["n"] == n_cut
+                if hit and mode == "before": os._exit(7)
+                r = fn(*a)
+                if hit and mode == "after": os._exit(7)
+                if hit and mode == "lost": raise UnknownCommit("ack lost (test)")
+                return r
+            return w2
+        cputc = counted(orig); cas_c = counted(o_cas)
+        def put2(k, b):
+            if not state["gated"] and k.startswith(gate_at):
+                state["gated"] = True
+                try: bar.wait(timeout=30)
+                except Exception: pass
+                if order[0] != j[0]: done.wait(timeout=30)
+            return cputc(k, b)
+        st.put_if_absent, st.put_if_match = put2, cas_c
     try:
         try:
             if kind == "SD":
@@ -48,12 +69,12 @@ def child(path, j, value, order, bar, done, q, cut, t=20, ids=None, kind="SD", g
         if order[0] == j[0]: done.set()
 
 
-def run(path, plan, values=None, cuts=None, order="AB", timeout=60, gate_at=GATE, kind="SD", mut=None, ts=None):
+def run(path, plan, values=None, cuts=None, order="AB", timeout=60, gate_at=GATE, kind="SD", mut=None, ts=None, who=None):
     """plan: children in launch order, e.g. 'AB'; order[0] is the chosen first writer. Returns {child: result-or-'EXIT'}"""
     ctx = mp.get_context("spawn"); mgr = ctx.Manager(); bar = ctx.Barrier(len(plan)); done = ctx.Event(); q = ctx.Queue()
-    values = values or {"A": 113.0, "B": 993.0, "A2": 113.0}; ts = ts or {}; cuts = cuts or {}; ps = {}
+    values = values or {"A": 113.0, "B": 993.0, "A2": 113.0, "C": 113.0}; ts = ts or {}; cuts = cuts or {}; ps = {}
     for j in plan:
-        ps[j] = ctx.Process(target=child, args=(str(path), j, values[j], order, bar, done, q, cuts.get(j), ts.get(j, 20), None, kind, gate_at, mut))
+        ps[j] = ctx.Process(target=child, args=(str(path), j, values[j], order, bar, done, q, cuts.get(j), ts.get(j, 20), (who or {}).get(j), kind, gate_at, mut))
         ps[j].start()
     out = {}
     for j, p in ps.items():
