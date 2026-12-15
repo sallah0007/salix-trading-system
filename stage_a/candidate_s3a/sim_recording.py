@@ -67,6 +67,30 @@ class SimRecorder:
         try: cur = self._astore.get(self._akey(aid))
         except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
         _need(cur is None or cur[0] == self._adigest(content).encode("ascii"), aid, "SIM_RECORDING_APPROVAL_ID_REUSED")
+    def _claimed(self, aid):
+        """R92: read-only, True when ANY claim exists at this id (content-blind: used by the PREFLIGHT, where a value that is not yet computed cannot be compared)"""
+        if self._astore is None: return self.audit.get(aid) is not None
+        try: return self._astore.get(self._akey(aid)) is not None
+        except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+    def _reserved_kind(self, aid):
+        if self._astore is None: return None
+        try: cur = self._astore.get(self._rkey(aid))
+        except Exception as e: raise Refusal(aid, code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+        if cur is None: return None
+        try: d = json.loads(cur[0])
+        except Exception: return "CORRUPT"
+        return d.get("kind", "RAW") if d.get("st") in ("R", "C") else None
+    def _preflight(self, approvals, p, inst, tf, original_t, fid, fver, sview, ref, version):
+        """R92 D: every contradiction determinable from the approvals and the durable claim table is held BEFORE the route is evaluated. SEPARATED: authority to CALCULATE (a grant, shared and idempotent by its digest), permission to PERSIST (an exclusive id, claimed with the value), retry semantics (an existing derived record makes the persist id's content known; otherwise any prior claim of it is another use). Reads only; it claims nothing. The live recheck at the durable effect (save_derived) remains."""
+        kw = dict(derived=True, formula_version=fver, source_view=sview)
+        ca = self._approval(approvals, "CALCULATE", p, inst, tf, original_t, fid, **kw); pa = self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, fid, **kw)
+        ov = self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) if original_t in p.paused else None
+        ids = [ca.approval_id, pa.approval_id] + ([ov.approval_id] if ov is not None else []); _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
+        grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view); self._peek(ca.approval_id, grant)
+        if ov is not None: self._peek(ov.approval_id, ("PAUSE_OVERRIDE", ref, version, inst, tf, original_t, "DERIVED", fid))
+        old = self._get_derived((inst, tf, fid, original_t))
+        if old is not None: self._peek(pa.approval_id, old[2])
+        else: _need(self._reserved_kind(pa.approval_id) in (None, "DERIVED"), pa.approval_id, "SIM_RECORDING_APPROVAL_ID_REUSED")      # a RAW-kind reservation is a different use of the id; a legacy claim with no reservation (or a derived one: possibly this very operation, interrupted) cannot be judged without the value and is left to the live check at the effect
     def _claim(self, aid, content):
         """R86: CLAIM an approval id FIRST, atomically (put_if_absent) in the durable audit store with the digest of its exact use. -> True when this call owns/continues the claim; REUSED when another content holds it (a corrupt claim never matches). Without an audit store only the local table applies."""
         dg = self._adigest(content)
@@ -84,6 +108,52 @@ class SimRecorder:
         ids = [i for i, _ in pairs]; _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
         for i, c in pairs: self._peek(i, c)
         for i, c in pairs: self._claim(i, c)
+    # ---- R92 E: durable group reservation (exclusive ids reserved in ONE canonical order with an owner token, released by the owner on contention, never stranded) ----
+    @staticmethod
+    def _rkey(aid): return "sim-recording/reserve/" + hashlib.sha256(aid.encode("utf-8")).hexdigest()
+    @staticmethod
+    def _opdg(pairs, shared): return hashlib.sha256(json.dumps([sorted([i, SimRecorder._adigest(c)] for i, c in pairs), sorted([i, SimRecorder._adigest(c)] for i, c in shared)], sort_keys=True).encode("utf-8")).hexdigest()
+    def _reserve(self, pairs, op, kind="RAW"):
+        """-> list of (key, etag-after) reserved by THIS operation. Exclusive ids only, sorted (a canonical order, never the only protection: the owner token + release below are). Another operation's live reservation is CONTENDED (a retryable hold, distinct from REUSED); a committed claim is REUSED. With no audit store there is nothing durable to reserve (stated limit)."""
+        held = []
+        if self._astore is None: return held
+        try:
+            for i, c in sorted(pairs, key=lambda x: x[0]):
+                k = self._rkey(i); want = json.dumps({"op": op, "st": "R", "kind": kind}, sort_keys=True).encode("ascii")
+                if self._astore.put_if_absent(k, want): held.append(k); continue
+                cur = self._astore.get(k); d = json.loads(cur[0]) if cur is not None else {}
+                if d.get("op") == op and d.get("st") in ("R", "C"): held.append(k); continue      # our own reservation (a retry resumes it)
+                if d.get("st") == "X" and self._astore.put_if_match(k, want, cur[1]): held.append(k); continue      # a RELEASED reservation is re-takeable
+                if d.get("st") == "C": self._release(held, op); raise Refusal(i, code="SIM_RECORDING_APPROVAL_ID_REUSED")      # another operation COMMITTED this id: a denial, not a contention
+                self._release(held, op); raise Refusal(i, code="SIM_RECORDING_APPROVAL_CONTENDED_HELD")      # a live reservation by another operation: nothing of ours is left behind
+        except Refusal: raise
+        except Exception as e:
+            self._release(held, op); raise Refusal("reserve", code="SIM_RECORDING_STORE_WRITE_FAILED_HELD") from e
+        return held
+    def _release(self, held, op):
+        for k in held:
+            try:
+                cur = self._astore.get(k)
+                if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "X", "kind": json.loads(cur[0]).get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
+            except Exception: pass      # an unreleasable reservation stays owned by its operation: the exact retry resumes it
+    def _finish(self, held, op):
+        for k in held:
+            try:
+                cur = self._astore.get(k)
+                if cur is not None and json.loads(cur[0]).get("op") == op and json.loads(cur[0]).get("st") == "R": self._astore.put_if_match(k, json.dumps({"op": op, "st": "C", "kind": json.loads(cur[0]).get("kind", "RAW")}, sort_keys=True).encode("ascii"), cur[1])
+            except Exception: pass
+    def _group_claim(self, pairs, shared=(), kind="RAW"):
+        """ONE operation's authorisations: exclusive `pairs` (reserved) + `shared` grants (idempotent by digest). Peek everything, reserve the exclusive ids, peek again under the reservation, then claim. -> (held, op). A refusal BEFORE the first claim lands releases every reservation."""
+        ids = [i for i, _ in list(pairs) + list(shared)]; _need(len(set(ids)) == len(ids), "ids", "SIM_RECORDING_APPROVAL_ID_USED_FOR_TWO_ROLES_HELD")
+        for i, c in list(pairs) + list(shared): self._peek(i, c)
+        op = self._opdg(pairs, shared); held = self._reserve(pairs, op, kind); landed = 0
+        try:
+            for i, c in list(pairs) + list(shared): self._peek(i, c)
+            for i, c in list(pairs) + list(shared): self._claim(i, c); landed += 1
+        except Refusal:
+            if not landed: self._release(held, op)
+            raise
+        return held, op
     def _once(self, a, content, run):
         self._claim(a.approval_id, content)
         got = self.audit.get(a.approval_id)
@@ -99,16 +169,18 @@ class SimRecorder:
         if original_t in p.paused: ov = self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t); _need(ov is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
         content = ("RAW", ref, version, inst, tf, bar, original_t, wall)
         pairs = ([(a.approval_id, content)] if a is not None else []) + ([(ov.approval_id, ("PAUSE_OVERRIDE", ref, version, inst, tf, original_t, "RAW", bar))] if ov is not None else [])
+        held, op = self._group_claim(pairs)      # R92: reserved as ONE group first, then claimed
         if a is None:
-            self._claim_all(pairs); return self._admit(inst, tf, bar, wall)                                          # a scheduled bar: the Core's own idempotency governs repeats (a pause override, if any, is claimed once first)
-        self._claim_all(pairs); return self._once(a, content, lambda: self._admit(inst, tf, bar, wall))
+            r = self._admit(inst, tf, bar, wall); self._finish(held, op); return r                                  # a scheduled bar: the Core's own idempotency governs repeats (a pause override, if any, is claimed once first)
+        r = self._once(a, content, lambda: self._admit(inst, tf, bar, wall)); self._finish(held, op); return r
     def backfill(self, ref, version, inst, tf, bar, original_t, wall, approval):
         """audited backfill: a typed BACKFILL approval; availability is the WALL time of the write (no backdating); rights at BOTH times"""
         p = self._common(ref, version, inst, tf, original_t, wall); a = self._approval((approval,), "BACKFILL", p, inst, tf, original_t, bar); _need(a is not None, "backfill", "SIM_BACKFILL_NOT_AUTHORIZED")
         return self._once(a, ("BACKFILL", ref, version, inst, tf, bar, original_t, wall), lambda: self._admit(inst, tf, bar, wall))
     def calculate(self, ref, version, inst, tf, formula, original_t, wall, fn, *, approvals=(), formula_version="", source_view=""):
         """on-demand derived value: needs CALCULATE bound to this time/period, formula version and source view; PERSISTS NOTHING"""
-        p = self._common(ref, version, inst, tf, original_t, wall); _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, derived=True, formula_version=formula_version, source_view=source_view) is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
+        p = self._common(ref, version, inst, tf, original_t, wall); ca = self._approval(approvals, "CALCULATE", p, inst, tf, original_t, formula, derived=True, formula_version=formula_version, source_view=source_view); _need(ca is not None, formula, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
+        self._peek(ca.approval_id, ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view))      # R92 D ASSUMPTION (not adopted policy): a CALCULATE approval is a GRANT; a standalone calculate persists nothing and consumes nothing, but an id already claimed for ANOTHER use is refused before the function runs
         return fn()
     def save_derived(self, ref, version, inst, tf, formula, original_t, wall, value, *, approvals=(), formula_version="", source_view=""):
         """automatic saving of a derived formula: BOTH approvals (calculate AND persist), each bound to the exact time or period, formula version and source view; a PAUSED time additionally needs a PAUSE_OVERRIDE; IMMUTABLE per (instrument, timeframe, formula, original time): an identical retry returns the ORIGINAL result, a different value (or approval content) at the same key is refused with the original untouched (`SIM_RECORDING_DERIVED_CONFLICT_HELD`)"""
@@ -125,17 +197,16 @@ class SimRecorder:
         for i, c in ovp: self._peek(i, c)
         old = self._get_derived(key)
         grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)      # the CALCULATE id is bound to its GRANT (a period grant legitimately serves many times)
+        excl = [(pa.approval_id, content)] + ovp; shared = [(ca.approval_id, grant)]
         if old is not None:
             _need(old[2] == content, formula, "SIM_RECORDING_DERIVED_CONFLICT_HELD")                                    # a different value at the key: the original stands
-            self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant)
-            for i, c in ovp: self._claim(i, c)
+            held, op = self._group_claim(excl, shared, "DERIVED"); self._finish(held, op)
             return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
-        self._peek(ca.approval_id, grant); self._claim(pa.approval_id, content); self._claim(ca.approval_id, grant)
-        for i, c in ovp: self._claim(i, c)      # R89: the pause override is claimed once, bound to its purpose and subject      # R86: claims FIRST (atomic), derived write second: a loser leaves nothing
+        held, op = self._group_claim(excl, shared, "DERIVED")      # R92: ONE group reservation (persist id + override exclusive, the calculate grant shared); a loser leaves nothing behind
         def run():
             res = self._persist(key, value, wall, content)                                   # DURABLE FIRST; the local cache is published only after durable success, always with the DURABLE winner's result
             self.derived[key] = res; self._contents[key] = content; return res
-        return self._once(pa, content, run)
+        r = self._once(pa, content, run); self._finish(held, op); return r
     @staticmethod
     def _value(value):
         """EXACT numeric domain of a saved derived value: a finite float, or an int exactly representable as one (|x| <= 2**53); a bool, nan, inf, an int outside the exact range (e.g. 10**400) or any other type is a TYPED refusal. Signed zero is kept as given (its bits are part of the content)."""
@@ -192,6 +263,7 @@ class SimRecorder:
         _need(self._approval(approvals, "CALCULATE", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_CALCULATE_NOT_APPROVED")
         _need(self._approval(approvals, "PERSIST_DERIVED", p, inst, tf, original_t, fid, **kw) is not None, fid, "SIM_RECORDING_PERSIST_NOT_APPROVED")
         if original_t in p.paused: _need(self._approval(approvals, "PAUSE_OVERRIDE", p, inst, tf, original_t) is not None, str(original_t), "SIM_RECORDING_PAUSED_HELD")
+        self._preflight(approvals, p, inst, tf, original_t, fid, fver, sview, ref, version)      # R92 D: contradictions determinable now are held BEFORE the (costly) evaluation
         with route.hold():      # R86 ONE serialization order: evaluation and the durable save run under the SAME coordinator every authority mutation takes. A revocation first -> `evaluate` refuses and nothing is saved; the save first -> the revocation waits and lands after the record (history retained; the record means 'valid at the commit instant', and the next evaluation refuses)
             v, _ = route.evaluate(d)
             route._proof(d, v)      # the full use proof again immediately before the effect, inside the coordinator

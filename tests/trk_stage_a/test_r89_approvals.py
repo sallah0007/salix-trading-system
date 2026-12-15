@@ -36,7 +36,7 @@ class T(unittest.TestCase):
         w = W(); ap3 = (dap("CALCULATE", 20, "C-1"), dap("PERSIST_DERIVED", 20, "P-1"), ap("PAUSE_OVERRIDE", 20, "OV-1")); st = w.audit; o = st.put_if_absent; n = [0]
         def flaky(k, b):
             n[0] += 1
-            if n[0] == 2: raise OSError("interrupted after the first claim")
+            if n[0] == 4: raise OSError("interrupted after the first claim")      # R92: puts 1-2 are the two exclusive RESERVATIONS, put 3 is the first claim, put 4 the second claim
             return o(k, b)
         st.put_if_absent = flaky
         try: self.assertEqual(code(w.sd, 20, ap3), "SIM_RECORDING_STORE_WRITE_FAILED_HELD")
@@ -57,7 +57,8 @@ class T(unittest.TestCase):
             try: bar.wait(); outs.append(w.rec(bn, 20, approvals=(ap("PAUSE_OVERRIDE", 20, "OV-R"),)))
             except Refusal as e: outs.append(e.code)
         ts = [threading.Thread(target=go, args=(b,)) for b in ("x20", "y20")]; [t.start() for t in ts]; [t.join() for t in ts]
-        self.assertEqual(sorted(o for o in outs), sorted(["NEW", "SIM_RECORDING_APPROVAL_ID_REUSED"])); self.assertEqual(base.claims(), 1)
+        self.assertIn(sorted(o for o in outs), (sorted(["NEW", "SIM_RECORDING_APPROVAL_ID_REUSED"]), sorted(["NEW", "SIM_RECORDING_APPROVAL_CONTENDED_HELD"]))); self.assertEqual(base.claims(), 1)      # R92: a loser that meets the winner's LIVE reservation is CONTENDED (retryable); once the winner has claimed, the same loser is REUSED
+        loser = "x20" if "x20" not in [k for k in ()] else "y20"; self.assertEqual(code(W(base.audit, base.dstore, base.c).rec, "z20", 20, approvals=(ap("PAUSE_OVERRIDE", 20, "OV-R"),)), "SIM_RECORDING_APPROVAL_ID_REUSED")
     def test_9_malformed_approvals_are_ignored_not_claimed(self):
         w = W(); bad = R.Approval(kind="PAUSE_OVERRIDE", policy_ref="POLICY-SIM-1", version=True, scope=(("XAUUSD", "H1"),), approval_id="OVx", original_time=20)
         self.assertEqual(code(w.rec, "a20", 20, approvals=(bad,)), "SIM_RECORDING_PAUSED_HELD"); self.assertEqual(w.claims(), 0)

@@ -40,7 +40,7 @@ def cut(kind):
     finally:
         if kind == "after_issue": FM.SimPredictiveIssuer.issue = o
     return f
-def counts(im): return (len(im["derived"]), len(im["audit"]), len(im["issuer"]))
+def counts(im): return (len(im["derived"]), len([k for k in im["audit"] if "sim-recording/reserve/" not in k]), len(im["issuer"]))      # R92: the claims proper; the durable group RESERVATION keys are a separate prefix
 class Cuts(unittest.TestCase):
     def test_1_every_added_cut_recovers_once_with_exact_effects_and_a_zero_write_second_resume(self):
         for kind in ("claim1", "claim2", "after_save", "before_progress_recorded", "after_issue", "before_progress_issued"):
