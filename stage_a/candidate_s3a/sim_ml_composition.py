@@ -26,7 +26,9 @@ PFX = "SIMULATION/fwml/"
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 class Result:
     """what `consume` returns: the consumer's blockers and `qualified` (always False), whether this call REPLAYED a committed record (no new effect), the record itself and the exact number of durable writes this call made"""
-    def __init__(self, blockers, replayed, evidence, raw=None, writes=0): self.blockers, self.qualified, self.replayed, self.evidence, self.raw, self.writes = tuple(blockers), False, replayed, evidence, raw, writes
+    def __init__(self, blockers, replayed, evidence, raw=None, writes=0):
+        self.blockers, self.qualified, self.replayed, self.evidence, self.raw, self.writes = tuple(blockers), False, replayed, evidence, raw, writes
+        self.basis = "HISTORICAL_RECORD_NOT_CURRENT_USE" if replayed else "FRESH_EFFECT_UNDER_CURRENT_AUTHORITY"      # R93 P1: an exact replay of a COMMITTED request is history only; it is never a current-use grant and carries this label
 SCHEMA = "sim-fwml-effect/1"
 def _canon(o): return json.dumps(o, sort_keys=True, separators=(",", ":"), default=repr)
 NONE_, EXCL = ("ENUM", "REASON", "NONE"), ("ENUM", "REASON", "REQUIRED_DEPENDENCY_NOT_DELIVERED")
