@@ -6,7 +6,8 @@ DOC = ROOT / "docs/closeout/TRK-STAGE-A-R68-MANAGER-RECORDS.md"
 R101_ROW_SHA = "0ca773af01a384d1352c0b3f63aebaea0d0bb8ea71af44f73d26b058ca720397"; R101_CAND_SHA = "7e1b3baa21cd5f1f0683a33f5691bbcbdeb846f2e0359e41101b377c9a4843c4"
 def r102_section():
     t = DOC.read_text(); c = t.split("### 4.1 ", 1)[1].split("#### 4.1-R97", 1)[0]
-    return c.split("#### 4.1-R102 ", 1)[1] if "#### 4.1-R102 " in c else None
+    if "#### 4.1-R102 " not in c: return None
+    return c.split("#### 4.1-R102 ", 1)[1].split("#### 4.1-R103 ", 1)[0]      # R103 (edited openly, 2026-12-17): the R102 section ends where the R103 section begins
 class Snapshot(unittest.TestCase):
     def test_1_the_r101_row_and_candidate_receipts_are_kept_as_history_unchanged(self):
         self.assertEqual(hashlib.sha256((ROOT / "tools/evidence/r101_row_receipt_historical.json").read_bytes()).hexdigest(), R101_ROW_SHA)

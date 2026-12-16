@@ -514,6 +514,15 @@ _r102(("B01", "B02", "B03", "D13", "D14", "TR-03", "TR-10", "TR-12"), "range")
 _r102(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recording", "crash", "trace")
 _r102(("B21", "B23"), "journal")
 _r102(("B18", "TR-09"), "receipts")
+# R103 pointers (partition P1-P7 of the R103 brief; a row is pointed ONLY where the named R103 test file exercises that row's subject). B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED explicit gaps: A07-4 is a Manager decision row (QC34 ALERT(HOLD)); test_r103_journal is journal-chain SUPPORTING evidence for B21/B23 only and is NOT pointed at a Manager decision.
+def _r103(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r103_%s.py" % f for f in files)
+_r103(("B14", "B15", "B16", "B20", "D18", "TR-08"), "c1_model")
+_r103(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "atomic", "joint")
+_r103(("B11", "B12", "B13", "B14", "B15", "B16", "B17", "B18", "D4", "TR-09", "TR-11"), "materialization")
+_r103(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "strict", "crash", "trace")
+_r103(("B11", "B12", "B13", "B14", "TR-09"), "numeric")
+_r103(("B21", "B23"), "journal")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

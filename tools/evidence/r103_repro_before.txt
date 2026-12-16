@@ -1,0 +1,36 @@
+=== tools/evidence/r103_repro_atomic.py
+solo none (None, 1, 'VERIFIED', 1)
+solo withdraw (None, 1, 'VERIFIED', 1)
+solo aba (None, 1, 'VERIFIED', 1)
+solo health (None, 1, 'VERIFIED', 1)
+aug none (None, (1, 1), True, 'SEALED', 1)
+aug withdraw (None, (1, 1), True, 'SEALED', 1)
+aug aba (None, (1, 1), True, 'SEALED', 1)
+aug health (None, (1, 1), False, 'SEALED', 1)
+=== tools/evidence/r103_repro_c1.py
+init_reinit (True, 'OK')
+r103_model ABSENT_ON_THIS_CHECKOUT
+=== tools/evidence/r103_repro_feeds.py
+feed EXC IndexError list index out of range
+ml_feed EXC IndexError list index out of range
+=== tools/evidence/r103_repro_late.py
+('accept', ('CANONICAL_ACCEPTANCE', 'QUANT_FEATURE', 9), 'CONSUMED')
+('consume', ('EXC', 'Refusal', "TRANSITION_BODY_INCOMPLETE CANONICAL_ACCEPTED missing ['manifest_hash'"), 'CONSUMED')
+handoff ('accept', ('CANONICAL_ACCEPTANCE', 'QUANT_FEATURE', 9), 'CONSUMED')
+=== tools/evidence/r103_repro_mat.py
+feature_version_int (None, 'RECORDING_VERIFICATION', None, 'RELEASED')
+feature_key_short ('EXC', 'IndexError', 'list index out of range', 'BOUND')
+feature_key_none ('EXC', 'AttributeError', "'NoneType' object has no attribute 'split'", 'BOUND')
+manifest_hash_none ('EXC', 'TypeError', 'can only concatenate str (not "NoneType") to str', 'BOUND')
+=== tools/evidence/r103_repro_numeric.py
+uniform_prefix_only NO_POSITIVE_ORACLE_HELD None None 2 None
+uniform_prefix_then_5 NO_POSITIVE_ORACLE_HELD None None 3 None
+linear window 29 NUMERIC_VERIFIED_SIM_BOUNDED NUMERIC_VERIFIED_SIM_BOUNDED 30
+linear window 30 NUMERIC_VERIFIED_SIM_BOUNDED NO_POSITIVE_ORACLE_HELD 30
+linear window 31 NUMERIC_VERIFIED_SIM_BOUNDED NO_POSITIVE_ORACLE_HELD 30
+linear window 32 NUMERIC_VERIFIED_SIM_BOUNDED NO_POSITIVE_ORACLE_HELD 30
+linear window 40 NUMERIC_VERIFIED_SIM_BOUNDED NO_POSITIVE_ORACLE_HELD 30
+domain_suffix NUMERIC_VERIFIED_SIM_BOUNDED NO_POSITIVE_ORACLE_HELD 0 2 (2, 'DOMAIN_FAILURE')
+=== tools/evidence/r103_repro_strict.py
+revoked_at_put_no_layer OK 453 INCOMPLETE
+cold_default_after_revoke OK 463 same_as_original=False COMPLETE_VERIFIED
