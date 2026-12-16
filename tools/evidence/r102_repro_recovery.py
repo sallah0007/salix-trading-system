@@ -24,8 +24,9 @@ def pb(k,d):
 r._astore.put_if_absent=pb
 print('B insert_empty_false', call(f), fmt(f,key), f.read()['status'])
 # C: revoke just before the original put
-from stage_a.candidate_s3a import sim_prerequisites as PQ
-f,r,w,src,key=build(); PQ.install(r._astore); real=r._astore.put_if_absent      # a wrapper in FRONT of the condition layer: the revocation lands just before the store call
+try: from stage_a.candidate_s3a import sim_prerequisites as PQ      # absent on the R101 tip
+except ImportError: PQ = None
+f,r,w,src,key=build(); PQ and PQ.install(r._astore); real=r._astore.put_if_absent      # a wrapper in FRONT of the condition layer: the revocation lands just before the store call
 def pc(k,d):
     if k==key: src.revoke(w.source_id)
     return real(k,d)
