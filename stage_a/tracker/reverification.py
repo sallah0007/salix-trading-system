@@ -43,6 +43,25 @@ def _require_class(core, store):
 RECORDING_EVIDENCE_PREFIX = "candidate-recording-evidence/"      # CANDIDATE storage reference under 2A: NOT a new canonical authority kind, not an accepted-persistence claim
 def pinned_key(fk) -> str: return RECORDING_EVIDENCE_PREFIX + fk.key()
 
+_REQUIRED = {}      # R105 item 4: store identity -> (store, required gate). EMPTY by default: no store is bound, every legacy path is unchanged. Bound ONLY by `require_positive`; no caller parameter can remove or weaken a binding.
+def require_positive(store, gate, *, core=None, subjects=()):
+    """R105: bind a REQUIRED independent positive-comparison gate to `store`. From then on every maintenance path over that store (accepted, pinned, manifest, scheduled, triggered, renewal, restart) consults it EVEN WHEN `positive=` is omitted or a caller gate returns None. A LATE requirement durably requests reverification of `subjects` through `core` (so a prior green no longer stands). A second binding with a DIFFERENT gate is refused (no silent replacement)."""
+    if not callable(gate) or store is None: raise Refusal("required positive gate", code="SIM_POSITIVE_REQUIREMENT_MALFORMED_HELD")
+    cur = _REQUIRED.get(id(store))
+    if cur is not None and cur[1] is not gate: raise Refusal("required gate already bound", code="SIM_POSITIVE_REQUIREMENT_REBIND_REFUSED_HELD")
+    _REQUIRED[id(store)] = (store, gate)
+    if core is not None:
+        for sub in subjects: core.request_reverification(sub, "SCHEDULED")
+def _effective(positive, store):
+    """The gate a path actually applies: the REQUIRED gate of the store (if any) AND the caller's gate (if any); both must pass, neither can weaken the other."""
+    cur = _REQUIRED.get(id(store)) if store is not None else None
+    req = cur[1] if cur is not None and cur[0] is store else None
+    if req is None: return positive
+    if positive is None: return req
+    def both(subject, mh, st, manifest):
+        a = _positive(req, subject, mh, st, manifest)
+        return a if a is not None else _positive(positive, subject, mh, st, manifest)
+    return both
 def _positive(positive, subject, mh, store, manifest):      # `mh` = the MANIFEST hash on the accepted path; the pinned/manifest paths hand the manifest object itself (mh is then the materialization hash and unused by the gate)
     """R104: the OPT-IN independent positive-comparison gate (`positive(subject, manifest_hash, store, manifest) -> None | problem str`). A raise or a malformed answer is a problem (fail closed). Matched refusals or zero usable outputs are NOT a positive comparison; that decision belongs to the gate, which names the problem."""
     try: why = positive(subject, mh, store, manifest)
@@ -109,6 +128,7 @@ def _record_prototype(core, res, subject, version, now, max_age, token, store=No
     """The ONE Core record of a manifest/pinned prototype result. A promotable PASS under a required scope is HELD (not recorded: the earlier verdicts, including a stored FAIL, stand); every other result is recorded as before. Returns True when a Health record was committed."""
     l1, l2 = split_levels(res)
     ex = None
+    positive = _effective(positive, store)
     if positive is not None and l2 == "PASS" and l1 != "FAIL" and _positive(positive, subject, mh, store, manifest) is not None: return False      # R104: a PASS whose independent positive comparison is not established (matched refusals, zero usable outputs, no series, unreadable manifest) is NOT recorded as Health: the earlier verdicts stand, exactly as for a held scope; a FAIL is still recorded; this gate sits BEFORE the renewal exemption, so a renewal needs it too
     if l2 == "PASS" and l1 != "FAIL" and prototype_held(core, subject, store, mh):
         ex = exempt_renewal(core, subject, version, store, mh, l2_resolver, token, res.result_hash)
@@ -153,6 +173,7 @@ def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: i
     res = verify_materialization(store_get=lambda key: (lambda g: None if g is None else g[0])(store.get(key)), record=rec, declared=declared, expect_scope_key=feature_key.key())
     l1, l2 = split_levels(res)
     if record:
+        positive = _effective(positive, store)
         if positive is not None and l2 == "PASS" and l1 != "FAIL" and _positive(positive, feature_key.key(), body["manifest_hash"], store, None) is not None: return res, state      # R104: the same independent positive-comparison gate on the ACCEPTED path (before the renewal exemption and before any Health record)
         if l2 == "PASS" and l1 != "FAIL" and prototype_held(core, feature_key.key(), store, body["materialization_hash"]):
             ex = exempt_renewal(core, feature_key.key(), feature_key.feature_version, store, body["materialization_hash"], l2_resolver, token, res.result_hash)          # R57 amendment 10: the ONLY renewal under a held scope is a RE-RESOLVED admitted not-required scope

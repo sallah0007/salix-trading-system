@@ -99,7 +99,7 @@ def _varied_challenge_n(mf, names, n):
     bad.update({p: -1 for p in PATHS if len(got[p]) != k})
     d = {p: i for p, i in bad.items() if i is not None}
     return {"status": MISMATCH if d else VERIFIED, "prefix": k, "why": "varied-input differences at " + str(d) if d else "verified"}
-def check(mf, series, paths=PATHS):
+def _check_core(mf, series, paths=PATHS):
     """-> {"status", "prefix", "refusal_only", "paths": {path: None | (index, got, expected)}}. Fail-closed."""
     if tuple(sorted(paths)) != tuple(sorted(PATHS)) or len(set(paths)) != len(PATHS): return {"status": NO_ORACLE, "prefix": 0, "refusal_only": None, "paths": {}, "why": "R99: the complete set of four DISTINCT producer paths (batch, lazy, incremental, retry) is required, got %r" % (tuple(paths),)}
     try: want, k, fail = reference_prefix(mf, series)
@@ -118,6 +118,32 @@ def check(mf, series, paths=PATHS):
     var = _varied_challenge(mf, list(series))      # R101 item 27: the SAME four producers over an UNEVEN, independently generated input; a uniform supplied series cannot tell a rolling window from "the current value"
     if var["status"] == NO_ORACLE: return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "prefix_varied": _varied_prefix(series, k), "why": "R101 item 27 / R103: the independent uneven challenge could not run (%s); a uniform or merely varied supplied series (its ACCEPTED prefix rows 0..%d only; the rejected suffix is never counted) does not stand in for it: no window or lag operator is discriminated, so no numeric credit" % (var["why"], k - 1)}
     return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) and var["status"] != MISMATCH and st["status"] == VERIFIED else MISMATCH, "state": st["status"], "state_why": st["why"], "varied": var["status"], "varied_why": var["why"], "varied_prefix": var.get("prefix", 0), "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}
+
+# ---- R105 item 4: ORDER-SENSITIVE and SQUARE-ROOT-SENSITIVE challenges -------------------------------------------------------------------------------------
+ORDER_TRIPLE = (100.0, 100.00000000000001, 100.00000000000003)      # ascending accumulation gives 300.0, reversed accumulation 300.00000000000006 (binary64): a producer that sums in another order is told apart only by an input like this
+def adversarial_input(names, kind, n):
+    if kind == "order": return {nm: [ORDER_TRIPLE[(i + j) % 3] for i in range(n)] for j, nm in enumerate(names)}
+    return {nm: [float((i + 1 + j) * (i + 1 + j)) for i in range(n)] for j, nm in enumerate(names)}      # perfect squares: an exact square root must be returned bit for bit
+def _adversarial(mf, names):
+    """-> None (no discrimination failure) or a MISMATCH dict. Applied to a result that is already VERIFIED: the SAME four producer paths over order-sensitive and perfect-square inputs against the independent reference; an input the reference cannot evaluate to at least MIN_DEFINED finite results (a program with no window or no sqrt may still refuse squares) is NOT APPLICABLE, never a failure"""
+    for kind in ("order", "squares"):
+        for n in (64, 256):
+            ser = adversarial_input(names, kind, n)
+            try: want, k, fail = reference_prefix(mf, ser)
+            except Exception: break
+            if k == 0 or sum(1 for v in want if _defined_finite(v)) < MIN_DEFINED: continue
+            try: got = _paths(mf, ser, k, poison=False)
+            except Exception as e: return {"status": MISMATCH, "why": "R105 %s challenge: producer raised %s" % (kind, type(e).__name__)}
+            got.pop("_challenges", None); d = {p: next((i for i in range(k) if B(got[p][i]) != B(want[i])), None) if len(got[p]) == k else -1 for p in PATHS}; d = {p: i for p, i in d.items() if i is not None}
+            if d: return {"status": MISMATCH, "why": "R105 %s challenge: differences at %s" % (kind, d)}
+            break
+    return None
+def check(mf, series, paths=PATHS):
+    r = _check_core(mf, series, paths)
+    if r.get("status") == VERIFIED:
+        a = _adversarial(mf, list(series))
+        if a: r = dict(r, status=a["status"], why=a["why"], adversarial=a["why"])
+    return r
 
 class PositiveGate:
     """R104 (SIM; opt-in; imports no test): the independent POSITIVE-COMPARISON gate for the Tracker maintenance paths (accepted, pinned, scheduled and renewal: `reverification.reverify_*` / `reverify_scheduler` `positive=`).
@@ -142,5 +168,46 @@ class PositiveGate:
         if type(mf) is not dict: return "POSITIVE_MANIFEST_UNAVAILABLE"
         series = self._sf(subject)
         if type(series) is not dict or not series: return "POSITIVE_SERIES_UNSUPPLIED"
+        r = check(mf, series)
+        return None if r["status"] == VERIFIED else str(r["status"])
+
+class RequiredGate:
+    """R105 item 4 (SIM; imports no test): the REQUIRED positive-L2 gate, bound to a store with `reverification.require_positive`. Unlike `PositiveGate` it has NO caller exemption parameter and NO caller series callback that is trusted on its own: evidence must be ADMITTED first (`admit(subject, manifest, series, label)`) and is then bound to (subject, manifest digest, feature version, series digest). The raw series supplied at evaluation must reproduce the admitted digest exactly (an unrelated or altered series is held); the manifest examined must hash to the admitted manifest; an unadmitted subject is held unless an ADJUDICATED exemption (`adjudicate_exemption`, a non-empty reference, logged and labelled) names it. LABEL: SIM_INDEPENDENT_INPUTS_NOT_AN_APPOINTED_ORACLE."""
+    LABEL = "SIM_INDEPENDENT_INPUTS_NOT_AN_APPOINTED_ORACLE"
+    def __init__(self, series_for):
+        if not callable(series_for): raise Refusal("gate", code="SIM_POSITIVE_GATE_MALFORMED_HELD")
+        self._sf = series_for; self._adm = {}; self._ex = {}; self.exempted = []; self.calls = []; self.evaluations = 0
+    @staticmethod
+    def _dg(obj):
+        import hashlib, json as _j
+        return hashlib.sha256(_j.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=True).encode()).hexdigest()
+    def admit(self, subject, manifest, series, label):
+        if type(subject) is not str or not subject or type(label) is not str or not label or type(series) is not dict or not series: raise Refusal("admission", code="SIM_POSITIVE_ADMISSION_MALFORMED_HELD")
+        mf = getattr(manifest, "data", manifest)
+        if type(mf) is not dict: raise Refusal("admission", code="SIM_POSITIVE_ADMISSION_MALFORMED_HELD")
+        self._adm[subject] = (self._dg(mf), mf.get("feature_version"), self._dg(series), label)
+    def adjudicate_exemption(self, subject, reference):
+        if type(subject) is not str or not subject or type(reference) is not str or not reference: raise Refusal("exemption", code="SIM_POSITIVE_EXEMPTION_UNADJUDICATED_HELD")
+        self._ex[subject] = reference
+    def __call__(self, subject, manifest_hash, store, manifest=None):
+        self.calls.append(subject)
+        if subject in self._ex: self.exempted.append((subject, self._ex[subject])); return None
+        adm = self._adm.get(subject)
+        if adm is None: return "POSITIVE_SUBJECT_NOT_ADMITTED"
+        mf = getattr(manifest, "data", None) if manifest is not None else None
+        if mf is None and store is not None and isinstance(manifest_hash, str):
+            import json as _j
+            from ..storage.keys import artifact_key
+            for k in (artifact_key(manifest_hash), PositiveGate.ART + manifest_hash):
+                try: got = store.get(k); mf = _j.loads(got[0]) if got is not None else None
+                except Exception: mf = None
+                if type(mf) is dict: break
+        if type(mf) is not dict: return "POSITIVE_MANIFEST_UNAVAILABLE"
+        if self._dg(mf) != adm[0] or mf.get("feature_version") != adm[1]: return "POSITIVE_MANIFEST_NOT_THE_ADMITTED_ONE"
+        try: series = self._sf(subject)
+        except Exception: return "POSITIVE_SERIES_UNREADABLE"
+        if type(series) is not dict or not series: return "POSITIVE_SERIES_UNSUPPLIED"
+        if self._dg(series) != adm[2]: return "POSITIVE_SERIES_NOT_THE_ADMITTED_RAW_SERIES"
+        self.evaluations += 1
         r = check(mf, series)
         return None if r["status"] == VERIFIED else str(r["status"])
