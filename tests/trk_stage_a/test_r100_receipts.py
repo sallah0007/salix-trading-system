@@ -1,6 +1,6 @@
 """R100 item 16 (S3; B18 B24 TR-09; CODER_AUTHORED_EXECUTION; receipt bookkeeping only; no readiness claim).
 FOUND: 55 of 62 closure-receipt cells carried the date `2026-12-14`, which was the DEFAULT argument of `tools/r57_row_receipts.build` and not the execution date: the raw R99 JUnit says `2026-12-16T13:53:10+11:00`. R100: the receipt date is DERIVED from the raw suite's own timestamp (`junit_timestamp`), an explicit date that disagrees is refused, the timestamp is part of the receipt and is re-validated by `verify`, and `date_findings` reports a historical receipt (no timestamp field) without rewriting it: the R99 receipt still verifies against its own raw report and its wrong date is NAMED, never silently fixed."""
-import json, os, pathlib, subprocess, sys, tempfile, unittest
+import hashlib, json, os, pathlib, subprocess, sys, tempfile, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT / "tools"))
 import r57_row_receipts as RR
 R99 = "490264e0732d0022ad6511fcda09495a03e36e0c"
@@ -34,7 +34,8 @@ class Dates(unittest.TestCase):
                 self.assertTrue(str(cm.exception).startswith(why), (why, str(cm.exception)))
     def test_3_the_historical_r99_receipt_still_verifies_against_its_own_raw_report_and_its_date_is_named_not_rewritten(self):
         with tempfile.TemporaryDirectory() as td:
-            rc = json.loads(git_show("tools/r57_row_receipts_13dec.json")); xml = pathlib.Path(td) / "j.xml"; col = pathlib.Path(td) / "c.txt"; xml.write_bytes(git_show("tools/evidence/r57_row_receipts_13dec.junit.xml")); col.write_bytes(git_show("tools/evidence/r57_row_receipts_13dec.collect.txt"))
+            E = ROOT / "tools" / "evidence"; rc = json.loads((E / "r99_row_receipt_historical.json").read_text()); xml = E / "r99_row_receipt_historical.junit.xml"; col = E / "r99_row_receipt_historical.collect.txt"      # verbatim copies of the R99 receipt files at 490264e0 (a CI checkout has no history; sha256 5f6556bd... asserted below)
+            self.assertEqual(hashlib.sha256((E / "r99_row_receipt_historical.json").read_bytes()).hexdigest(), "5f6556bd54175e189a5da211fdc394d8079b708b038dc06e8e2e643fa5e922fd")
             self.assertEqual(rc["date"], "2026-12-14"); self.assertNotIn("junit_timestamp", rc); self.assertEqual(RR.verify(rc, xml, col, git=False), [], "the historical receipt is preserved and verifies")
             self.assertEqual(RR.date_findings(rc, xml), ["DATE_NOT_BOUND_TO_THE_RAW_SUITE", "DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:2026-12-14!=2026-12-16"]); self.assertEqual(RR.junit_timestamp(xml)[0][:19], "2026-12-16T13:53:10")
 class Current(unittest.TestCase):
