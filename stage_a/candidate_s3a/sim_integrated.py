@@ -16,6 +16,9 @@ class StrictIntegrated:
         if not PV.is_strict(readback): _held("PROVIDER_NOT_STRICT", type(readback).__name__)
         if readback is not self._provider or readback.ledger is not self.ledger or readback.anchor is not self.anchor: _held("PROVIDER_SUBSTITUTED", "not the provider bound at construction")
         if not callable(self.src): _held("ANCESTRY_SOURCE_NOT_AUTHORITATIVE", type(self.src).__name__)
+        try: tok = AN.source_token(self.src)
+        except LookupError as e: raise Refusal("ancestry", code="SIM_INTEGRATED_ANCESTRY_SOURCE_LOST_HELD") from e
+        if tok is None: _held("ANCESTRY_SOURCE_NOT_FENCED", "R99: a strict integrated run needs a versioned authoritative source (its effect instant is fenced by the token)")
         try: g, pin = self.src()
         except Exception as e: raise Refusal("ancestry", code="SIM_INTEGRATED_ANCESTRY_SOURCE_LOST_HELD") from e
         P = AN.integrated_problems(g, pin)
@@ -24,6 +27,26 @@ class StrictIntegrated:
         self._preconditions(self._provider)
         self.c.strict_integrated = True; self.c.require_ancestry_when_strict = True
         return self.c.consume(readback=self._provider, accepted_upstream=accepted_upstream or self.c.learned_basis(), ancestry=self.src)
+    def _ancestry_current(self, req):
+        """-> "ELIGIBLE" | "HELD:<code>" | "SOURCE_LOST" | "UNKNOWN:<type>"; pure reads; equal to what `consume` would accept AND to the binding frozen in the request when there is one"""
+        c = self.c; prev = c.strict_integrated; c.strict_integrated = True
+        try:
+            bound = c._ancestry_check(self.src)
+            if "ancestry" in req and bound != req["ancestry"]: return "HELD:ANCESTRY_DIFFERS_FROM_THE_BOUND_ONE"
+            return "ELIGIBLE"
+        except Refusal as e: return "SOURCE_LOST" if "SOURCE_LOST" in e.code else "HELD:" + e.code
+        except Exception as e: return "UNKNOWN:" + type(e).__name__
+        finally: c.strict_integrated = prev
+    def _decision_current(self, pre, req):
+        """the decision (approvals, rights, Health, accepted upstream) recomputed NOW against the frozen one, authority excluded (it is reported apart)"""
+        if pre is None or "accepted" not in req: return "NO_REQUEST_TO_CHECK"
+        from .sim_ml_composition import _canon
+        try:
+            now = self.c._decision(self.c._issued(), tuple(req["accepted"]), authority=False)
+            bad = sorted(k for k in pre["decision"] if k != "authority" and _canon(pre["decision"][k]) != _canon(now.get(k)))
+            return "ELIGIBLE" if not bad else "HELD:DECISION_DIFFERS:" + ",".join(bad)
+        except Refusal as e: return "HELD:" + e.code
+        except Exception as e: return "UNKNOWN:" + type(e).__name__
     def report(self):
         """-> {label, qualified, history, current, unresolved}. HISTORY is what the durable record proves; CURRENT is whether a NEW use would be eligible now. A revoked provider never turns a complete history corrupt."""
         c = self.c; h = c.read(); cur = {}
@@ -34,8 +57,8 @@ class StrictIntegrated:
             try: self._provider(req["readback_args"][0], req["readback_args"][1], c._event()); cur["provider"] = "ELIGIBLE"
             except Refusal as e: cur["provider"] = e.code
         else: cur["provider"] = "NO_REQUEST_TO_CHECK"
-        try: g, pin = self.src(); P = AN.integrated_problems(g, pin); cur["ancestry"] = "ELIGIBLE" if not P else "HELD:" + ",".join(P)
-        except Exception: cur["ancestry"] = "SOURCE_LOST"
+        cur["ancestry"] = self._ancestry_current(req)      # R99 item 12: the SAME classification, world binding and strict-integrated checks a run applies (R98 only ran `integrated_problems`, which does not compare the pin digest: a corrupted pin read ELIGIBLE while a run refused it)
+        cur["decision"] = self._decision_current(pre, req)      # R99: the approvals / rights / Health / accepted upstream decision a run recomputes at its effect instant
         ev, problems = c.f.w.auth.effect_state(); a = (com or {}).get("authority")
         cur["authority"] = ("ELIGIBLE" if a and (ev.epoch, ev.digest) == (a[0], a[1]) else "MOVED_SINCE_THE_COMMIT") if not problems else problems[0]
         cur["eligible"] = all(v == "ELIGIBLE" for k, v in cur.items())

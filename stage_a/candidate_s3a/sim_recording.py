@@ -328,7 +328,7 @@ class SimRecorder:
         old = self._get_derived(key)
         grant = ("CALCULATE", ca.policy_ref, ca.version, tuple(ca.scope), ca.subject, ca.original_time, ca.period, ca.formula_version, ca.source_view)      # the CALCULATE id is bound to its GRANT (a period grant legitimately serves many times)
         excl = [(pa.approval_id, content)] + ovp; shared = [(ca.approval_id, grant)]
-        opd = self._opdg(excl, shared)
+        opd = self._opdg(excl, shared); self._historical_gate(key, self._adigest(content), opd)      # R99 item 15: a NEW effect never attaches to an UNVERIFIED marker-less (historical) decision
         if old is not None:
             if old[2] != content: self._release_own(excl, opd); raise Refusal(formula, code="SIM_RECORDING_DERIVED_CONFLICT_HELD")      # a different value at the key: the original stands (a crashed earlier attempt's own reservations are released by its owner)
             held, op = self._group_claim(excl, shared, "DERIVED", None, self._okey(key).rsplit("/", 1)[1]); self._finish(held, op)
@@ -358,6 +358,18 @@ class SimRecorder:
         r = self._once(pa, content, run); self._finish(held, op)
         if ok is not None: self._out_move(ok, opd, ("R", "K"), "C")
         return r
+    def _historical_gate(self, key, cd, opd):
+        """R99 item 15 (SIM): REPRODUCED on clean R98 (tools/evidence/r99_repro_before.txt): `save_derived` over a composed genuine R94 image with a DIFFERENT approval pair for the SAME value attached new reservation/claim keys to the marker-less historical decision under EVERY witness state (none, unbound, valid, revoked, re-pinned, stale) and the history then read INCONSISTENT (foreign audit records); the read path verified the witness, the WRITE path never did. Now, before ANY reservation, claim or decision write: a marker-less decision at this output key must be VERIFIED by the independent witness (the same `read_decision` verification the read uses, at THIS use); an unverified one holds with zero writes, and a VERIFIED one accepts only its own operation and content (an exact replay returns the original, writing nothing); a different operation is HELD: no operation is attached to, and no record rewritten under, a historical format. Current-format decisions are untouched by this gate."""
+        if self._astore is None: return
+        try: cur = self._astore.get(self._okey(key))
+        except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+        if cur is None: return
+        try: d = json.loads(cur[0].decode("ascii") if isinstance(cur[0], bytes) else cur[0])
+        except Exception: return      # an unreadable decision is typed by the existing decision paths
+        if type(d) is not dict or "fmt" in d: return
+        verdict, detail = self.read_decision(key[0], key[1], key[2], key[3])
+        if not (verdict == "VERIFIED" or (verdict == "INCOMPLETE" and detail == "NO_CLAIM_IDS_TO_RECONSTRUCT_THE_OPERATION")): raise Refusal(str(key), code="SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:" + str(detail))      # the witness part of the read verification passed when only the (caller-less) claim reconstruction is left
+        if d.get("cd") != cd or d.get("op") != opd: raise Refusal(str(key), code="SIM_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD")
     def _derived_ops(self, ref, version, inst, tf, formula, original_t, wall, value, approvals, formula_version, source_view):
         """R94: the exact (content, exclusive, shared, operation digest) that save_derived would use for these arguments; NO write"""
         p = self._common(ref, version, inst, tf, original_t, wall); kw = dict(derived=True, formula_version=formula_version, source_view=source_view); value = self._value(value)

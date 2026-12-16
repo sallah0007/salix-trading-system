@@ -147,11 +147,25 @@ def integrated_problems(g, pin):
     if not own and g.mg is not None: out.add("MG_WITHOUT_A_DIRECT_PRODUCING_GENERATION")
     if not gens_all and g.issuances: out.add("ISSUANCE_WITHOUT_A_LEARNED_LINK")
     return sorted(out)
+def integrated_evidence(g, pin):
+    """R99 item 12: the STRICT ENTRY EVIDENCE a strict integrated consume binds into its durable request: the pin's origin and digest, the graph digest and, PER LEARNED LINK that reaches the subject, [model, generation, model version, generation version, issued]. It is derived from the authoritative evidence at the strict check (never from an origin string or a self-hash alone); the composite requires every link issued."""
+    kind = lambda n: g.nodes.get(n, ("", ""))[0]; seen = oracle(g)[0] | {g.subject}; live = lambda e: e[3] is True and e[2] != "ADMINISTRATIVE_NON_CONTENT_EDGE"
+    gens = {e[0] for e in g.edges if live(e) and e[2] == "LEARNED_DERIVED_MODEL_EDGE" and kind(e[0]) == "GENERATION" and e[1] in seen}
+    links = sorted([e[0], e[1], str(g.versions.get(e[0])), str(g.versions.get(e[1])), (e[0], e[1]) in g.issuances] for e in g.edges if live(e) and e[2] == "MODEL_GENERATION_INPUT_EDGE" and kind(e[0]) == "MODEL" and e[1] in gens)
+    return {"pin_origin": getattr(pin, "origin", None), "pin": pin.digest, "graph": g.digest(), "links": links}
 class AuthoritativeSource:
-    """R98: an SIM evidence store holding the ancestry (graph, pin); `get()` returns DEEP COPIES (a caller that mutates a returned copy changes nothing: a harmless detached mutation) and raises when the authoritative evidence is lost (a hold). `replace`/`drop` are the test seams for a swap/loss."""
-    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin))
+    """R98: an SIM evidence store holding the ancestry (graph, pin); `get()` returns DEEP COPIES (a caller that mutates a returned copy changes nothing: a harmless detached mutation) and raises when the authoritative evidence is lost (a hold). `replace`/`drop` are the test seams for a swap/loss.
+    R99 item 11: the source is also VERSIONED. Every `replace` and `drop` advances a monotone `version` (an ABA - replace with something else, then back - still moves it), `token()` returns the current version (raises when lost) and `read_fenced()` returns (version, graph, pin) bracketed by two version reads, so a loss/swap/ABA DURING or between reads is visible to the effect guard of the consumers (they compare the token at the LAST read before the write)."""
+    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version = 1
     def get(self):
         if self._v is None: raise LookupError("authoritative ancestry evidence lost")
         return copy.deepcopy(self._v)
-    def replace(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin))
-    def drop(self): self._v = None
+    def token(self):
+        if self._v is None: raise LookupError("authoritative ancestry evidence lost")
+        return self.version
+    def replace(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version += 1
+    def drop(self): self._v = None; self.version += 1
+def source_token(ancestry):
+    """-> the fence token of a callable ancestry source that exposes one (`AuthoritativeSource.get`), else None (an unfenced source). Raises LookupError when the evidence is lost."""
+    own = getattr(ancestry, "__self__", None)
+    return own.token() if own is not None and hasattr(own, "token") and getattr(ancestry, "__name__", "") == "get" else None

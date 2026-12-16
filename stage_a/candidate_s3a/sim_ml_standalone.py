@@ -101,6 +101,12 @@ class SimMlStandalone:
             bad = AN.integrated_problems(g, pin)
             if bad: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_INTEGRATED_HELD:" + ",".join(bad)[:160])
         return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
+    def _take_fence(self, ancestry):
+        """R99 item 11: a STRICT integrated run needs a FENCED (versioned) authoritative ancestry source (its token); an unfenced source returns None (only the strict integrated ENTRY refuses it), a lost source is a hold. Non-strict runs take no token."""
+        if ancestry is None or not self.strict_integrated: return None
+        try: t = AN.source_token(ancestry)
+        except LookupError as e: raise Refusal("ancestry", code="SIM_MLSA_ANCESTRY_SOURCE_LOST_HELD") from e
+        return t
     def world_identity(self):
         """the independently derived identity an ancestry must carry for THIS world's row: feature id (hex), feature version, dataset binding id, generation id (R95; the world's own values, not a caller's)"""
         return {"subject": bytes(self.entry.feature_id).hex(), "version": str(self.entry.feature_version), "dataset": self.mlid.manifest_or_dataset_binding_id, "generation": GEN}
@@ -147,6 +153,7 @@ class SimMlStandalone:
     def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""
         with self._lock:
+            fence0 = self._take_fence(ancestry)      # R99: the versioned token is taken BEFORE the first ancestry read of this call
             req_anc = self._ancestry(ancestry, expected)      # classified BEFORE any effect, whether fresh or replay
             ident, body = self.identity(); key = self._k(ident); rec = self._load(key); w0 = self._writes
             if rec is not None and not isinstance(rec, dict): raise Refusal(key, code="SIM_MLSA_RECORD_INVALID_HELD")
@@ -160,10 +167,13 @@ class SimMlStandalone:
             if z.blockers: return {"blockers": tuple(z.blockers), "replayed": False, "writes": 0, "basis": "FRESH_EFFECT_UNDER_CURRENT_AUTHORITY", "qualified": False}
             rec = {"schema": SCHEMA, "key": ident, "identity": body, "request": {"row_id": row_id, "ancestry": req_anc}, "request_sha": _d(_dump({"row_id": row_id, "ancestry": req_anc}).decode()), "authority": [ev.epoch, ev.digest], "h1_sha": _d(_dump(self.h1).decode()), "row": self._row_digest(), "qualified": False}
             with self.r.chain.hold():
-                ev2 = self._gate()      # recheck at the effect boundary under the fence: an ABA or revocation since the staging is a hold, nothing written
+                _hook("before_write")      # the harness seam: ANY activity up to the guard below
+                ev2 = self._gate()      # R99 item 11: THE defined effect instant = this guard + the put that follows it, with NO harness callback between: authority, then the ancestry (token-bracketed, versioned), then the write
                 if (ev2.epoch, ev2.digest) != (ev.epoch, ev.digest): raise Refusal(key, code="SIM_MLSA_AUTHORITY_MOVED_BEFORE_THE_EFFECT_HELD")
-                if self._ancestry(ancestry, expected) != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
-                _hook("before_write"); raw = _dump(rec)
+                t0 = self._take_fence(ancestry); cur = self._ancestry(ancestry, expected); t1 = self._take_fence(ancestry)
+                if cur != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
+                if t0 != fence0 or t1 != t0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
+                raw = _dump(rec)
                 if self.st.put_if_absent(key, raw): self._writes += 1
                 got = self.st.get(key)
                 if got is None or got[0] != raw: raise Refusal(key, code="SIM_MLSA_PERSISTED_RECORD_DIFFERS_HELD")

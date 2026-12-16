@@ -481,6 +481,11 @@ for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("t
 EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r98_matrix_evidence.py")      # R98: instrumented 12-call matrix evidence
 EXTRA_PATHS.setdefault("B21", []).extend(["tests/trk_stage_a/test_r98_integrated.py", "tests/trk_stage_a/test_r98_composite.py"])      # R98: opt-in strict integrated entry; world-bound anchored composite, per-key faults, exact traces
 
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r99_composite.py")      # R99: independent stored-value derivation, typed numeric (>=1 defined finite value, four distinct paths)
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r99_c1_model.py")      # R99: C1 use3 >= grant bug, typed unavailable final read, explicit applicability
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r99_effect_instant.py", "tests/trk_stage_a/test_r99_new_effect.py"])      # R99: one fenced effect instant; marker-less decision gate on new effects
+EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r99_trace.py")      # R99: regenerated connected/standalone traces asserted by exact edges
+
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
 

@@ -4,10 +4,11 @@ A COMPOSITE joint-completion record for the connected strict integrated path (FW
 * RECORD: the exact run (FW op + receipts + finals + plan progress), the augmented identity + commit + prepared digests, the strict-request facts (provider strict, ancestry binding, readback digest), and the TRUSTED HISTORY by semantic key: every required key of the bound roles by content digest, plus the rows / core heads and journals with validated SUCCESSOR continuity (a legitimate cold reopen advances head epochs and appends one core journal entry; nothing else may change).
 * EVIDENCE: persisted in an ISOLATED SIM object store (put-if-absent, never overwritten) and pinned by an INDEPENDENT `CompositeAnchor` that the caller carries OUTSIDE the world. `verify_cold` rebuilds everything from bytes (images + anchors JSON + evidence bytes + anchor) with no live object and no copied record.
 * `read` NEVER raises on a partial loss: a typed INCOMPLETE / INCONSISTENT with the failing roles/keys. FW-only and local augmented success are reported as separate TIERS and never as joint completion or current-use permission."""
+# R99 (items 10, 12, 13): (a) the stored values, the accepted set, the Core scope keys and the artifacts are DERIVED independently and compared byte for byte BEFORE the first augmented write and at seal, read, retry and cold read (`sim_stored_values`); (b) the SUCC roles are bound by VERIFIED journal chains (`sim_journal_verify`), not key counts; a re-seal is a verified successor or it is held (the R98 `_same_run` bypass is removed); (c) `verify_cold` / `carry` never raise: every malformed or lost boundary is a typed INCOMPLETE / INCONSISTENT; (d) the run must carry STRICT ENTRY EVIDENCE (`ancestry["integrated"]`, written only by a strict integrated consume) so an older partial `Connected` run can never be sealed; (e) `current_use` applies the same eligibility checks as a run (world, provider, ancestry classification + world + integrated, authority, joint state, stored-value source completeness).
 import copy, hashlib, json
 from stage_a.errors import Refusal
 from ..storage.object_store import InMemoryObjectStore
-from . import sim_integrated as SI, sim_numeric as NUM
+from . import sim_integrated as SI, sim_numeric as NUM, sim_stored_values as SV, sim_journal_verify as JV
 LABEL = "COMPOSITE_SYNTHETIC_UNQUALIFIED"
 PFX = "SIMULATION/composite/"
 BOUND = ("issuer", "audit", "derived", "ledger", "outcomes", "authority")      # byte-bound whole roles
@@ -22,57 +23,63 @@ class CompositeAnchor:
     @classmethod
     def from_json(cls, s): d = json.loads(s); return cls(d["run_id"], d["key"], d["digest"])
 def _split(images):
-    """-> (role digests, successor-role statics, heads, core journal seqs) of an image set"""
-    out = {"bound": {}, "static": {}, "heads": {}}
+    """-> (role digests, successor-role statics, verified chains). Chains are VERIFIED (sim_journal_verify), the recorded form is [(seq, hash, epoch)] and the head epoch per namespace."""
+    out = {"bound": {}, "static": {}, "chains": {}}
     for r in BOUND: out["bound"][r] = {k: _h(v) for k, v in sorted(images[r].items())}
     for r in SUCC:
-        out["static"][r] = {k: _h(v) for k, v in sorted(images[r].items()) if not k.startswith("SIMULATION/head/")}
-        hd = {}
-        for k, v in sorted(images[r].items()):
-            if k.startswith("SIMULATION/head/"):
-                try: j = json.loads(v); hd[k] = {"epoch": j["epoch"], "hash": j["hash"], "seq": j["seq"]}
-                except Exception: hd[k] = None
-        out["heads"][r] = hd
+        out["static"][r] = {k: _h(v) for k, v in sorted(images[r].items()) if not k.startswith(JV.HEAD) and not k.startswith(JV.JOURNAL)}
+        ch, _p = JV.verify_image(images[r]); out["chains"][r] = {ns: {"chain": [list(x) for x in c], "epoch": JV.head_epoch(images[r], ns)} for ns, c in sorted(ch.items())}
     return out
-def _facts(f, c):
+def _source(source): return source if source is not None else SV.default_source()
+def _facts(f, c, source=None):
     """the run's own facts, read-only. A raise here is a typed problem at the caller, never an uncaught error"""
     fr = f.read(); ident = c.identity(c._issued()); com = c._load(c._k(ident[0], "commit")); pre = c._load(c._k(ident[0], "prepared")); req = (pre or {}).get("request", {})
-    fl = fr["fields"]; num, _p = numeric_leg(f.images())
-    return {"numeric": num, "fw_status": fr["status"], "fw_op": fl.get("op"), "fw_finals": fl.get("finals"), "fw_plan_progress": fl.get("plan_progress"), "fw_authority_at_plan": fl.get("authority_at_plan"), "augmented_identity": ident[0], "commit": None if com is None else _d(com), "prepared": None if pre is None else _d(pre),
+    fl = fr["fields"]; num, _p = numeric_leg(f.images(), source); plan, _sp = SV.derive(f.images(), _source(source))
+    return {"numeric": num, "stored_values": SV.digest(plan), "fw_status": fr["status"], "fw_op": fl.get("op"), "fw_finals": fl.get("finals"), "fw_plan_progress": fl.get("plan_progress"), "fw_authority_at_plan": fl.get("authority_at_plan"), "augmented_identity": ident[0], "commit": None if com is None else _d(com), "prepared": None if pre is None else _d(pre),
             "strict": req.get("provider_strict") is True, "ancestry": req.get("ancestry"), "readback_digest": req.get("readback_digest"), "governed_ext": req.get("governed_ext"), "ml_local": c.read()["status"], "effects": list(c.effects())}
-def numeric_leg(images):
-    """R98 item 8 wired into the connected path: the SUCCESSFUL VALUES of every materialised program (the artifacts in the rows role) over the series the stored values were BOUND to, on every producer path against the independent reference. FAIL-CLOSED: no artifact, a binding that is not the series, a mismatch or no oracle is a hold. -> {feature_id: [status, prefix]}, problems"""
-    from .sim_fixtures.fx_r37_stored_values import SER, H
-    out, P = {}, []
-    arts = {k: v for k, v in images["rows"].items() if k.startswith("SIMULATION/artifact/")}
-    if not arts: return out, ["NUMERIC_NO_PROGRAM_ARTIFACT"]
-    for k, v in sorted(arts.items()):
-        try: mf = json.loads(v); r = NUM.check(mf, {"close": list(SER)}); out[mf["feature_id"]] = [r["status"], r["prefix"]]
-        except Exception as e: out[k] = ["NUMERIC_UNCHECKED:" + type(e).__name__, 0]
-        if out.get(mf.get("feature_id") if isinstance(mf, dict) else k, [""])[0] != NUM.VERIFIED: P.append("NUMERIC_NOT_VERIFIED:" + str(list(out)[-1]))
-    for k, v in images["rows"].items():
-        if k.startswith("SIMULATION/candidate/stored-values/"):
-            try: bound = json.loads(v)["bindings"]["close"]["hash"]
-            except Exception: bound = None
-            if bound != H(SER): P.append("NUMERIC_SERIES_NOT_THE_BOUND_ONE")
+def numeric_leg(images, source=None):
+    """R98 item 8 wired into the connected path, R99: the SUCCESSFUL VALUES of every materialised program, taken from the INDEPENDENTLY DERIVED plan (never from whatever artifact bytes happen to survive), over the supplied source series on every producer path against the independent reference. FAIL-CLOSED: no derivable program, any derivation problem, a mismatch or no oracle is a hold. -> {feature_id: [status, prefix]}, problems"""
+    series, _h0 = _source(source); out, P = {}, []
+    plan, sp = SV.derive(images, _source(source)); P += ["stored_values:" + x for x in sp]
+    if not plan: return out, sorted(set(P + ["NUMERIC_NO_PROGRAM_ARTIFACT"]))
+    for mh, p in sorted(plan.items()):
+        mf = p["manifest"]; name = mf.get("feature_id", mh) if type(mf) is dict else mh
+        try: r = NUM.check(mf, series); out[name] = [r["status"], r["prefix"]]
+        except Exception as e: out[name] = ["NUMERIC_UNCHECKED:" + type(e).__name__, 0]
+        if out[name][0] != NUM.VERIFIED: P.append("NUMERIC_NOT_VERIFIED:" + str(name))
     return out, sorted(set(P))
 def world_problems(f, c):
     P = []
     if getattr(c, "f", None) is not f: P.append("CONSUME_NOT_BUILT_OVER_THIS_FEED")
     return P
-def _check(f, c, rec, images):
+REOPEN_ADDS = {"rows": 0, "core": 1}      # a legitimate cold reopen advances every head epoch of a role by the number of reopens and appends AT MOST this many records per reopen to a namespace of that role (rows: none; core: one)
+def chain_transition(role, want, images_role):
+    """-> (missing, problems) of the VERIFIED chains of `images_role` against the recorded ones `want` ({ns: {chain, epoch}})"""
+    miss, prob = [], []; cur, cp = JV.verify_image(images_role); prob += cp
+    for ns in sorted(set(want) - set(cur)): miss.append("lost_chain:%s:%s" % (role, ns))
+    for ns in sorted(set(cur) - set(want)): prob.append("unexpected_chain:%s:%s" % (role, ns))
+    for ns in sorted(set(want) & set(cur)):
+        old = [tuple(x) for x in want[ns]["chain"]]; new = cur[ns]; ne = JV.head_epoch(images_role, ns)
+        P = JV.successor(old, want[ns]["epoch"], new, ne)
+        prob += ["%s:%s:%s" % (x, role, ns) for x in P]
+        if not P:
+            reopens = ne - want[ns]["epoch"]; added = len(new) - len(old)
+            if added > REOPEN_ADDS[role] * reopens: prob.append("chain_grew_beyond_the_legitimate_reopen:%s:%s" % (role, ns))
+    return miss, prob
+def _check(f, c, rec, images, source=None):
     """verify a record against the current world; -> (missing, problems). Pure reads."""
     miss, prob = [], []
     P = world_problems(f, c)
     if P: return miss, P
-    try: now = _facts(f, c)
+    try: now = _facts(f, c, source)
     except Exception as e: return ["facts_unreadable:" + type(e).__name__], prob
     if now["fw_status"] != "COMPLETE_VERIFIED": miss.append("feed_history:" + now["fw_status"])
-    prob += ["numeric:" + x for x in numeric_leg(images)[1]]      # fail-closed: the numeric success is re-verified on EVERY read
+    prob += ["numeric:" + x for x in numeric_leg(images, source)[1]]      # fail-closed: the numeric success AND the independently derived stored values are re-verified on EVERY read
     if now["ml_local"] != "VERIFIED" or now["effects"] != [1, 1]: miss.append("augmented_ml_consumer:" + now["ml_local"])
     if now["commit"] is not None and not now["strict"]: prob.append("request_not_strict")
     if now["commit"] is not None and now["ancestry"] is None: prob.append("request_without_ancestry")
-    for k in ("numeric", "fw_op", "fw_finals", "fw_plan_progress", "fw_authority_at_plan", "augmented_identity", "commit", "prepared", "strict", "ancestry", "readback_digest", "governed_ext", "effects"):
+    if now["commit"] is not None and not _strict_entry_evidence(now["ancestry"]): prob.append("no_strict_entry_evidence")
+    for k in ("numeric", "stored_values", "fw_op", "fw_finals", "fw_plan_progress", "fw_authority_at_plan", "augmented_identity", "commit", "prepared", "strict", "ancestry", "readback_digest", "governed_ext", "effects"):
         if rec["facts"].get(k) != now.get(k): prob.append("facts_differ:" + k)
     cur = _split(images); want = rec["history"]
     for r in BOUND:
@@ -84,63 +91,71 @@ def _check(f, c, rec, images):
     for r in SUCC:
         a, b = want["static"][r], cur["static"][r]
         for k in sorted(set(a) - set(b)): miss.append("lost:%s:%s" % (r, k))
+        for k in sorted(set(b) - set(a)): prob.append("unexpected_key:%s:%s" % (r, k))
         for k in sorted(set(a) & set(b)):
             if a[k] != b[k]: prob.append("changed:%s:%s" % (r, k))
-        extra = sorted(set(b) - set(a)); wh = want["heads"][r]; ch = cur["heads"][r]
-        for k in sorted(set(wh) - set(ch)): miss.append("lost_head:%s:%s" % (r, k))
-        for k in sorted(set(ch) - set(wh)): prob.append("unexpected_head:%s:%s" % (r, k))
-        for k in sorted(set(wh) & set(ch)):
-            w, h = wh[k], ch[k]
-            if w is None or h is None: prob.append("head_malformed:%s:%s" % (r, k)); continue
-            if h["seq"] < w["seq"] or h["epoch"] < w["epoch"]: prob.append("head_rolled_back:%s:%s" % (r, k)); continue
-            if h["seq"] == w["seq"] and h["hash"] != w["hash"]: prob.append("head_hash_changed:%s:%s" % (r, k)); continue
-            jp = "SIMULATION/journal/" + k[len("SIMULATION/head/"):] + "/%020d/" % h["seq"]
-            if not any(x.startswith(jp) and x.endswith(h["hash"]) for x in images[r]): prob.append("head_tail_journal_missing:%s:%s" % (r, k))
-            new = [x for x in extra if x.startswith("SIMULATION/journal/" + k[len("SIMULATION/head/"):] + "/")]
-            ok = {x for x in new if w["seq"] < int(x.rsplit("/", 2)[-2]) <= h["seq"]}
-            if len(ok) != h["seq"] - w["seq"]: prob.append("successor_continuity:%s:%s" % (r, k))
-            extra = [x for x in extra if x not in ok]
-        for k in extra: prob.append("unexpected_key:%s:%s" % (r, k))
+        m2, p2 = chain_transition(r, want["chains"][r], images[r]); miss += m2; prob += p2
     return miss, prob
+def _strict_entry_evidence(anc):
+    """R99 item 12: the request's ancestry binding must carry the STRICT ENTRY EVIDENCE a strict integrated consume writes (`integrated`: the independently carried pin origin, the pin digest equal to the bound one and the per-learned-link issuance evidence); the older partial runs never carry it"""
+    if type(anc) is not dict: return False
+    ev = anc.get("integrated")
+    return type(ev) is dict and ev.get("pin_origin") == "CARRIED" and ev.get("pin") == anc.get("pin") and type(ev.get("links")) is list and ev.get("graph") == anc.get("graph") and all(type(l) is list and len(l) == 5 and l[4] is True for l in ev["links"])
 class Composite:
-    def __init__(self, f, c, ledger, version, ancestry_source, evidence=None):
+    def __init__(self, f, c, ledger, version, ancestry_source, evidence=None, source=None):
         P = world_problems(f, c)
         if P: _held("CROSS_WORLD", ",".join(P))
-        self.f, self.c, self.ledger, self.ver, self.src = f, c, ledger, version, ancestry_source; self.evidence = evidence if evidence is not None else InMemoryObjectStore()
+        self.f, self.c, self.ledger, self.ver, self.src = f, c, ledger, version, ancestry_source; self.evidence = evidence if evidence is not None else InMemoryObjectStore(); self.source = source
         from . import sim_provider as PV
         self.entry = SI.StrictIntegrated(c, ledger, PV.Anchor.of(ledger, version), ancestry_source)
     def _world(self):
         P = world_problems(self.f, self.c)
         if P: _held("CROSS_WORLD", ",".join(P))
+    def _preflight(self):
+        """R99 item 10: BEFORE the first augmented write the independently derived stored values, accepted set, Core scope keys and artifacts must be exactly right. A defect is a hold with zero augmented writes (never blessed at the first seal)."""
+        num = numeric_leg(self.f.images(), self.source)[1]
+        if num: _held("STORED_VALUES_NOT_VERIFIED", ",".join(num)[:300])
     def run(self, **k):
-        """the strict integrated augmented leg over the already-run Feed, then SEAL. A replay re-seals the IDENTICAL record or is held (never silently rebound)."""
-        self._world(); z = self.entry.run(**k); self.seal(); return z
+        """the strict integrated augmented leg over the already-run Feed, then SEAL. A replay re-seals a verified successor of the IDENTICAL record or is held (never silently rebound)."""
+        self._world(); self._preflight(); z = self.entry.run(**k); self.seal(); return z
     def _key(self, facts): return PFX + _d({"op": facts["fw_op"], "identity": facts["augmented_identity"]})
     def seal(self):
-        self._world(); facts = _facts(self.f, self.c)
+        self._world(); facts = _facts(self.f, self.c, self.source)
         if facts["fw_status"] != "COMPLETE_VERIFIED" or facts["ml_local"] != "VERIFIED" or facts["effects"] != [1, 1] or not facts["strict"] or facts["ancestry"] is None: _held("NOT_SEALABLE", "fw=%s ml=%s effects=%s strict=%s" % (facts["fw_status"], facts["ml_local"], facts["effects"], facts["strict"]))
-        nump = numeric_leg(self.f.images())[1]
-        if nump: _held("NUMERIC_NOT_VERIFIED", ",".join(nump))      # a numeric success is never credited (and nothing is sealed) unless every program verifies on every path
-        rec = {"schema": "sim-composite/1", "label": LABEL, "run_id": _d({"op": facts["fw_op"], "identity": facts["augmented_identity"]}), "facts": facts, "history": _split(self.f.images())}; body = json.dumps(rec, sort_keys=True).encode("utf-8"); key = self._key(facts)
+        if not _strict_entry_evidence(facts["ancestry"]): _held("NOT_SEALABLE", "no strict entry evidence: the run was not made by a strict integrated consume")
+        nump = numeric_leg(self.f.images(), self.source)[1]
+        if nump: _held("NUMERIC_NOT_VERIFIED", ",".join(nump)[:300])      # a numeric success is never credited (and nothing is sealed) unless every program verifies on every path and every stored value equals its independent recomputation
+        rec = {"schema": "sim-composite/2", "label": LABEL, "run_id": _d({"op": facts["fw_op"], "identity": facts["augmented_identity"]}), "facts": facts, "history": _split(self.f.images())}; body = json.dumps(rec, sort_keys=True).encode("utf-8"); key = self._key(facts)
         if not self.evidence.put_if_absent(key, body):
             got = self.evidence.get(key)[0]
-            if got != body and not self._same_run(got, rec): _held("REBIND", key)      # an existing record of this run differs: never overwritten, never silently rebound
+            if got != body and not self._verified_successor(got, rec): _held("REBIND", key)      # an existing record of this run differs and is not a verified successor: never overwritten, never silently rebound
             body = got
         return CompositeAnchor(rec["run_id"], key, _h(body))
-    @staticmethod
-    def _same_run(got, rec):
+    def _verified_successor(self, got, rec):
+        """R99 item 13 (replaces the R98 `_same_run`): an existing record is kept only if (a) it is the same run with the same facts and the same byte-bound roles AND (b) every recorded chain is a VERIFIED prefix of the current one with only a legitimate reopen added. No other difference is tolerated."""
         try: g = json.loads(got)
         except Exception: return False
-        return g.get("facts") == rec["facts"] and g.get("run_id") == rec["run_id"] and g.get("history", {}).get("bound") == rec["history"]["bound"]      # a replay or a cold reopen re-seals the same facts; the head epochs of a reopened image are not part of the identity
+        if not (g.get("facts") == rec["facts"] and g.get("run_id") == rec["run_id"] and g.get("schema") == rec["schema"] and g.get("history", {}).get("bound") == rec["history"]["bound"] and g.get("history", {}).get("static") == rec["history"]["static"]): return False
+        for r in SUCC:
+            try: m, p = chain_transition(r, g["history"]["chains"][r], self.f.images()[r])
+            except Exception: return False
+            if m or p: return False
+        return True
     def read(self, anchor):
-        return read_record(self.f, self.c, self.evidence, anchor, self.current_use)
-    def current_use(self): return self.entry.report()["current"]
-def read_record(f, c, evidence, anchor, current_use=None):
+        return read_record(self.f, self.c, self.evidence, anchor, self.current_use, self.source)
+    def current_use(self):
+        """R99 item 12: the SAME eligibility checks a run applies, reported apart from history; every check is a pure read and a failure to evaluate is a typed UNKNOWN/HELD, never ELIGIBLE"""
+        cur = dict(self.entry.report()["current"]); cur.pop("eligible", None)
+        cur["world"] = "ELIGIBLE" if not world_problems(self.f, self.c) else "HELD:" + ",".join(world_problems(self.f, self.c))
+        try: sp = numeric_leg(self.f.images(), self.source)[1]; cur["stored_values"] = "ELIGIBLE" if not sp else "HELD:" + ",".join(sp)[:200]
+        except Exception as e: cur["stored_values"] = "UNKNOWN:" + type(e).__name__
+        cur["eligible"] = all(v == "ELIGIBLE" for v in cur.values()); return cur
+def read_record(f, c, evidence, anchor, current_use=None, source=None):
     """-> {status, missing, problems, label, tiers, current_use}. NEVER raises on a partial loss."""
     miss, prob, tiers = [], [], {}
-    prob += world_problems(f, c)      # a foreign pairing is INCONSISTENT whatever evidence is (or is not) carried
-    try:
-        tiers["fw_only"] = f.read()["status"]
+    try: prob += world_problems(f, c)      # a foreign pairing is INCONSISTENT whatever evidence is (or is not) carried
+    except Exception as e: prob.append("world_unreadable:" + type(e).__name__)
+    try: tiers["fw_only"] = f.read()["status"]
     except Exception as e: tiers["fw_only"] = "RAISED:" + type(e).__name__; miss.append("feed_history:" + tiers["fw_only"])
     try: tiers["augmented_local"] = c.read()["status"]
     except Exception as e: tiers["augmented_local"] = "RAISED:" + type(e).__name__; miss.append("augmented_ml_consumer:" + tiers["augmented_local"])
@@ -152,27 +167,50 @@ def read_record(f, c, evidence, anchor, current_use=None):
         if got is None: miss.append("composite_evidence_absent")
         elif _h(got[0]) != anchor.digest: prob.append("composite_evidence_differs_from_the_carried_anchor")
         else:
-            try: rec = json.loads(got[0])
-            except Exception: prob.append("composite_evidence_unreadable")
-            if rec is not None and (rec.get("run_id") != anchor.run_id or rec.get("schema") != "sim-composite/1"): prob.append("composite_run_not_the_anchored_one"); rec = None
-    if rec is not None and not world_problems(f, c):
-        try: m2, p2 = _check(f, c, rec, f.images()); miss += m2; prob += p2
+            try: rec = json.loads(got[0]); assert type(rec) is dict
+            except Exception: prob.append("composite_evidence_unreadable"); rec = None
+            if rec is not None and (rec.get("run_id") != anchor.run_id or rec.get("schema") != "sim-composite/2"): prob.append("composite_run_not_the_anchored_one"); rec = None
+            if rec is not None and not (type(rec.get("facts")) is dict and type(rec.get("history")) is dict and all(k in rec["history"] for k in ("bound", "static", "chains"))): prob.append("composite_evidence_shape"); rec = None
+    if rec is not None and not prob:
+        try: m2, p2 = _check(f, c, rec, f.images()) if source is None else _check(f, c, rec, f.images(), source); miss += m2; prob += p2
         except Exception as e: prob.append("check_raised:" + type(e).__name__)
     st = "COMPLETE_VERIFIED" if not miss and not prob else ("INCONSISTENT" if prob else "INCOMPLETE")
     cu = None
     if current_use is not None:
         try: cu = current_use()
-        except Exception as e: cu = {"error": type(e).__name__}
+        except Exception as e: cu = {"error": type(e).__name__, "eligible": False}
     return {"status": st, "missing": miss, "problems": prob, "label": LABEL, "tiers": tiers, "current_use": cu}
 def carry(f, evidence, anchor):
-    """the externally carried bytes of one composite (what survives a process boundary): images, anchors JSON, evidence bytes, the anchor JSON"""
-    return {"images": {r: {k: v.hex() for k, v in im.items()} for r, im in f.images().items()}, "anchors": f.anchors.to_json(), "evidence": {k: v[0].hex() for k, v in evidence._d.items()}, "anchor": anchor.to_json()}
-def verify_cold(carried):
-    """fresh-process reconstruction from CARRIED bytes only: no live object, no copied record. -> read_record result"""
+    """the externally carried bytes of one composite (what survives a process boundary): images, anchors JSON, evidence bytes, the anchor JSON. Never raises on a missing evidence store or anchor (they are carried as absent and read back as INCOMPLETE)."""
+    ev = {}
+    try: ev = {k: v[0].hex() for k, v in evidence._d.items()}
+    except Exception: ev = None
+    return {"images": {r: {k: v.hex() for k, v in im.items()} for r, im in f.images().items()}, "anchors": f.anchors.to_json(), "evidence": ev, "anchor": anchor.to_json() if type(anchor) is CompositeAnchor else None}
+def _typed(status, problems, miss=()): return {"status": status, "missing": list(miss), "problems": list(problems), "label": LABEL, "tiers": {}, "current_use": None}
+def verify_cold(carried, source=None):
+    """fresh-process reconstruction from CARRIED bytes only: no live object, no copied record. NEVER raises: a malformed, partial or lost boundary (non-dict carried, bad hex, non-dict JSON, an absent evidence store or anchor) is a typed INCOMPLETE (nothing to verify against) or INCONSISTENT (bytes that are present but wrong). -> read_record result"""
     from . import sim_feed as F, sim_ml_composition as M, sim_learned as LN
-    images = {r: {k: bytes.fromhex(v) for k, v in im.items()} for r, im in carried["images"].items()}
-    try: g = F.Feed.compose(images, LN.AnchorLedger.from_json(carried["anchors"])); c2 = M.SimFwMlConsume(g)
-    except Exception as e: return {"status": "INCONSISTENT", "missing": [], "problems": ["reconstruction_refused:" + type(e).__name__], "label": LABEL, "tiers": {}, "current_use": None}      # a partial / foreign image set is a typed refusal, never an uncaught error
-    ev = InMemoryObjectStore()
-    for k, v in carried["evidence"].items(): ev.put_if_absent(k, bytes.fromhex(v))
-    return read_record(g, c2, ev, CompositeAnchor.from_json(carried["anchor"]))
+    if type(carried) is not dict: return _typed("INCONSISTENT", ["carried_not_a_dict"])
+    try: images = {r: {k: bytes.fromhex(v) for k, v in im.items()} for r, im in carried["images"].items()}; assert type(images) is dict and all(type(k) is str for im in images.values() for k in im)
+    except Exception as e: return _typed("INCONSISTENT", ["carried_images_malformed:" + type(e).__name__])
+    miss = []
+    try: anchors = LN.AnchorLedger.from_json(carried["anchors"])
+    except Exception as e: return _typed("INCONSISTENT", ["carried_anchors_malformed:" + type(e).__name__])
+    try: g = F.Feed.compose(images, anchors); c2 = M.SimFwMlConsume(g)
+    except Exception as e: return _typed("INCONSISTENT", ["reconstruction_refused:" + type(e).__name__])      # a partial / foreign image set is a typed refusal, never an uncaught error
+    ev = InMemoryObjectStore(); ev_ok = True
+    raw = carried.get("evidence")
+    if raw is None: miss.append("composite_evidence_not_carried"); ev_ok = False
+    else:
+        try:
+            for k, v in raw.items(): ev.put_if_absent(k, bytes.fromhex(v))
+        except Exception as e: return _typed("INCONSISTENT", ["carried_evidence_malformed:" + type(e).__name__])
+    an = None
+    try:
+        if carried.get("anchor") is not None:
+            j = json.loads(carried["anchor"]); assert type(j) is dict and all(type(j.get(x)) is str for x in ("run_id", "key", "digest")); an = CompositeAnchor(j["run_id"], j["key"], j["digest"])
+    except Exception as e: return _typed("INCONSISTENT", ["carried_anchor_malformed:" + type(e).__name__])
+    r = read_record(g, c2, ev, an, None, source)
+    r["missing"] = miss + [m for m in r["missing"] if m not in miss]
+    if r["status"] == "COMPLETE_VERIFIED" and miss: r["status"] = "INCOMPLETE"
+    return r

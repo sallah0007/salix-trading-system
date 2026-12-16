@@ -2,7 +2,7 @@
 WHY. The verifier's edge probe contains negatives; for a program like plain `sqrt(close)` the FIRST domain failure (probe index 4) is an admissible, identically recorded refusal and it HIDES any earlier successful-value error (R98 reproduction: a one-ULP sqrt error in the producer, in the verifier, or in both is accepted). The refusal evidence is KEPT as refusal-only evidence.
 WHAT THIS ADDS. A SEPARATE check of the SUCCESSFUL VALUES of the SAME program over the longest successful PREFIX of a supplied series, on every producer path (batch, lazy, incremental, retry-safe incremental), against the verifier's independent reference (`independent_traversal.reference_evaluate`, which uses the integer-only `independent_sqrt`), byte for byte (so +0/-0 and one ULP differ).
 It is FAIL-CLOSED: no successful prefix, an opcode the reference does not know, or any path mismatch is a HOLD, never a pass. LIMIT (named): the reference is an independent RE-IMPLEMENTATION, not a governed general positive oracle; `GOVERNED_GENERAL_POSITIVE_ORACLE` is False and the status says BOUNDED_SIM."""
-import copy, struct
+import copy, math, struct
 from ..composer.expression import evaluator as EV
 from ..composer.expression.manifest import Manifest
 from ..tracker.materialization.stateful_materializer import IncrementalEvaluator
@@ -12,6 +12,8 @@ from .sim_incremental import RetrySafeIncremental
 
 GOVERNED_GENERAL_POSITIVE_ORACLE = False
 VERIFIED = "NUMERIC_VERIFIED_SIM_BOUNDED"; MISMATCH = "NUMERIC_MISMATCH_HELD"; NO_ORACLE = "NO_POSITIVE_ORACLE_HELD"
+# R99 item 9: no numeric credit without (a) at least ONE defined FINITE reference result and (b) the COMPLETE, DISTINCT four producer paths. A prefix of only missing (None) values proves no arithmetic; an empty or partial paths argument compares nothing.
+def _defined_finite(v): return isinstance(v, float) and math.isfinite(v)
 PATHS = ("batch", "lazy", "incremental", "retry")
 B = lambda x: None if x is None else struct.pack(">d", x)
 
@@ -37,13 +39,15 @@ def _paths(mf, series, k):
     return out
 def check(mf, series, paths=PATHS):
     """-> {"status", "prefix", "refusal_only", "paths": {path: None | (index, got, expected)}}. Fail-closed."""
+    if tuple(sorted(paths)) != tuple(sorted(PATHS)) or len(set(paths)) != len(PATHS): return {"status": NO_ORACLE, "prefix": 0, "refusal_only": None, "paths": {}, "why": "R99: the complete set of four DISTINCT producer paths (batch, lazy, incremental, retry) is required, got %r" % (tuple(paths),)}
     try: want, k, fail = reference_prefix(mf, series)
     except Exception as e: return {"status": NO_ORACLE, "prefix": 0, "refusal_only": None, "paths": {}, "why": "reference: " + type(e).__name__}
     if k == 0: return {"status": NO_ORACLE, "prefix": 0, "refusal_only": fail, "paths": {}, "why": "no successful prefix to compare"}
+    if not any(_defined_finite(v) for v in want): return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "defined_finite": 0, "why": "R99: the successful prefix holds no defined finite result (missing values propagate, nothing is computed); no numeric credit"}
     res = {}
     try: got = _paths(mf, series, k)
     except Exception as e: return {"status": MISMATCH, "prefix": k, "refusal_only": fail, "paths": {}, "why": "producer raised on the successful prefix: " + type(e).__name__}
     for p in paths:
         g = got[p]; bad = next((i for i in range(k) if B(g[i]) != B(want[i])), None) if len(g) == k else -1
         res[p] = None if bad is None else (bad, None if bad < 0 else g[bad], None if bad < 0 else want[bad])
-    return {"status": VERIFIED if all(v is None for v in res.values()) else MISMATCH, "prefix": k, "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}
+    return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) else MISMATCH, "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}

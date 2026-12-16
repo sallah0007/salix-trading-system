@@ -183,7 +183,9 @@ class SimFwMlConsume:
         if self.strict_integrated:      # R98: strict integrated simulation: evidence for every applicable learned link; an independently carried pin
             ib = AN.integrated_problems(g, pin)
             if ib: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_INTEGRATED_HELD:" + ",".join(ib)[:160])
-        return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
+        out = {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
+        if self.strict_integrated: out["integrated"] = AN.integrated_evidence(g, pin)      # R99 item 12: the strict entry evidence is part of the digested, frozen request
+        return out
     def _governed(self, r, ev, readback):
         """R96: a CLAIM of strictness (the attribute) only TIGHTENS the field check (all governed fields required); it never earns the strict status (the type does: fence, `provider_strict`, no downgrade). R92 A: the governed fields of the readback are checked BEFORE any effect (see sim_provider). A strict provider must supply ALL of them; a plain callable only the core five (the R56 relation reads those) but nothing it adds may be wrong or unknown."""
         from . import sim_provider as PV
@@ -210,7 +212,8 @@ class SimFwMlConsume:
         w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
         for k in self.st._d:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
-        self._anc = ancestry      # R92 B: the SIM ancestry source (opt-in) for this call: a fresh effect classifies it, a retry re-checks it against the frozen request
+        self._anc = ancestry; self._anc_fence = self._take_fence(ancestry)      # R99: the fence token of a strict integrated run is taken BEFORE the first ancestry read of this call
+        # R92 B: the SIM ancestry source (opt-in) for this call: a fresh effect classifies it, a retry re-checks it against the frozen request
         if pre is not None or com is not None: return self._retry(ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0)
         ev0 = self.f._gate("ml_consume"); accepted = self._basis(accepted_upstream); dec = self._decision(issued, accepted)
         _hook("before_consume"); z, calls = self._stage(readback=readback, accepted=accepted, feature_view=feature_view, row_id=row_id)
@@ -226,11 +229,23 @@ class SimFwMlConsume:
         if not self._effects_match(prep, self._expected_effects(issued)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_EFFECTS_DIFFER_FROM_THE_RECOMPUTED_IDENTITY_HELD")
         rec = {"schema": SCHEMA, "key": ident, "identity": self.identity(issued)[1], "request": req, "decision": dec, "desk": self.desk_record(), "effects": prep, "qualified": False, "blockers": []}
         with _fence(readback), self.f.r.chain.hold():
-            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt"); self._final_read(readback, req); self._same_epoch(ev0, self._joint_now("ml_consume"))      # R98: the joint authority / Health / approval state is proven at the SAME instant as the last provider + ancestry read, BEFORE the first (prepared) write on a fresh run too; R96: the provider is read ONCE MORE immediately before the writes, under its fence
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt"); self._effect_guard(readback, req, ev0)      # R98: the joint authority / Health / approval state is proven at the SAME instant as the last provider + ancestry read, BEFORE the first (prepared) write on a fresh run too; R96: the provider is read ONCE MORE immediately before the writes, under its fence
             self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec); _hook("after_consume")      # the REAL prepared effects are durable here
-            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); self._final_read(readback, req); self._same_epoch(ev0, self._joint_now("ml_consume"))      # R97: ONE defined effect instant THROUGH the commit: authority, Health and the provider are re-read after the prepared prefix and before the commit; a change holds the commit and leaves the RECOVERABLE prepared prefix
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); self._effect_guard(readback, req, ev0)      # R97: ONE defined effect instant THROUGH the commit: authority, Health and the provider are re-read after the prepared prefix and before the commit; a change holds the commit and leaves the RECOVERABLE prepared prefix
             self._put(self._k(ident, "commit"), self._commit_body(ident, rec)); _hook("after_commit")
         return Result((), False, rec, z, self._writes - w0)
+    def _take_fence(self, ancestry):
+        """R99 item 11: a STRICT integrated run needs a FENCED (versioned) authoritative ancestry source: -> its token. A source that exposes no token (a plain tuple or callable, the older demonstrations) is unfenced and returns None here: only the strict integrated ENTRY refuses an unfenced source; a lost source is a hold. Non-strict runs (the older optional demonstrations) take no token."""
+        if ancestry is None or not self.strict_integrated: return None
+        from . import sim_ancestry as AN
+        try: t = AN.source_token(ancestry)
+        except LookupError as e: raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_SOURCE_LOST_HELD") from e
+        return t
+    def _effect_guard(self, readback, req, ev0):
+        """R99 item 11: THE defined effect instant. Immediately before EACH effect write (prepared put, commit put) the joint authority / Health / approval state, the provider and the ancestry are read in this ONE step, in this order, with NO callback of the harness between the last read and the write that follows: (1) the joint authority state against the attempt gate; (2) the fence token of the ancestry source, then the provider and ancestry re-read (`_final_read`), then the token AGAIN. A loss, swap or ABA of the source at any point before the write (including inside the reads themselves) moves the versioned token or fails the read and HOLDS with zero writes of this step. A change AFTER the write is history and is preserved (the written record is never rewritten)."""
+        self._same_epoch(ev0, self._joint_now("ml_consume"))
+        t0 = self._take_fence(getattr(self, "_anc", None)); self._final_read(readback, req); t1 = self._take_fence(getattr(self, "_anc", None))
+        if t0 != getattr(self, "_anc_fence", None) or t1 != t0: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
     def _final_read(self, readback, req):
         """R96: the last provider read before the writes: any change since the frozen request (withdrawal, head move, other answer) is a typed hold with ZERO writes"""
         try: r = readback(req["readback_args"][0], req["readback_args"][1], self._event())
@@ -274,7 +289,7 @@ class SimFwMlConsume:
         if rec["qualified"] is not False: P.append("qualified")
         if rec["blockers"] != [] or type(rec["blockers"]) is not list: P.append("blockers")
         rq = rec["request"]
-        if not (type(rq) is dict and set(rq) - {"ancestry", "governed_ext", "provider_strict"} == self.REQ_KEYS and (("governed_ext" not in rq) or self._hex64(rq["governed_ext"])) and (("provider_strict" not in rq) or rq["provider_strict"] is True) and (("ancestry" not in rq) or (type(rq["ancestry"]) is dict and set(rq["ancestry"]) == {"class", "graph", "pin", "subject"} and rq["ancestry"]["class"] in ("STANDALONE", "FW_AUGMENTED") and self._hex64(rq["ancestry"]["graph"]) and self._hex64(rq["ancestry"]["pin"]))) and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
+        if not (type(rq) is dict and set(rq) - {"ancestry", "governed_ext", "provider_strict"} == self.REQ_KEYS and (("governed_ext" not in rq) or self._hex64(rq["governed_ext"])) and (("provider_strict" not in rq) or rq["provider_strict"] is True) and (("ancestry" not in rq) or (type(rq["ancestry"]) is dict and set(rq["ancestry"]) - {"integrated"} == {"class", "graph", "pin", "subject"} and rq["ancestry"]["class"] in ("STANDALONE", "FW_AUGMENTED") and self._hex64(rq["ancestry"]["graph"]) and self._hex64(rq["ancestry"]["pin"]))) and type(rq["row_id"]) is str and rq["row_id"] and type(rq["view"]) is str and self._hex64(rq["view"]) and rq["h1_sha"] == _d(_dump(self.h1ml).decode()) and type(rq["readback_args"]) is list and len(rq["readback_args"]) == 2 and all(type(x) is str for x in rq["readback_args"])
                 and self._hex64(rq["readback_digest"]) and type(rq["accepted"]) is list and len(rq["accepted"]) == 2 and all(type(x) is str and x for x in rq["accepted"])): P.append("request")
         dc = rec["decision"]
         if not (type(dc) is dict and set(dc) == set(self.DEC_KEYS)): P.append("decision_shape")
@@ -314,7 +329,7 @@ class SimFwMlConsume:
         with _fence(readback), self.f.r.chain.hold():
             ev1 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev1)      # R94: the gate ran BEFORE the fence; the joint state is proven again INSIDE it
             self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False); ev2 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev2)      # after the callbacks
-            _hook("before_adopt"); self._final_read(readback, rq); ev3 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev3)      # the single defined effect instant: immediately before the writes, under the fence
+            _hook("before_adopt"); self._effect_guard(readback, rq, ev0)      # the single defined effect instant: immediately before the writes, under the fence
             self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre)); _hook("after_commit")
         return Result((), False, pre, None, self._writes - w0)
     def _joint_now(self, name):

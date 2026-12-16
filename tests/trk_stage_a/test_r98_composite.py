@@ -123,9 +123,14 @@ class Faults(unittest.TestCase):
 class Numeric(unittest.TestCase):
     """item 8 wired into the connected path: numeric success is credited only when every materialised program verifies on every path against the independent reference"""
     def test_1_a_numeric_mismatch_holds_the_seal_before_any_record_and_reads_inconsistent_after(self):
+        # R99 EDIT (documented in the R99 closeout): R98 held the numeric mismatch at the SEAL, after the augmented effect already existed ((1,1)). R99 item 10 derives and checks the stored values BEFORE the first augmented write, so the same injected mismatch is now held in the PREFLIGHT with ZERO augmented effects ((0,0)); the after-effect seal hold is kept and asserted below by breaking the check between the run and the seal.
         f, c = world(True); L, ver = ledger_for(c, available_at=9); g, p = expected(c, "direct"); k = K.Composite(f, c, L, ver, AN.AuthoritativeSource(g, p).get); keep = K.NUM.check
         K.NUM.check = lambda mf, series, **kw: {"status": K.NUM.MISMATCH, "prefix": 30, "paths": {"batch": (3, 1.0, 2.0)}}
-        try: out = code(k.run); self.assertEqual(out, "SIM_COMPOSITE_NUMERIC_NOT_VERIFIED_HELD"); self.assertEqual((len(k.evidence._d), c.effects()), (0, (1, 1))); self.assertEqual(k.read(None)["status"], "INCOMPLETE")      # the LOCAL effect exists but no numeric success or joint record is credited
+        try: out = code(k.run); self.assertEqual(out, "SIM_COMPOSITE_STORED_VALUES_NOT_VERIFIED_HELD"); self.assertEqual((len(k.evidence._d), c.effects()), (0, (0, 0))); self.assertEqual(k.read(None)["status"], "INCOMPLETE")      # R99: no augmented effect exists, no numeric success or joint record is credited
+        finally: K.NUM.check = keep
+        k.entry.run(); self.assertEqual(c.effects(), (1, 1))      # the effect through the entry alone (no seal)
+        K.NUM.check = lambda mf, series, **kw: {"status": K.NUM.MISMATCH, "prefix": 30, "paths": {"batch": (3, 1.0, 2.0)}}
+        try: self.assertEqual(code(k.seal), "SIM_COMPOSITE_NUMERIC_NOT_VERIFIED_HELD"); self.assertEqual(len(k.evidence._d), 0)      # the R98 seal-time hold, after the effect
         finally: K.NUM.check = keep
         a = k.seal(); self.assertEqual(k.read(a)["status"], "COMPLETE_VERIFIED"); K.NUM.check = lambda mf, series, **kw: {"status": K.NUM.NO_ORACLE, "prefix": 0, "paths": {}}
         try: r = k.read(a); self.assertEqual(r["status"], "INCONSISTENT"); self.assertTrue(any(x.startswith("numeric:NUMERIC_NOT_VERIFIED") for x in r["problems"]), r["problems"])      # re-verified on every read
