@@ -187,6 +187,22 @@ def test_release_identity_tuple_is_coherent_across_views():
     assert "holds NO candidate-package test" in cur and "it is not the row receipt" in cur
 
 
+def test_r99_and_r100_dated_engineering_snapshots_are_appended_and_the_history_is_kept():
+    """R100 item 16 (R68 section 4.1 / DG-18): the R99 engineering tuple (exact Manager-recorded values, dated) and a separate R100 tuple are APPENDED inside the current section after the R98 reviewed snapshot; nothing historical is rewritten, and each tuple lives in its own sub-section so a cell of one can never be read as the other's."""
+    t = (DOCS / "TRK-STAGE-A-R68-MANAGER-RECORDS.md").read_text()
+    cur = t.split("### 4.1 ", 1)[1].split("#### 4.1-R97", 1)[0]
+    assert cur.count("#### 4.1-R99 ") == 1 and cur.count("#### 4.1-R100 ") == 1 and cur.index("#### 4.1-R99 ") < cur.index("#### 4.1-R100 ")
+    r98, rest = cur.split("#### 4.1-R99 ", 1); r99, r100 = rest.split("#### 4.1-R100 ", 1)
+    for need in ("956054dd1cfcf3ed3159bb12ec6c01538ce07f99", "8f94bcb3e6cb170098339764816eae903086f5b0", "589c76cb85588a2541786a491cfaf22277486b37", "4d6e217f9f5a0aa4539e93d7318ba7c3657fb062", "490264e0732d0022ad6511fcda09495a03e36e0c", "3b69065a56f75f1ca3d535d58b4f1b9e045dd287",
+                 "5f6556bd54175e189a5da211fdc394d8079b708b038dc06e8e2e643fa5e922fd", "80c19bfc583c4193b661cf96a2510549bf14b20cb66924d13a2c7b2394b606b2", "4b0b6c0672bc555199679c193b7234ecba69676148ee8660762c6301074f14cf", "49711808857", "153133910676", "153133910904", "610c0660f39bb5dbe07d1f03f1d96261494874f8"):
+        assert need in r99, need
+    for need in ("3,079 collected", "3,078 passed", "7,064", "605 subtests", "MANAGER_CLAIM"): assert need in r99, need
+    rj = (ROOT / "tools/r57_row_receipts_13dec.json").read_bytes(); head = json.loads(rj)["runtime_head"]
+    assert hashlib.sha256(rj).hexdigest() in r100 and head in r100 and hashlib.sha256(rj).hexdigest() not in r99
+    assert all(x not in r100 for x in ("5f6556bd54175e189a5da211fdc394d8079b708b038dc06e8e2e643fa5e922fd",)), "the R99 row receipt hash is never presented as the R100 one"
+    assert "30f04253f257604f79544af9b96e6342d6f7cd78" in r98 and "30f04253f257604f79544af9b96e6342d6f7cd78" not in r99      # the R98 reviewed snapshot is kept whole and apart
+
+
 def test_release_identity_coherence_check_can_fail():
     t = (DOCS / "TRK-STAGE-A-R68-MANAGER-RECORDS.md").read_text()
     cur, h97, h96, h95, h94, h93, h92, h91, h90, h89, h88, h87, h86, h85, h84, h83, h82, h81, h80, h79, h78, h77, h76, h75, h74, h72, h67 = _sections41(t)
