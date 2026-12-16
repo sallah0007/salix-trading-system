@@ -243,6 +243,8 @@ class SimFwMlConsume:
         return t
     def _effect_guard(self, readback, req, ev0):
         """R99 item 11: THE defined effect instant. Immediately before EACH effect write (prepared put, commit put) the joint authority / Health / approval state, the provider and the ancestry are read in this ONE step, in this order, with NO callback of the harness between the last read and the write that follows: (1) the joint authority state against the attempt gate; (2) the fence token of the ancestry source, then the provider and ancestry re-read (`_final_read`), then the token AGAIN. A loss, swap or ABA of the source at any point before the write (including inside the reads themselves) moves the versioned token or fails the read and HOLDS with zero writes of this step. A change AFTER the write is history and is preserved (the written record is never rewritten)."""
+        bind = getattr(self, "_effect_binding", None)
+        if bind is not None: bind()      # R100 item 11: a bound validated snapshot (set by the composite for the duration of ONE run) is re-checked at this very effect instant
         self._same_epoch(ev0, self._joint_now("ml_consume"))
         t0 = self._take_fence(getattr(self, "_anc", None)); self._final_read(readback, req); t1 = self._take_fence(getattr(self, "_anc", None))
         if t0 != getattr(self, "_anc_fence", None) or t1 != t0: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")

@@ -5,11 +5,49 @@ LIMITS (named): the source series is SUPPLIED by the caller (the fixture series 
 import hashlib, json, struct
 from stage_a.composer.expression import hashing as MH
 from stage_a.composer.expression.manifest import Manifest
+from stage_a.tracker.verification import stateful_verifier as VER
 from . import sim_numeric as NUM
 from .sim_fixtures.fx_r37_stored_values import SER, H
 ACC, ART, OBS, SV = "SIMULATION/accepted-materialization/", "SIMULATION/artifact/", "SIMULATION/candidate/stored-values-observed/", "SIMULATION/candidate/stored-values/"
 NAMESPACES = (ACC, ART, OBS, SV)
 def default_source(): return {"close": list(SER)}, H(SER)
+
+JOURNAL = "SIMULATION/journal/"
+def issued_facts(rows):
+    """R100 item 11: the CANONICAL_ACCEPTED issuance records of the per-feature Tracker journals (`SIMULATION/journal/<instrument>/<timeframe>/<feature>/<seq>/<hash>`): feature_key -> [body dict]. These are the INDEPENDENT accepted facts (a different role and writer from the accepted-materialization record, the artifact, the observed list and the stored values); malformed records are skipped here and surface as a missing subject."""
+    out = {}
+    for k, v in rows.items():
+        if not k.startswith(JOURNAL): continue
+        parts = k[len(JOURNAL):].split("/")
+        if len(parts) != 5 or parts[0] in ("claims", "rv"): continue
+        try:
+            j = json.loads(v if not isinstance(v, tuple) else v[0]); 
+            if j.get("kind") != "CANONICAL_ACCEPTED": continue
+            b = json.loads(j["body_json"]); out.setdefault(b["feature_key"], []).append(b)
+        except Exception: continue
+    return out
+def claimed_subjects(rows):
+    """subjects the Tracker claims journal records as consumed (CLAIM_CONSUMED.identity_ref): the third independent bound on membership"""
+    out = set()
+    for k, v in rows.items():
+        if not k.startswith(JOURNAL + "claims/"): continue
+        try:
+            j = json.loads(v if not isinstance(v, tuple) else v[0])
+            if j.get("kind") == "CLAIM_CONSUMED":
+                r = json.loads(j["body_json"]).get("identity_ref")
+                if type(r) is str and r.count("/") == 3: out.add(r)
+        except Exception: continue
+    return out
+def core_subjects(core_image):
+    """subjects the Core journal knows (OWNER, COVERAGE, SCOPE_KEYS, POP records): the second independent bound on membership"""
+    out = set()
+    for k, v in core_image.items():
+        if not k.startswith("SIMULATION/journal/rv/"): continue
+        try:
+            j = json.loads(v); b = json.loads(j["body_json"])
+            if j.get("kind") in ("OWNER", "COVERAGE", "SCOPE_KEYS", "POP") and type(b.get("subject")) is str and "/" in b["subject"] and b["subject"].count("/") == 3: out.add(b["subject"])
+        except Exception: continue
+    return out
 def _hexd(x): return None if x is None else struct.pack(">d", x).hex()
 def core_scope_keys(core_image):
     """subject -> sorted list of declared stored-value keys, read from the Core journal SCOPE_KEYS records. Malformed entries are skipped here and surface as a mismatch with the observed list."""
@@ -27,13 +65,26 @@ def _expected_bytes(rec, mh, segment, mf, series, series_hash):
     if fail is not None or k != len(series[next(iter(series))]): raise ValueError("series not fully evaluable")
     o = {"bindings": {"close": {"hash": series_hash, "ref": "SRC/close"}}, "feature_key": rec["feature_key"], "feature_version": rec["feature_version"], "materialization_hash": mh, "segment_id": segment, "values": [_hexd(x) for x in want]}
     return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("utf-8")
+def validate_source(source):
+    """R100 item 12: -> (series, hash, problems). The supplied source is a (series, hash) pair whose `close` series is non-empty, finite-or-missing, equal in length to every other series and whose hash is RECOMPUTED (`H(close)`), never trusted. Any other shape (e.g. `()`), a non-finite value or a hash that is not the series' own is a typed problem and nothing is derived from it. A different but self-consistent series is a legitimately DISTINCT source (kept distinct: its identity is carried in the digest)."""
+    if source is None: source = default_source()
+    try:
+        series, h = source
+        assert type(series) is dict and series and all(type(n) is str and type(v) is list and v for n, v in series.items()) and "close" in series
+        assert len({len(v) for v in series.values()}) == 1 and type(h) is str
+        assert all(x is None or (type(x) is float and x == x and abs(x) != float("inf")) for v in series.values() for x in v)
+    except Exception: return None, None, ["source_malformed"]
+    if H(series["close"]) != h: return None, None, ["source_hash_differs_from_the_series"]
+    return series, h, []
 def derive(images, source=None):
     """-> (plan, problems). plan = {mh: {"artifact": key, "manifest": dict, "stored": {key: expected bytes}, "observed": key}}. Pure reads; never raises."""
-    series, shash = source or default_source(); rows = images.get("rows", {}); core = images.get("core", {}); P = []; plan = {}
+    series, shash, sp = validate_source(source); rows = images.get("rows", {}); core = images.get("core", {}); P = list(sp); plan = {}
+    if sp: return {}, sorted(set(P))
     try:
         acc = sorted(k for k in rows if k.startswith(ACC))
         if not acc: return {}, ["NO_ACCEPTED_MATERIALIZATION"]
-        scope = core_scope_keys(core); seen_subject = {}
+        scope = core_scope_keys(core); seen_subject = {}; issued = issued_facts(rows); subjects = set(issued) | core_subjects(core) | claimed_subjects(rows)
+        have_subj = set()
         for ak in acc:
             mh = ak[len(ACC):]
             try: rec = json.loads(rows[ak]); assert type(rec) is dict and rec["materialization_hash"] == mh
@@ -46,7 +97,14 @@ def derive(images, source=None):
                 if len(ab) != rec["byte_length"]: P.append("artifact_length_differs:" + mh[:12]); continue
                 if "%s/%s/%s/%s" % (M.instrument, M.timeframe, M.feature_id, M.feature_version) != rec["feature_key"]: P.append("artifact_identity_differs:" + mh[:12]); continue
             except Exception as e: P.append("artifact_unusable:%s:%s" % (mh[:12], type(e).__name__)); continue
-            subj = rec["feature_key"]
+            subj = rec["feature_key"]; have_subj.add(subj)
+            body = next((b for b in issued.get(subj, []) if b.get("materialization_hash") == mh), None)
+            if body is None: P.append("accepted_not_issued:" + mh[:12]); continue
+            try:
+                vres = VER.verify_materialization(store_get=lambda k, _r=rows: ((_r.get("SIMULATION/" + k) if not isinstance(_r.get("SIMULATION/" + k), tuple) else _r["SIMULATION/" + k][0])), record=rec, declared={x: body.get(x) for x in ("manifest_hash", "graph_hash", "program_hash")}, expect_scope_key=subj)
+                if vres.status != "PASS": P.append("materialization_not_verified:%s:%s" % (mh[:12], ",".join(vres.reasons)[:80])); continue
+                if any(rec.get(x) != body.get(x) for x in ("feature_key", "feature_version", "manifest_hash", "graph_hash", "program_hash", "materialization_hash")): P.append("accepted_differs_from_issuance:" + mh[:12]); continue
+            except Exception as e: P.append("materialization_verify_raised:%s:%s" % (mh[:12], type(e).__name__)); continue
             if subj in seen_subject: P.append("duplicate_subject:" + subj); continue
             seen_subject[subj] = mh; declared = scope.get(subj)
             if not declared: P.append("core_scope_keys_absent:" + subj); continue
@@ -68,6 +126,7 @@ def derive(images, source=None):
             for k in have:
                 if k not in exp: P.append("unexpected_stored_value:" + k[-24:])
             plan[mh] = {"artifact": akey, "manifest": mf, "stored": exp, "observed": okey, "subject": subj}
+        for subj in sorted(subjects - have_subj): P.append("subject_lost:" + subj)      # R100: a subject the Core journal or the Tracker issuance knows but the accepted set no longer holds (whole sets that vanish together are still bounded)
         known = set(plan)
         for k in rows:      # keys inside the four namespaces that belong to no accepted identity (a stored value of a non-accepted materialization is neither required nor tolerated)
             for ns, tail in ((SV, lambda x: x[len(SV):].split("/")[0]), (OBS, lambda x: x[len(OBS):].rsplit(".json", 1)[0])):

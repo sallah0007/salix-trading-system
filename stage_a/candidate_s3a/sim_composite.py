@@ -39,7 +39,8 @@ def _facts(f, c, source=None):
             "strict": req.get("provider_strict") is True, "ancestry": req.get("ancestry"), "readback_digest": req.get("readback_digest"), "governed_ext": req.get("governed_ext"), "ml_local": c.read()["status"], "effects": list(c.effects())}
 def numeric_leg(images, source=None):
     """R98 item 8 wired into the connected path, R99: the SUCCESSFUL VALUES of every materialised program, taken from the INDEPENDENTLY DERIVED plan (never from whatever artifact bytes happen to survive), over the supplied source series on every producer path against the independent reference. FAIL-CLOSED: no derivable program, any derivation problem, a mismatch or no oracle is a hold. -> {feature_id: [status, prefix]}, problems"""
-    series, _h0 = _source(source); out, P = {}, []
+    series, _h0, _sp0 = SV.validate_source(source); out, P = {}, []
+    if _sp0: return {}, ["source:" + x for x in _sp0]      # R100 item 12: a malformed or self-inconsistent supplied source is a typed problem, never an unpack error
     plan, sp = SV.derive(images, _source(source)); P += ["stored_values:" + x for x in sp]
     if not plan: return out, sorted(set(P + ["NUMERIC_NO_PROGRAM_ARTIFACT"]))
     for mh, p in sorted(plan.items()):
@@ -115,9 +116,20 @@ class Composite:
         """R99 item 10: BEFORE the first augmented write the independently derived stored values, accepted set, Core scope keys and artifacts must be exactly right. A defect is a hold with zero augmented writes (never blessed at the first seal)."""
         num = numeric_leg(self.f.images(), self.source)[1]
         if num: _held("STORED_VALUES_NOT_VERIFIED", ",".join(num)[:300])
+        plan, prob = SV.derive(self.f.images(), self.source); self._bound = SV.digest(plan) if not prob else None
+        if self._bound is None: _held("STORED_VALUES_NOT_VERIFIED", ",".join(prob)[:300])
+    def _binding_check(self):
+        """R100 item 11: the EXACT validated snapshot is re-derived and compared at EVERY augmented effect instant (before the prepared put and before the commit put, inside the consumer's effect guard): a changed, lost or substituted stored-value set holds BEFORE the write that would expose a commit."""
+        plan, prob = SV.derive(self.f.images(), self.source)
+        if prob or SV.digest(plan) != getattr(self, "_bound", None): raise Refusal("composite", code="SIM_COMPOSITE_BOUND_SNAPSHOT_CHANGED_BEFORE_THE_EFFECT_HELD:" + ",".join(prob)[:120])
     def run(self, **k):
         """the strict integrated augmented leg over the already-run Feed, then SEAL. A replay re-seals a verified successor of the IDENTICAL record or is held (never silently rebound)."""
-        self._world(); self._preflight(); z = self.entry.run(**k); self.seal(); return z
+        self._world(); self._preflight(); cons = getattr(self.entry, "c", None); prev = getattr(cons, "_effect_binding", None)
+        if cons is not None: cons._effect_binding = self._binding_check      # R100: bound through each write
+        try: z = self.entry.run(**k)
+        finally:
+            if cons is not None: cons._effect_binding = prev
+        self.seal(); return z
     def _key(self, facts): return PFX + _d({"op": facts["fw_op"], "identity": facts["augmented_identity"]})
     def seal(self):
         self._world(); facts = _facts(self.f, self.c, self.source)
