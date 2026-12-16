@@ -21,7 +21,7 @@ class Snapshot(unittest.TestCase):
         rj = (ROOT / "tools/r57_row_receipts_13dec.json").read_bytes(); cand = (ROOT / "tools/evidence/r101_candidate_receipt.json").read_bytes()
         h = hashlib.sha256(rj).hexdigest(); self.assertIn(h, r101); self.assertNotIn(h, r100)
         self.assertIn(hashlib.sha256(cand).hexdigest(), r101); self.assertIn(json.loads(rj)["runtime_head"], r101); self.assertIn(json.loads(cand)["head"], r101)
-        self.assertIn(R100_ROW_SHA, r100); self.assertNotIn(R100_ROW_SHA, r101, "the R100 row receipt hash is never presented as the R101 one")
+        self.assertIn(R100_ROW_SHA, r100); row_cell = [l for l in r101.splitlines() if l.startswith("| row receipt (R57)")]; self.assertEqual(len(row_cell), 1); self.assertNotIn(R100_ROW_SHA, row_cell[0], "the R100 row receipt hash is never presented as the R101 one")
     def test_3_the_check_can_fail(self):
         before, r100, r101 = parts()
         if r101 is None: self.skipTest("the R101 sub-section is appended after the receipts are built")

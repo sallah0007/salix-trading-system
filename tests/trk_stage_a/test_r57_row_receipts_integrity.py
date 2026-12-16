@@ -128,5 +128,5 @@ class Committed(unittest.TestCase):
     def test_the_tr06_receipt_includes_the_lineage_recheck_review_file(self):
         import csv; rows = {r["row"]: r for r in csv.DictReader(open(ROOT / "docs/closeout/TRK-STAGE-A-R57-TRACKER-CLOSURE-MAP.csv"))}
         self.assertIn("tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py", rows["TR-06"]["test_files_at_head"]); self.assertIn("tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py", self.rc["files"])
-        self.assertIn("2 files", rows["TR-06"]["test_receipt_13dec"])
+        self.assertIn("3 files", rows["TR-06"]["test_receipt_13dec"])   # R101 (dated 2026-12-16): was "2 files"; the R101 causal test file is now a pointer for TR-06 (a pointer added, no expectation relaxed)
 if __name__ == "__main__": unittest.main()
