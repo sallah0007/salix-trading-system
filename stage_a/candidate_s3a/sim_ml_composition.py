@@ -13,7 +13,7 @@ from ..shared import consumer_lanes as LN
 from ..tracker.health_wiring import make_supplier as HS
 from .sim_health_watch import HealthWatch
 from ..schema.encoding import Ref
-from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN
+from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN, sim_prerequisites as PQ
 from .sim_fixtures import fx_r50_h1_augmented as A50, fx_r28_h3 as H3, fx_boundaries as B
 from .sim_fixtures import fx_r53_row_route_delivery as RD, fx_r81_fw_ml_matrix as A_MX
 from .sim_feed import SNAP
@@ -40,10 +40,11 @@ NONE_, EXCL = ("ENUM", "REASON", "NONE"), ("ENUM", "REASON", "REQUIRED_DEPENDENC
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 
 class SimFwMlConsume:
+    prereq = None      # R102: an optional `sim_prerequisites.Boundary` of separately injectable versioned inputs, compared AT THE INSERTION
     """built from a Feed that RAN with `config={"fw_ml": <class>}`; every later step uses that Feed's own Gateway"""
     def __init__(self, feed, *, structural="pass"):
         if feed.cfg["fw_ml"] is None: raise Refusal("feed", code="SIM_ML_COMPOSITION_FEED_HAS_NO_H1_CARRIERS_HELD")
-        self.f = feed; co = feed.w.o["B"][1]; self.co = co; self.gw = co.gateway; self.fs = self.gw.final_store; self.st = feed.issuer_store; self.dec = FM.SimForecastDecisions(self.st)      # ONE durable role (the issuer role) holds the issuance, the decision records, the desk record and the consume evidence
+        self.f = feed; co = feed.w.o["B"][1]; self.co = co; self.gw = co.gateway; self.fs = self.gw.final_store; self.st = feed.issuer_store; PQ.install(self.st); self.dec = FM.SimForecastDecisions(self.st)      # ONE durable role (the issuer role) holds the issuance, the decision records, the desk record and the consume evidence
         if self.gw.outcome(REQ_FW, "FW") is None or self.gw.outcome(REQ_ML, "ML") is None: self._rehydrate(feed)
         fs, ident = feed._fw_ids()
         if "FW" not in ident or "ML" not in ident: raise Refusal("feed", code="SIM_ML_COMPOSITION_FEED_FINALS_MISSING_HELD")
@@ -84,10 +85,14 @@ class SimFwMlConsume:
         dsr.register("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1")); auth.declare_union("w", dsid, ())
         return reg, wf, dsr, auth, gid, dsid
     # ---- durable evidence: the issuer role; put-if-absent, first writer wins ----
-    def _put(self, key, body):
+    def _put(self, key, body, cond=None):
         raw = _dump(body)
         if not callable(getattr(self.st, "put_if_absent", None)): raise Refusal(key, code="SIM_ML_COMPOSITION_STORE_WITHOUT_CONDITIONAL_PUT_HELD")      # R101 item 32: no conditional put, no effect
-        with AN.put_phase(getattr(self, "_anc", None)): created = self.st.put_if_absent(key, raw)
+        if cond is None:
+            with AN.put_phase(getattr(self, "_anc", None)): created = self.st.put_if_absent(key, raw)
+        else:      # R102: the effect puts compare ALL prerequisites AT THE INSERTION, inside the store call, whatever wrapper sits in front of it
+            with AN.put_phase(getattr(self, "_anc", None)), PQ.conditioned(self.st, cond, getattr(getattr(self, "prereq", None), "lock", None)) as arm: created = self.st.put_if_absent(key, raw)
+            if not arm["ran"] and self.strict_integrated: raise Refusal(key, code="SIM_ML_COMPOSITION_STORE_DID_NOT_APPLY_THE_INSERTION_CONDITION_HELD")      # a foreign store replaced the layer: no success is reported (named limit: detected after the put)
         got = self.st.get(key)
         if got is None or got[0] != raw: raise Refusal(key, code="SIM_ML_COMPOSITION_PERSISTED_RECORD_DIFFERS_HELD")      # a different record already stands: never overwritten, never accepted
         if created: self._writes += 1      # `writes` counts NEW durable records only (an idempotent identical put is not a write)
@@ -236,11 +241,11 @@ class SimFwMlConsume:
         with _fence(readback), self.f.r.chain.hold():
             self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt")
             with AN.publication_window(self._anc):      # R100 item 13: the in-process exclusion with every withdrawal of a fenced source from the guard THROUGH the durable put
-                self._effect_guard(readback, req, ev0); self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec)
+                self._effect_guard(readback, req, ev0); ic = self._insertion_cond(ev0); self._put(PFX + "desk", rec["desk"], ic); self._put(self._k(ident, "prepared"), rec, ic)
             _hook("after_consume")      # R98: the joint authority / Health / approval state is proven at the SAME instant as the last provider + ancestry read, BEFORE the first (prepared) write on a fresh run too; R96: the provider is read ONCE MORE immediately before the writes, under its fence
             self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True)
             with AN.publication_window(self._anc):
-                self._effect_guard(readback, req, ev0); self._put(self._k(ident, "commit"), self._commit_body(ident, rec))
+                self._effect_guard(readback, req, ev0); self._put(self._k(ident, "commit"), self._commit_body(ident, rec), self._insertion_cond(ev0))
             _hook("after_commit")      # R97: ONE defined effect instant THROUGH the commit: authority, Health and the provider are re-read after the prepared prefix and before the commit; a change holds the commit and leaves the RECOVERABLE prepared prefix
         return Result((), False, rec, z, self._writes - w0)
     def _take_fence(self, ancestry):
@@ -272,6 +277,16 @@ class SimFwMlConsume:
         try: st = self.f.read()["status"]
         except Exception as e: raise Refusal("feed", code="SIM_ML_CONSUME_FEED_PREREQUISITE_UNREADABLE_HELD") from e
         if st != "COMPLETE_VERIFIED": raise Refusal("feed", code="SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:" + str(st))
+    def _insertion_cond(self, ev0):
+        """R102: the condition evaluated INSIDE the store call at the real insertion: the bound snapshot, the Feed prerequisite, the SAME Health decision, the joint epoch, the ancestry fence token and (when injected) every versioned prerequisite against the snapshot taken here at the guard. No provider read and no callback: those stay at the guard"""
+        snap = self.prereq.snapshot() if getattr(self, "prereq", None) is not None else None
+        def cond(key):
+            bind = getattr(self, "_effect_binding", None)
+            if bind is not None: bind()
+            self._feed_prerequisite(); self._health_at_effect(); self._same_epoch(ev0, self._joint_now("ml_consume"))
+            if getattr(self, "_anc", None) is not None and self._take_fence(self._anc) != getattr(self, "_anc_fence", None): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_FENCE_MOVED_AT_THE_INSERTION_HELD")
+            if snap is not None: self.prereq.verify(snap, "SIM_ML_CONSUME_PREREQUISITE")
+        return cond
     def _effect_guard(self, readback, req, ev0):
         """R99 item 11: THE defined effect instant. Immediately before EACH effect write (prepared put, commit put) the joint authority / Health / approval state, the provider and the ancestry are read in this ONE step, in this order, with NO callback of the harness between the last read and the write that follows: (1) the joint authority state against the attempt gate; (2) the fence token of the ancestry source, then the provider and ancestry re-read (`_final_read`), then the token AGAIN. A loss, swap or ABA of the source at any point before the write (including inside the reads themselves) moves the versioned token or fails the read and HOLDS with zero writes of this step. A change AFTER the write is history and is preserved (the written record is never rewritten)."""
         bind = getattr(self, "_effect_binding", None)
@@ -365,7 +380,7 @@ class SimFwMlConsume:
             self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False); ev2 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev2)      # after the callbacks
             _hook("before_adopt")
             with AN.publication_window(self._anc):      # R100 item 13: the single defined effect instant THROUGH the durable puts, excluded in-process from every withdrawal of a fenced source
-                self._effect_guard(readback, rq, ev0); self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre))
+                self._effect_guard(readback, rq, ev0); ic = self._insertion_cond(ev0); self._put(PFX + "desk", pre["desk"], ic); self._put(self._k(ident, "commit"), self._commit_body(ident, pre), ic)
             _hook("after_commit")
         return Result((), False, pre, None, self._writes - w0)
     def _joint_now(self, name):

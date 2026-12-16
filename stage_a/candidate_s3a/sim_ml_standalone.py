@@ -14,7 +14,7 @@ from ..tracker.health_wiring import make_supplier as HS
 from .sim_health_watch import HealthWatch
 from ..schema.encoding import Ref
 from ..storage.object_store import InMemoryObjectStore
-from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN, sim_authority as AU
+from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN, sim_authority as AU, sim_prerequisites as PQ
 from .sim_fixtures import fx_r53_row_route_delivery as RD, fx_r81_fw_ml_matrix as MX
 from .sim_ml_composition import NONE_, EXCL, SCHEMA as _S
 from .sim_feed import STEPS, SNAP
@@ -30,8 +30,9 @@ def _hook(n):
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 class SimMlStandalone:
+    prereq = None      # R102: optional `sim_prerequisites.Boundary`
     def __init__(self, w, r, store, mlid, e):
-        self.w, self.r, self.st, self.mlid, self.e = w, r, store, mlid, e; self._lock = threading.RLock(); self._writes = 0
+        self.w, self.r, self.st, self.mlid, self.e = w, r, store, mlid, e; PQ.install(store); self._lock = threading.RLock(); self._writes = 0
         self.gw = w.o["B"][1].gateway; self.fs = self.gw.final_store
         ids = [i for i, _ in self.fs.outcomes()]
         if any(i.consumer_id == "FW" for i in ids) or [i.consumer_id for i in ids] != ["ML"]: raise Refusal("finals", code="SIM_MLSA_WORLD_HAS_A_NON_ML_FINAL_HELD")
@@ -193,7 +194,15 @@ class SimMlStandalone:
                     (getattr(self, "_hw", None) or self._watch_probe()).recheck()      # R101 item 21: the SAME Health decision, repeated at the effect instant
                     raw = _dump(rec)
                     if not callable(getattr(self.st, "put_if_absent", None)): raise Refusal(key, code="SIM_MLSA_STORE_WITHOUT_CONDITIONAL_PUT_HELD")      # R101 item 32
-                    with AN.put_phase(ancestry): created = self.st.put_if_absent(key, raw)
+                    snap = self.prereq.snapshot() if self.prereq is not None else None
+                    def cond(k):      # R102: evaluated INSIDE the store call at the real insertion, whatever wrapper sits in front of it
+                        ev3 = self._gate()
+                        if (ev3.epoch, ev3.digest) != (ev.epoch, ev.digest): raise Refusal(key, code="SIM_MLSA_AUTHORITY_MOVED_AT_THE_INSERTION_HELD")
+                        if self._take_fence(ancestry) != fence0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_AT_THE_INSERTION_HELD")
+                        (getattr(self, "_hw", None) or self._watch_probe()).recheck()
+                        if snap is not None: self.prereq.verify(snap, "SIM_MLSA_PREREQUISITE")
+                    with AN.put_phase(ancestry), PQ.conditioned(self.st, cond, getattr(self.prereq, "lock", None)) as arm: created = self.st.put_if_absent(key, raw)
+                    if not arm["ran"] and self.strict_integrated: raise Refusal(key, code="SIM_MLSA_STORE_DID_NOT_APPLY_THE_INSERTION_CONDITION_HELD")
                     if created: self._writes += 1
                 got = self.st.get(key)
                 if got is None or got[0] != raw: raise Refusal(key, code="SIM_MLSA_PERSISTED_RECORD_DIFFERS_HELD")

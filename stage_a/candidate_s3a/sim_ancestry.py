@@ -203,10 +203,19 @@ def publication_window(ancestry):
     """-> the context manager a consumer holds from its effect guard through the durable put: the source's own exclusion for a fenced `AuthoritativeSource.get`, else a no-op (an unfenced source cannot be excluded: its callers keep the PARTIAL label)"""
     own = getattr(ancestry, "__self__", None)
     return own.publication() if own is not None and hasattr(own, "publication") and getattr(ancestry, "__name__", "") == "get" else contextlib.nullcontext()
-def require_exclusion(ancestry, strict):
-    """R101 item 32: a STRICT consumer needs BOTH the fence token AND the native in-process publication window; a source that exposes a token (a Reader-style wrapper) but NO `publication` is a FENCE WITHOUT EXCLUSION: a typed hold before any effect, never a no-op window (R100: such a source's withdrawal finished before the put and the effect still published). Non-strict callers keep the older behaviour."""
+_NATIVE_METHODS = ("get", "token", "_mutate", "replace", "drop", "put_phase", "publication")
+def native_source(ancestry):
+    """R102: -> the `AuthoritativeSource` whose own `get` this callable IS, else None. The exclusion that matters is the source's OWN lock tied to its OWN token and write, so it is accepted only when (a) the callable is the bound `AuthoritativeSource.get` of an instance of that class (not a forwarding wrapper, a Reader, a lambda or a look-alike), (b) the class has not overridden any of the exclusion, token or mutation methods, and (c) the instance carries no per-instance override of them (a no-op `publication` or `put_phase` attached to the object). A duck-typed object that merely exposes `token` and a `publication()` returning a null context is a NO-OP guard and is not native."""
     own = getattr(ancestry, "__self__", None)
-    if strict and ancestry is not None and own is not None and getattr(ancestry, "__name__", "") == "get" and hasattr(own, "token") and not hasattr(own, "publication"): raise Refusal("ancestry", code="SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD")
+    if own is None or not isinstance(own, AuthoritativeSource) or getattr(ancestry, "__func__", None) is not AuthoritativeSource.get: return None
+    if any(getattr(type(own), n, None) is not getattr(AuthoritativeSource, n) for n in _NATIVE_METHODS) or any(n in vars(own) for n in _NATIVE_METHODS): return None
+    return own
+def require_exclusion(ancestry, strict):
+    """R102 (tightens R101 item 32): a STRICT consumer needs the source's OWN native in-process exclusion (see `native_source`). A fence token alone (Reader) is `SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD`; a token plus a foreign, forwarded, subclass-overridden or no-op `publication` / `put_phase` is `SIM_ANCESTRY_EXCLUSION_NOT_NATIVE_HELD`; both are typed holds BEFORE any effect (zero writes). An unfenced callable (no token at all) keeps its own strict hold elsewhere. The guard is cross-checked again at the write: `publication_window` / `put_phase` below only ever return the native source's window."""
+    own = getattr(ancestry, "__self__", None)
+    if not (strict and ancestry is not None and own is not None and getattr(ancestry, "__name__", "") == "get" and hasattr(own, "token")): return
+    if native_source(ancestry) is not None: return
+    raise Refusal("ancestry", code="SIM_ANCESTRY_EXCLUSION_NOT_NATIVE_HELD" if hasattr(own, "publication") or hasattr(own, "put_phase") else "SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD")
 def put_phase(ancestry):
     """R101 item 32: the put-phase marker of the source (see `AuthoritativeSource.put_phase`), else a no-op"""
     own = getattr(ancestry, "__self__", None)

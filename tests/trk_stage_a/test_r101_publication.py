@@ -76,11 +76,14 @@ class SameThread(unittest.TestCase):
         keep = AN.AuthoritativeSource.put_phase
         import contextlib
         AN.AuthoritativeSource.put_phase = lambda self: contextlib.nullcontext()
+        from stage_a.candidate_s3a import sim_prerequisites as PQ      # R102 (dated 2026-12-16): the put phase is no longer the ONLY guard. The control removes ALL THREE (the put phase, the native-source requirement and the insertion condition) to restore the R100 defect; with any one of the other two left in place the withdrawal is still held (that is the R102 gain, asserted in test_r102_publication)
+        keep_req, keep_cond = AN.require_exclusion, PQ.conditioned; AN.require_exclusion = lambda ancestry, strict: None
+        PQ.conditioned = lambda store, cond, lock=None: contextlib.nullcontext({"ran": True})
         try:
             f, c, L, v, s, e = P.mk(); k = K.Composite(f, c, L, v, s.get); undo = sync_wrap(c.st, lambda key: key.endswith("/commit"), lambda: s.drop())
             try: got = code(k.run)
             finally: undo()
-        finally: AN.AuthoritativeSource.put_phase = keep
+        finally: AN.AuthoritativeSource.put_phase = keep; AN.require_exclusion = keep_req; PQ.conditioned = keep_cond
         self.assertNotEqual(got, HELD_PUT); self.assertEqual(c.effects(), (1, 1), "this is the R100 defect the put phase closes")
     def test_8_removal_control_without_the_strict_exclusion_requirement_the_token_only_wrapper_publishes_again(self):
         keep = AN.require_exclusion; AN.require_exclusion = lambda ancestry, strict: None

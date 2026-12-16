@@ -3,6 +3,7 @@ FOUND on R99: a withdrawal (`s.drop()`, an ABA) from another thread could COMPLE
 R100: the fenced `AuthoritativeSource` serialises every `drop`/`replace` with a PUBLICATION WINDOW (`publication()`), which each consumer holds from its effect guard THROUGH the durable put (composition: prepared window = guard + desk + prepared put, commit window = guard + commit put; retry window = guard + desk + commit; standalone: guard + put_if_absent). A withdrawal that arrives during a window BLOCKS and completes after the put (the effect is then a legitimate pre-withdrawal one, and the history is preserved); a withdrawal that completes first is a typed hold with zero writes. The deterministic arrivals below use the put itself as the seam (a worker thread is started INSIDE the put, the test waits until it is observably blocked on the source, then lets the put finish) and a shared timeline records `put_done` and `withdraw_done`.
 NAMED LIMITS (not closed here): the exclusion is IN-PROCESS only. A second process can still withdraw between the guard and the put; closing that needs a CONDITIONAL COMMIT (compare-and-put on the authority version) from the storage/publisher owners, which no one here appoints. The provider `use_fence` is unchanged; an unfenced source (a plain callable/tuple) has no exclusion and keeps its PARTIAL label."""
 import contextlib, copy, threading, time, unittest
+from . import r102_controls as R102C
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_ancestry as AN, sim_ml_composition as M, sim_ml_standalone as S
 from .test_r98_ancestry import expected, code
@@ -54,6 +55,7 @@ class Standalone(unittest.TestCase):
                 try: out = code(u.consume, ancestry=src.get)
                 finally: S.HOOKS.clear()
                 self.assertTrue(out, (how, seam)); self.assertEqual((u._writes, u.read()["status"]), (0, "ABSENT"), (how, seam))
+    @R102C.legacy      # R102 (dated 2026-12-16): older layer under test; see r102_controls
     def test_3_removal_control_without_the_window_the_withdrawal_completes_before_the_record_is_published(self):
         real = AN.publication_window; AN.publication_window = lambda a: contextlib.nullcontext()
         try:
@@ -109,6 +111,7 @@ class Composition(unittest.TestCase):
             finally: finish(c.st)
             self.assertEqual(("worker_blocked" in tl.ev, out), (True, None), (how, tl.ev)); self.assertLess(tl.idx("put_done:commit"), tl.idx("withdraw_done"), (how, tl.ev))
         f, c, L, v, s, e = mk(); s.drop(); self.assertTrue(code(e.run)); self.assertEqual(c._writes, 0)
+    @R102C.legacy      # R102 (dated 2026-12-16): older layer under test; see r102_controls
     def test_8_removal_control_without_the_window_the_commit_is_published_after_the_withdrawal_completed(self):
         real = AN.publication_window; AN.publication_window = lambda a: contextlib.nullcontext()
         try:

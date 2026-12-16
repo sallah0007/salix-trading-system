@@ -2,6 +2,7 @@
 REPRODUCED ON CLEAN R98 (tools/evidence/r99_repro_before.txt): (a) fresh composition: `after_consume` installs a `_joint_now` wrapper that reads the authority and THEN drops the authoritative ancestry; the commit was still written ((1,1), SOURCE_LOST); (b) prepared retry: the same through `before_adopt`; (c) standalone: `HOOKS['before_write'] = src.drop` -> `u.consume(ancestry=src.get)` wrote 1 and read VERIFIED.
 R99 does not merely move the last callback. The ancestry source is VERSIONED (`AuthoritativeSource.token()`; every `replace` and `drop` advances it, so an ABA moves it too) and each effect write is preceded, with NO harness callback between the last read and the write, by ONE guard: the joint authority state, the token, the provider and ancestry re-read, the token AGAIN, compared with the token taken at the START of the call. A loss, swap or ABA anywhere up to the guard (including INSIDE the reads, by a source whose `get` mutates after copying) holds with zero writes of the step; a change AFTER the write is history and is preserved. The strict integrated ENTRY refuses an unfenced source."""
 import copy, threading, unittest
+from . import r102_controls as R102C
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_ancestry as AN, sim_ml_composition as M, sim_ml_standalone as S, sim_provider as PV
 from .r91_world import world, snap, changed, cold
@@ -76,6 +77,7 @@ class Composition(unittest.TestCase):
         try: out = code(e.run)
         finally: M.HOOKS.clear(); c.f.w.auth.effect_state = saved
         self.assertTrue(out and ("AUTHORITY_MOVED" in out or "DECISION_CHANGED_BEFORE_ADOPTION_HELD:authority" in out), out); self.assertFalse(has_commit(c)); self.assertTrue(has_prepared(c))
+    @R102C.legacy      # R102 (dated 2026-12-16): older layer under test; see r102_controls
     def test_4_a_source_that_mutates_inside_its_own_get_nested_interleaving_is_caught_at_every_read_position(self):
         f, c, L, v, s, e = mk(); g, p = s.get(); probe = Nasty(g, p, 0); e.src = probe.get; e.run(); N = probe.n; self.assertGreaterEqual(N, 6)      # every get() of one clean strict run
         for at in range(1, N + 1):
@@ -100,6 +102,7 @@ class Composition(unittest.TestCase):
         f, c, L, v, s, e = mk(); g, p = expected(c, "direct"); e.src = (lambda: (g, p)); self.assertEqual(code(e.run), "SIM_INTEGRATED_ANCESTRY_SOURCE_NOT_FENCED_HELD"); self.assertEqual(c.effects(), (0, 0))
         f, c = world(True); self.assertFalse(c.strict_integrated); self.assertIsNone(c._take_fence((g, p)))      # a non-strict run takes no token (the R92-R97 demonstrations are not flipped)
         self.assertEqual(AN.source_token(lambda: 1), None); s2 = AN.AuthoritativeSource(g, p); t = s2.token(); s2.drop(); s2.replace(g, p); self.assertGreater(s2.version, t)
+    @R102C.legacy      # R102 (dated 2026-12-16): older layer under test; see r102_controls
     def test_7_removal_control_without_the_guard_the_manager_wrapper_commits_after_the_loss_so_the_test_can_fail(self):
         real = M.SimFwMlConsume._effect_guard
         def old_shape(self, readback, req, ev0): self._final_read(readback, req); self._same_epoch(ev0, self._joint_now("ml_consume"))      # the R98 order: provider+ancestry read, THEN the joint read, then write
@@ -131,6 +134,7 @@ class Standalone(unittest.TestCase):
         try: z = u.consume(ancestry=src.get)
         finally: S.HOOKS.clear()
         self.assertEqual((z["writes"], u.read()["status"]), (1, "VERIFIED"), "a loss AFTER the write is history and is preserved")
+    @R102C.legacy      # R102 (dated 2026-12-16): older layer under test; see r102_controls
     def test_9_before_consume_loss_and_a_source_that_mutates_inside_get_hold_and_the_unfenced_run_is_not_strict(self):
         u, g, p, src = self.new(); S.HOOKS["before_consume"] = src.drop
         try: self.assertTrue(code(u.consume, ancestry=src.get))
