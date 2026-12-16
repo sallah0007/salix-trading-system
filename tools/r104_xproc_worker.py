@@ -62,10 +62,18 @@ def publish_aug(db, argv):
 def main(a):
     if a[0] == "publish": return publish(a[1], a[2:])
     if a[0] == "publish-aug": return publish_aug(a[1], a[2:])
-    st = D.DurableObjectStore(a[1]); b = boundary(st)
-    if a[0] == "revoke": st.set_input(a[2], None); out(ok=True)
-    elif a[0] == "restore": st.set_input(a[2], True); out(ok=True)
-    elif a[0] == "identity": st.set_input(a[2], True, identity=a[3]); out(ok=True)
-    elif a[0] == "inspect": out(keys=sorted(st._d), inputs={n: [t[1], t[2], t[3], t[4]] for n, t in st.current_inputs().items()})
+    a = list(a); busy = 60000
+    if "--busy-ms" in a: i = a.index("--busy-ms"); busy = int(a[i + 1]); del a[i:i + 2]      # R105: a BOUNDED busy timeout for the entry-exclusion discrimination test
+    try:
+        st = D.DurableObjectStore(a[1], busy_ms=busy)
+        if busy == 60000 and a[0] != "inspect": b = boundary(st)      # declarations are idempotent; a bounded-busy probe never declares (it must reach the withdrawal itself)
+    except Refusal as e: return out(ok=False, code=e.code)
+    try:
+        if a[0] == "revoke": st.set_input(a[2], None); return out(ok=True)
+        if a[0] == "restore": st.set_input(a[2], True); return out(ok=True)
+        if a[0] == "identity": st.set_input(a[2], True, identity=a[3]); return out(ok=True)
+    except Refusal as e: return out(ok=False, code=e.code)
+    except UnknownCommit: return out(ok=False, code="UNKNOWN_COMMIT")
+    if a[0] == "inspect": out(keys=sorted(st._d), inputs={n: [t[1], t[2], t[3], t[4]] for n, t in st.current_inputs().items()})
     else: raise SystemExit("unknown mode " + a[0])
 if __name__ == "__main__": main(sys.argv[1:])

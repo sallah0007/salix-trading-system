@@ -7,20 +7,27 @@ import contextlib, os, sqlite3, threading, types
 from ..errors import Refusal, UnknownCommit
 
 _UNSET = object()
-CRASH_POINTS = ("before_begin", "after_check", "after_insert", "after_commit")
+CRASH_POINTS = ("before_begin", "before_read", "after_check", "after_insert", "after_commit")
 CRASH_EXIT = 97
 def _val_to_db(v): return "N" if v is None else ("T" if v is True else ("F" if v is False else None))
 def _val_from_db(s): return {"N": None, "T": True, "F": False}[s]
 class DurableObjectStore:
     _R104_DURABLE = True
-    def __init__(self, path):
+    def __init__(self, path, busy_ms=60000):
         if type(path) is not str or not path: raise Refusal("path", code="SIM_DURABLE_STORE_PATH_MALFORMED_HELD")
-        self.path = path; self._lock = threading.RLock(); self._tx = False; self._armed = False; self._nth = 0; self.lose_ack_on_next_write = False; self.drop_next_write = False
-        self._c = sqlite3.connect(path, timeout=60.0, isolation_level=None, check_same_thread=False)
+        if type(busy_ms) is not int or isinstance(busy_ms, bool) or busy_ms < 0: raise Refusal("busy_ms", code="SIM_DURABLE_STORE_BUSY_TIMEOUT_MALFORMED_HELD")
+        self.path = path; self.busy_ms = busy_ms; self._lock = threading.RLock(); self._tx = False; self._armed = False; self._nth = 0; self.lose_ack_on_next_write = False; self.drop_next_write = False
+        self._c = self._connect()
         with self._lock:
-            self._c.execute("PRAGMA busy_timeout=60000")
             self._c.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, data BLOB NOT NULL, etag INTEGER NOT NULL)")
             self._c.execute("CREATE TABLE IF NOT EXISTS inputs(name TEXT PRIMARY KEY, identity TEXT NOT NULL, scope TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL)")
+    def _connect(self):
+        c = sqlite3.connect(self.path, timeout=self.busy_ms / 1000.0, isolation_level=None, check_same_thread=False); c.execute("PRAGMA busy_timeout=%d" % self.busy_ms); return c
+    def _reopen(self):
+        """R105 item 3: after a commit whose outcome and rollback are both uncertain the connection is DROPPED and re-opened (a connection left inside a transaction is never reused)"""
+        try: self._c.close()
+        except Exception: pass
+        self._c = self._connect()
     # ---- fault points ----
     def _pt(self, name):
         if not self._armed or str(self._nth) != os.environ.get("R104_NTH", "1"): return      # fault points apply ONLY to the N-th conditional publication insertion of this process (default the first; never setup, declarations or revocations)
@@ -36,15 +43,28 @@ class DurableObjectStore:
     def transaction(self):
         with self._lock:
             if self._tx: yield; return      # nested use joins the open transaction (same thread; the RLock is held)
-            self._pt("before_begin"); self._c.execute("BEGIN IMMEDIATE"); self._tx = True
+            self._pt("before_begin")
+            try: self._c.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as e: raise Refusal("store", code="SIM_DURABLE_STORE_BUSY_AT_ENTRY_HELD") from e      # R105: bounded by busy_ms; NOTHING was started, so nothing was changed
+            self._tx = True
             try: yield
             except BaseException:
                 self._tx = False
                 try: self._c.execute("ROLLBACK")
-                except sqlite3.Error: pass
+                except sqlite3.Error: self._reopen()
                 raise
             else:
-                self._pt("after_insert"); self._c.execute("COMMIT"); self._tx = False; self._pt("after_commit")
+                self._pt("after_insert")
+                try: self._c.execute("COMMIT")
+                except sqlite3.Error as e: self._commit_failed(e)
+                self._tx = False; self._pt("after_commit")
+    def _commit_failed(self, e):
+        """R105 item 3: a COMMIT that raised (e.g. SQLITE_BUSY while a reader on another connection holds its lock) leaves the transaction OPEN. R104 left `_tx` True, so the NEXT insertion joined that transaction and returned True, and a later close lost both. Now: roll back; when the rollback is confirmed the write definitely did NOT happen (typed, exact retry is safe); when it cannot be confirmed the connection is dropped and the outcome is UnknownCommit (the caller retries the idempotent write exactly and reads back). Never a false success"""
+        self._tx = False
+        try: self._c.execute("ROLLBACK"); rolled = not self._c.in_transaction
+        except sqlite3.Error: rolled = False
+        if rolled: raise Refusal("store", code="SIM_DURABLE_COMMIT_FAILED_NOT_APPLIED_HELD") from e
+        self._reopen(); raise UnknownCommit("commit failed and the rollback is unconfirmed") from e
     def _next_etag(self): return (self._c.execute("SELECT COALESCE(MAX(etag),0)+1 FROM kv").fetchone()[0])
     # ---- ObjectStore protocol ----
     def get(self, key):
@@ -67,7 +87,7 @@ class DurableObjectStore:
             self._armed = True; self._nth += 1
             try:
                 with self.transaction():
-                    cond(); self._pt("after_check")
+                    self._pt("before_read"); cond(); self._pt("after_check")
                     cur = self._c.execute("INSERT OR IGNORE INTO kv(key,data,etag) VALUES(?,?,?)", (key, bytes(data), self._next_etag())); created = cur.rowcount == 1
             finally: self._armed = False
         self._ack(); return created
