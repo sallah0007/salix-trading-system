@@ -91,5 +91,5 @@ class Removals(unittest.TestCase):
         S.SimMlStandalone._gate = late
         try: s3 = S.SimMlStandalone.new(); s3.consume(ancestry=anc())
         finally: S.SimMlStandalone._gate = og
-        self.assertEqual(len(calls), 2)      # the effect-boundary recheck is a second, separate gate call
+        self.assertEqual(len(calls), 3)      # the effect-boundary recheck is a second, separate gate call; R102 (dated): the insertion condition (sim_prerequisites) is a third, evaluated inside the store call just before the put
 if __name__ == "__main__": unittest.main()

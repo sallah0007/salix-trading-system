@@ -28,6 +28,7 @@ ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes"
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
 DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+INT_LIMIT = 2 ** 62      # R101 item 25, extended by R102: the ONE SIM range for every integer time / availability / fence field (steps, p4, save, rights, approval, extras, restore); NOT a governed cutoff, only the bound at which the SIM refuses typed instead of failing in a string conversion
 def check_steps(steps):
     """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
     import math
@@ -39,11 +40,10 @@ def check_steps(steps):
         if type(st) not in (tuple, list) or len(st) != 5: raise bad("step")
         bar, x, y, av, fence = st
         if type(bar) is not str or not bar or type(x) is not float or type(y) is not float or not (math.isfinite(x) and math.isfinite(y)): raise bad("bar or values")
-        if type(av) is not int or type(fence) is not int or av < 0 or fence < 0 or av >= fence: raise bad("availability or fence")
+        if type(av) is not int or type(fence) is not int or av < 0 or fence < 0 or av >= fence or fence >= INT_LIMIT: raise bad("availability or fence")      # R102: compared BEFORE any conversion to text
         out.append((bar, x, y, av, fence))
     if out[0][0] == out[1][0] or out[0][3] > out[1][3] or out[0][4] >= out[1][4]: raise bad("order or duplicate bar")
     return tuple(out)
-INT_LIMIT = 2 ** 62
 def check_cfg(cfg):
     """typed validation of a supplied SIM configuration (unknown keys, wrong types and negative times are typed holds); omitted keys take the safe defaults above"""
     out = dict(DEFAULT_CFG)
@@ -64,7 +64,7 @@ def check_cfg(cfg):
     if out["learned"] is not None: LN.LearnedSpec.from_cfg(out["learned"])      # R91: opt-in learned feature [model, generation]; malformed is a typed hold
     req, ex = out["required"], out["extras"]
     if not (type(req) in (list, tuple) and all(x == "H4" for x in req) and len(set(req)) == len(req)): raise Refusal("required", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # unknown requirement kinds are held, never ignored
-    if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and e[4] >= 0 and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+    if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and 0 <= e[4] < INT_LIMIT and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
     out["learned"] = None if out["learned"] is None else tuple(out["learned"]); out["issued"] = None if out["issued"] is None else tuple(out["issued"])      # R101 item 24: the config OWNS immutable copies; the caller's lists are never aliased, so a later change to them cannot reach a plan, a run or a restore
     out["required"] = tuple(req); out["extras"] = tuple(tuple(e) for e in ex)
     out["p4"] = None if p4 is None else tuple(p4); out["save"] = tuple(out["save"]); out["approval_ids"] = tuple(out["approval_ids"]); return out

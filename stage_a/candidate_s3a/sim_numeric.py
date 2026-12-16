@@ -42,6 +42,34 @@ def _paths(mf, series, k, poison=True):
     out["retry"] = got; out["_challenges"] = chal
     return out
 
+def _state_ok(r, M, series, names, i):
+    """R102 item 31: after a refusal the retry-safe evaluator must hold EXACTLY the independently accepted input: the frozen accepted rows (same count, same keys, same type, the SAME binary64 bits, in order), the frozen validated program and its hash. A refusal that is right but left a tampered or reordered accepted row (the `_paths` row COUNT alone cannot see it) is a hold."""
+    rows = getattr(r, "_rows", None)
+    if type(rows) is not list or len(rows) != i: return "ROW_COUNT"
+    for j, row in enumerate(rows):
+        if type(row) is not dict or list(row) != names: return "ROW_KEYS@%d" % j
+        for nm in names:
+            v, w = row[nm], series[nm][j]
+            if (type(v) is not type(w)) or (B(v) != B(w) if isinstance(v, float) else v != w): return "ROW_VALUE@%d:%s" % (j, nm)
+    fresh = RetrySafeIncremental(M)
+    if getattr(r, "_m", None) is None or r._m.data != M.data or r.program_hash() != fresh.program_hash(): return "FROZEN_PROGRAM"
+    return None
+def _state_challenge(mf, series, k, want):
+    """R102 item 31: REPEATED refusal and restart at the first, a middle, the last row and twice in a row: every refusal must be the specific code, must leave the accepted state byte-identical to the independent accepted input (`_state_ok`), a forced restart (the rebuild path) must reproduce the same state, and the output after every recovery equals the independent reference. No product output is used as an expected value."""
+    M = Manifest.from_dict(copy.deepcopy(mf)); names = list(series); r = RetrySafeIncremental(M); mid = k // 2; poison = {0: 1, mid: 2, max(k - 1, 0): 1}; got = []; log = []
+    for i in range(k):
+        for rep in range(poison.get(i, 0)):
+            try: r.push({nm: float("nan") for nm in names}); outcome = "ACCEPTED_OR_SWALLOWED"
+            except Refusal as e: outcome = e.code
+            except Exception as e: outcome = "UNRELATED_" + type(e).__name__
+            bad = _state_ok(r, M, series, names, i); log.append((i, rep, outcome, bad))
+            if outcome != "INPUT_NOT_FINITE_BINARY64" or bad: return {"status": MISMATCH, "why": "state challenge at row %d repetition %d: %s / %s" % (i, rep, outcome, bad), "log": log}
+        if i == mid and hasattr(r, "_inner"):
+            r._inner = None      # a restart: the next push must rebuild from the frozen accepted rows
+        got.append(r.push({nm: series[nm][i] for nm in names})); bad = _state_ok(r, M, series, names, i + 1)
+        if bad: return {"status": MISMATCH, "why": "state after accepting row %d: %s" % (i, bad), "log": log}
+    d = next((i for i in range(k) if B(got[i]) != B(want[i])), None)
+    return {"status": MISMATCH if d is not None else VERIFIED, "why": "output differs from the independent reference at row %s" % d if d is not None else "verified", "log": log}
 def _varied(series):
     """True when EVERY supplied series has at least two distinct finite values (a uniform or all-missing series cannot discriminate a window operator)"""
     return all(len({x for x in v if x is not None}) >= 2 for v in series.values())
@@ -74,6 +102,7 @@ def check(mf, series, paths=PATHS):
         g = got[p]; bad = next((i for i in range(k) if B(g[i]) != B(want[i])), None) if len(g) == k else -1
         res[p] = None if bad is None else (bad, None if bad < 0 else g[bad], None if bad < 0 else want[bad])
     if not chal or any(o != want_ref or d != 0 for (_, o, d) in chal): res["retry"] = (-2, [c[1:] for c in chal], want_ref)      # R100 item 9: the retry-safe recovery is credited ONLY when the poisoned push was actually exercised, refused with the specific code and left the accepted history unchanged
+    st = _state_challenge(mf, series, k, want)      # R102 item 31: accepted-state verification after every refusal, repeated and restarted
     var = _varied_challenge(mf, list(series))      # R101 item 27: the SAME four producers over an UNEVEN, independently generated input; a uniform supplied series cannot tell a rolling window from "the current value"
     if var["status"] == NO_ORACLE and not _varied(series): return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "why": "R101 item 27: the supplied series is uniform AND the varied challenge could not run: no window or lag operator is discriminated (" + var["why"] + ")"}
-    return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) and var["status"] != MISMATCH else MISMATCH, "varied": var["status"], "varied_why": var["why"], "varied_prefix": var.get("prefix", 0), "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}
+    return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) and var["status"] != MISMATCH and st["status"] == VERIFIED else MISMATCH, "state": st["status"], "state_why": st["why"], "varied": var["status"], "varied_why": var["why"], "varied_prefix": var.get("prefix", 0), "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}

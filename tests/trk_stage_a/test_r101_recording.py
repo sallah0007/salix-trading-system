@@ -56,9 +56,10 @@ class Strict(unittest.TestCase):
         with self.assertRaises(Refusal) as cm: f2.rec.save_derived(ref, ver, inst, tf, formula, ot, wall, val, approvals=W.appr(f2, formula, fver, sv), formula_version=fver, source_view=sv)
         self.assertIn("NOT_WITNESSED_WITH_ORIGINAL_CONTENT", cm.exception.code)
     def test_6_removal_control_without_the_strict_gate_the_changed_request_publishes_again(self):
-        keep = REC.SimRecorder._loss_gate; REC.SimRecorder._loss_gate = lambda self, *a: None
+        keep = REC.SimRecorder._loss_gate; keep2 = REC.SimRecorder._strict_restore; REC.SimRecorder._loss_gate = lambda self, *a: None
+        REC.SimRecorder._strict_restore = lambda self, key, content, opd, old: self._astore.put_if_absent(self._okey(key), self._orec(opd, self._adigest(content), "C", content))      # R102 (dated): the strict restore step is also removed here, since R102 moved the put behind it; the R101 control still shows the gate is what holds
         try: out, added, fmt, *_ = attempt("valid", "op", "decision", True)
-        finally: REC.SimRecorder._loss_gate = keep
+        finally: REC.SimRecorder._loss_gate = keep; REC.SimRecorder._strict_restore = keep2
         self.assertEqual((out, added), ("OK", 4), "the guard is what holds it")
 class Recovery(unittest.TestCase):
     def damaged(self):

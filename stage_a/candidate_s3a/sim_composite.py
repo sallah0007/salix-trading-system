@@ -207,7 +207,11 @@ class Composite:
         """R99 item 12: the SAME eligibility checks a run applies, reported apart from history; every check is a pure read and a failure to evaluate is a typed UNKNOWN/HELD, never ELIGIBLE"""
         cur = dict(self.entry.report()["current"]); cur.pop("eligible", None)
         cur["world"] = "ELIGIBLE" if not world_problems(self.f, self.c) else "HELD:" + ",".join(world_problems(self.f, self.c))
-        try: sp = numeric_leg(self.f.images(), self.source)[1]; cur["stored_values"] = "ELIGIBLE" if not sp else "HELD:" + ",".join(sp)[:200]
+        try:
+            sp = numeric_leg(self.f.images(), self.source)[1]; plan, dp = SV.derive(self.f.images(), self.source)      # R102: the SAME independent stored-value derivation a run applies at every effect instant, and the bound snapshot when this object holds one
+            sp = list(sp) + ["stored_values:" + x for x in dp]
+            if not dp and getattr(self, "_bound", None) is not None and SV.digest(plan) != self._bound: sp.append("stored_values:CHANGED_SINCE_THE_BOUND_SNAPSHOT")
+            cur["stored_values"] = "ELIGIBLE" if not sp else "HELD:" + ",".join(sp)[:200]
         except Exception as e: cur["stored_values"] = "UNKNOWN:" + type(e).__name__
         try: jp = journal_problems(self.f.images()); cur["journal"] = "ELIGIBLE" if not jp else "HELD:" + ",".join(jp)[:200]      # R101 item 34: the SAME journal verification a run applies in `_preflight` (R100: a forged valid successor, a cleared evidence store or a changed pin made `run` hold while `current_use` stayed eligible)
         except Exception as e: cur["journal"] = "UNKNOWN:" + type(e).__name__

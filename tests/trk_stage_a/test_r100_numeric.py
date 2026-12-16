@@ -57,7 +57,7 @@ class Probes(unittest.TestCase):
         RSI.push = spy
         try: self.assertEqual(K.verify_cold(K.carry(k.f, k.evidence, a))["status"], "COMPLETE_VERIFIED")
         finally: RSI.push = real
-        self.assertEqual(seen, [NAN] * 4, "four challenges per cold check, each actually refused with the specific code")
+        self.assertEqual(seen, [NAN] * 20, "R102 (dated 2026-12-16): was [NAN] * 4. Each of the four checks keeps its ONE R100 challenge and now ALSO makes the R102 state challenge: refusals at the first row, twice at a middle row and at the last row (4 more), each refused with the specific code (4 x (1 + 4) = 20)")
     def test_4_a_probe_installed_after_sealing_makes_warm_and_cold_reads_inconsistent_not_complete(self):
         k, a, s = T.done()
         for cls in (ProbeNone, ProbeRaise):

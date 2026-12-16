@@ -76,6 +76,19 @@ def validate_source(source):
     except Exception: return None, None, ["source_malformed"]
     if H(series["close"]) != h: return None, None, ["source_hash_differs_from_the_series"]
     return series, h, []
+def strict_observed(raw, mh):
+    """R102 (B03 B14 B21 TR-07/13/14/15): the observed-keys ledger bytes read with EXACTLY the semantics of `stored_scope.read_ledger` plus the canonical-byte requirement of its writer (`note_known`): `strict_load` (no duplicate member names, no lenient numbers), a dict whose key set is exactly {"keys"}, a LIST of str, every key under this materialization's stored prefix, sorted and without duplicates, and the raw bytes equal to `canonical_bytes({"keys": keys})` (so a trailing LF, a UTF-16 re-encoding, a reordered or re-spaced body and a dict / extra-key / prefix-spliced form are each a malformed ledger). -> the list of keys, or None when the ledger is absent or malformed. A pure read: it never repairs and never writes."""
+    from ..tracker.reverification import strict_load
+    from ..tracker.stored_scope import STORED_PREFIX
+    from ..storage.byte_primitives import canonical_bytes
+    if not isinstance(raw, (bytes, bytearray)): return None
+    try: v = strict_load(bytes(raw))
+    except Exception: return None
+    pre = "%s%s/" % (STORED_PREFIX, mh)
+    if not (type(v) is dict and set(v) == {"keys"} and type(v["keys"]) is list and all(type(k) is str and k.startswith(pre) for k in v["keys"])): return None
+    ks = v["keys"]
+    if ks != sorted(set(ks)) or bytes(raw) != canonical_bytes({"keys": ks}): return None
+    return ks
 def derive(images, source=None):
     """-> (plan, problems). plan = {mh: {"artifact": key, "manifest": dict, "stored": {key: expected bytes}, "observed": key}}. Pure reads; never raises."""
     series, shash, sp = validate_source(source); rows = images.get("rows", {}); core = images.get("core", {}); P = list(sp); plan = {}
@@ -109,10 +122,9 @@ def derive(images, source=None):
             seen_subject[subj] = mh; declared = scope.get(subj)
             if not declared: P.append("core_scope_keys_absent:" + subj); continue
             okey = OBS + mh + ".json"
-            try: obs = json.loads(rows[okey])["keys"] if okey in rows else None
-            except Exception: obs = None
+            obs = strict_observed(rows.get(okey), mh)      # R102: the Tracker's OWN strict reader semantics (see `strict_observed`), never a lenient `json.loads(...)["keys"]`
             if obs is None: P.append("observed_absent_or_malformed:" + mh[:12])
-            elif sorted(obs) != declared: P.append("observed_differs_from_core:" + mh[:12])
+            elif obs != declared: P.append("observed_differs_from_core:" + mh[:12])
             exp = {}
             for dk in declared:
                 pre = "candidate/stored-values/" + mh + "/"

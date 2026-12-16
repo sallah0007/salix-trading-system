@@ -336,7 +336,9 @@ class SimRecorder:
                 self._out_move(self._okey(key), opd, ("R", "K"), "C")      # R93: a retry that finds the value durable settles its own decision
                 try: gone = self._astore.get(self._okey(key)) is None
                 except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
-                if gone: self._astore.put_if_absent(self._okey(key), self._loss_raw.pop(key, None) or self._orec(opd, self._adigest(content), "C", content))      # R101 item 29: under STRICT recovery the EXACT witnessed legacy bytes come back (never the current format)      # R94: the durable output equals the exact content but its decision record is ABSENT: the exact retry re-establishes it as settled (nothing is guessed: the content is the one already durable)
+                if gone:
+                    if self.strict_loss: self._strict_restore(key, content, opd, old)      # R102: STRICT: the witness is verified AGAIN at the insertion, the conditional result and the readback are verified, and no other format is ever written
+                    else: self._astore.put_if_absent(self._okey(key), self._orec(opd, self._adigest(content), "C", content))      # LEGACY (R94, unchanged): the durable output equals the exact content but its decision record is ABSENT: the exact retry re-establishes it as settled (disclosed residual)
             return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
         for i, c in excl + shared: self._peek(i, c)      # contradictions determinable now are held BEFORE anything is written (no decision, no reservation)
         cd = self._adigest(content); box = []
@@ -360,6 +362,20 @@ class SimRecorder:
         if ok is not None: self._out_move(ok, opd, ("R", "K"), "C")
         return r
     strict_loss = False      # R101 item 29: opt-in. False = the R100 behaviour (a lost decision is re-created by an exact retry, a DISCLOSED legacy-unqualified residual); True = a lost decision is re-created ONLY from an independently pinned witness entry
+    def _strict_restore(self, key, content, opd, old):
+        """R102 (S2 strict recovery): the ONLY way a strict recorder re-creates a lost decision. (1) the independent witness is verified AGAIN at the real INSERTION (the condition layer runs inside the store call, whatever wrapper precedes it: a source revoked just before the put is a typed hold with nothing written); (2) the bytes are the EXACT witnessed legacy bytes (reconstructed and compared with the pinned digest), never the current format; (3) the conditional result must be True (an existing identical record is an idempotent success, anything else is a hold) and the READBACK must equal the intended bytes; a store that did not apply the insertion condition, returned a foreign result, or holds other bytes is a typed hold - never a success; (4) no deletion is attempted anywhere (a foreign write stays for the owner). Zero silent format upgrade."""
+        from . import sim_prerequisites as PQ
+        okey = self._okey(key); raw = self._loss_gate(key, content, opd, self._read_derived(key))
+        if not PQ.install(self._astore): raise Refusal(str(key), code="SIM_RECORDING_STRICT_RESTORE_STORE_CANNOT_CONDITION_HELD")
+        def cond(k): self._loss_gate(key, content, opd, self._read_derived(key))
+        with PQ.conditioned(self._astore, cond) as arm:
+            try: created = self._astore.put_if_absent(okey, raw)
+            except Refusal: raise
+            except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STRICT_RESTORE_PUT_FAILED_HELD") from e
+        got = self._astore.get(okey); gb = None if got is None else (got[0] if isinstance(got[0], bytes) else str(got[0]).encode("ascii"))
+        if not arm["ran"]: raise Refusal(str(key), code="SIM_RECORDING_STRICT_RESTORE_CONDITION_NOT_APPLIED_HELD")
+        if created is not True and gb != raw: raise Refusal(str(key), code="SIM_RECORDING_STRICT_RESTORE_PUT_NOT_APPLIED_HELD")
+        if gb != raw: raise Refusal(str(key), code="SIM_RECORDING_STRICT_RESTORE_READBACK_DIFFERS_HELD")
     def _loss_gate(self, key, content, opd, out):
         """R101 item 29: -> the exact LEGACY decision bytes to restore, or a typed hold. The witness (supplied from OUTSIDE the image) pins sha256 of the ORIGINAL R94 decision bytes {op, cd, st, ct}; the bytes are RECONSTRUCTED here from the recomputed request (operation digest of THIS call's approval ids, digest and exact content of the surviving durable output) in each legal state and compared with that pin. A different operation (other ids), a changed or re-typed content, a missing entry, an R93 entry (no original content) or an unverifiable witness is a hold with ZERO durable change; nothing is upgraded to the current format and nothing sealed is rewritten."""
         def held(c, why=""): raise Refusal(str(key) + why, code=c)
