@@ -20,6 +20,16 @@
   "tests/trk_stage_a/test_r100_stored_values.py",
   "tests/trk_stage_a/test_r100_strict.py",
   "tests/trk_stage_a/test_r100_trace.py",
+  "tests/trk_stage_a/test_r101_c1_model.py",
+  "tests/trk_stage_a/test_r101_causal.py",
+  "tests/trk_stage_a/test_r101_config.py",
+  "tests/trk_stage_a/test_r101_effect_boundary.py",
+  "tests/trk_stage_a/test_r101_journal.py",
+  "tests/trk_stage_a/test_r101_numeric.py",
+  "tests/trk_stage_a/test_r101_publication.py",
+  "tests/trk_stage_a/test_r101_receipts.py",
+  "tests/trk_stage_a/test_r101_recording.py",
+  "tests/trk_stage_a/test_r101_trace.py",
   "tests/trk_stage_a/test_r10_replica_roles.py",
   "tests/trk_stage_a/test_r12_blast_radius.py",
   "tests/trk_stage_a/test_r13_build_output.py",
@@ -268,7 +278,7 @@
   "no:cacheprovider",
   "--junitxml=tools/evidence/r57_row_receipts_13dec.junit.xml"
  ],
- "code_digest": "e006733396387ce13eb80da5d085ab537924094567e7ed1dbaeac1a08efdaac5",
+ "code_digest": "6fea6315364fc09af301f169dcb979a8c2a30d8d05c935e2dd21c58777107a77",
  "collect_argv": [
   "python",
   "-B",
@@ -290,6 +300,16 @@
   "tests/trk_stage_a/test_r100_stored_values.py",
   "tests/trk_stage_a/test_r100_strict.py",
   "tests/trk_stage_a/test_r100_trace.py",
+  "tests/trk_stage_a/test_r101_c1_model.py",
+  "tests/trk_stage_a/test_r101_causal.py",
+  "tests/trk_stage_a/test_r101_config.py",
+  "tests/trk_stage_a/test_r101_effect_boundary.py",
+  "tests/trk_stage_a/test_r101_journal.py",
+  "tests/trk_stage_a/test_r101_numeric.py",
+  "tests/trk_stage_a/test_r101_publication.py",
+  "tests/trk_stage_a/test_r101_receipts.py",
+  "tests/trk_stage_a/test_r101_recording.py",
+  "tests/trk_stage_a/test_r101_trace.py",
   "tests/trk_stage_a/test_r10_replica_roles.py",
   "tests/trk_stage_a/test_r12_blast_radius.py",
   "tests/trk_stage_a/test_r13_build_output.py",
@@ -538,9 +558,9 @@
   "-p",
   "no:cacheprovider"
  ],
- "collect_sha256": "3647c23fe6a51ed4e5ecfc76ceba373b6adac0d811950aee7a53e4c3dd6f7e6a",
- "collected": 3153,
- "command": "python -B -m pytest tests/test_registration_atomicity.py tests/trk_stage_a/test_dependency_direction.py tests/trk_stage_a/test_expression.py tests/trk_stage_a/test_foundations.py tests/trk_stage_a/test_health_envelope.py tests/trk_stage_a/test_pipeline.py tests/trk_stage_a/test_r100_c1_model.py tests/trk_stage_a/test_r100_causal.py tests/trk_stage_a/test_r100_decision_gate.py tests/trk_stage_a/test_r100_journal.py tests/trk_stage_a/test_r100_numeric.py tests/trk_stage_a/test_r100_publication.py tests/trk_stage_a/test_r100_receipts.py tests/trk_stage_a/test_r100_stored_values.py tests/trk_stage_a/test_r100_strict.py tests/trk_stage_a/test_r100_trace.py tests/trk_stage_a/test_r10_replica_roles.py tests/trk_stage_a/test_r12_blast_radius.py tests/trk_stage_a/test_r13_build_output.py tests/trk_stage_a/test_r14_event_causality.py tests/trk_stage_a/test_r16_conformance_wiring.py tests/trk_stage_a/test_r22_construction_binding.py tests/trk_stage_a/test_r24_core.py tests/trk_stage_a/test_r28_h3.py tests/trk_stage_a/test_r29_intake_order.py tests/trk_stage_a/test_r34_health_subjects.py tests/trk_stage_a/test_r35_durable_final_store.py tests/trk_stage_a/test_r36_outcome_desk.py tests/trk_stage_a/test_r36_status_decoder.py tests/trk_stage_a/test_r37_sim_publication_path.py tests/trk_stage_a/test_r38_composition.py tests/trk_stage_a/test_r38_lifecycle_framework.py tests/trk_stage_a/test_r38_relationship_snapshot.py tests/trk_stage_a/test_r38_stored_values_scope.py tests/trk_stage_a/test_r38_tr_dod.py tests/trk_stage_a/test_r40_health_expectation.py tests/trk_stage_a/test_r40_registry_integrity.py tests/trk_stage_a/test_r41_historical_eligibility.py tests/trk_stage_a/test_r41_separated_caller.py tests/trk_stage_a/test_r42_consumer_path.py tests/trk_stage_a/test_r42_e05_owning_sources.py tests/trk_stage_a/test_r42_lifecycle_eligibility.py tests/trk_stage_a/test_r43_event_context_store.py tests/trk_stage_a/test_r43_maintenance_recovery.py tests/trk_stage_a/test_r43_ml_integration.py tests/trk_stage_a/test_r44_d14_boundary.py tests/trk_stage_a/test_r44_e05_rebuild_separated.py tests/trk_stage_a/test_r44_snapshot_carrier.py tests/trk_stage_a/test_r45_select_compare.py tests/trk_stage_a/test_r45_shadow_ledger.py tests/trk_stage_a/test_r46_event_context_correction.py tests/trk_stage_a/test_r46_lazy_parity.py tests/trk_stage_a/test_r46_ml_j2.py tests/trk_stage_a/test_r46_typed_shapes.py tests/trk_stage_a/test_r47_member_reconcile.py tests/trk_stage_a/test_r47_select_incremental.py tests/trk_stage_a/test_r48_replica_lifecycle.py tests/trk_stage_a/test_r50_commit_races.py tests/trk_stage_a/test_r50_composition_emitter.py tests/trk_stage_a/test_r50_h1_augmented.py tests/trk_stage_a/test_r50_shadow_publication.py tests/trk_stage_a/test_r50_status_emitter.py tests/trk_stage_a/test_r53_real_assembly_base.py tests/trk_stage_a/test_r53_row_l2_maintenance.py tests/trk_stage_a/test_r53_tracker_ml_contract.py tests/trk_stage_a/test_r54_s27_s28.py tests/trk_stage_a/test_r55_h1_binding_immutable.py tests/trk_stage_a/test_r56_b0_profile_seam.py tests/trk_stage_a/test_r56_consumer_request.py tests/trk_stage_a/test_r56_durable_issue.py tests/trk_stage_a/test_r56_neutral_package_authority.py tests/trk_stage_a/test_r56_read_model_basis.py tests/trk_stage_a/test_r56_response_issue.py tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py tests/trk_stage_a/test_r56_step1_package_policy.py tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py tests/trk_stage_a/test_r56_typed_certification.py tests/trk_stage_a/test_r56_typed_program_runtime.py tests/trk_stage_a/test_r57_amend10_b14_renewal.py tests/trk_stage_a/test_r57_amend10_sweep_harness.py tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py tests/trk_stage_a/test_r57_amend11_b14_renewal.py tests/trk_stage_a/test_r57_amend11_sweep_harness.py tests/trk_stage_a/test_r57_amend12_b14_provenance.py tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py tests/trk_stage_a/test_r57_amend5_b14.py tests/trk_stage_a/test_r57_amend6_b14_health.py tests/trk_stage_a/test_r57_amend7_b14_commit.py tests/trk_stage_a/test_r57_amend8_b14_writers.py tests/trk_stage_a/test_r57_amend9_b14_population.py tests/trk_stage_a/test_r57_b04_admission_battery.py tests/trk_stage_a/test_r57_classification_source_port.py tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py tests/trk_stage_a/test_r57_d16_b08.py tests/trk_stage_a/test_r57_d16_gateway_certified.py tests/trk_stage_a/test_r57_r06_pa_edit.py tests/trk_stage_a/test_r57_shadow_binding_and_gate.py tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py tests/trk_stage_a/test_r58_exact_content_pins.py tests/trk_stage_a/test_r59_manager_correlation.py tests/trk_stage_a/test_r59_replay_race.py tests/trk_stage_a/test_r60_request_correlation.py tests/trk_stage_a/test_r61_review_of_413.py tests/trk_stage_a/test_r62_remaining_by_owner.py tests/trk_stage_a/test_r64_hash_equality.py tests/trk_stage_a/test_r65_recovery_callbacks.py tests/trk_stage_a/test_r66_b0_profile_single_read.py tests/trk_stage_a/test_r66_row_store_snapshot.py tests/trk_stage_a/test_r66_typed_manifest_snapshot.py tests/trk_stage_a/test_r67_currentness_exact_types.py tests/trk_stage_a/test_r67_read_model_exact_types.py tests/trk_stage_a/test_r74_runtime_repairs.py tests/trk_stage_a/test_r75_upgrade_compat.py tests/trk_stage_a/test_r76_upgrade_timing.py tests/trk_stage_a/test_r78_c1_ordering_controls.py tests/trk_stage_a/test_r79_c1_interruption_controls.py tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py tests/trk_stage_a/test_r80_s0_observation_composition.py tests/trk_stage_a/test_r80_s2_section27_and_cadence.py tests/trk_stage_a/test_r80_s3_rehearsal.py tests/trk_stage_a/test_r81_c1_reference_model.py tests/trk_stage_a/test_r81_fw_ml_matrix.py tests/trk_stage_a/test_r81_joint_aba.py tests/trk_stage_a/test_r81_request_pin.py tests/trk_stage_a/test_r81_saved_journal_reopen.py tests/trk_stage_a/test_r81_typed_program_echo.py tests/trk_stage_a/test_r81_value_chain.py tests/trk_stage_a/test_r81_value_chain_controls.py tests/trk_stage_a/test_r82_c1_model.py tests/trk_stage_a/test_r82_full_reopen.py tests/trk_stage_a/test_r82_golden_freeze.py tests/trk_stage_a/test_r82_joint_authority.py tests/trk_stage_a/test_r82_recording_policy.py tests/trk_stage_a/test_r82_request_integrity.py tests/trk_stage_a/test_r82_sealed_binding.py tests/trk_stage_a/test_r82_structure_intent.py tests/trk_stage_a/test_r83_c1_preuse.py tests/trk_stage_a/test_r83_candidate_receipt_verifier.py tests/trk_stage_a/test_r83_independent_sample.py tests/trk_stage_a/test_r83_persisted_format.py tests/trk_stage_a/test_r83_pins_basis.py tests/trk_stage_a/test_r83_recording_policy.py tests/trk_stage_a/test_r83_restore.py tests/trk_stage_a/test_r83_strict_route.py tests/trk_stage_a/test_r83_structure_subexpr.py tests/trk_stage_a/test_r83_typed_projection.py tests/trk_stage_a/test_r84_c1_proof_fence.py tests/trk_stage_a/test_r84_fw_ml_bridge.py tests/trk_stage_a/test_r84_receipt_strict.py tests/trk_stage_a/test_r84_recording_strict.py tests/trk_stage_a/test_r84_restore_open.py tests/trk_stage_a/test_r84_route_effects.py tests/trk_stage_a/test_r84_typed_assurance.py tests/trk_stage_a/test_r85_c1_recompute.py tests/trk_stage_a/test_r85_calc_evidence.py tests/trk_stage_a/test_r85_receipt_shapes.py tests/trk_stage_a/test_r85_receipts_replay.py tests/trk_stage_a/test_r85_recording_race.py tests/trk_stage_a/test_r85_root.py tests/trk_stage_a/test_r85_route_intent.py tests/trk_stage_a/test_r85_strict_open.py tests/trk_stage_a/test_r86_c1_real_core.py tests/trk_stage_a/test_r86_calc_controls.py tests/trk_stage_a/test_r86_feed.py tests/trk_stage_a/test_r86_fw_ml_join.py tests/trk_stage_a/test_r86_recording_integrity.py tests/trk_stage_a/test_r86_write_interval.py tests/trk_stage_a/test_r87_authority.py tests/trk_stage_a/test_r87_c1_four_routes.py tests/trk_stage_a/test_r87_feed_matrix.py tests/trk_stage_a/test_r87_feed_resume.py tests/trk_stage_a/test_r87_fw_ml_connected.py tests/trk_stage_a/test_r87_journal_chain.py tests/trk_stage_a/test_r87_restore_factory.py tests/trk_stage_a/test_r88_c1_obligation.py tests/trk_stage_a/test_r88_calc_corpus24.py tests/trk_stage_a/test_r88_cli_chain.py tests/trk_stage_a/test_r88_cross_store.py tests/trk_stage_a/test_r88_effect_authority.py tests/trk_stage_a/test_r88_feed_matrix.py tests/trk_stage_a/test_r88_fw_ml_types_causal.py tests/trk_stage_a/test_r89_approvals.py tests/trk_stage_a/test_r89_cli_race.py tests/trk_stage_a/test_r89_corpus_run_binding.py tests/trk_stage_a/test_r89_feed_matrix.py tests/trk_stage_a/test_r89_fw_ml_forecast_time.py tests/trk_stage_a/test_r89_pre_seal.py tests/trk_stage_a/test_r89_shared_authority.py tests/trk_stage_a/test_r90_cli_processes.py tests/trk_stage_a/test_r90_matrix.py tests/trk_stage_a/test_r90_ml_composition.py tests/trk_stage_a/test_r90_report_recovery.py tests/trk_stage_a/test_r91_adoption.py tests/trk_stage_a/test_r91_approvals_authority.py tests/trk_stage_a/test_r91_arithmetic.py tests/trk_stage_a/test_r91_cli_record.py tests/trk_stage_a/test_r91_effects.py tests/trk_stage_a/test_r91_learned.py tests/trk_stage_a/test_r92_ancestry.py tests/trk_stage_a/test_r92_arithmetic.py tests/trk_stage_a/test_r92_authority.py tests/trk_stage_a/test_r92_bootstrap.py tests/trk_stage_a/test_r92_c1.py tests/trk_stage_a/test_r92_eight.py tests/trk_stage_a/test_r92_persistence_map.py tests/trk_stage_a/test_r92_provider.py tests/trk_stage_a/test_r92_recording.py tests/trk_stage_a/test_r92_write_interval.py tests/trk_stage_a/test_r93_authority.py tests/trk_stage_a/test_r93_c1.py tests/trk_stage_a/test_r93_incremental.py tests/trk_stage_a/test_r93_probe_discrimination.py tests/trk_stage_a/test_r93_recording_processes.py tests/trk_stage_a/test_r93_standalone.py tests/trk_stage_a/test_r94_authority.py tests/trk_stage_a/test_r94_discrimination.py tests/trk_stage_a/test_r94_feed_decision.py tests/trk_stage_a/test_r94_provider.py tests/trk_stage_a/test_r94_recording.py tests/trk_stage_a/test_r94_standalone.py tests/trk_stage_a/test_r95_ancestry.py tests/trk_stage_a/test_r95_decision.py tests/trk_stage_a/test_r95_isolation.py tests/trk_stage_a/test_r95_mlfeed.py tests/trk_stage_a/test_r95_provider.py tests/trk_stage_a/test_r95_recording_processes.py tests/trk_stage_a/test_r95_s1.py tests/trk_stage_a/test_r96_ancestry.py tests/trk_stage_a/test_r96_arithmetic.py tests/trk_stage_a/test_r96_c1_controls.py tests/trk_stage_a/test_r96_decision.py tests/trk_stage_a/test_r96_evidence.py tests/trk_stage_a/test_r96_publisher.py tests/trk_stage_a/test_r96_recovery.py tests/trk_stage_a/test_r97_ancestry.py tests/trk_stage_a/test_r97_c1_model.py tests/trk_stage_a/test_r97_connected.py tests/trk_stage_a/test_r97_publisher.py tests/trk_stage_a/test_r97_sqrt.py tests/trk_stage_a/test_r97_witness.py tests/trk_stage_a/test_r98_ancestry.py tests/trk_stage_a/test_r98_c1_model.py tests/trk_stage_a/test_r98_composite.py tests/trk_stage_a/test_r98_integrated.py tests/trk_stage_a/test_r98_matrix_evidence.py tests/trk_stage_a/test_r98_numeric.py tests/trk_stage_a/test_r98_witness.py tests/trk_stage_a/test_r99_c1_model.py tests/trk_stage_a/test_r99_composite.py tests/trk_stage_a/test_r99_effect_instant.py tests/trk_stage_a/test_r99_new_effect.py tests/trk_stage_a/test_r99_trace.py tests/trk_stage_a/test_verifier_independence.py -q -p no:cacheprovider --junitxml=tools/evidence/r57_row_receipts_13dec.junit.xml",
+ "collect_sha256": "c277932f5af02f40a22a3f9f0e48a23c768126a43e324faa67e73bf2f942be11",
+ "collected": 3243,
+ "command": "python -B -m pytest tests/test_registration_atomicity.py tests/trk_stage_a/test_dependency_direction.py tests/trk_stage_a/test_expression.py tests/trk_stage_a/test_foundations.py tests/trk_stage_a/test_health_envelope.py tests/trk_stage_a/test_pipeline.py tests/trk_stage_a/test_r100_c1_model.py tests/trk_stage_a/test_r100_causal.py tests/trk_stage_a/test_r100_decision_gate.py tests/trk_stage_a/test_r100_journal.py tests/trk_stage_a/test_r100_numeric.py tests/trk_stage_a/test_r100_publication.py tests/trk_stage_a/test_r100_receipts.py tests/trk_stage_a/test_r100_stored_values.py tests/trk_stage_a/test_r100_strict.py tests/trk_stage_a/test_r100_trace.py tests/trk_stage_a/test_r101_c1_model.py tests/trk_stage_a/test_r101_causal.py tests/trk_stage_a/test_r101_config.py tests/trk_stage_a/test_r101_effect_boundary.py tests/trk_stage_a/test_r101_journal.py tests/trk_stage_a/test_r101_numeric.py tests/trk_stage_a/test_r101_publication.py tests/trk_stage_a/test_r101_receipts.py tests/trk_stage_a/test_r101_recording.py tests/trk_stage_a/test_r101_trace.py tests/trk_stage_a/test_r10_replica_roles.py tests/trk_stage_a/test_r12_blast_radius.py tests/trk_stage_a/test_r13_build_output.py tests/trk_stage_a/test_r14_event_causality.py tests/trk_stage_a/test_r16_conformance_wiring.py tests/trk_stage_a/test_r22_construction_binding.py tests/trk_stage_a/test_r24_core.py tests/trk_stage_a/test_r28_h3.py tests/trk_stage_a/test_r29_intake_order.py tests/trk_stage_a/test_r34_health_subjects.py tests/trk_stage_a/test_r35_durable_final_store.py tests/trk_stage_a/test_r36_outcome_desk.py tests/trk_stage_a/test_r36_status_decoder.py tests/trk_stage_a/test_r37_sim_publication_path.py tests/trk_stage_a/test_r38_composition.py tests/trk_stage_a/test_r38_lifecycle_framework.py tests/trk_stage_a/test_r38_relationship_snapshot.py tests/trk_stage_a/test_r38_stored_values_scope.py tests/trk_stage_a/test_r38_tr_dod.py tests/trk_stage_a/test_r40_health_expectation.py tests/trk_stage_a/test_r40_registry_integrity.py tests/trk_stage_a/test_r41_historical_eligibility.py tests/trk_stage_a/test_r41_separated_caller.py tests/trk_stage_a/test_r42_consumer_path.py tests/trk_stage_a/test_r42_e05_owning_sources.py tests/trk_stage_a/test_r42_lifecycle_eligibility.py tests/trk_stage_a/test_r43_event_context_store.py tests/trk_stage_a/test_r43_maintenance_recovery.py tests/trk_stage_a/test_r43_ml_integration.py tests/trk_stage_a/test_r44_d14_boundary.py tests/trk_stage_a/test_r44_e05_rebuild_separated.py tests/trk_stage_a/test_r44_snapshot_carrier.py tests/trk_stage_a/test_r45_select_compare.py tests/trk_stage_a/test_r45_shadow_ledger.py tests/trk_stage_a/test_r46_event_context_correction.py tests/trk_stage_a/test_r46_lazy_parity.py tests/trk_stage_a/test_r46_ml_j2.py tests/trk_stage_a/test_r46_typed_shapes.py tests/trk_stage_a/test_r47_member_reconcile.py tests/trk_stage_a/test_r47_select_incremental.py tests/trk_stage_a/test_r48_replica_lifecycle.py tests/trk_stage_a/test_r50_commit_races.py tests/trk_stage_a/test_r50_composition_emitter.py tests/trk_stage_a/test_r50_h1_augmented.py tests/trk_stage_a/test_r50_shadow_publication.py tests/trk_stage_a/test_r50_status_emitter.py tests/trk_stage_a/test_r53_real_assembly_base.py tests/trk_stage_a/test_r53_row_l2_maintenance.py tests/trk_stage_a/test_r53_tracker_ml_contract.py tests/trk_stage_a/test_r54_s27_s28.py tests/trk_stage_a/test_r55_h1_binding_immutable.py tests/trk_stage_a/test_r56_b0_profile_seam.py tests/trk_stage_a/test_r56_consumer_request.py tests/trk_stage_a/test_r56_durable_issue.py tests/trk_stage_a/test_r56_neutral_package_authority.py tests/trk_stage_a/test_r56_read_model_basis.py tests/trk_stage_a/test_r56_response_issue.py tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py tests/trk_stage_a/test_r56_step1_package_policy.py tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py tests/trk_stage_a/test_r56_typed_certification.py tests/trk_stage_a/test_r56_typed_program_runtime.py tests/trk_stage_a/test_r57_amend10_b14_renewal.py tests/trk_stage_a/test_r57_amend10_sweep_harness.py tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py tests/trk_stage_a/test_r57_amend11_b14_renewal.py tests/trk_stage_a/test_r57_amend11_sweep_harness.py tests/trk_stage_a/test_r57_amend12_b14_provenance.py tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py tests/trk_stage_a/test_r57_amend5_b14.py tests/trk_stage_a/test_r57_amend6_b14_health.py tests/trk_stage_a/test_r57_amend7_b14_commit.py tests/trk_stage_a/test_r57_amend8_b14_writers.py tests/trk_stage_a/test_r57_amend9_b14_population.py tests/trk_stage_a/test_r57_b04_admission_battery.py tests/trk_stage_a/test_r57_classification_source_port.py tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py tests/trk_stage_a/test_r57_d16_b08.py tests/trk_stage_a/test_r57_d16_gateway_certified.py tests/trk_stage_a/test_r57_r06_pa_edit.py tests/trk_stage_a/test_r57_shadow_binding_and_gate.py tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py tests/trk_stage_a/test_r58_exact_content_pins.py tests/trk_stage_a/test_r59_manager_correlation.py tests/trk_stage_a/test_r59_replay_race.py tests/trk_stage_a/test_r60_request_correlation.py tests/trk_stage_a/test_r61_review_of_413.py tests/trk_stage_a/test_r62_remaining_by_owner.py tests/trk_stage_a/test_r64_hash_equality.py tests/trk_stage_a/test_r65_recovery_callbacks.py tests/trk_stage_a/test_r66_b0_profile_single_read.py tests/trk_stage_a/test_r66_row_store_snapshot.py tests/trk_stage_a/test_r66_typed_manifest_snapshot.py tests/trk_stage_a/test_r67_currentness_exact_types.py tests/trk_stage_a/test_r67_read_model_exact_types.py tests/trk_stage_a/test_r74_runtime_repairs.py tests/trk_stage_a/test_r75_upgrade_compat.py tests/trk_stage_a/test_r76_upgrade_timing.py tests/trk_stage_a/test_r78_c1_ordering_controls.py tests/trk_stage_a/test_r79_c1_interruption_controls.py tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py tests/trk_stage_a/test_r80_s0_observation_composition.py tests/trk_stage_a/test_r80_s2_section27_and_cadence.py tests/trk_stage_a/test_r80_s3_rehearsal.py tests/trk_stage_a/test_r81_c1_reference_model.py tests/trk_stage_a/test_r81_fw_ml_matrix.py tests/trk_stage_a/test_r81_joint_aba.py tests/trk_stage_a/test_r81_request_pin.py tests/trk_stage_a/test_r81_saved_journal_reopen.py tests/trk_stage_a/test_r81_typed_program_echo.py tests/trk_stage_a/test_r81_value_chain.py tests/trk_stage_a/test_r81_value_chain_controls.py tests/trk_stage_a/test_r82_c1_model.py tests/trk_stage_a/test_r82_full_reopen.py tests/trk_stage_a/test_r82_golden_freeze.py tests/trk_stage_a/test_r82_joint_authority.py tests/trk_stage_a/test_r82_recording_policy.py tests/trk_stage_a/test_r82_request_integrity.py tests/trk_stage_a/test_r82_sealed_binding.py tests/trk_stage_a/test_r82_structure_intent.py tests/trk_stage_a/test_r83_c1_preuse.py tests/trk_stage_a/test_r83_candidate_receipt_verifier.py tests/trk_stage_a/test_r83_independent_sample.py tests/trk_stage_a/test_r83_persisted_format.py tests/trk_stage_a/test_r83_pins_basis.py tests/trk_stage_a/test_r83_recording_policy.py tests/trk_stage_a/test_r83_restore.py tests/trk_stage_a/test_r83_strict_route.py tests/trk_stage_a/test_r83_structure_subexpr.py tests/trk_stage_a/test_r83_typed_projection.py tests/trk_stage_a/test_r84_c1_proof_fence.py tests/trk_stage_a/test_r84_fw_ml_bridge.py tests/trk_stage_a/test_r84_receipt_strict.py tests/trk_stage_a/test_r84_recording_strict.py tests/trk_stage_a/test_r84_restore_open.py tests/trk_stage_a/test_r84_route_effects.py tests/trk_stage_a/test_r84_typed_assurance.py tests/trk_stage_a/test_r85_c1_recompute.py tests/trk_stage_a/test_r85_calc_evidence.py tests/trk_stage_a/test_r85_receipt_shapes.py tests/trk_stage_a/test_r85_receipts_replay.py tests/trk_stage_a/test_r85_recording_race.py tests/trk_stage_a/test_r85_root.py tests/trk_stage_a/test_r85_route_intent.py tests/trk_stage_a/test_r85_strict_open.py tests/trk_stage_a/test_r86_c1_real_core.py tests/trk_stage_a/test_r86_calc_controls.py tests/trk_stage_a/test_r86_feed.py tests/trk_stage_a/test_r86_fw_ml_join.py tests/trk_stage_a/test_r86_recording_integrity.py tests/trk_stage_a/test_r86_write_interval.py tests/trk_stage_a/test_r87_authority.py tests/trk_stage_a/test_r87_c1_four_routes.py tests/trk_stage_a/test_r87_feed_matrix.py tests/trk_stage_a/test_r87_feed_resume.py tests/trk_stage_a/test_r87_fw_ml_connected.py tests/trk_stage_a/test_r87_journal_chain.py tests/trk_stage_a/test_r87_restore_factory.py tests/trk_stage_a/test_r88_c1_obligation.py tests/trk_stage_a/test_r88_calc_corpus24.py tests/trk_stage_a/test_r88_cli_chain.py tests/trk_stage_a/test_r88_cross_store.py tests/trk_stage_a/test_r88_effect_authority.py tests/trk_stage_a/test_r88_feed_matrix.py tests/trk_stage_a/test_r88_fw_ml_types_causal.py tests/trk_stage_a/test_r89_approvals.py tests/trk_stage_a/test_r89_cli_race.py tests/trk_stage_a/test_r89_corpus_run_binding.py tests/trk_stage_a/test_r89_feed_matrix.py tests/trk_stage_a/test_r89_fw_ml_forecast_time.py tests/trk_stage_a/test_r89_pre_seal.py tests/trk_stage_a/test_r89_shared_authority.py tests/trk_stage_a/test_r90_cli_processes.py tests/trk_stage_a/test_r90_matrix.py tests/trk_stage_a/test_r90_ml_composition.py tests/trk_stage_a/test_r90_report_recovery.py tests/trk_stage_a/test_r91_adoption.py tests/trk_stage_a/test_r91_approvals_authority.py tests/trk_stage_a/test_r91_arithmetic.py tests/trk_stage_a/test_r91_cli_record.py tests/trk_stage_a/test_r91_effects.py tests/trk_stage_a/test_r91_learned.py tests/trk_stage_a/test_r92_ancestry.py tests/trk_stage_a/test_r92_arithmetic.py tests/trk_stage_a/test_r92_authority.py tests/trk_stage_a/test_r92_bootstrap.py tests/trk_stage_a/test_r92_c1.py tests/trk_stage_a/test_r92_eight.py tests/trk_stage_a/test_r92_persistence_map.py tests/trk_stage_a/test_r92_provider.py tests/trk_stage_a/test_r92_recording.py tests/trk_stage_a/test_r92_write_interval.py tests/trk_stage_a/test_r93_authority.py tests/trk_stage_a/test_r93_c1.py tests/trk_stage_a/test_r93_incremental.py tests/trk_stage_a/test_r93_probe_discrimination.py tests/trk_stage_a/test_r93_recording_processes.py tests/trk_stage_a/test_r93_standalone.py tests/trk_stage_a/test_r94_authority.py tests/trk_stage_a/test_r94_discrimination.py tests/trk_stage_a/test_r94_feed_decision.py tests/trk_stage_a/test_r94_provider.py tests/trk_stage_a/test_r94_recording.py tests/trk_stage_a/test_r94_standalone.py tests/trk_stage_a/test_r95_ancestry.py tests/trk_stage_a/test_r95_decision.py tests/trk_stage_a/test_r95_isolation.py tests/trk_stage_a/test_r95_mlfeed.py tests/trk_stage_a/test_r95_provider.py tests/trk_stage_a/test_r95_recording_processes.py tests/trk_stage_a/test_r95_s1.py tests/trk_stage_a/test_r96_ancestry.py tests/trk_stage_a/test_r96_arithmetic.py tests/trk_stage_a/test_r96_c1_controls.py tests/trk_stage_a/test_r96_decision.py tests/trk_stage_a/test_r96_evidence.py tests/trk_stage_a/test_r96_publisher.py tests/trk_stage_a/test_r96_recovery.py tests/trk_stage_a/test_r97_ancestry.py tests/trk_stage_a/test_r97_c1_model.py tests/trk_stage_a/test_r97_connected.py tests/trk_stage_a/test_r97_publisher.py tests/trk_stage_a/test_r97_sqrt.py tests/trk_stage_a/test_r97_witness.py tests/trk_stage_a/test_r98_ancestry.py tests/trk_stage_a/test_r98_c1_model.py tests/trk_stage_a/test_r98_composite.py tests/trk_stage_a/test_r98_integrated.py tests/trk_stage_a/test_r98_matrix_evidence.py tests/trk_stage_a/test_r98_numeric.py tests/trk_stage_a/test_r98_witness.py tests/trk_stage_a/test_r99_c1_model.py tests/trk_stage_a/test_r99_composite.py tests/trk_stage_a/test_r99_effect_instant.py tests/trk_stage_a/test_r99_new_effect.py tests/trk_stage_a/test_r99_trace.py tests/trk_stage_a/test_verifier_independence.py -q -p no:cacheprovider --junitxml=tools/evidence/r57_row_receipts_13dec.junit.xml",
  "date": "2026-12-16",
  "files": {
   "tests/test_registration_atomicity.py": {
@@ -664,9 +684,89 @@
    "skipped_ids": []
   },
   "tests/trk_stage_a/test_r100_trace.py": {
-   "blob": "e32277c5c684d5862a39862bd018ea11033c218f",
+   "blob": "3a97606396c588d9d11d5e5e10afb54d4403222c",
    "failed": 0,
-   "ids_sha256": "7dd27b8cf6714158e9bc1e4532248edb28ff01579b8875a8037745d2caeb1c18",
+   "ids_sha256": "8451a80d1133a9891c49dc9626f992d78ae488a8b6eee64beeb347a6b3660fcc",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_c1_model.py": {
+   "blob": "023927d497d608a2072091237a200743e2e4bbc9",
+   "failed": 0,
+   "ids_sha256": "d025b78656c470c70e091b86b03b89f390a82ae41f8871e853f62caabd8fc392",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_causal.py": {
+   "blob": "b5c4283a09e0f86af585c5b3324e4e590839e581",
+   "failed": 0,
+   "ids_sha256": "b95eaa29deca7c62cd25104f5559fdb14f70578a32e6f7f0f74f71b480a54a38",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_config.py": {
+   "blob": "3ae00ce3279d1fb6e982595eb836d12568a0cd2e",
+   "failed": 0,
+   "ids_sha256": "af392e31a975c30037a59d9de31e9557572393a035b063093474f0fe66e6f148",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_effect_boundary.py": {
+   "blob": "bd1c4d006f5b6cac2dfb81f434f496ace9196f9d",
+   "failed": 0,
+   "ids_sha256": "f46b832017d7f6d378e1df0886514029f80296311bfcf70b1a17cb95a3ee8dd3",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_journal.py": {
+   "blob": "3c99aa342143b4fb5efb2a293e4d87d85330ee69",
+   "failed": 0,
+   "ids_sha256": "868ca09c20389949162fd755af9bc2daa12ddb7d7d8897c36b653f93d22a0fca",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_numeric.py": {
+   "blob": "f6711b4046de3bf225ba02a4cedf743d3971a9c5",
+   "failed": 0,
+   "ids_sha256": "6487d72dcb80bdc51c80bb665e64190a949d6f17eed942688356a644ee1d562d",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_publication.py": {
+   "blob": "38263481092a07abd509eb37702b21832a5bcea9",
+   "failed": 0,
+   "ids_sha256": "a3ca8ac6bea6a29a3da4a65278ed5ca731ced11c6f26769508a336056260e653",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_receipts.py": {
+   "blob": "e1705e5eca69d3d53dcd81019971b1d24b6904e3",
+   "failed": 0,
+   "ids_sha256": "adaa32c98efe0dbc26d368ffa566949cb788d45bc673e72fb08e2d66939bf002",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_recording.py": {
+   "blob": "a197de52d824f107353ca8ceb1a88aba3931699f",
+   "failed": 0,
+   "ids_sha256": "fa1080b1d634b4bc938fbe839c5be47e7e0cdda6d0e189fe3e90278402045935",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_trace.py": {
+   "blob": "9a88490e435aafea907ca1bafb75bc55463d4aea",
+   "failed": 0,
+   "ids_sha256": "99a4de1eff497bac0e1897c1c5a8991ca307201e4cb47458ee98dd3ac11058c6",
    "passed": 5,
    "skipped": 0,
    "skipped_ids": []
@@ -2602,7 +2702,7 @@
    "skipped_ids": []
   },
   "tests/trk_stage_a/test_r99_trace.py": {
-   "blob": "5181a6605ec982bc963fb40fc3b740a5fa784946",
+   "blob": "5a70a7b313a9d4a3b691ff0e92448e7b8f2c3801",
    "failed": 0,
    "ids_sha256": "5596f4138fe76dc8fc1f2839a24e99b7512f5135040f700da8b0f26b82e0ac7f",
    "passed": 6,
@@ -2619,15 +2719,16 @@
   }
  },
  "junit_path": "tools/evidence/r57_row_receipts_13dec.junit.xml",
- "junit_sha256": "a500bee2854a690a5605ea4138da8f0922a292877c86bbfb58ea7159f69f1280",
- "junit_timestamp": "2026-12-16T18:24:20.769077+11:00",
+ "junit_schema": "pytest-junit-xml-v1",
+ "junit_sha256": "866823d4cd9cd2b7c75f1ee80ac7a9155fbbef470e9d046b0476e8f0cfa8c056",
+ "junit_timestamp": "2026-12-16T21:01:21.231578+11:00",
  "platform": "Linux-6.18.44-fc-v2641-x86_64-with-glibc2.39",
  "pytest": "9.1.1",
  "python": "3.13.18",
- "runtime_head": "ec5f8a21a9eb13dae7ed85c9010677cf9426abd7",
+ "runtime_head": "2964c78cb22268980baa2f36280b146d818d4819",
  "totals": {
   "failed": 0,
-  "passed": 3152,
+  "passed": 3242,
   "skipped": 1
  },
  "unlisted_passed_subtests": 242,
