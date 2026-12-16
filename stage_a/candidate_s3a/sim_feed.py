@@ -131,16 +131,16 @@ class Feed:
     connected = False      # R104: a CONNECTED world was created strict (`new_connected`) or reopened through `compose_connected` with the independent expectation; legacy worlds stay readable but are never current-eligible
     strict_basis = "LEGACY_ABSENT"
     @classmethod
-    def new_connected(cls, steps=STEPS, config=None):
+    def new_connected(cls, steps=STEPS, config=None, issuer_store=None):
         """R104: the NORMAL connected creation: the strict recovery mode is part of the plan from the first write (a config that says otherwise is held, never overridden silently)"""
         cfg = dict(config or {})
         if "strict_loss" in cfg and cfg["strict_loss"] is not True: raise Refusal("config", code="SIM_FEED_CONNECTED_CONFIG_CONTRADICTS_STRICT_HELD")
-        cfg["strict_loss"] = True; f = cls.new(steps, cfg); f.strict_basis = "CREATED_STRICT"; f.connected = True; _lock_feed(f); return f
+        cfg["strict_loss"] = True; f = cls.new(steps, cfg, issuer_store); f.strict_basis = "CREATED_STRICT"; f.connected = True; _lock_feed(f); return f
     @classmethod
-    def compose_connected(cls, images, anchors=None, *, historical=None, witness_source=None, expect_strict_loss=None):
+    def compose_connected(cls, images, anchors=None, *, historical=None, witness_source=None, expect_strict_loss=None, issuer_store=None):
         """R104: the NORMAL connected reopen: the independent expectation is REQUIRED (omitted or False is held, never defaulted), the plan must say strict, and the pre-damage witness is verified NOW; a legacy plan stays readable through `compose` and is labelled LEGACY_ABSENT there"""
         if expect_strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_NEEDS_THE_INDEPENDENT_STRICT_EXPECTATION_HELD")
-        f = cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True)
+        f = cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True, issuer_store=issuer_store)
         if f.strict_basis != "EXPECTED_INDEPENDENT" or f.rec.strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_STRICT_BASIS_NOT_INDEPENDENT_HELD")
         f.connected = True; _lock_feed(f); return f
     def current_recovery(self):
@@ -382,7 +382,7 @@ class Feed:
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(self.op)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
     @classmethod
-    def compose(cls, images, anchors=None, historical=None, witness_source=None, expect_strict_loss=None):
+    def compose(cls, images, anchors=None, historical=None, witness_source=None, expect_strict_loss=None, issuer_store=None):
         """rebuild Composition + Gateway + route over DETACHED COPIES of the seven roles (no retained world, no re-admission); only EXTERNAL fixtures are re-derived"""
         from . import sim_learned as LN
         if type(images) is not dict or set(images) != set(ROLES): raise Refusal("roles", code="SIM_FEED_ROLE_SET_DIFFERS_HELD")      # R96: the EXACT role set (symmetric with the ML-only Feed): a missing role (R95: untyped KeyError 'issuer' for an ML-only image) and an EXTRA role (R95: silently discarded, read COMPLETE_VERIFIED) are typed holds BEFORE any effect
@@ -404,6 +404,7 @@ class Feed:
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}      # the committed rows are READ from the rows role by their durable keys
         n.wire("B"); n.o["B"][1].gateway.final_store.recover()
         f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (_mk(images[x]) for x in ("ledger", "audit", "derived", "issuer", "authority")); f.authority_store = n.auth._st
+        if issuer_store is not None: f.issuer_store = issuer_store      # R105 item 5: the SHARED durable issuer role (the reopened plan is rebuilt from the images; the role itself is the shared store)
         keys = sorted(k for k in f.ledger_store._d if k.startswith("sim-feed/plan/"))
         if len(keys) > 1: raise Refusal("plan", code="SIM_FEED_AMBIGUOUS_OPERATION_HELD")      # one operation per opened world; a second plan is never guessed between
         if keys:      # the pinned configuration travels IN the plan: a cold open uses it, never a default

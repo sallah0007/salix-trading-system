@@ -59,8 +59,39 @@ def publish_aug(db, argv):
     except Refusal as e: res = {"code": e.code, "writes": c._writes}
     except UnknownCommit: res = {"code": "UNKNOWN_COMMIT", "writes": c._writes}
     out(tag=opt.get("--tag", ""), status=c.read()["status"], effects=len([k for k in st._d if k.startswith("SIMULATION/fwml/effect/")]), records=len(list(st._d)), pid=os.getpid(), **res)
+def publish_conn(db, argv):
+    """R105 item 5: the JOINED connected flow in ONE spawned process over the SHARED durable store: REAL calls = Feed.new_connected(issuer_store=durable) -> run -> independent CUR witness -> Feed.compose_connected(expect_strict_loss) -> SimFwMlConsume -> sim_sources.connect (durable boundary, strict joint, locked) -> Composite.run (guard, prepare, commit) -> seal. FIXTURE PORTS (labelled, not appointed sources): SimFixtureSources, the deterministic raw world (RouteWorld), ledger_for/expected ancestry, HistoricalWitness/WitnessSource (in-memory per process). OMISSIONS: the Composite evidence (seal) store is process-local; Gateway and the FW/ML production services are not called."""
+    import copy
+    from stage_a.candidate_s3a import sim_feed as F, sim_ml_composition as M, sim_recording as REC, sim_composite as K, sim_ancestry as AN, sim_sources as SRC
+    from tests.trk_stage_a import r91_world as RW, test_r102_effect as E
+    from tests.trk_stage_a.test_r92_provider import ledger_for
+    from tests.trk_stage_a.test_r98_ancestry import expected
+    st = D.DurableObjectStore(db); b = boundary(st)
+    flags = [x for x in argv if x in ("--lose-ack",)]; argv = [x for x in argv if x not in flags]; opt = dict(zip(argv[::2], argv[1::2]))
+    f0 = F.Feed.new_connected(F.STEPS, {"fw_ml": "ML_FW_AUGMENTED", "learned": list(RW.LEARNED)}, issuer_store=st); f0.run()
+    w = REC.HistoricalWitness.capture("W-R105", f0.rec._astore, include_current=True); src = REC.WitnessSource().pin(w)
+    g = F.Feed.compose_connected(copy.deepcopy(f0.images()), f0.anchors, historical=w, witness_source=src, expect_strict_loss=True, issuer_store=st)
+    c = M.SimFwMlConsume(g); SRC.connect(c, SRC.SimFixtureSources({n: ("ID-" + n, "SCOPE-ML") for n in NAMES}, SRC.LABEL), b)
+    L, ver = ledger_for(c, available_at=9); g_, p = expected(c, "direct"); k = K.Composite(g, c, L, ver, AN.AuthoritativeSource(g_, p).get)
+    if "--lose-ack" in flags: st.lose_ack_on_next_write = True
+    if "--revoke-witness" in opt: M.HOOKS[opt["--revoke-witness"]] = lambda: src.revoke(w.source_id)
+    if "--wait" in opt:
+        wf, rd = opt["--wait"], opt.get("--ready")
+        def hold():
+            if rd: open(rd, "w").write("ready")
+            t0 = time.time()
+            while not os.path.exists(wf):
+                if time.time() - t0 > 90: raise Refusal("barrier", code="R104_WORKER_BARRIER_TIMEOUT")
+                time.sleep(0.02)
+        M.HOOKS["before_consume"] = hold
+    stt = {"on": False, "kind": "direct"}; M.HS = E.E.factory(M, stt)
+    try: k.run(); res = {"code": None}
+    except Refusal as e: res = {"code": e.code}
+    except UnknownCommit: res = {"code": "UNKNOWN_COMMIT"}
+    out(tag=opt.get("--tag", ""), recovery=g.current_recovery(), effects=len([x for x in st._d if x.startswith("SIMULATION/fwml/effect/")]), commits=len([x for x in st._d if x.endswith("/commit")]), seals=len(getattr(k.evidence, "_d", ())), pid=os.getpid(), flow="REAL:new_connected+issuer_store>compose_connected>connect>Composite.run;FIXTURE:SimFixtureSources,RouteWorld,witness;OMITTED:Gateway,production FW/ML,durable seal store", **res)
 def main(a):
     if a[0] == "publish": return publish(a[1], a[2:])
+    if a[0] == "publish-conn": return publish_conn(a[1], a[2:])
     if a[0] == "publish-aug": return publish_aug(a[1], a[2:])
     a = list(a); busy = 60000
     if "--busy-ms" in a: i = a.index("--busy-ms"); busy = int(a[i + 1]); del a[i:i + 2]      # R105: a BOUNDED busy timeout for the entry-exclusion discrimination test
