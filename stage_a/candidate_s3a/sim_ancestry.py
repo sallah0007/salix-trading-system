@@ -1,5 +1,5 @@
 """R92 B (SIM ONLY; CODER_AUTHORED; no real ancestry resolver, completeness witness, policy or authority is appointed, and none is inferred from this fixture). An independently PINNED synthetic ancestry graph (model, generation, issuance, accepted feature, causal parents, FW results) classified for the ML consumer as STANDALONE / FW_AUGMENTED / WITHHELD. Three independent derivations must AGREE or the answer is WITHHELD (fail closed): (1) `closure.derive` on a ClosureRecord built from the graph, (2) a separate reachability ORACLE written here, (3) the pinned digest carried separately (`Pin`). WITHHELD cases: unknown edge class, undeclared FW ancestry, declared-but-absent FW ancestry, cycle, wrong node version, contradictory edges, missing/unresolved edges, a model/generation with NO issuance (a self-asserted id), a generation that is not an ancestor of the subject, unpinned/changed graph. LIMITS: no one is named as the witness that the edge set is the whole union (the source names none); a PASS is a SIM candidate, `qualified` stays False."""
-import contextlib, copy, hashlib, json, threading
+import contextlib, copy, hashlib, json, threading, time
 from ..errors import Refusal
 from ..ml import closure as CL
 STANDALONE, AUGMENTED, WITHHELD = "STANDALONE", "FW_AUGMENTED", "WITHHELD"
@@ -161,7 +161,7 @@ def strict_evidence_ok(anc):
 class AuthoritativeSource:
     """R98: an SIM evidence store holding the ancestry (graph, pin); `get()` returns DEEP COPIES (a caller that mutates a returned copy changes nothing: a harmless detached mutation) and raises when the authoritative evidence is lost (a hold). `replace`/`drop` are the test seams for a swap/loss.
     R99 item 11: the source is also VERSIONED. Every `replace` and `drop` advances a monotone `version` (an ABA - replace with something else, then back - still moves it), `token()` returns the current version (raises when lost) and `read_fenced()` returns (version, graph, pin) bracketed by two version reads, so a loss/swap/ABA DURING or between reads is visible to the effect guard of the consumers (they compare the token at the LAST read before the write)."""
-    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version = 1; self._mx = threading.RLock(); self.waiting = 0; self.pubwait = 0; self._wl = threading.Lock()
+    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version = 1; self._mx = threading.RLock(); self.waiting = 0; self.pubwait = 0; self._wl = threading.Lock(); self._tl = threading.local()
     def get(self):
         if self._v is None: raise LookupError("authoritative ancestry evidence lost")
         return copy.deepcopy(self._v)
@@ -180,12 +180,18 @@ class AuthoritativeSource:
     @contextlib.contextmanager
     def publication(self):
         """R100 item 13: the in-process exclusion a consumer holds from the effect guard THROUGH the durable put (re-entrant per thread). Cross-process exclusion is NOT provided here (named hold: it needs the storage/publisher owners' conditional commit)."""
+        depth = getattr(self._tl, "d", 0)
+        if depth == 0:      # WRITER ARRIVAL ORDER (R100): a mutator that was already blocked here arrived FIRST and is linearised first. A publisher that does not yet hold the window therefore lets an already-waiting mutator take it (bounded, so a stuck mutator can never starve the publisher); otherwise a window released and re-taken at once would starve the waiting withdrawal and the two orders would be a timing accident.
+            end = time.time() + 2.0
+            while self.waiting > 0 and time.time() < end: time.sleep(0.001)
         with self._wl: self.pubwait += 1
         try: self._mx.acquire()
         finally:
             with self._wl: self.pubwait -= 1
+        self._tl.d = depth + 1
         try: yield
-        finally: self._mx.release()
+        finally:
+            self._tl.d = depth; self._mx.release()
 def publication_window(ancestry):
     """-> the context manager a consumer holds from its effect guard through the durable put: the source's own exclusion for a fenced `AuthoritativeSource.get`, else a no-op (an unfenced source cannot be excluded: its callers keep the PARTIAL label)"""
     own = getattr(ancestry, "__self__", None)

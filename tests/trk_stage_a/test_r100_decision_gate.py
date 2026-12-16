@@ -33,6 +33,7 @@ class Matrix(unittest.TestCase):
                 for kind in ("same", "op"):
                     f = feed(st); mutate(f, how); b = copy.deepcopy(f.images()); orig = f.rec._astore._d.get(W.dkey(W.IMG)); out = attempt(f, kind); dl = delta(b, f.images()); n += 1; case = (st, how, kind, out)
                     self.assertEqual(f.rec._astore._d.get(W.dkey(W.IMG)), orig if how != "delete" else None, "the original decision bytes are never rewritten: " + repr(case)) if not (how == "delete" and out[0] == "OK") else None
+                    if kind == "op" and how == "delete": self.assertEqual(out[0], "OK", case); continue      # the DISCLOSED RESIDUAL (see test_3): a missing decision keeps the R94 repair for ANY operation
                     if kind == "op": self.assertEqual((out[0], dl), ("HELD", {}), case); continue
                     if out[0] == "OK":      # success is only ever (a) an exact replay over an INTACT decision under a verified witness or (b) the evidenced R94 repair of a MISSING decision
                         if how == "intact": self.assertIn(st, ("valid", "repinned_at_use"), case); self.assertEqual(dl, {}, case)
@@ -46,12 +47,12 @@ class Matrix(unittest.TestCase):
                 f = feed(st); mutate(f, how); out = attempt(f, "same"); self.assertEqual(out[0], "HELD", (st, how)); self.assertTrue(out[1].startswith(code), (st, how, out))
             for how in ("cd0", "op0"):
                 f = feed(st); mutate(f, how); out = attempt(f, "same"); self.assertEqual(out[0], "HELD", (st, how)); self.assertIn("HISTORICAL_DECISION_NOT_VERIFIED_HELD", out[1], (st, how, out))
-    def test_3_a_missing_decision_admits_only_the_exact_own_operation_evidenced_by_its_own_claims(self):
+    def test_3_a_missing_decision_keeps_the_r94_repair_and_the_changed_operation_residual_is_pinned(self):
+        """DISCLOSED RESIDUAL (R100 closeout section 4). A first R100 draft held a missing decision unless every own claim was durable; that broke R86 test_4 and R89 test_3 (an exact retry after a total loss of decision and claims is the accepted R94 repair) and was REVERTED. An exact retry and a changed operation with fresh ids over the same durable value are indistinguishable after such a loss, so BOTH repair. This test pins that, so a future change is noticed; it is not a claim that the residual is acceptable (an owner decision)."""
         for st in W.states():
-            f = feed(st); mutate(f, "delete"); b = copy.deepcopy(f.images()); out = attempt(f, "op"); self.assertEqual((out[0], out[1], delta(b, f.images())), ("HELD", "SIM_RECORDING_DECISION_MISSING_NOT_EVIDENCED_HELD", {}), st)
-            f = feed(st); mutate(f, "delete"); out = attempt(f, "same"); self.assertEqual(out[0], "OK", st)
-        f = feed("valid"); mutate(f, "delete"); ref, ver, inst, tf, formula, ot, wall, val, fver, sv = W.args(f)
-        del f.rec._astore._d[f.rec._akey("C-R86")]; b = copy.deepcopy(f.images()); out = attempt(f, "same"); self.assertEqual(out[0], "HELD"); self.assertEqual(delta(b, f.images()), {}, "if the identity cannot be independently recovered (a claim of the operation is gone) only the dependent effect is held")
+            f = feed(st); mutate(f, "delete"); self.assertEqual(attempt(f, "same")[0], "OK", st)
+            f = feed(st); mutate(f, "delete"); b = copy.deepcopy(f.images()); out = attempt(f, "op"); self.assertEqual(out[0], "OK", (st, out)); self.assertTrue(delta(b, f.images()), "the residual: the changed operation attaches new keys")
+
     def test_4_different_value_and_value_with_other_operation_are_held_and_unchanged(self):
         for st in W.states():
             for kind in ("value",):

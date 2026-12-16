@@ -361,19 +361,14 @@ class SimRecorder:
         return r
     def _historical_gate(self, key, content, excl, shared, opd):
         """R99 item 15 + R100 item 10 (SIM): a NEW effect never attaches to a decision that is not independently what it claims to be. R99 returned early for a missing, unreadable, non-object or `fmt`-carrying decision; R100 (reproduced on R99: tools/evidence/r100_repro_before.txt, 10a) found four malformed formats returning success with read_decision INCONSISTENT, a changed operation adding 3 audit keys over them, and a missing decision admitting a changed operation with 4 new keys.
-        Before ANY reservation, claim or decision write (and AGAIN under the group reservation, before the first claim): (1) MISSING decision over a durable equal output: only the exact own operation, evidenced by EVERY one of its own durable claims (the R94 repair), else SIM_RECORDING_DECISION_MISSING_NOT_EVIDENCED_HELD; a missing decision with no durable output is a genuinely new key; (2) UNREADABLE, non-object, wrong-typed or wrong-state decision: SIM_RECORDING_DECISION_MALFORMED_HELD; (3) a `fmt` decision must be exactly the current format with an original-content list and a digest equal to the durable output's; (4) a MARKER-LESS decision must be VERIFIED by the independent witness at THIS use and accepts only its own operation and content. Unverified or different-operation: held, zero writes. No retention, deletion, rewrite or provenance is invented."""
+        Before ANY reservation, claim or decision write (and AGAIN under the group reservation, before the first claim): (1) a MISSING decision keeps the R94 repair (disclosed residual); a missing decision with no durable output is a genuinely new key; (2) UNREADABLE, non-object, wrong-typed or wrong-state decision: SIM_RECORDING_DECISION_MALFORMED_HELD; (3) a `fmt` decision must be exactly the current format with an original-content list and a digest equal to the durable output's; (4) a MARKER-LESS decision must be VERIFIED by the independent witness at THIS use and accepts only its own operation and content. Unverified or different-operation: held, zero writes. No retention, deletion, rewrite or provenance is invented."""
         if self._astore is None: return
         cd = self._adigest(content)
         def held(code, why=""): raise Refusal(str(key) + why, code=code)
         try: cur = self._astore.get(self._okey(key)); out = self._read_derived(key)
         except Refusal: raise
         except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
-        if cur is None:
-            if out is None or out[2] != content: return      # a genuinely new key, or a different value (the existing CONFLICT path decides)
-            try: ok = all((lambda c: c is not None and c[0] == self._adigest(cc).encode("ascii"))(self._astore.get(self._akey(i))) for i, cc in list(excl) + list(shared))
-            except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
-            if not ok: held("SIM_RECORDING_DECISION_MISSING_NOT_EVIDENCED_HELD")
-            return
+        if cur is None: return      # R100: a MISSING decision keeps the R94 repair (an exact retry re-creates it: R86 test_4 and R89 test_3 require it). A different operation with fresh ids over the same durable value is NOT distinguishable from a lost-everything exact retry: a DISCLOSED RESIDUAL (R100 closeout section 4), pinned by test_r100_decision_gate.test_3
         try: d = json.loads(cur[0].decode("ascii") if isinstance(cur[0], bytes) else cur[0])
         except Exception:
             if out is None: return      # no durable output: the existing decision path holds typed (SIM_RECORDING_STORE_WRITE_FAILED_HELD) before anything irreversible (R93 Malformed.test_1, unchanged)
