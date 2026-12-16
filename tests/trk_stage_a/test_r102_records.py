@@ -19,11 +19,11 @@ class Snapshot(unittest.TestCase):
     def test_3_the_r102_tuple_is_separate_and_binds_the_current_receipts(self):
         r102 = r102_section()
         if r102 is None: self.skipTest("the R102 sub-section is appended after the receipts are built (see the R102 closeout)")
-        rj = (ROOT / "tools/r57_row_receipts_13dec.json").read_bytes(); cand = (ROOT / "tools/evidence/r102_candidate_receipt.json").read_bytes()
+        rj = (ROOT / "tools/evidence/r102_row_receipt_historical.json").read_bytes(); cand = (ROOT / "tools/evidence/r102_candidate_receipt.json").read_bytes()      # R103 (edited openly, 2026-12-17): the R102 tuple binds the PRESERVED R102 row receipt (`r102_row_receipt_historical.json`, byte for byte); `tools/r57_row_receipts_13dec.json` is the R103 receipt now
         h = hashlib.sha256(rj).hexdigest(); self.assertIn(h, r102); self.assertIn(hashlib.sha256(cand).hexdigest(), r102); self.assertIn(json.loads(rj)["runtime_head"], r102); self.assertIn(json.loads(cand)["head"], r102)
         self.assertIn(R101_ROW_SHA, r102, "the preserved R101 receipt is named"); row_cell = [l for l in r102.splitlines() if l.startswith("| row receipt (R57)")]; self.assertEqual(len(row_cell), 1); self.assertNotIn(R101_ROW_SHA, row_cell[0], "the R101 row receipt hash is never presented as the R102 one")
     def test_4_the_check_can_fail(self):
         r102 = r102_section()
         if r102 is None: self.skipTest("the R102 sub-section is appended after the receipts are built")
-        h = hashlib.sha256((ROOT / "tools/r57_row_receipts_13dec.json").read_bytes()).hexdigest(); self.assertNotIn(h, r102.replace(h, "x"), "a removed cell is noticed")
+        h = hashlib.sha256((ROOT / "tools/evidence/r102_row_receipt_historical.json").read_bytes()).hexdigest(); self.assertNotIn(h, r102.replace(h, "x"), "a removed cell is noticed")      # R103 (dated): the preserved R102 receipt
 if __name__ == "__main__": unittest.main()
