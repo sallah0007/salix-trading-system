@@ -130,9 +130,10 @@ class Feed:
         prior = self.cuts[-1] if self.cuts else None
         wit = self.witness("W-" + label, prior=prior[1] if prior else None, prior_bytes=prior[2] if prior else None); self.cuts.append((label, wit, copy.deepcopy(self.images()))); return wit
     @classmethod
-    def new(cls, steps=STEPS, config=None):
+    def new(cls, steps=STEPS, config=None, issuer_store=None):      # R104: an optional SHARED durable issuer role (None = the unchanged in-memory default)
         from . import sim_learned as LN
         f = cls(steps, config); w = f.w = A.RouteWorld(); w.learned_spec = LN.LearnedSpec.from_cfg(f.cfg["learned"]); w.setUp(); f.anchors = w.a.anchors; f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (InMemoryObjectStore() for _ in range(5))
+        if issuer_store is not None: f.issuer_store = issuer_store
         w.auth = AU.DurableAuthority.bootstrap(f.authority_store, A.B79.art(), A.B79.cart()); w.rights = w.auth.rights_port      # R87: the authority is the DURABLE source (its own role), never a re-minted in-memory object
         f.r = w.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(w); f.rec = f._recorder(); return f
     def _set_h1(self, w):

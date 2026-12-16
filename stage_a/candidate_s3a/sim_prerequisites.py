@@ -5,7 +5,9 @@ LIMITS (named). In-process only: no cross-process exclusion and no durable-equiv
 import contextlib, threading
 from ..errors import Refusal
 from ..storage.object_store import InMemoryObjectStore as _Store
-_NATIVE_PUT = _Store.put_if_absent      # R103: captured at IMPORT, before any later class-level replacement; the one trusted atomic SIM insertion
+from .sim_durable_store import DurableObjectStore as _Durable
+_NATIVE_PUT = _Store.put_if_absent
+_DURABLE_PUT = _Durable.put_if_absent      # R103: captured at IMPORT, before any later class-level replacement; the one trusted atomic SIM insertion
 _TL = threading.local()
 class Versioned:
     def __init__(self, boundary, name, identity, scope, value=True):
@@ -25,33 +27,69 @@ class Boundary:
         self._in[x.name] = x
     def snapshot(self):
         with self.lock: return tuple(self._in[n].snapshot() for n in sorted(self._in))
+    def _rows(self): return {n: x.snapshot() for n, x in self._in.items()}
     def verify(self, snap, prefix="SIM_PREREQUISITE"):
         """compares NOW with the snapshot taken at the guard: any version, identity or scope difference, or a withdrawn (None/False) value, is a typed hold"""
-        with self.lock:
-            for (n, i, sc, ver, val) in snap:
-                cur = self._in.get(n)
-                if cur is None: raise Refusal(n, code=prefix + "_" + n + "_ABSENT_AT_THE_INSERTION_HELD")
-                _, i2, sc2, ver2, val2 = cur.snapshot()
-                if (i2, sc2) != (i, sc): raise Refusal(n, code=prefix + "_" + n + "_IDENTITY_OR_SCOPE_CHANGED_AT_THE_INSERTION_HELD")
-                if ver2 != ver: raise Refusal(n, code=prefix + "_" + n + "_VERSION_MOVED_AT_THE_INSERTION_HELD")
-                if val2 is None or val2 is False: raise Refusal(n, code=prefix + "_" + n + "_WITHDRAWN_AT_THE_INSERTION_HELD")
+        with self.lock: _verify(self._rows(), snap, prefix)
+def _verify(rows, snap, prefix):
+    for (n, i, sc, ver, val) in snap:
+        cur = rows.get(n)
+        if cur is None: raise Refusal(n, code=prefix + "_" + n + "_ABSENT_AT_THE_INSERTION_HELD")
+        _, i2, sc2, ver2, val2 = cur
+        if (i2, sc2) != (i, sc): raise Refusal(n, code=prefix + "_" + n + "_IDENTITY_OR_SCOPE_CHANGED_AT_THE_INSERTION_HELD")
+        if ver2 != ver: raise Refusal(n, code=prefix + "_" + n + "_VERSION_MOVED_AT_THE_INSERTION_HELD")
+        if val2 is None or val2 is False: raise Refusal(n, code=prefix + "_" + n + "_WITHDRAWN_AT_THE_INSERTION_HELD")
+class _DLock:
+    """the lock object of a DurableBoundary: thread-level reentrancy only; the CROSS-PROCESS exclusion is the store transaction (`store.insert_conditional` / `store.set_input`)"""
+    def __init__(self, store): self.store = store; self._l = threading.RLock()
+    def __enter__(self): self._l.acquire(); return self
+    def __exit__(self, *a): self._l.release()
+class _Row:
+    def __init__(self, t): self._t = t
+    def snapshot(self): return self._t
+class DurableVersioned:
+    """a handle on ONE shared durable input: every mutation (withdraw, restore, identity or scope change) is a store transaction, so a revoker in ANOTHER process takes the same write lock as the publisher's insertion"""
+    def __init__(self, boundary, name): self._b = boundary; self.name = name
+    def set(self, value=None, *, identity=None, scope=None):
+        st = self._b.store
+        if value is not None or identity is None and scope is None: st.set_input(self.name, value, identity=identity, scope=scope)
+        else: st.set_input(self.name, identity=identity, scope=scope)
+    def withdraw(self): self.set(None)
+    def snapshot(self): return self._b.store.current_inputs()[self.name]
+class DurableBoundary(Boundary):
+    """R104: the boundary of SHARED durable inputs. Same interface as `Boundary` (snapshot / verify / joint helpers), but every read is the shared database's current rows. Bound to ONE `DurableObjectStore`; the armed insertion refuses any other store (and a durable store refuses an in-memory boundary)."""
+    def __init__(self, store):
+        if type(store) is not _Durable: raise Refusal("store", code="SIM_PREREQ_DURABLE_BOUNDARY_NEEDS_A_DURABLE_STORE_HELD")
+        self.store = store; self.lock = _DLock(store)
+    @property
+    def _in(self): return {n: _Row(t) for n, t in self.store.current_inputs().items()}
+    def _rows(self): return self.store.current_inputs()
+    def _reg(self, x): raise Refusal(x.name, code="SIM_PREREQ_DURABLE_BOUNDARY_INPUTS_ARE_DECLARED_IN_THE_STORE_HELD")
+    def declare(self, name, identity, scope, value=True): self.store.declare_input(name, identity, scope, value); return DurableVersioned(self, name)
+    def snapshot(self): return tuple(t for _, t in sorted(self.store.current_inputs().items()))
+_BOUNDARIES = (Boundary, DurableBoundary)
 def install(store):
     """idempotent; -> True when the layer is in place (a store with no callable `put_if_absent` cannot participate -> False)"""
     cur = getattr(store, "put_if_absent", None)
     if not callable(cur): return False
     if getattr(cur, "_r102_layer", False) or getattr(store, "_r102_pq", None) is not None: return True      # R103: idempotent even when a wrapper was put IN FRONT of the layer after the first install
     orig = cur
-    native = type(store) is _Store and getattr(orig, "__func__", None) is _NATIVE_PUT and getattr(orig, "__self__", None) is store      # R103: the captured delegate IS the pristine in-memory insertion (a class-level replacement made before construction, an instance wrapper or a foreign store type is NOT)
+    native = type(store) is _Store and getattr(orig, "__func__", None) is _NATIVE_PUT and getattr(orig, "__self__", None) is store      # R103: the captured delegate IS the pristine in-memory insertion
+    durable = type(store) is _Durable and getattr(orig, "__func__", None) is _DURABLE_PUT and getattr(orig, "__self__", None) is store      # R104: the shared transactional SIM store with its own pristine insertion
     def put(key, data):
         arm = getattr(_TL, "arm", None)
         if arm is not None and arm[0] == id(store):
             _, cond, lock, flag = arm; flag["ran"] = True
-            if not native: raise Refusal(key, code="SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD")      # R103: an unsupported store is refused BEFORE the effect: a delegate behind the layer could change a prerequisite after the condition
+            if durable:      # R104: the condition and the insertion are ONE database transaction shared by every process; the boundary must be the durable one of THIS store
+                if type(lock) is not _DLock or lock.store is not store: raise Refusal(key, code="SIM_PREREQ_DURABLE_STORE_NEEDS_ITS_OWN_DURABLE_BOUNDARY_HELD")
+                with lock: return store.insert_conditional(key, data, lambda: cond(key))
+            if type(lock) is _DLock: raise Refusal(key, code="SIM_PREREQ_DURABLE_BOUNDARY_NEEDS_A_DURABLE_STORE_HELD")      # R104: a durable boundary on a non-durable store would pretend a cross-process decision
+            if not native: raise Refusal(key, code="SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD")      # R103: an unsupported store is refused BEFORE the effect
             with (lock if lock is not None else contextlib.nullcontext()):
                 cond(key); return _NATIVE_PUT(store, key, data)      # R103: the condition and the real insertion are ONE step under the boundary lock; no foreign callback runs between the final comparison and the insertion
         return orig(key, data)
     put._r102_layer = True; put._orig = orig; store.put_if_absent = put
-    try: store._r102_pq = native
+    try: store._r102_pq = native or durable
     except AttributeError: pass
     return True
 @contextlib.contextmanager
@@ -64,14 +102,14 @@ def conditioned(store, cond, lock=None):
 JOINT_NAMES = ("APPROVAL", "AUTHORITY", "HEALTH", "PREREQUISITE")
 def joint_freeze(boundary, expected):
     """R103 (explicit strict JOINT mode): -> an immutable attempt token ((id of THIS boundary), the frozen expectation) or a typed hold. `expected` is supplied OUTSIDE the boundary by the caller (an independently held expectation of identity and scope per input): a boundary describing itself cannot establish anything. Missing, extra or duplicate names, non-str identities, a swapped object type or no expectation at all are holds."""
-    if type(boundary) is not Boundary: raise Refusal("joint", code="SIM_JOINT_BOUNDARY_ABSENT_OR_FOREIGN_HELD")
+    if type(boundary) not in _BOUNDARIES: raise Refusal("joint", code="SIM_JOINT_BOUNDARY_ABSENT_OR_FOREIGN_HELD")
     if type(expected) is not dict or set(expected) != set(JOINT_NAMES): raise Refusal("joint", code="SIM_JOINT_EXPECTATION_NOT_THE_EXACT_TYPED_SET_HELD")
     for n, v in expected.items():
         if type(v) is not tuple or len(v) != 2 or type(v[0]) is not str or type(v[1]) is not str or not v[0] or not v[1]: raise Refusal(n, code="SIM_JOINT_EXPECTATION_MALFORMED_HELD")
     return (id(boundary), tuple((n, expected[n]) for n in JOINT_NAMES))
 def joint_problems(boundary, token):
     """-> [] or the reasons the CURRENT state is not the exact joint approval: the same boundary object, exactly the four typed inputs, each value the boolean True (not 1, not None), each identity and scope equal to the independently expected one"""
-    if type(boundary) is not Boundary or id(boundary) != token[0]: return ["BOUNDARY_SWAPPED"]
+    if type(boundary) not in _BOUNDARIES or id(boundary) != token[0]: return ["BOUNDARY_SWAPPED"]
     with boundary.lock:
         names = set(boundary._in)
         if names != set(JOINT_NAMES): return ["INPUT_SET_NOT_EXACT:" + ",".join(sorted(names ^ set(JOINT_NAMES)))]

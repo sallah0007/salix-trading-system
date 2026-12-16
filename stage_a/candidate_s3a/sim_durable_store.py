@@ -1,0 +1,103 @@
+"""R104 (SIM; CODER_AUTHORED; imports nothing from fw/ml/tests/gateway/core; no production, protocol, migration or authority change; `qualified` stays False).
+WHY. R103 made ONE in-process linearization point (the `sim_prerequisites` layer + boundary lock). A second PROCESS sharing the same durable state was not excluded (R103 named limit).
+WHAT. `DurableObjectStore`: a SHARED TRANSACTIONAL SIM store (one sqlite3 file; ObjectStore protocol: get / put_if_absent / put_if_match / list_prefix) that ALSO holds the versioned prerequisite INPUTS (name, identity, scope, version, value) in the SAME database. `insert_conditional(key, data, cond)` evaluates the caller's condition and performs the insertion inside ONE `BEGIN IMMEDIATE` transaction, and `set_input` (publisher AND revoker) takes the same write lock, so the decision at the actual effect is one atomic step across processes: either the inputs are exactly the guarded ones and the record lands, or nothing is written.
+TEST-STORE PROOF IS NOT PRODUCTION QUALIFICATION: this is a SIM file store (no provider, no durability qualification, no fsync policy claim, no network filesystem claim). It qualifies nothing and appoints no authority.
+FAULT POINTS (named; spawned-process tests only): `R104_CRASH_AT` in {before_begin, after_check, after_insert, after_commit} hard-exits the process (`os._exit(97)`) at that point; `lose_ack_on_next_write` commits and then raises `UnknownCommit` (the caller sees an ambiguous result and must retry exactly)."""
+import contextlib, os, sqlite3, threading, types
+from ..errors import Refusal, UnknownCommit
+
+_UNSET = object()
+CRASH_POINTS = ("before_begin", "after_check", "after_insert", "after_commit")
+CRASH_EXIT = 97
+def _val_to_db(v): return "N" if v is None else ("T" if v is True else ("F" if v is False else None))
+def _val_from_db(s): return {"N": None, "T": True, "F": False}[s]
+class DurableObjectStore:
+    _R104_DURABLE = True
+    def __init__(self, path):
+        if type(path) is not str or not path: raise Refusal("path", code="SIM_DURABLE_STORE_PATH_MALFORMED_HELD")
+        self.path = path; self._lock = threading.RLock(); self._tx = False; self._armed = False; self._nth = 0; self.lose_ack_on_next_write = False; self.drop_next_write = False
+        self._c = sqlite3.connect(path, timeout=60.0, isolation_level=None, check_same_thread=False)
+        with self._lock:
+            self._c.execute("PRAGMA busy_timeout=60000")
+            self._c.execute("CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, data BLOB NOT NULL, etag INTEGER NOT NULL)")
+            self._c.execute("CREATE TABLE IF NOT EXISTS inputs(name TEXT PRIMARY KEY, identity TEXT NOT NULL, scope TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL)")
+    # ---- fault points ----
+    def _pt(self, name):
+        if not self._armed or str(self._nth) != os.environ.get("R104_NTH", "1"): return      # fault points apply ONLY to the N-th conditional publication insertion of this process (default the first; never setup, declarations or revocations)
+        if os.environ.get("R104_CRASH_AT") == name: os._exit(CRASH_EXIT)
+        if os.environ.get("R104_PAUSE_AT") == name:      # deterministic interleaving for spawned-process tests: announce, then block until the release file exists (bounded)
+            import time
+            rd, wt = os.environ.get("R104_PAUSE_READY"), os.environ.get("R104_PAUSE_WAIT")
+            if rd: open(rd, "w").write("paused")
+            t0 = time.time()
+            while wt and not os.path.exists(wt) and time.time() - t0 < 90: time.sleep(0.02)
+    # ---- transactions: ONE write lock for every publisher and every revoker, across processes ----
+    @contextlib.contextmanager
+    def transaction(self):
+        with self._lock:
+            if self._tx: yield; return      # nested use joins the open transaction (same thread; the RLock is held)
+            self._pt("before_begin"); self._c.execute("BEGIN IMMEDIATE"); self._tx = True
+            try: yield
+            except BaseException:
+                self._tx = False
+                try: self._c.execute("ROLLBACK")
+                except sqlite3.Error: pass
+                raise
+            else:
+                self._pt("after_insert"); self._c.execute("COMMIT"); self._tx = False; self._pt("after_commit")
+    def _next_etag(self): return (self._c.execute("SELECT COALESCE(MAX(etag),0)+1 FROM kv").fetchone()[0])
+    # ---- ObjectStore protocol ----
+    def get(self, key):
+        with self._lock:
+            r = self._c.execute("SELECT data, etag FROM kv WHERE key=?", (key,)).fetchone()
+        return None if r is None else (bytes(r[0]), r[1])
+    def _maybe_fault(self):
+        if self.drop_next_write: self.drop_next_write = False; raise UnknownCommit("dropped write")
+    def _ack(self):
+        if self.lose_ack_on_next_write: self.lose_ack_on_next_write = False; raise UnknownCommit("ack lost")
+    def put_if_absent(self, key, data):
+        self._maybe_fault()
+        with self.transaction():
+            cur = self._c.execute("INSERT OR IGNORE INTO kv(key,data,etag) VALUES(?,?,?)", (key, bytes(data), self._next_etag())); created = cur.rowcount == 1
+        self._ack(); return created
+    def insert_conditional(self, key, data, cond):
+        """the ONE atomic decision at the actual effect: `cond()` is evaluated INSIDE the write transaction (it reads the shared inputs through `current_inputs`), then the insertion; a Refusal from `cond` rolls everything back"""
+        self._maybe_fault()
+        with self._lock:
+            self._armed = True; self._nth += 1
+            try:
+                with self.transaction():
+                    cond(); self._pt("after_check")
+                    cur = self._c.execute("INSERT OR IGNORE INTO kv(key,data,etag) VALUES(?,?,?)", (key, bytes(data), self._next_etag())); created = cur.rowcount == 1
+            finally: self._armed = False
+        self._ack(); return created
+    def put_if_match(self, key, data, etag):
+        self._maybe_fault()
+        with self.transaction():
+            r = self._c.execute("SELECT etag FROM kv WHERE key=?", (key,)).fetchone()
+            if r is None or r[0] != etag: return False
+            self._c.execute("UPDATE kv SET data=?, etag=? WHERE key=?", (bytes(data), self._next_etag(), key))
+        self._ack(); return True
+    def list_prefix(self, prefix):
+        with self._lock: return sorted(k for (k,) in self._c.execute("SELECT key FROM kv") if k.startswith(prefix))
+    @property
+    def _d(self):
+        """READ-ONLY compatibility view ({key: (bytes, etag)}) for code and tests that inspect `_d`; it never writes"""
+        with self._lock: return types.MappingProxyType({k: (bytes(d), e) for k, d, e in self._c.execute("SELECT key,data,etag FROM kv")})
+    # ---- the shared versioned inputs (publishers AND revokers use the same write lock) ----
+    def declare_input(self, name, identity, scope, value=True):
+        """idempotent: an input that already exists is NEVER overwritten by a declaration (a second process must not reset a revocation)"""
+        if type(name) is not str or type(identity) is not str or type(scope) is not str or _val_to_db(value) is None: raise Refusal(name, code="SIM_DURABLE_INPUT_MALFORMED_HELD")
+        with self.transaction(): self._c.execute("INSERT OR IGNORE INTO inputs(name,identity,scope,version,value) VALUES(?,?,?,?,?)", (name, identity, scope, 1, _val_to_db(value)))
+    def set_input(self, name, value=_UNSET, *, identity=None, scope=None):
+        with self.transaction():
+            r = self._c.execute("SELECT identity,scope,value FROM inputs WHERE name=?", (name,)).fetchone()
+            if r is None: raise Refusal(name, code="SIM_DURABLE_INPUT_UNDECLARED_HELD")
+            ident, sc, v = r; nv = v if value is _UNSET else _val_to_db(value)
+            if nv is None: raise Refusal(name, code="SIM_DURABLE_INPUT_MALFORMED_HELD")
+            self._c.execute("UPDATE inputs SET identity=?, scope=?, value=?, version=version+1 WHERE name=?", (ident if identity is None else identity, sc if scope is None else scope, nv, name))
+    def current_inputs(self):
+        """-> {name: (name, identity, scope, version, value)} as of NOW (inside an open transaction: that transaction's view, which holds the write lock)"""
+        with self._lock: return {n: (n, i, s, ver, _val_from_db(v)) for n, i, s, ver, v in self._c.execute("SELECT name,identity,scope,version,value FROM inputs")}
+    def close(self):
+        with self._lock: self._c.close()
