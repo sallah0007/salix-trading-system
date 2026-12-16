@@ -9,7 +9,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | B03 | IA | S4 Reg p104-124; S5 | tracker/registry_semantics: importers=adapter,registry_entry,registry_integrity,row_snapshot+2 | YES | not re-read in R54 |
 | B04 | SD | S4/S3 s6 | tracker/quant_intake_adapter: importers=composition,fx_fixtures,pipeline,request_classification+4 | YES | not re-read in R54 |
 | B05 | MR | S3 s6 p6-8 | n/a (no module cited) | YES | not re-read in R54 |
-| B06 | SD | S4 Reg p129 | storage/byte_primitives: importers=atomic_publication,b0_producer,build_gate,composition+24; tracker/accepted_manifest: importers=composition,row_maintenance,row_publication,sim_assembly+1 | YES | not re-read in R54 |
+| B06 | SD | S4 Reg p129 | storage/byte_primitives: importers=atomic_publication,b0_producer,build_gate,composition+25; tracker/accepted_manifest: importers=composition,row_maintenance,row_publication,sim_assembly+1 | YES | not re-read in R54 |
 | B07 | IA | S4 Reg p130-134,194-195 | n/a (no module cited) | YES | R54: composer/expression operators exercised by R45-R47 parity tests; invoked by the intake/verification path, normative bytes held. |
 | B08 | SD | S4 Reg p133-136,167-170,192-199 | n/a (no module cited) | YES | not re-read in R54 |
 | B09 | SD | S4 Reg p137-165,322,377 | n/a (no module cited) | YES | not re-read in R54 |
@@ -59,7 +59,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | TR-06 | SF | S2 s27; Manager input | n/a (no module cited) | YES | not re-read in R54 |
 | TR-07 | IA | S2 s27; S6 | fw/receiver: importers=augmented_desk,composition,consumer_lanes,consumer_path+4; ml/receiver: importers=augmented_desk,composition,consumer_lanes,consumer_path+4 | YES | not re-read in R54 |
 | TR-08 | SD | S2 s27; S9 | n/a (no module cited) | YES | not re-read in R54 |
-| TR-09 | MR | S5 | verification/stateful_verifier: importers=pipeline,reverification,separated_caller,separated_handlers+2 | YES | not re-read in R54 |
+| TR-09 | MR | S5 | verification/stateful_verifier: importers=pipeline,reverification,separated_caller,separated_handlers+3 | YES | not re-read in R54 |
 | TR-10 | SF | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-11 | OP | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-12 | IA | S2 s27; S8 | context/event_context_store: importers=adapter,news_hub_v2 | YES | R54 CALLSITE ANALYSIS: context/event_context_store has no owning caller (e05_sources references its table by name only; ports encode/decode/identity_of/columns_of are caller-supplied and HELD by D13); exercised by tests only; not consulted by Composition.deliver (the consumer requirement class relation is a named source gap). Remaining: the Context function caller that records and the Gateway/Health consumer that reads them. |
