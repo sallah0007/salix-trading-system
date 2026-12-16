@@ -21,7 +21,7 @@ ROLES = ("audit", "authority", "core", "derived", "ledger", "mlreceipt", "outcom
 PFX = "sim-mlfeed/plan/"; VERSION = "mlfeed-1"; FLAGS = ("recorded", "consumed", "received")
 TRANS = {("ledger", "sim-route/pin/"): R.pin_transition_ok, ("ledger", "sim-route/op/"): R.op_transition_ok, ("ledger", PFX): F.plan_transition_ok}
 SEAL_KEYS = {"recorded": {"derived", "audit"}, "consumed": {"finals", "op"}, "received": {"receipt"}}
-DEFAULT_CFG = {"op": "o-ml", "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R95", "P-R95"], "required": [], "extras": [], "row_id": "row-a"}
+DEFAULT_CFG = {"op": "o-ml", "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R95", "P-R95"], "required": [], "extras": [], "row_id": "row-a", "strict_loss": False}
 FW_KEYS = {"fw_ml", "ret", "issued", "learned"}
 def check_cfg(cfg):
     """independent configuration: unknown keys (every FW/issuance key included) are a typed hold; the shared value rules are the FW+ML Feed's own validator applied to the common keys"""
@@ -73,7 +73,7 @@ class MlFeed(F.Feed):
         except (ValueError, KeyError, TypeError) as e: raise Refusal(self.plan_key, code="SIM_MLFEED_PLAN_MALFORMED_HELD") from e
         return p
     def _plan_begin(self, anc):
-        e = self.w.auth.evidence(); p = {"version": VERSION, "op": self.op, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {k: False for k in FLAGS}, "identities": {}, "seals": {}, "config": dict(self.cfg), "ancestry": anc}
+        e = self.w.auth.evidence(); p = {"version": VERSION, "op": self.op, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {k: False for k in FLAGS}, "identities": {}, "seals": {}, "config": F._plan_cfg(self.cfg), "ancestry": anc}
         if not self.ledger_store.put_if_absent(self.plan_key, F._dump(p)):
             cur = self.plan()
             if {k: v for k, v in cur.items() if k not in ("progress", "identities", "seals")} != {k: v for k, v in p.items() if k not in ("progress", "identities", "seals")}: raise Refusal(self.op, code="SIM_MLFEED_PLAN_DIFFERS_HELD")
@@ -222,7 +222,7 @@ class MlFeed(F.Feed):
         return {"namespace": NS, "roles": {n: {"keys": len(img), "sha256": F._h(json.dumps(sorted((k, F._h(v)) for k, v in img.items())).encode())} for n, img in sorted(self.images().items())}, "status": rd["status"], "inputs": inputs, "values": [x + y for x, y in inputs], "stored_result": rd["fields"].get("recorded"), "finals": rd["fields"].get("finals"), "op": rd["fields"].get("op"), "receipt": rd["fields"].get("receipt"), "qualified": False, "fw": "NOT_APPLICABLE", "issuance": "NOT_APPLICABLE", "cuts": [c[0] for c in self.cuts]}
     # ---- cold open ----
     @classmethod
-    def compose(cls, images, anchors=None, historical=None, witness_source=None):
+    def compose(cls, images, anchors=None, historical=None, witness_source=None, expect_strict_loss=None):
         from . import sim_learned as LN
         if set(images) != set(ROLES): raise Refusal("roles", code="SIM_MLFEED_ROLE_SET_DIFFERS_HELD")
         f = cls(); f.anchors = anchors if anchors is not None else LN.AnchorLedger()
@@ -246,7 +246,7 @@ class MlFeed(F.Feed):
             except (ValueError, KeyError, TypeError) as e: raise Refusal(keys[0], code="SIM_MLFEED_PLAN_MALFORMED_HELD") from e
             f.op, f.plan_key = f.cfg["op"], keys[0]
             if keys[0] != PFX + f.op: raise Refusal(keys[0], code="SIM_MLFEED_PLAN_MALFORMED_HELD")
-        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; return f
+        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; F._check_strict(f, expect_strict_loss, historical, witness_source); return f
     # ---- resume ----
     def resume(self, current_authority, ancestry=None):
         """RECOVERY (separate from the pure read): completes ONLY what is not durable, by exact durable identity, after FRESH authority evidence AND the same ancestry the plan recorded. Missing/conflicting evidence makes no new effect."""

@@ -42,10 +42,14 @@ def _open(cut, compose, readers_of, expected_roles):
     _post_open(cut, readers_of, world, expected_roles)
     return OpenedWorld(cut.mode, world, cut.witness_hash)
 
-def open_replay(images, witness, *, trusted_hash, latest_hash, expect_namespace, compose, readers_of, expected_roles=None):
+def open_replay(images, witness, *, trusted_hash, latest_hash, expect_namespace, compose, readers_of, expected_roles=None, expect_strict_loss=None):
     if expected_roles is None: raise Refusal("roles", code="CAND_OPEN_ROLE_SET_NOT_SUPPLIED_HELD")
     cut = R.require_replay(R.restore(images, witness, trusted_hash=trusted_hash, latest_hash=latest_hash, expect_namespace=expect_namespace))
-    return _open(cut, compose, readers_of, expected_roles)
+    ow = _open(cut, compose, readers_of, expected_roles)
+    if expect_strict_loss is not None:      # R103: an INDEPENDENT expected recovery mode is checked against the world that was actually opened (not against a value the image or the compose callable reports about itself)
+        rec = getattr(ow.world, "rec", None) if not hasattr(ow.world, "w") else getattr(ow.world, "rec", None)
+        if type(expect_strict_loss) is not bool or rec is None or getattr(rec, "strict_loss", None) is not expect_strict_loss: raise Refusal("strict", code="CAND_OPEN_STRICT_MODE_DIFFERS_FROM_THE_EXPECTED_HELD")
+    return ow
 
 def open_fresh(images, *, roles, empty_proof, expect_namespace, compose, readers_of, expected_roles=None):
     if expected_roles is None: raise Refusal("roles", code="CAND_OPEN_ROLE_SET_NOT_SUPPLIED_HELD")

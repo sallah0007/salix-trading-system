@@ -76,11 +76,23 @@ def _varied(series):
 def varied_input(names, n=30, j=7):
     """R101 item 27: the INTEGER-quarter input `q[t] = 400 + 2t + int(t >= j)` (close = q/4: exactly representable in binary64, uneven steps, so every window width and lag sees a different difference); each name gets its own step position so two series are never identical"""
     return {nm: [(400 + 2 * t + (1 if t >= j + i else 0)) / 4 for t in range(n)] for i, nm in enumerate(names)}
+LENGTHS = (30, 64, 128, 256, 512)      # R103: the RESOURCE BOUND of the independent challenge: the input grows until the composed lag/window warmup is passed and at least MIN_DEFINED distinct-position results are defined and finite; beyond the bound the result is a typed NO_ORACLE (never a credit)
+MIN_DEFINED = 3
+def _varied_prefix(series, k):
+    """R103: True when EVERY supplied series has at least two distinct finite values within the ACCEPTED PREFIX (rows 0..k-1); a suffix the reference rejected cannot discriminate anything and is never counted"""
+    return all(len({x for x in v[:k] if x is not None}) >= 2 for v in series.values())
 def _varied_challenge(mf, names):
-    ser = varied_input(names)
+    why = "no defined finite reference result on the varied input"; last = {"status": NO_ORACLE, "prefix": 0, "why": why}
+    for n in LENGTHS:
+        last = _varied_challenge_n(mf, names, n)
+        if last["status"] != NO_ORACLE or last.get("stop"): return last
+    last["why"] = "R103: no window/lag operator is discriminated within the resource bound of %d rows (%s)" % (LENGTHS[-1], last["why"]); return last
+def _varied_challenge_n(mf, names, n):
+    ser = varied_input(names, n)
     try: want, k, fail = reference_prefix(mf, ser)
-    except Exception as e: return {"status": NO_ORACLE, "why": "reference: " + type(e).__name__}
-    if k == 0 or not any(_defined_finite(v) for v in want): return {"status": NO_ORACLE, "prefix": k, "why": "no defined finite reference result on the varied input"}
+    except Exception as e: return {"status": NO_ORACLE, "why": "reference: " + type(e).__name__, "stop": True}
+    if k == 0: return {"status": NO_ORACLE, "prefix": k, "why": "no defined finite reference result on the varied input", "stop": True}      # a domain refusal at the first row never improves with more rows
+    if sum(1 for v in want if _defined_finite(v)) < MIN_DEFINED: return {"status": NO_ORACLE, "prefix": k, "why": "fewer than %d defined finite results on the varied input of %d rows" % (MIN_DEFINED, n), "stop": k < n}
     try: got = _paths(mf, ser, k, poison=False)
     except Exception as e: return {"status": MISMATCH, "prefix": k, "why": "producer raised on the varied input: " + type(e).__name__}
     got.pop("_challenges", None); bad = {p: next((i for i in range(k) if B(got[p][i]) != B(want[i])), None) for p in PATHS if len(got[p]) == k}
@@ -104,5 +116,5 @@ def check(mf, series, paths=PATHS):
     if not chal or any(o != want_ref or d != 0 for (_, o, d) in chal): res["retry"] = (-2, [c[1:] for c in chal], want_ref)      # R100 item 9: the retry-safe recovery is credited ONLY when the poisoned push was actually exercised, refused with the specific code and left the accepted history unchanged
     st = _state_challenge(mf, series, k, want)      # R102 item 31: accepted-state verification after every refusal, repeated and restarted
     var = _varied_challenge(mf, list(series))      # R101 item 27: the SAME four producers over an UNEVEN, independently generated input; a uniform supplied series cannot tell a rolling window from "the current value"
-    if var["status"] == NO_ORACLE and not _varied(series): return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "why": "R101 item 27: the supplied series is uniform AND the varied challenge could not run: no window or lag operator is discriminated (" + var["why"] + ")"}
+    if var["status"] == NO_ORACLE: return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "prefix_varied": _varied_prefix(series, k), "why": "R101 item 27 / R103: the independent uneven challenge could not run (%s); a uniform or merely varied supplied series (its ACCEPTED prefix rows 0..%d only; the rejected suffix is never counted) does not stand in for it: no window or lag operator is discriminated, so no numeric credit" % (var["why"], k - 1)}
     return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) and var["status"] != MISMATCH and st["status"] == VERIFIED else MISMATCH, "state": st["status"], "state_why": st["why"], "varied": var["status"], "varied_why": var["why"], "varied_prefix": var.get("prefix", 0), "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}

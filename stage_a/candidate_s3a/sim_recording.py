@@ -83,6 +83,9 @@ class WitnessSource:
         if w.digest() == self._pin[sid]: return None
         return "STALE" if w.digest() in self._old.get(sid, ()) else "WRONG"
 class SimRecorder:
+    def __setattr__(self, name, value):
+        if name == "strict_loss" and self.__dict__.get("_mode_locked") and value is not self.__dict__.get("strict_loss"): raise Refusal("strict_loss", code="SIM_RECORDING_STRICT_MODE_IS_LOCKED_HELD")      # R103: the recovery mode is not toggled after opening
+        object.__setattr__(self, name, value)
     def __init__(self, admit, policies, rights, derived_store=None, audit_store=None):
         _need(callable(admit) and callable(rights) and type(policies) is dict, "ports", "SIM_RECORDING_PORTS_INCOMPLETE_HELD")
         self._admit, self._pol, self._rights = admit, dict(policies), rights; self.audit = {}; self._loss_raw = {}; self.derived = {}; self._contents = {}; self._records = {}; self._store = derived_store; self._astore = audit_store      # optional durable store (get / put_if_absent): a fresh recorder over it reads the ORIGINAL results

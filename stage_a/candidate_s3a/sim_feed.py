@@ -27,7 +27,7 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
-DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None, "strict_loss": False}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
 INT_LIMIT = 2 ** 62      # R101 item 25, extended by R102: the ONE SIM range for every integer time / availability / fence field (steps, p4, save, rights, approval, extras, restore); NOT a governed cutoff, only the bound at which the SIM refuses typed instead of failing in a string conversion
 def check_steps(steps):
     """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
@@ -44,6 +44,10 @@ def check_steps(steps):
         out.append((bar, x, y, av, fence))
     if out[0][0] == out[1][0] or out[0][3] > out[1][3] or out[0][4] >= out[1][4]: raise bad("order or duplicate bar")
     return tuple(out)
+def _plan_cfg(cfg):
+    c = dict(cfg)
+    if c.get("strict_loss") is False: c.pop("strict_loss")      # R103: legacy plans stay byte-identical; strict is recorded only when selected
+    return c
 def check_cfg(cfg):
     """typed validation of a supplied SIM configuration (unknown keys, wrong types and negative times are typed holds); omitted keys take the safe defaults above"""
     out = dict(DEFAULT_CFG)
@@ -57,7 +61,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+    if not ok or type(out["strict_loss"]) is not bool: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -68,6 +72,17 @@ def check_cfg(cfg):
     out["learned"] = None if out["learned"] is None else tuple(out["learned"]); out["issued"] = None if out["issued"] is None else tuple(out["issued"])      # R101 item 24: the config OWNS immutable copies; the caller's lists are never aliased, so a later change to them cannot reach a plan, a run or a restore
     out["required"] = tuple(req); out["extras"] = tuple(tuple(e) for e in ex)
     out["p4"] = None if p4 is None else tuple(p4); out["save"] = tuple(out["save"]); out["approval_ids"] = tuple(out["approval_ids"]); return out
+def _check_strict(f, expect, historical, witness_source):
+    """R103: the explicit STRICT recovery mode on a reopened world. The mode comes from the PLAN (written at creation), and an INDEPENDENT expectation (supplied by the caller, not read from the image) must equal it: a plan that dropped or flipped the flag (a downgrade) is held; a strict world needs the pre-damage witness and its source (verified NOW); the mode cannot be toggled after opening. With no expectation the mode is the plan's own and is labelled PLAN_ONLY (never an independent binding)."""
+    mode = f.cfg.get("strict_loss", False)
+    if expect is not None:
+        if type(expect) is not bool: raise Refusal("strict", code="SIM_FEED_STRICT_EXPECTATION_MALFORMED_HELD")
+        if mode is not expect: raise Refusal("strict", code="SIM_FEED_STRICT_MODE_DIFFERS_FROM_THE_EXPECTED_HELD")
+        f.rec._mode_locked = True
+    if mode:
+        from .sim_recording import HistoricalWitness, WitnessSource
+        if type(historical) is not HistoricalWitness or type(witness_source) is not WitnessSource or historical.problems() or witness_source.verify(historical): raise Refusal("strict", code="SIM_FEED_STRICT_MODE_NEEDS_THE_VERIFIED_PRE_DAMAGE_WITNESS_HELD")
+    f.strict_basis = "EXPECTED_INDEPENDENT" if expect is not None else ("PLAN_ONLY" if mode else "LEGACY_ABSENT")
 SEAL_KEYS = {"consumed": {"finals", "op"}, "recorded": {"derived", "audit"}, "issued": {"issuer"}}
 def plan_transition_ok(old, new):
     """`sim-feed/plan/*` (R87 witnessed per-operation plan): identity, steps and the authority epoch at start are FIXED; the three progress flags only move false -> true; identities are written once (empty -> full) and never change"""
@@ -126,7 +141,11 @@ class Feed:
         if cls is None: return
         fwid, mlid = A.window_identities("a"); e = w.o["B"][4]
         w.h1 = {"FW": FM.h1_carrier("FW", "fw-a", fwid, e, A.FENCE), "ML": FM.h1_carrier("ML", "ml-a", mlid, e, A.FENCE, authority_class=cls)}
-    def _recorder(self): return REC.SimRecorder(_refuse_admit, {RP.POL.ref: RP.POL}, lambda i, tf, t, th=self.cfg["rights_through"]: t <= th, derived_store=self.derived_store, audit_store=self.audit_store)
+    def _recorder(self):
+        r = self._recorder0(); r.strict_loss = self.cfg.get("strict_loss", False) is True      # R103: the configured mode reaches the recorder on creation, compose, reopen and resume (one definition)
+        if r.strict_loss: r._mode_locked = True      # not toggled after opening
+        return r
+    def _recorder0(self): return REC.SimRecorder(_refuse_admit, {RP.POL.ref: RP.POL}, lambda i, tf, t, th=self.cfg["rights_through"]: t <= th, derived_store=self.derived_store, audit_store=self.audit_store)
     def _selected(self, d, bar, av):
         """R89: the member the derivation actually SELECTED must be the planned step's bar and availability; a quarantined (conflicting) later bar makes the Core fall back to an OLDER eligible bar, which must be a typed hold BEFORE any consumer effect, never an issued result that only a later read finds inconsistent"""
         if (d.selected.bar_identity, d.selected.available_asof) != (bar, av): raise Refusal("%s@%s vs %s@%s" % (d.selected.bar_identity, d.selected.available_asof, bar, av), code="SIM_FEED_SELECTED_MEMBER_DIFFERS_FROM_THE_PLANNED_STEP_HELD")
@@ -258,7 +277,7 @@ class Feed:
         except (ValueError, KeyError, TypeError) as e: raise Refusal(self.plan_key, code="SIM_FEED_PLAN_MALFORMED_HELD") from e
         return p
     def _plan_begin(self):
-        e = self.w.auth.evidence(); p = {"version": 1, "op": self.op, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {"consumed": False, "recorded": False, "issued": False}, "identities": {}, "seals": {}, "config": dict(self.cfg)}
+        e = self.w.auth.evidence(); p = {"version": 1, "op": self.op, "steps": [list(x) for x in self.steps], "authority": {"epoch": e.epoch, "digest": e.digest}, "progress": {"consumed": False, "recorded": False, "issued": False}, "identities": {}, "seals": {}, "config": _plan_cfg(self.cfg)}
         if not self.ledger_store.put_if_absent(self.plan_key, _dump(p)):
             cur = self.plan()
             if {k: v for k, v in cur.items() if k not in ("progress", "identities", "seals")} != {k: v for k, v in p.items() if k not in ("progress", "identities", "seals")}: raise Refusal(self.op, code="SIM_FEED_PLAN_DIFFERS_HELD")
@@ -325,7 +344,7 @@ class Feed:
                "op": {k: {"state": v["state"], "receipt": v.get("receipt")} for k, v in self.r.ledger.op_get(self.op)["legs"].items()}, "finals_full": self.read()["fields"]["finals"], "authority": {"epoch": self.w.auth.evidence().epoch, "digest": self.w.auth.evidence().digest}, "recorded": list(self.rec_result), "issuance": self.issued.issuance_id, "fw_ml_edge": self.fw_ml_edge, "cuts": [c[0] for c in self.cuts]}
         return rep
     @classmethod
-    def compose(cls, images, anchors=None, historical=None, witness_source=None):
+    def compose(cls, images, anchors=None, historical=None, witness_source=None, expect_strict_loss=None):
         """rebuild Composition + Gateway + route over DETACHED COPIES of the seven roles (no retained world, no re-admission); only EXTERNAL fixtures are re-derived"""
         from . import sim_learned as LN
         if type(images) is not dict or set(images) != set(ROLES): raise Refusal("roles", code="SIM_FEED_ROLE_SET_DIFFERS_HELD")      # R96: the EXACT role set (symmetric with the ML-only Feed): a missing role (R95: untyped KeyError 'issuer' for an ML-only image) and an EXTRA role (R95: silently discarded, read COMPLETE_VERIFIED) are typed holds BEFORE any effect
@@ -354,7 +373,7 @@ class Feed:
             except (ValueError, KeyError, TypeError) as e: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD") from e
             f.op, f.ret, f.plan_key = f.cfg["op"], f.cfg["ret"], keys[0]
             if keys[0] != "sim-feed/plan/" + f.op: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD")
-        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; return f
+        f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; _check_strict(f, expect_strict_loss, historical, witness_source); return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
         AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
