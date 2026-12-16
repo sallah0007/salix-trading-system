@@ -87,8 +87,30 @@ def _subtests_supported(pytest_version, plugins=()):
     try: major = int(str(pytest_version).split(".")[0])
     except ValueError: return False
     return major >= 9 or any(str(p).startswith("pytest-subtests") for p in plugins)
-def build(xml_path, collect_path, head, junit_rel, root=ROOT, date="2026-12-14", pytest_version=None):
+def junit_timestamp(xml_path):
+    """R100 item 16: the raw suite's own execution timestamp (the `timestamp` attribute of the first `<testsuite>`; ISO-8601 with its UTC offset). -> (timestamp string, local date `YYYY-MM-DD` as written, UTC date). Raises Invalid when absent or malformed: a receipt date is never invented."""
+    import datetime, re
+    head = pathlib.Path(xml_path).read_bytes()[:20000].decode("utf-8", "replace"); m = re.search(r"<testsuite\b[^>]*\btimestamp=\"([^\"]+)\"", head)
+    if not m: raise Invalid("JUNIT_TIMESTAMP_ABSENT")
+    ts = m.group(1)
+    try: dt = datetime.datetime.fromisoformat(ts)
+    except ValueError: raise Invalid("JUNIT_TIMESTAMP_MALFORMED:" + ts[:40])
+    if dt.tzinfo is None: raise Invalid("JUNIT_TIMESTAMP_WITHOUT_OFFSET:" + ts[:40])
+    return ts, ts[:10], dt.astimezone(datetime.timezone.utc).date().isoformat()
+def date_findings(rc, xml_path):
+    """R100 item 16: [] when the receipt's `date` is the raw suite's execution date (local date as written or its UTC date); otherwise the named discrepancy. A HISTORICAL receipt (no `junit_timestamp` field: dated by the old `build()` default) is reported `DATE_NOT_BOUND_TO_THE_RAW_SUITE` and, when the dates differ, `DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:<recorded>!=<raw>`; it still verifies (verify() is unchanged for it) and is never rewritten."""
+    out = []
+    try: ts, local, utc = junit_timestamp(xml_path)
+    except Invalid as e: return ["DATE_UNVERIFIABLE:%s" % e]
+    if "junit_timestamp" not in rc: out.append("DATE_NOT_BOUND_TO_THE_RAW_SUITE")
+    elif rc["junit_timestamp"] != ts: out.append("JUNIT_TIMESTAMP_DIFFERS_FROM_THE_RAW_SUITE")
+    if rc.get("date") not in (local, utc): out.append("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:%s!=%s" % (rc.get("date"), local))
+    return out
+def build(xml_path, collect_path, head, junit_rel, root=ROOT, date=None, pytest_version=None):
     root = pathlib.Path(root); collected = parse_collected(collect_path); files = load(xml_path, root, collected); raw = pathlib.Path(xml_path).read_bytes()
+    jts, jlocal, jutc = junit_timestamp(xml_path)      # R100 item 16: the date is DERIVED from the raw suite (the R99 default `2026-12-14` was never the execution date); an explicit date must agree with it
+    if date is None: date = jlocal
+    elif date not in (jlocal, jutc): raise Invalid("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:%s!=%s" % (date, jlocal))
     if pytest_version is None:
         try: import pytest; pytest_version = pytest.__version__
         except Exception: pytest_version = "unknown"
@@ -97,7 +119,7 @@ def build(xml_path, collect_path, head, junit_rel, root=ROOT, date="2026-12-14",
     for f, v in sorted(files.items()):
         ids = sorted(v["ids"]); out[f] = {"passed": v["passed"], "skipped": v["skipped"], "failed": v["failed"], "skipped_ids": sorted(v["skipped_ids"]), "ids_sha256": hashlib.sha256("\n".join(ids).encode()).hexdigest(), "blob": _git_blob(root, head, f)}
     argv = expected_argv(list(out), junit_rel)
-    return {"runtime_head": head, "date": date, "argv": argv, "command": " ".join(argv), "collect_argv": expected_collect_argv(list(out)), "junit_path": junit_rel, "python": platform.python_version(), "pytest": pytest_version, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
+    return {"runtime_head": head, "date": date, "junit_timestamp": jts, "argv": argv, "command": " ".join(argv), "collect_argv": expected_collect_argv(list(out)), "junit_path": junit_rel, "python": platform.python_version(), "pytest": pytest_version, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
             "collect_sha256": hashlib.sha256(pathlib.Path(collect_path).read_bytes()).hexdigest(), "collected": len(collected), "code_digest": code_digest_at(head, root),
             "totals": {k: sum(v[k] for v in out.values()) for k in ("passed", "skipped", "failed")}, "unlisted_passed_subtests": files.unlisted_subtests, "unlisted_passed_subtests_status": "REPORTED_BY_SUITE_TOTAL_NOT_ATTRIBUTABLE_TO_A_FILE_AND_NOT_COUNTED_IN_TOTALS", "files": out}
 def _git_blob(root, head, f): return _git(root, "rev-parse", "%s:%s" % (head, f)).decode().strip()
@@ -107,6 +129,12 @@ def verify(rc, xml_path, collect_path, root=ROOT, git=True):
     for k in ("runtime_head", "argv", "command", "collect_argv", "junit_path", "junit_sha256", "collect_sha256", "files", "totals", "code_digest", "pytest"):
         if k not in rc: return ["RECEIPT_FIELD_MISSING:" + k]
     if hashlib.sha256(pathlib.Path(xml_path).read_bytes()).hexdigest() != rc.get("junit_sha256"): bad.append("JUNIT_SHA256_DIFFERS")
+    if "junit_timestamp" in rc:      # R100: a receipt that binds its date is validated against the raw suite; a historical receipt without the field is not failed (see date_findings)
+        try:
+            ts, local, utc = junit_timestamp(xml_path)
+            if rc["junit_timestamp"] != ts: bad.append("JUNIT_TIMESTAMP_DIFFERS")
+            if rc.get("date") not in (local, utc): bad.append("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP")
+        except Invalid as e: bad.append("JUNIT_TIMESTAMP_INVALID:%s" % e)
     if hashlib.sha256(pathlib.Path(collect_path).read_bytes()).hexdigest() != rc.get("collect_sha256"): bad.append("COLLECT_SHA256_DIFFERS")
     try: files = load(xml_path, root, parse_collected(collect_path))
     except Invalid as e: return bad + ["RAW_REPORT_INVALID:%s" % e]
@@ -142,6 +170,6 @@ def staleness(rc, root=ROOT):
     if code_digest(root) != rc.get("code_digest"): why.append("CODE_DIGEST_DIFFERS")
     return why
 if __name__ == "__main__":
-    if sys.argv[1] == "build": json.dump(build(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]), sys.stdout, indent=1, sort_keys=True); print()
+    if sys.argv[1] == "build": json.dump(build(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], date=(sys.argv[6] if len(sys.argv) > 6 else None)), sys.stdout, indent=1, sort_keys=True); print()
     elif sys.argv[1] == "verify":
         bad = verify(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4]); print(json.dumps(bad)); sys.exit(1 if bad else 0)
