@@ -99,7 +99,7 @@ def _varied_challenge_n(mf, names, n):
     bad.update({p: -1 for p in PATHS if len(got[p]) != k})
     d = {p: i for p, i in bad.items() if i is not None}
     return {"status": MISMATCH if d else VERIFIED, "prefix": k, "why": "varied-input differences at " + str(d) if d else "verified"}
-def _check_core(mf, series, paths=PATHS):
+def check(mf, series, paths=PATHS):
     """-> {"status", "prefix", "refusal_only", "paths": {path: None | (index, got, expected)}}. Fail-closed."""
     if tuple(sorted(paths)) != tuple(sorted(PATHS)) or len(set(paths)) != len(PATHS): return {"status": NO_ORACLE, "prefix": 0, "refusal_only": None, "paths": {}, "why": "R99: the complete set of four DISTINCT producer paths (batch, lazy, incremental, retry) is required, got %r" % (tuple(paths),)}
     try: want, k, fail = reference_prefix(mf, series)
@@ -138,13 +138,13 @@ def _adversarial(mf, names):
             if d: return {"status": MISMATCH, "why": "R105 %s challenge: differences at %s" % (kind, d)}
             break
     return None
-def check(mf, series, paths=PATHS):
-    r = _check_core(mf, series, paths)
+def check_required(mf, series, paths=PATHS):
+    """R105: `check` (UNCHANGED: the committed R99-R103 traces name its call edges) followed, ONLY on the required-gate path, by the order-sensitive / perfect-square challenges"""
+    r = check(mf, series, paths)
     if r.get("status") == VERIFIED:
         a = _adversarial(mf, list(series))
         if a: r = dict(r, status=a["status"], why=a["why"], adversarial=a["why"])
     return r
-
 class PositiveGate:
     """R104 (SIM; opt-in; imports no test): the independent POSITIVE-COMPARISON gate for the Tracker maintenance paths (accepted, pinned, scheduled and renewal: `reverification.reverify_*` / `reverify_scheduler` `positive=`).
     WHY. A verifier PASS over a record whose recomputation only MATCHES REFUSALS (a program that never produces a defined finite value over the series), or that has no usable output or no supplied series, was recorded as Health while the numeric check of this module said NO_POSITIVE_ORACLE_HELD: Health and numeric disagreed (R103 `r104_repro_before.txt`).
@@ -209,5 +209,5 @@ class RequiredGate:
         if type(series) is not dict or not series: return "POSITIVE_SERIES_UNSUPPLIED"
         if self._dg(series) != adm[2]: return "POSITIVE_SERIES_NOT_THE_ADMITTED_RAW_SERIES"
         self.evaluations += 1
-        r = check(mf, series)
+        r = check_required(mf, series)
         return None if r["status"] == VERIFIED else str(r["status"])

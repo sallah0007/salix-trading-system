@@ -135,12 +135,12 @@ class Feed:
         """R104: the NORMAL connected creation: the strict recovery mode is part of the plan from the first write (a config that says otherwise is held, never overridden silently)"""
         cfg = dict(config or {})
         if "strict_loss" in cfg and cfg["strict_loss"] is not True: raise Refusal("config", code="SIM_FEED_CONNECTED_CONFIG_CONTRADICTS_STRICT_HELD")
-        cfg["strict_loss"] = True; f = cls.new(steps, cfg, issuer_store); f.strict_basis = "CREATED_STRICT"; f.connected = True; _lock_feed(f); return f
+        cfg["strict_loss"] = True; f = cls.new(steps, cfg) if issuer_store is None else cls.new(steps, cfg, issuer_store); f.strict_basis = "CREATED_STRICT"; f.connected = True; _lock_feed(f); return f
     @classmethod
     def compose_connected(cls, images, anchors=None, *, historical=None, witness_source=None, expect_strict_loss=None, issuer_store=None):
         """R104: the NORMAL connected reopen: the independent expectation is REQUIRED (omitted or False is held, never defaulted), the plan must say strict, and the pre-damage witness is verified NOW; a legacy plan stays readable through `compose` and is labelled LEGACY_ABSENT there"""
         if expect_strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_NEEDS_THE_INDEPENDENT_STRICT_EXPECTATION_HELD")
-        f = cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True, issuer_store=issuer_store)
+        f = cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True) if issuer_store is None else cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True, issuer_store=issuer_store)
         if f.strict_basis != "EXPECTED_INDEPENDENT" or f.rec.strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_STRICT_BASIS_NOT_INDEPENDENT_HELD")
         f.connected = True; _lock_feed(f); return f
     def current_recovery(self):

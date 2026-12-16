@@ -106,7 +106,7 @@ class Discriminating(Cleanup):
         desc = 0.0
         for x in reversed(a): desc += x
         self.assertEqual((asc, desc), (300.0, 300.00000000000006)); mf = SUM
-        self.assertEqual(N.check(mf, GOOD)["status"], N.VERIFIED)
+        self.assertEqual(N.check_required(mf, GOOD)["status"], N.VERIFIED)
         real = EV._window_value
         def reversed_sum(node, op, t, get):
             if op == "rolling_sum":
@@ -117,18 +117,18 @@ class Discriminating(Cleanup):
                 return s
             return real(node, op, t, get)
         EV._window_value = reversed_sum
-        try: r = N.check(mf, GOOD)
+        try: r = N.check_required(mf, GOOD)
         finally: EV._window_value = real
-        self.assertEqual(r["status"], N.MISMATCH, r); self.assertIn("order", r["why"]); self.assertEqual(N.check(mf, GOOD)["status"], N.VERIFIED, "restored")
+        self.assertEqual(r["status"], N.MISMATCH, r); self.assertIn("order", r["why"]); self.assertEqual(N.check_required(mf, GOOD)["status"], N.VERIFIED, "restored")
     def test_13_a_wrong_square_root_producer_on_perfect_squares_is_detected_through_the_required_gate_even_when_the_supplied_series_has_none(self):
         NONSQ = {"close": [float(2 + i + (i // 7)) if math.isqrt(2 + i + (i // 7)) ** 2 != 2 + i + (i // 7) else 2.5 + i for i in range(80)]}
-        self.assertFalse(any(math.sqrt(v) == int(math.sqrt(v)) for v in NONSQ["close"])); self.assertEqual(N.check(SQ, NONSQ)["status"], N.VERIFIED); keep = EV.math
+        self.assertFalse(any(math.sqrt(v) == int(math.sqrt(v)) for v in NONSQ["close"])); self.assertEqual(N.check_required(SQ, NONSQ)["status"], N.VERIFIED); keep = EV.math
         def bad(x): return math.sqrt(x) + (1e-12 if x >= 4.0 and math.sqrt(x) == int(math.sqrt(x)) else 0.0)
         m = Manifest.from_dict(SQ); st = SIMS(); g = N.RequiredGate(lambda s: NONSQ); g.admit(KEY, m, NONSQ, "SIM_INDEPENDENT"); self.assertIsNone(g(KEY, None, st, m))
         EV.math = types.SimpleNamespace(sqrt=bad, isfinite=math.isfinite)
-        try: r = N.check(SQ, NONSQ); held = g(KEY, None, st, m)
+        try: r = N.check_required(SQ, NONSQ); held = g(KEY, None, st, m)
         finally: EV.math = keep
-        self.assertEqual(r["status"], N.MISMATCH, r); self.assertEqual(held, N.MISMATCH); self.assertIn("differences", r["varied_why"]); self.assertEqual(N.check(SQ, NONSQ)["status"], N.VERIFIED)
+        self.assertEqual(r["status"], N.MISMATCH, r); self.assertEqual(held, N.MISMATCH); self.assertIn("differences", r["varied_why"]); self.assertEqual(N.check_required(SQ, NONSQ)["status"], N.VERIFIED)
     def test_14_removal_control_without_the_adversarial_challenge_the_order_mutant_verifies(self):
         real = EV._window_value; keep = N._adversarial; N._adversarial = lambda mf, names: None
         def rev(node, op, t, get):
@@ -140,7 +140,7 @@ class Discriminating(Cleanup):
                 return s
             return real(node, op, t, get)
         EV._window_value = rev
-        try: r = N.check(SUM, GOOD)
+        try: r = N.check_required(SUM, GOOD)
         finally: EV._window_value = real; N._adversarial = keep
         self.assertEqual(r["status"], N.VERIFIED, "integer-valued inputs cannot tell the order: this is why the R105 challenge exists")
 if __name__ == "__main__": unittest.main()

@@ -56,10 +56,10 @@ class Connected(unittest.TestCase):
         finally: EV._window_value = real
         self.assertTrue(has(problems), problems); self.assertFalse(has(K.numeric_leg(images, src)[1]), "restored again")
     def test_5_removal_control_without_the_varied_challenge_the_uniform_mutant_verifies(self):
-        keep = N._varied_challenge; keep_adv = N._adversarial; N._varied_challenge = lambda mf, names: {"status": N.VERIFIED, "prefix": 30, "why": "removed"}; N._adversarial = lambda mf, names: None      # R105 (edited openly, 2026-12-17): the R105 order-sensitive challenge ALSO discriminates this mutant, so the control removes BOTH challenges to restore the R100 defect
+        keep = N._varied_challenge; N._varied_challenge = lambda mf, names: {"status": N.VERIFIED, "prefix": 30, "why": "removed"}
         try: r = self.run_check(True)
-        finally: N._varied_challenge = keep; N._adversarial = keep_adv
-        self.assertEqual(r["status"], N.VERIFIED, "this is the R100 defect the challenges close")
+        finally: N._varied_challenge = keep
+        self.assertEqual(r["status"], N.VERIFIED, "this is the R100 defect the challenge closes")
     def test_6_a_uniform_series_whose_challenge_cannot_run_is_no_oracle_not_a_pass(self):
         keep = N._varied_challenge; N._varied_challenge = lambda mf, names: {"status": N.NO_ORACLE, "prefix": 0, "why": "forced"}
         try: r = self.run_check(False)
