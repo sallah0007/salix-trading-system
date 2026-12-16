@@ -11,6 +11,7 @@ from ..gateway.h1_record import TypedH1
 from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF, augmented_desk as AD, receiver as R2
 from ..shared import consumer_lanes as LN
 from ..tracker.health_wiring import make_supplier as HS
+from .sim_health_watch import HealthWatch
 from ..schema.encoding import Ref
 from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN
 from .sim_fixtures import fx_r50_h1_augmented as A50, fx_r28_h3 as H3, fx_boundaries as B
@@ -209,7 +210,7 @@ class SimFwMlConsume:
         if type(row_id) is not str or not row_id: raise Refusal("row_id", code="SIM_ML_CONSUME_ROW_ID_MALFORMED_HELD")
         if readback is accepted_upstream or (getattr(readback, "__self__", None) is not None and getattr(readback, "__self__", None) is getattr(accepted_upstream, "__self__", 0)): raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_NOT_INDEPENDENT_HELD")
         if consumer_h1 is not None and dict(consumer_h1) != dict(self.h1ml): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_H1_DIFFERS_FROM_THE_GATEWAY_PIN_HELD")
-        w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
+        self._hw = None; w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
         for k in self.st._d:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
         self._anc = ancestry; self._anc_fence = self._take_fence(ancestry)      # R99: the fence token of a strict integrated run is taken BEFORE the first ancestry read of this call
@@ -246,10 +247,33 @@ class SimFwMlConsume:
         try: t = AN.source_token(ancestry)
         except LookupError as e: raise Refusal("ancestry", code="SIM_ML_CONSUME_ANCESTRY_SOURCE_LOST_HELD") from e
         return t
+    def _watch(self, supplier, prefix):
+        """R101 item 21: the Health supplier of the REAL consume is wrapped so its actual decide arguments are recorded and can be repeated at every effect instant"""
+        self._hw = HealthWatch(supplier, prefix); return self._hw
+    def _probe_health(self):
+        """a retry (no staging in this call): the SAME decision the real path makes, built now through the same factory"""
+        issued = self._issued(); reg, wf, dsr, auth, gid, dsid = self.registries(issued); e = self.entry
+        w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_ML_CONSUME"); w.decide(dsid, "ML", e); return w
+    def _health_at_effect(self):
+        hw = getattr(self, "_hw", None)
+        if hw is None: hw = self._hw = self._probe_health()
+        hw.recheck()
+    def health_current(self):
+        """CURRENT Health eligibility reported apart from history (a pure read)"""
+        try: hw = getattr(self, "_hw", None) or self._probe_health(); return hw.current()
+        except Refusal as e: return "HELD:" + e.code
+        except Exception as e: return "UNKNOWN:" + type(e).__name__
+    def _feed_prerequisite(self):
+        """R101 item 22: a STRICT integrated run needs the FW Feed history it stands on to be VERIFIED at EVERY effect instant (a lost audit/ledger/derived key is a PREREQUISITE LOSS, distinct from a revocation): no new effect after the loss"""
+        if not self.strict_integrated: return
+        try: st = self.f.read()["status"]
+        except Exception as e: raise Refusal("feed", code="SIM_ML_CONSUME_FEED_PREREQUISITE_UNREADABLE_HELD") from e
+        if st != "COMPLETE_VERIFIED": raise Refusal("feed", code="SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:" + str(st))
     def _effect_guard(self, readback, req, ev0):
         """R99 item 11: THE defined effect instant. Immediately before EACH effect write (prepared put, commit put) the joint authority / Health / approval state, the provider and the ancestry are read in this ONE step, in this order, with NO callback of the harness between the last read and the write that follows: (1) the joint authority state against the attempt gate; (2) the fence token of the ancestry source, then the provider and ancestry re-read (`_final_read`), then the token AGAIN. A loss, swap or ABA of the source at any point before the write (including inside the reads themselves) moves the versioned token or fails the read and HOLDS with zero writes of this step. A change AFTER the write is history and is preserved (the written record is never rewritten)."""
         bind = getattr(self, "_effect_binding", None)
         if bind is not None: bind()      # R100 item 11: a bound validated snapshot (set by the composite for the duration of ONE run) is re-checked at this very effect instant
+        self._feed_prerequisite(); self._health_at_effect()      # R101 items 21/22: the Feed prerequisite and the SAME Health decision, repeated at this effect instant
         self._same_epoch(ev0, self._joint_now("ml_consume"))
         t0 = self._take_fence(getattr(self, "_anc", None)); self._final_read(readback, req); t1 = self._take_fence(getattr(self, "_anc", None))
         if t0 != getattr(self, "_anc_fence", None) or t1 != t0: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
@@ -415,6 +439,6 @@ class SimFwMlConsume:
         ev = self._event()
         z = p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
                       e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=gid, event=ev, request_start_ts=ft, fence=issued.result.eligible_from, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
-                      health=HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), consumer_h1=TypedH1(self.h1ml), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
+                      health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_ML_CONSUME"), consumer_h1=TypedH1(self.h1ml), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                       upstream_forecast_relation=rel, feature_view=feature_view)
         self.last = dict(reg=reg, dsr=dsr, wf=wf, auth=auth); return z

@@ -62,6 +62,9 @@ class StrictIntegrated:
         except Refusal as e: cur["entry"] = "HELD:" + e.code      # R100 item 14: the report applies the ENTRY's own preconditions (strict provider bound at construction, carried anchor, fenced authoritative source, complete integrated evidence), not only the provider read
         cur["ancestry"] = self._ancestry_current(req)      # R99 item 12: the SAME classification, world binding and strict-integrated checks a run applies (R98 only ran `integrated_problems`, which does not compare the pin digest: a corrupted pin read ELIGIBLE while a run refused it)
         cur["decision"] = self._decision_current(pre, req)      # R99: the approvals / rights / Health / accepted upstream decision a run recomputes at its effect instant
+        cur["health"] = c.health_current()      # R101 item 21: the SAME Health decision a run repeats at its effect instant; a committed record stays HISTORICAL success while its CURRENT eligibility turns false
+        try: fst = c.f.read()["status"]; cur["feed_prerequisite"] = "ELIGIBLE" if fst == "COMPLETE_VERIFIED" else "HELD:FEED_" + str(fst)      # R101 item 22: a lost Feed prerequisite makes the CURRENT use ineligible (history keeps what it proves)
+        except Exception as e: cur["feed_prerequisite"] = "UNKNOWN:" + type(e).__name__
         ev, problems = c.f.w.auth.effect_state(); a = (com or {}).get("authority")
         cur["authority"] = ("ELIGIBLE" if a and (ev.epoch, ev.digest) == (a[0], a[1]) else "MOVED_SINCE_THE_COMMIT") if not problems else problems[0]
         cur["eligible"] = all(v == "ELIGIBLE" for k, v in cur.items())

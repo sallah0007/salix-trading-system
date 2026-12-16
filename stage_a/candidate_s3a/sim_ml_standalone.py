@@ -11,6 +11,7 @@ from ..gateway.h1_record import TypedH1
 from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority as DA, generation_lifecycle as GL, writer_finalizer as WF
 from ..shared import consumer_lanes as LN
 from ..tracker.health_wiring import make_supplier as HS
+from .sim_health_watch import HealthWatch
 from ..schema.encoding import Ref
 from ..storage.object_store import InMemoryObjectStore
 from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN, sim_authority as AU
@@ -109,6 +110,17 @@ class SimMlStandalone:
         try: t = AN.source_token(ancestry)
         except LookupError as e: raise Refusal("ancestry", code="SIM_MLSA_ANCESTRY_SOURCE_LOST_HELD") from e
         return t
+    def _watch(self, supplier, prefix):
+        self._hw = HealthWatch(supplier, prefix); return self._hw
+    def _probe_health(self):
+        reg, wf, dsr, auth, dsid = self._registries(); e = self.entry
+        w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"); w.decide(dsid, "ML", e); return w
+    def _watch_probe(self):
+        self._hw = self._probe_health(); return self._hw
+    def health_current(self):
+        try: hw = getattr(self, "_hw", None) or self._probe_health(); return hw.current()
+        except Refusal as e: return "HELD:" + e.code
+        except Exception as e: return "UNKNOWN:" + type(e).__name__
     def world_identity(self):
         """the independently derived identity an ancestry must carry for THIS world's row: feature id (hex), feature version, dataset binding id, generation id (R95; the world's own values, not a caller's)"""
         return {"subject": bytes(self.entry.feature_id).hex(), "version": str(self.entry.feature_version), "dataset": self.mlid.manifest_or_dataset_binding_id, "generation": GEN}
@@ -128,7 +140,7 @@ class SimMlStandalone:
         ev = GL.EventIdentity(forecast_ts=ft, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=ft)
         return p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
                          e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=GEN, event=ev, request_start_ts=ft, fence=elig, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
-                         health=HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
+                         health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                          upstream_forecast_relation=None, feature_view=None)
     @staticmethod
     def _shape(rec):
@@ -167,7 +179,7 @@ class SimMlStandalone:
                 if st != "VERIFIED": raise Refusal(key, code="SIM_MLSA_RECORD_INCONSISTENT_HELD")
                 if rec["request"]["ancestry"] != req_anc or rec["request"]["row_id"] != row_id: raise Refusal(key, code="SIM_MLSA_REPLAY_REQUEST_DIFFERS_HELD")      # a changed pin or graph across recheck and replay
                 return {"blockers": (), "replayed": True, "writes": 0, "basis": "HISTORICAL_RECORD_NOT_CURRENT_USE", "qualified": False}
-            ev = self._gate(); _hook("before_consume"); z = self._consume(row_id)
+            self._hw = None; ev = self._gate(); _hook("before_consume"); z = self._consume(row_id)
             if z.blockers: return {"blockers": tuple(z.blockers), "replayed": False, "writes": 0, "basis": "FRESH_EFFECT_UNDER_CURRENT_AUTHORITY", "qualified": False}
             rec = {"schema": SCHEMA, "key": ident, "identity": body, "request": {"row_id": row_id, "ancestry": req_anc}, "request_sha": _d(_dump({"row_id": row_id, "ancestry": req_anc}).decode()), "authority": [ev.epoch, ev.digest], "h1_sha": _d(_dump(self.h1).decode()), "row": self._row_digest(), "qualified": False}
             with self.r.chain.hold():
@@ -178,6 +190,7 @@ class SimMlStandalone:
                     t0 = self._take_fence(ancestry); cur = self._ancestry(ancestry, expected); t1 = self._take_fence(ancestry)
                     if cur != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
                     if t0 != fence0 or t1 != t0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
+                    (getattr(self, "_hw", None) or self._watch_probe()).recheck()      # R101 item 21: the SAME Health decision, repeated at the effect instant
                     raw = _dump(rec)
                     if self.st.put_if_absent(key, raw): self._writes += 1
                 got = self.st.get(key)
