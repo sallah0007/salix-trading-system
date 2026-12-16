@@ -107,18 +107,22 @@ def joint_freeze(boundary, expected):
     for n, v in expected.items():
         if type(v) is not tuple or len(v) != 2 or type(v[0]) is not str or type(v[1]) is not str or not v[0] or not v[1]: raise Refusal(n, code="SIM_JOINT_EXPECTATION_MALFORMED_HELD")
     return (id(boundary), tuple((n, expected[n]) for n in JOINT_NAMES))
+def joint_state(boundary, token):
+    """R105 item 1: -> (problems, versions). ALL rows are read in ONE snapshot (`boundary._rows()`: one database read for a durable boundary, one critical section otherwise), then judged: R104 read the name set and then each row separately, so a durable input changed between those reads produced a decision no single instant satisfied. `versions` (name, identity, scope, version, value) lets a caller prove two reads saw the same rows"""
+    if type(boundary) not in _BOUNDARIES or id(boundary) != token[0]: return ["BOUNDARY_SWAPPED"], ()
+    with boundary.lock: rows = dict(boundary._rows())
+    vers = tuple(rows[n] for n in sorted(rows))
+    names = set(rows)
+    if names != set(JOINT_NAMES): return ["INPUT_SET_NOT_EXACT:" + ",".join(sorted(names ^ set(JOINT_NAMES)))], vers
+    out = []
+    for n, (i, sc) in token[1]:
+        _, i2, sc2, ver, val = rows[n]
+        if val is not True: out.append(n + ":NOT_AFFIRMATIVE_TRUE")
+        if (i2, sc2) != (i, sc): out.append(n + ":IDENTITY_OR_SCOPE_NOT_THE_EXPECTED")
+    return out, vers
 def joint_problems(boundary, token):
-    """-> [] or the reasons the CURRENT state is not the exact joint approval: the same boundary object, exactly the four typed inputs, each value the boolean True (not 1, not None), each identity and scope equal to the independently expected one"""
-    if type(boundary) not in _BOUNDARIES or id(boundary) != token[0]: return ["BOUNDARY_SWAPPED"]
-    with boundary.lock:
-        names = set(boundary._in)
-        if names != set(JOINT_NAMES): return ["INPUT_SET_NOT_EXACT:" + ",".join(sorted(names ^ set(JOINT_NAMES)))]
-        out = []
-        for n, (i, sc) in token[1]:
-            _, i2, sc2, ver, val = boundary._in[n].snapshot()
-            if val is not True: out.append(n + ":NOT_AFFIRMATIVE_TRUE")
-            if (i2, sc2) != (i, sc): out.append(n + ":IDENTITY_OR_SCOPE_NOT_THE_EXPECTED")
-        return out
+    """-> [] or the reasons the CURRENT state is not the exact joint approval (one snapshot: see `joint_state`)"""
+    return joint_state(boundary, token)[0]
 def joint_check(boundary, token, prefix):
     pb = joint_problems(boundary, token)
     if pb: raise Refusal("joint", code=prefix + "_JOINT_" + pb[0].replace(":", "_") + "_HELD")
@@ -126,6 +130,16 @@ def joint_check(boundary, token, prefix):
 class ConnectedMixin:
     """R104: the CONNECTED mode of a consume object (`sim_sources.connect`). Once connected, the strict joint mode, its independently supplied expectation, the boundary and the mode itself cannot be switched off, replaced or omitted by a caller (a held result can never be made eligible by a switch); a connected object whose joint configuration is incomplete refuses BEFORE any write; and the CURRENT eligibility never accepts LEGACY_ABSENT."""
     connected = False
+    def _joint_read(self):
+        """R105: (status, versions) from ONE snapshot of every joint row; LEGACY_ABSENT when the strict mode is not selected"""
+        if not self.joint_strict: return "LEGACY_ABSENT", ()
+        try: jt = joint_freeze(getattr(self, "prereq", None), self.joint_expected)
+        except Refusal as e: return "HELD:" + e.code, ()
+        pb, vers = joint_state(self.prereq, jt); return ("ELIGIBLE" if not pb else "HELD:" + ",".join(pb)), vers
+    def joint_current(self): return self._joint_read()[0]
+    def _stable_read(self, read):
+        """R105 item 1: ONE consistent decision. `read()` returns a tuple of every current input (Health, the joint rows with their versions, ...); it is taken twice and the decision stands only when both reads are identical and affirmative. A value changed between the reads (either order, withdraw+restore ABA through the row versions) is HELD:TORN_DECISION, never a mix of two instants"""
+        a = read(); b = read(); return a, a == b
     _CONNECTED_LOCKED = ("joint_strict", "joint_expected", "prereq", "connected")
     def _lock_connected(self):
         """switch THIS instance to a locked subclass (the lock is a class-level `__setattr__` of that subclass only: a legacy instance has no `__setattr__` hook, so legacy behaviour and the R103 call trace are byte-identical)"""

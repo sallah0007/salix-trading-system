@@ -70,4 +70,7 @@ class StrictIntegrated:
         ev, problems = c.f.w.auth.effect_state(); a = (com or {}).get("authority")
         cur["authority"] = ("ELIGIBLE" if a and (ev.epoch, ev.digest) == (a[0], a[1]) else "MOVED_SINCE_THE_COMMIT") if not problems else problems[0]
         cur["eligible"] = all(v == "ELIGIBLE" for k, v in cur.items())
+        try: h2 = c.health_current(); j2 = c._joint_read() if getattr(c, "joint_strict", False) else None; ev2, pr2 = c.f.w.auth.effect_state()      # R105 item 1: the decision is read AGAIN and must be the same one: a Health, joint-row or authority state that changed while the decision was being assembled is no instant at which every part held
+        except Exception as e: h2 = "UNKNOWN:" + type(e).__name__; j2 = None; ev2 = None
+        if cur["eligible"] and (h2 != cur["health"] or (j2 is not None and j2[0] != cur.get("joint")) or (ev2 is not None and (ev2.epoch, ev2.digest) != (ev.epoch, ev.digest))): cur["decision_stable"] = "HELD:TORN_DECISION"; cur["eligible"] = False
         return {"label": LABEL, "qualified": False, "history": {"status": h["status"], "effects": h["effects"], "strict_request": req.get("provider_strict") is True, "ancestry_bound": "ancestry" in req}, "current": cur, "joint_mode": "STRICT" if getattr(c, "joint_strict", False) else "LEGACY_ABSENT", "unresolved": list(UNRESOLVED)}

@@ -120,14 +120,11 @@ class SimMlStandalone(PQ.ConnectedMixin):
         w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"); w.decide(dsid, "ML", e); return w
     def _watch_probe(self):
         self._hw = self._probe_health(); return self._hw
-    def joint_current(self):
-        """R103: current joint approval in strict mode; LEGACY_ABSENT otherwise. `health_current` alone is Health only."""
-        if not self.joint_strict: return "LEGACY_ABSENT"
-        try: jt = PQ.joint_freeze(self.prereq, self.joint_expected)
-        except Refusal as e: return "HELD:" + e.code
-        pb = PQ.joint_problems(self.prereq, jt); return "ELIGIBLE" if not pb else "HELD:" + ",".join(pb)
     def current_eligible(self):
-        h = self.health_current(); j = self.joint_current(); return (h == "ELIGIBLE" or h == "OK" or h is True) and j in (("ELIGIBLE",) if self.connected else ("ELIGIBLE", "LEGACY_ABSENT")), {"health": h, "joint": j}      # R104: a connected object never accepts LEGACY_ABSENT
+        """R105 item 1: Health and the joint approval are ONE decision: both are read twice (joint rows from one snapshot each time, with their versions); a difference between the reads is HELD:TORN_DECISION (R104 read Health, then the joint rows, so a state in which no instant was jointly valid returned eligible)"""
+        (h, (j, v)), stable = self._stable_read(lambda: (self.health_current(), self._joint_read()))
+        if not stable: return False, {"health": h, "joint": "HELD:TORN_DECISION"}
+        return (h == "ELIGIBLE" or h == "OK" or h is True) and j in (("ELIGIBLE",) if self.connected else ("ELIGIBLE", "LEGACY_ABSENT")), {"health": h, "joint": j}      # R104: a connected object never accepts LEGACY_ABSENT
     def health_current(self):
         try: hw = getattr(self, "_hw", None) or self._probe_health(); return hw.current()
         except Refusal as e: return "HELD:" + e.code
