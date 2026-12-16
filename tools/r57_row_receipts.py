@@ -88,6 +88,7 @@ def _subtests_supported(pytest_version, plugins=()):
     except ValueError: return False
     return major >= 9 or any(str(p).startswith("pytest-subtests") for p in plugins)
 JUNIT_SCHEMA = "pytest-junit-xml-v1"      # R101 item 35: the explicit schema the raw suite must conform to: root `testsuites` or `testsuite`; every `testsuite` ELEMENT (any depth) carries ONE shared ISO-8601 `timestamp` with its UTC offset
+HISTORICAL_RECEIPT_DATES = {"49108ece589dc5f29f9e68bb8548e228873fbb9af47beebb32e7d1c0b50e78aa": "2026-12-14", "a500bee2854a690a5605ea4138da8f0922a292877c86bbfb58ea7159f69f1280": "2026-12-16"}      # R102 item 35 (S3): the ORIGINAL historical (raw-suite sha256 -> receipt date) tuples of R99 and R100, preserved; only these may omit `junit_schema` (R100) or the timestamp (R99), and ONLY with their original date: an altered receipt over old raw XML is not a historical receipt
 HISTORICAL_NO_TIMESTAMP_JUNIT_SHA256 = {"49108ece589dc5f29f9e68bb8548e228873fbb9af47beebb32e7d1c0b50e78aa": "R99 row receipt (tools/evidence/r99_row_receipt_historical.*): dated by the old build() default 2026-12-14, preserved byte for byte, its date discrepancy NAMED by date_findings and never rewritten"}      # R101 item 35: the ONLY receipts allowed to carry no `junit_timestamp`, pinned by the sha256 of their ORIGINAL raw report (a receipt that merely drops the field, or a fixture that has none, is not one of them)
 def junit_suites(xml_path):
     """R101 item 35: -> the list of the ACTUAL `testsuite` elements' timestamps of the raw report, read with a real XML parser (comments, CDATA and text are never elements, so `<!-- <testsuite timestamp=...> -->` is invisible; R100 used a regex over the first 20000 bytes and a comment before the first `<testsuite` spoofed the timestamp and the date check). Raises Invalid: JUNIT_XML_MALFORMED, JUNIT_SCHEMA_UNKNOWN_ROOT, JUNIT_TIMESTAMP_ABSENT (no suite element, or none carries one), JUNIT_TIMESTAMP_CONFLICT (a suite without it next to one with it, or two different ones)."""
@@ -146,7 +147,11 @@ def verify(rc, xml_path, collect_path, root=ROOT, git=True):
         if k not in rc: return ["RECEIPT_FIELD_MISSING:" + k]
     if hashlib.sha256(pathlib.Path(xml_path).read_bytes()).hexdigest() != rc.get("junit_sha256"): bad.append("JUNIT_SHA256_DIFFERS")
     if "junit_timestamp" not in rc and rc.get("junit_sha256") not in HISTORICAL_NO_TIMESTAMP_JUNIT_SHA256: bad.append("JUNIT_TIMESTAMP_FIELD_MISSING_AND_NOT_A_PINNED_HISTORICAL_RECEIPT")      # R101 item 35: deleting the field (with a wrong date) no longer bypasses the check
-    if rc.get("junit_schema", JUNIT_SCHEMA) != JUNIT_SCHEMA: bad.append("JUNIT_SCHEMA_DIFFERS")
+    hist = rc.get("junit_sha256") in HISTORICAL_RECEIPT_DATES
+    if hist and rc.get("date") != HISTORICAL_RECEIPT_DATES[rc["junit_sha256"]]: bad.append("HISTORICAL_RECEIPT_DATE_ALTERED")      # R102: the original tuple only
+    if "junit_schema" not in rc:
+        if not hist: bad.append("JUNIT_SCHEMA_MISSING_AND_NOT_A_PINNED_HISTORICAL_RECEIPT")      # R102 (found on R101: deleting `junit_schema` from the R101 row JSON still verified [])
+    elif rc["junit_schema"] != JUNIT_SCHEMA: bad.append("JUNIT_SCHEMA_DIFFERS")
     if "junit_timestamp" in rc:      # R100: a receipt that binds its date is validated against the raw suite; a historical receipt without the field is not failed (see date_findings)
         try:
             ts, local, utc = junit_timestamp(xml_path)

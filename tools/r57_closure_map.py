@@ -503,6 +503,18 @@ for _b in ("B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", 
 for _b in ("B18", "TR-09"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_receipts.py")
 for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_c1_model.py")
 
+# R102 pointers (partition P1-P7 of the R102 brief; a row is pointed ONLY where the named R102 test file exercises that row's subject; B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED gaps: no R102 test covers their actual requirement, and the receipt / journal tests are evidence-only for A07-3 / A07-4)
+def _r102(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r102_%s.py" % f for f in files)
+_r102(("B14", "B15", "B16", "B20", "D18", "TR-08", "TR-11"), "c1_model")
+_r102(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "effect", "publication")
+_r102(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "TR-07", "TR-11", "TR-13", "TR-14", "TR-15"), "ledger")
+_r102(("B11", "B12", "B13", "B14"), "numeric")
+_r102(("B01", "B02", "B03", "D13", "D14", "TR-03", "TR-10", "TR-12"), "range")
+_r102(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recording", "crash", "trace")
+_r102(("B21", "B23"), "journal")
+_r102(("B18", "TR-09"), "receipts")
+
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
 

@@ -16,9 +16,13 @@ def in_process(mode, *patches):
     finally:
         for obj, attr, real in reversed(undo): setattr(obj, attr, real)
 class Regenerated(unittest.TestCase):
-    def test_1_every_committed_r101_evidence_file_is_the_current_runtime_byte_for_byte(self):
-        for args, name in ((("connected",), "r101_connected_trace.tsv"), (("standalone",), "r101_standalone_trace.tsv"), (("order-connected",), "r101_connected_order.tsv"), (("order-standalone",), "r101_standalone_order.tsv")): self.assertEqual(tool(*args), committed(name), name)
-        self.assertEqual(tool(cold=True), committed("r101_standalone_cold_order.tsv"), "cold")
+    def test_1_every_committed_r101_evidence_file_is_preserved_and_the_current_runtime_only_ADDS_to_it(self):
+        """R102 (edited openly, 2026-12-16): the R101 evidence files are HISTORICAL snapshots, preserved byte for byte (sha256 pinned). R101 required equality with the current runtime; the R102 runtime adds the insertion-time condition layer (`sim_prerequisites`, `native_source`, the effect `cond`), so equality moved to `tests/trk_stage_a/test_r102_trace.py` (r102_* files). What this test keeps: every R101 edge still exists except the ONE named relocation (the effect put reaches `put_if_absent` through `sim_prerequisites:put`), and every R101 order row still appears, in order, in the current order once the R102 additions are ignored."""
+        import hashlib
+        pins = {"r101_connected_trace.tsv": "6db4924730fb0a2644e727f219d0ee642880a68dbb16ab00197ab31308cd7ede", "r101_standalone_trace.tsv": "8565ca506e1bd5f81ffb22d96e3da5fe860b8790e967704d73fd8fa8926dc189", "r101_connected_order.tsv": "a7ef2eb7a75b26a42d644f97285a0f1ed24140d0735132efbe73c7c2e4886d1b", "r101_standalone_order.tsv": "436f7e417ed1cf74617d8a7c9b1d073f148476b14ebb9ff29613598717793960", "r101_standalone_cold_order.tsv": "1549db8f152aacc5134301b35e3486f17d65287f80e364c1698c8276fa69c773"}
+        for name, sha in pins.items(): self.assertEqual(hashlib.sha256(open(os.path.join(EV, name), "rb").read()).hexdigest(), sha, name)
+        moved = {"candidate_s3a.sim_ml_composition:_put\tstorage.object_store:put_if_absent\tbool", "candidate_s3a.sim_ml_standalone:consume\tstorage.object_store:put_if_absent\tbool"}
+        for args, name in ((("connected",), "r101_connected_trace.tsv"), (("standalone",), "r101_standalone_trace.tsv")): self.assertEqual(set(committed(name).splitlines()) - set(tool(*args).splitlines()) - moved, set(), name)
     def test_2_the_strict_connected_edges_include_the_r101_seams_and_the_standalone_edges_include_its_own(self):
         c = {tuple(l.split("\t")[:2]) for l in committed("r101_connected_trace.tsv").splitlines()[1:]}; S = "candidate_s3a.sim_ml_standalone:"; K = "candidate_s3a.sim_composite:"; M = "candidate_s3a.sim_ml_composition:"
         for e in ((K + "run", K + "_preflight"), (K + "_preflight", K + "journal_problems"), (K + "_preflight", K + "_recorded_check"), (K + "seal", K + "journal_problems"), (M + "_effect_guard", K + "_binding_check"), (M + "consume", "candidate_s3a.sim_ancestry:publication_window"), (K + "_binding_check", "candidate_s3a.sim_stored_values:derive")): self.assertIn(e, c, e)
