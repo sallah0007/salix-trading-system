@@ -530,6 +530,13 @@ _r104(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D1
 _r104(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "joint")
 _r104(("B11", "B12", "B13", "B14", "TR-09"), "positive")
 _r104(("B15", "B16", "B21", "B23"), "xproc")
+# R105 pointers (a row is pointed ONLY where the named R105 test file exercises that row's subject). B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED explicit gaps.
+def _r105(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r105_%s.py" % f for f in files)
+_r105(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "decision")
+_r105(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recovery_effect")
+_r105(("B15", "B16", "B21", "B23"), "commit", "joined")
+_r105(("B11", "B12", "B13", "B14", "B17", "TR-09"), "positive")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
