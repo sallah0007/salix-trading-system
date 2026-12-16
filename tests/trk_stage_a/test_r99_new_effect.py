@@ -63,7 +63,7 @@ class Matrix(unittest.TestCase):
         self.assertEqual(seen["valid"][1], "OK"); self.assertEqual(seen["repinned_at_use"][1], "OK")
         for st in ("revoked", "unbound", "stale"): self.assertNotEqual(seen[st][1], "OK", (st, seen[st]))
     def test_6_removal_control_without_the_gate_the_different_operation_attaches_keys_and_the_history_reads_inconsistent(self):
-        real = REC.SimRecorder._historical_gate; REC.SimRecorder._historical_gate = lambda self, key, cd, opd: None
+        real = REC.SimRecorder._historical_gate; REC.SimRecorder._historical_gate = lambda self, *a, **k: None
         try:
             for st in ("no_witness", "stale", "valid"):
                 f, b, out, w, src = attempt(st, "op"); self.assertEqual(out[0], "OK", st); d = diff(b, f.images()); self.assertTrue(d.get("audit"), st); self.assertEqual(f.read()["status"], "INCONSISTENT", st); self.assertIn("SIM_FEED_CROSS_STORE_FOREIGN_AUDIT_RECORD:3", f.read()["problems"])

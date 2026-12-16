@@ -35,7 +35,11 @@ class Connected(unittest.TestCase):
     def test_4_the_committed_trace_is_the_current_runtime_byte_for_byte(self):
         for kind in ("connected", "standalone"):
             out = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "r99_connected_trace.py"), kind], cwd=ROOT, env={**os.environ, "PYTHONPATH": ROOT}, capture_output=True, text=True, check=True).stdout
-            self.assertEqual(out, open(os.path.join(ROOT, "tools", "evidence", "r99_%s_trace.tsv" % kind)).read(), kind)
+            r99 = open(os.path.join(ROOT, "tools", "evidence", "r99_%s_trace.tsv" % kind)).read()
+            if out == r99: continue
+            # R100 (edited openly, 2026-12-16): the runtime moved on (R100 adds the publication window, the bound-snapshot check, source validation and the stored-value independent roles) so the R99 trace is no longer byte-identical; the HISTORICAL R99 trace file is kept unchanged and this test now requires that every R99 edge still exists in the current runtime, except the one named relocation (the strict-entry-evidence genexpr moved to sim_ancestry.strict_evidence_ok). The byte-for-byte test of the CURRENT runtime is test_r100_trace.
+            moved = {"candidate_s3a.sim_composite:_strict_entry_evidence\tcandidate_s3a.sim_composite:<genexpr>\tbool"}
+            self.assertEqual(set(r99.splitlines()) - set(out.splitlines()) - moved, set(), kind)
 class Standalone(unittest.TestCase):
     def test_1_the_standalone_edges_and_its_own_fenced_guard(self):
         e = edges("standalone")

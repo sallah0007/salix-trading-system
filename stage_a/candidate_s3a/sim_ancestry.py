@@ -1,5 +1,5 @@
 """R92 B (SIM ONLY; CODER_AUTHORED; no real ancestry resolver, completeness witness, policy or authority is appointed, and none is inferred from this fixture). An independently PINNED synthetic ancestry graph (model, generation, issuance, accepted feature, causal parents, FW results) classified for the ML consumer as STANDALONE / FW_AUGMENTED / WITHHELD. Three independent derivations must AGREE or the answer is WITHHELD (fail closed): (1) `closure.derive` on a ClosureRecord built from the graph, (2) a separate reachability ORACLE written here, (3) the pinned digest carried separately (`Pin`). WITHHELD cases: unknown edge class, undeclared FW ancestry, declared-but-absent FW ancestry, cycle, wrong node version, contradictory edges, missing/unresolved edges, a model/generation with NO issuance (a self-asserted id), a generation that is not an ancestor of the subject, unpinned/changed graph. LIMITS: no one is named as the witness that the edge set is the whole union (the source names none); a PASS is a SIM candidate, `qualified` stays False."""
-import copy, hashlib, json
+import contextlib, copy, hashlib, json, threading
 from ..errors import Refusal
 from ..ml import closure as CL
 STANDALONE, AUGMENTED, WITHHELD = "STANDALONE", "FW_AUGMENTED", "WITHHELD"
@@ -153,18 +153,43 @@ def integrated_evidence(g, pin):
     gens = {e[0] for e in g.edges if live(e) and e[2] == "LEARNED_DERIVED_MODEL_EDGE" and kind(e[0]) == "GENERATION" and e[1] in seen}
     links = sorted([e[0], e[1], str(g.versions.get(e[0])), str(g.versions.get(e[1])), (e[0], e[1]) in g.issuances] for e in g.edges if live(e) and e[2] == "MODEL_GENERATION_INPUT_EDGE" and kind(e[0]) == "MODEL" and e[1] in gens)
     return {"pin_origin": getattr(pin, "origin", None), "pin": pin.digest, "graph": g.digest(), "links": links}
+def strict_evidence_ok(anc):
+    """R100 item 14: the request's ancestry binding carries the STRICT ENTRY EVIDENCE (independently CARRIED pin whose digest equals the bound one, the graph digest, and EVERY learned link issued). Shared by the composite seal and the standalone strict reader."""
+    if type(anc) is not dict: return False
+    ev = anc.get("integrated")
+    return type(ev) is dict and ev.get("pin_origin") == "CARRIED" and ev.get("pin") == anc.get("pin") and type(ev.get("links")) is list and ev.get("graph") == anc.get("graph") and all(type(l) is list and len(l) == 5 and l[4] is True for l in ev["links"])
 class AuthoritativeSource:
     """R98: an SIM evidence store holding the ancestry (graph, pin); `get()` returns DEEP COPIES (a caller that mutates a returned copy changes nothing: a harmless detached mutation) and raises when the authoritative evidence is lost (a hold). `replace`/`drop` are the test seams for a swap/loss.
     R99 item 11: the source is also VERSIONED. Every `replace` and `drop` advances a monotone `version` (an ABA - replace with something else, then back - still moves it), `token()` returns the current version (raises when lost) and `read_fenced()` returns (version, graph, pin) bracketed by two version reads, so a loss/swap/ABA DURING or between reads is visible to the effect guard of the consumers (they compare the token at the LAST read before the write)."""
-    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version = 1
+    def __init__(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version = 1; self._mx = threading.RLock(); self.waiting = 0; self.pubwait = 0; self._wl = threading.Lock()
     def get(self):
         if self._v is None: raise LookupError("authoritative ancestry evidence lost")
         return copy.deepcopy(self._v)
     def token(self):
         if self._v is None: raise LookupError("authoritative ancestry evidence lost")
         return self.version
-    def replace(self, graph, pin): self._v = (copy.deepcopy(graph), copy.deepcopy(pin)); self.version += 1
-    def drop(self): self._v = None; self.version += 1
+    def _mutate(self, fn):
+        """R100 item 13: every withdrawal/replacement is serialised with the PUBLICATION WINDOW of every consumer of this source. A thread that is not the publisher BLOCKS here until the window closes (its mutation then completes AFTER the durable publication: the effect is a legitimate pre-withdrawal one); the publisher's own thread (a harness callback inside the guard, e.g. the provider's final read) re-enters and is caught by the token bracket of the guard itself; there is NO callback between the last token read and the put."""
+        with self._wl: self.waiting += 1
+        try:
+            with self._mx: fn()
+        finally:
+            with self._wl: self.waiting -= 1
+    def replace(self, graph, pin): self._mutate(lambda: (setattr(self, "_v", (copy.deepcopy(graph), copy.deepcopy(pin))), setattr(self, "version", self.version + 1)))
+    def drop(self): self._mutate(lambda: (setattr(self, "_v", None), setattr(self, "version", self.version + 1)))
+    @contextlib.contextmanager
+    def publication(self):
+        """R100 item 13: the in-process exclusion a consumer holds from the effect guard THROUGH the durable put (re-entrant per thread). Cross-process exclusion is NOT provided here (named hold: it needs the storage/publisher owners' conditional commit)."""
+        with self._wl: self.pubwait += 1
+        try: self._mx.acquire()
+        finally:
+            with self._wl: self.pubwait -= 1
+        try: yield
+        finally: self._mx.release()
+def publication_window(ancestry):
+    """-> the context manager a consumer holds from its effect guard through the durable put: the source's own exclusion for a fenced `AuthoritativeSource.get`, else a no-op (an unfenced source cannot be excluded: its callers keep the PARTIAL label)"""
+    own = getattr(ancestry, "__self__", None)
+    return own.publication() if own is not None and hasattr(own, "publication") and getattr(ancestry, "__name__", "") == "get" else contextlib.nullcontext()
 def source_token(ancestry):
     """-> the fence token of a callable ancestry source that exposes one (`AuthoritativeSource.get`), else None (an unfenced source). Raises LookupError when the evidence is lost."""
     own = getattr(ancestry, "__self__", None)

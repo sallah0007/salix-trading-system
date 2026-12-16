@@ -100,7 +100,9 @@ class SimMlStandalone:
         if self.strict_integrated:
             bad = AN.integrated_problems(g, pin)
             if bad: raise Refusal(REQ_ML, code="SIM_MLSA_ANCESTRY_INTEGRATED_HELD:" + ",".join(bad)[:160])
-        return {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
+        out = {"class": cls, "graph": ev["graph"], "pin": pin.digest, "subject": g.subject}
+        if self.strict_integrated: out["integrated"] = AN.integrated_evidence(g, pin)      # R100 item 14: the strict ISSUANCE evidence is part of the digested, frozen request at the actual standalone consumer too (it used to be written only by the composition)
+        return out
     def _take_fence(self, ancestry):
         """R99 item 11: a STRICT integrated run needs a FENCED (versioned) authoritative ancestry source (its token); an unfenced source returns None (only the strict integrated ENTRY refuses it), a lost source is a hold. Non-strict runs take no token."""
         if ancestry is None or not self.strict_integrated: return None
@@ -148,12 +150,14 @@ class SimMlStandalone:
         except Exception as e: return {"status": "INVALID", "effects": 0, "problems": ["AUTHORITY_EPOCH_UNREADABLE_" + type(e).__name__]}
         if ep: return {"status": "INVALID", "effects": 0, "problems": ["AUTHORITY_" + str(x) for x in ep]}
         if rec.get("request_sha") != _d(_dump(rec["request"]).decode()): return {"status": "INCONSISTENT", "effects": 0, "problems": ["REQUEST_DIGEST_DIFFERS_FROM_THE_STORED_REQUEST"]}      # R94: an edited request field (e.g. row_id) no longer matches the digest written with it
+        if self.strict_integrated and not AN.strict_evidence_ok(rec["request"].get("ancestry")): return {"status": "INCONSISTENT", "effects": 0, "problems": ["NO_STRICT_ENTRY_EVIDENCE"]}      # R100 item 14: a strict reader never accepts a record written without the strict entry evidence as strict history
         ok = rec.get("schema") == SCHEMA and rec.get("key") == ident and rec.get("identity") == body and rec.get("qualified") is False and rec.get("h1_sha") == _d(_dump(self.h1).decode()) and rec.get("row") == self._row_digest()
         return {"status": "VERIFIED" if ok else "INCONSISTENT", "effects": 1 if ok else 0, "not_checked": ["current authority", "ancestry source"]}
     def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""
         with self._lock:
             fence0 = self._take_fence(ancestry)      # R99: the versioned token is taken BEFORE the first ancestry read of this call
+            if self.strict_integrated and (ancestry is None or fence0 is None): raise Refusal("ancestry", code="SIM_MLSA_STRICT_REQUIRES_A_BOUND_FENCED_SOURCE_HELD")      # R100 item 14: see the composition; a strict standalone `lambda`/tuple used to write VERIFIED
             req_anc = self._ancestry(ancestry, expected)      # classified BEFORE any effect, whether fresh or replay
             ident, body = self.identity(); key = self._k(ident); rec = self._load(key); w0 = self._writes
             if rec is not None and not isinstance(rec, dict): raise Refusal(key, code="SIM_MLSA_RECORD_INVALID_HELD")
@@ -168,13 +172,14 @@ class SimMlStandalone:
             rec = {"schema": SCHEMA, "key": ident, "identity": body, "request": {"row_id": row_id, "ancestry": req_anc}, "request_sha": _d(_dump({"row_id": row_id, "ancestry": req_anc}).decode()), "authority": [ev.epoch, ev.digest], "h1_sha": _d(_dump(self.h1).decode()), "row": self._row_digest(), "qualified": False}
             with self.r.chain.hold():
                 _hook("before_write")      # the harness seam: ANY activity up to the guard below
-                ev2 = self._gate()      # R99 item 11: THE defined effect instant = this guard + the put that follows it, with NO harness callback between: authority, then the ancestry (token-bracketed, versioned), then the write
-                if (ev2.epoch, ev2.digest) != (ev.epoch, ev.digest): raise Refusal(key, code="SIM_MLSA_AUTHORITY_MOVED_BEFORE_THE_EFFECT_HELD")
-                t0 = self._take_fence(ancestry); cur = self._ancestry(ancestry, expected); t1 = self._take_fence(ancestry)
-                if cur != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
-                if t0 != fence0 or t1 != t0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
-                raw = _dump(rec)
-                if self.st.put_if_absent(key, raw): self._writes += 1
+                with AN.publication_window(ancestry):      # R100 item 13: the guard AND the durable put are ONE in-process critical section with every withdrawal of a fenced source
+                    ev2 = self._gate()      # R99 item 11: THE defined effect instant = this guard + the put that follows it, with NO harness callback between: authority, then the ancestry (token-bracketed, versioned), then the write
+                    if (ev2.epoch, ev2.digest) != (ev.epoch, ev.digest): raise Refusal(key, code="SIM_MLSA_AUTHORITY_MOVED_BEFORE_THE_EFFECT_HELD")
+                    t0 = self._take_fence(ancestry); cur = self._ancestry(ancestry, expected); t1 = self._take_fence(ancestry)
+                    if cur != req_anc: raise Refusal(key, code="SIM_MLSA_ANCESTRY_MOVED_BEFORE_THE_EFFECT_HELD")
+                    if t0 != fence0 or t1 != t0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
+                    raw = _dump(rec)
+                    if self.st.put_if_absent(key, raw): self._writes += 1
                 got = self.st.get(key)
                 if got is None or got[0] != raw: raise Refusal(key, code="SIM_MLSA_PERSISTED_RECORD_DIFFERS_HELD")
             _hook("after_write")

@@ -98,10 +98,9 @@ def _check(f, c, rec, images, source=None):
         m2, p2 = chain_transition(r, want["chains"][r], images[r]); miss += m2; prob += p2
     return miss, prob
 def _strict_entry_evidence(anc):
-    """R99 item 12: the request's ancestry binding must carry the STRICT ENTRY EVIDENCE a strict integrated consume writes (`integrated`: the independently carried pin origin, the pin digest equal to the bound one and the per-learned-link issuance evidence); the older partial runs never carry it"""
-    if type(anc) is not dict: return False
-    ev = anc.get("integrated")
-    return type(ev) is dict and ev.get("pin_origin") == "CARRIED" and ev.get("pin") == anc.get("pin") and type(ev.get("links")) is list and ev.get("graph") == anc.get("graph") and all(type(l) is list and len(l) == 5 and l[4] is True for l in ev["links"])
+    """R99 item 12 / R100 item 14: see `sim_ancestry.strict_evidence_ok` (shared with the standalone strict reader)"""
+    from . import sim_ancestry as AN
+    return AN.strict_evidence_ok(anc)
 class Composite:
     def __init__(self, f, c, ledger, version, ancestry_source, evidence=None, source=None):
         P = world_problems(f, c)

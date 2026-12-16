@@ -29,6 +29,7 @@ def expected(c, kind="direct", **o):
 def aug():
     f, c = world(True); c.strict_integrated = True; return f, c
 def run(c, anc, **k):
+    if type(anc) is tuple: anc = AN.AuthoritativeSource(*anc).get      # R100 item 14: a STRICT consumer needs a bound fenced source; the R98 fixtures carried a tuple (unfenced) which a strict run now refuses (see test_r100_strict)
     kw = dict(ancestry=anc); kw.update(k); return go(c, **kw)
 class Independent(unittest.TestCase):
     def test_1_the_independent_builder_agrees_with_the_fixture_graph_for_the_direct_case(self):
@@ -68,19 +69,21 @@ class Negatives(unittest.TestCase):
             if name == "unknown_node_kind": g.nodes["X"] = ("WIDGET", "x")
             if name == "disconnected_node": g.nodes["Z"] = ("DATASET", "z")
             if name == "issuance_without_learned_link": g.edges = [e for e in g.edges if e[2] != "LEARNED_DERIVED_MODEL_EDGE"]
-            p = AN.Pin(g.digest(), g.subject, g.versions, origin="CARRIED"); out = code(s.consume, ancestry=(g, p)); self.assertTrue(out and "SIM_MLSA_ANCESTRY" in out, (name, out)); self.assertEqual(len(S.SimMlStandalone.keys(s) if hasattr(S.SimMlStandalone, "keys") else [k for k in s.st._d if k.startswith(S.PFX)]), 0, name)
+            p = AN.Pin(g.digest(), g.subject, g.versions, origin="CARRIED"); out = code(s.consume, ancestry=AN.AuthoritativeSource(g, p).get); self.assertTrue(out and "SIM_MLSA_ANCESTRY" in out, (name, out)); self.assertEqual(len(S.SimMlStandalone.keys(s) if hasattr(S.SimMlStandalone, "keys") else [k for k in s.st._d if k.startswith(S.PFX)]), 0, name)
     def test_3_standalone_isolation_is_preserved_the_strict_standalone_path_runs_cold_with_the_whole_fw_package_blocked(self):
         from .test_r95_isolation import run as cold
         body = ("import stage_a.candidate_s3a.sim_ml_standalone as S, stage_a.candidate_s3a.sim_ancestry as AN\nF = '303132333435363738393a3b3c3d3e3f'\n"
                 "g = AN.Graph(F, {F: ('FEATURE', '1'), 'GEN': ('GENERATION', 'GEN-STANDALONE-SYN'), 'MODEL': ('MODEL', 'm1'), 'DS': ('DATASET', 'D-a')}, [('GEN', F, 'LEARNED_DERIVED_MODEL_EDGE', True), ('MODEL', 'GEN', 'MODEL_GENERATION_INPUT_EDGE', True), ('DS', 'MODEL', 'DATASET_SOURCE_EDGE', True)], declared='ML_STANDALONE', issuances=[('MODEL', 'GEN')], versions={F: '1', 'GEN': 'GEN-STANDALONE-SYN', 'MODEL': 'm1'}, model_generation=('MODEL', 'GEN'))\n"
-                "p = AN.Pin(g.digest(), F, g.versions, origin='CARRIED'); s = S.SimMlStandalone.new(); s.strict_integrated = True; a = s.consume(ancestry=(g, p))\n"
+                "p = AN.Pin(g.digest(), F, g.versions, origin='CARRIED'); s = S.SimMlStandalone.new(); s.strict_integrated = True; a = s.consume(ancestry=AN.AuthoritativeSource(g, p).get)\n"
                 "fw = sorted(m for m in sys.modules if m == 'stage_a.fw' or m.startswith('stage_a.fw.'))\nprint('STRICT_OPERATED', a['writes'], fw)\n")
         self.assertEqual(cold(body, ("stage_a.fw",)), "STRICT_OPERATED 1 []")
 class Withdrawal(unittest.TestCase):
     """item 11: the check/use gap of a prepared retry (and of a fresh run)"""
     def test_1_a_withdrawal_inside_the_adoption_hook_holds_a_fresh_run(self):
-        f, c = aug(); g, p = expected(c, "direct"); M.HOOKS["before_adopt"] = lambda: g.edges.clear()
-        try: out = code(run, c, (g, p))
+        f, c = aug(); g, p = expected(c, "direct"); src = AN.AuthoritativeSource(g, p)      # R100 item 14: the fenced source (a strict consumer refuses a tuple); the withdrawal edits the SOURCE's evidence
+        def hook(): g2, p2 = src.get(); g2.edges.clear(); src.replace(g2, p2)
+        M.HOOKS["before_adopt"] = hook
+        try: out = code(run, c, src.get)
         finally: M.HOOKS.clear()
         self.assertTrue(out and "ANCESTRY" in out, out); self.assertEqual(c.effects(), (0, 0))
     def test_2_a_withdrawal_or_swap_after_the_crash_holds_the_prepared_retry_and_a_restored_source_completes_once(self):
@@ -91,11 +94,14 @@ class Withdrawal(unittest.TestCase):
                 except RuntimeError: pass
             finally: M.HOOKS.clear()
             self.assertEqual(u.c.effects(), (0, 0)); g, p = u.graph()
-            def hook(g=g, how=how):
-                if how == "withdraw": g.edges.clear()
-                else: g.versions["GEN"] = "swapped"
+            src = AN.AuthoritativeSource(g, p)
+            def hook(how=how, src=src):
+                g2, p2 = src.get()
+                if how == "withdraw": g2.edges.clear()
+                else: g2.versions["GEN"] = "swapped"
+                src.replace(g2, p2)
             M.HOOKS["before_adopt"] = hook
-            try: out = code(u.run, ancestry=(g, p))
+            try: out = code(u.run, ancestry=src.get)
             finally: M.HOOKS.clear()
             self.assertTrue(out and "ANCESTRY" in out, (how, out)); self.assertEqual(u.c.effects(), (0, 0), how)
             ok = u.run(); self.assertEqual((ok.blockers, u.c.effects()), ((), (1, 1)), how); again = u.run(); self.assertEqual(u.c.effects(), (1, 1), how)      # exactly one effect after the resume; a replay adds none

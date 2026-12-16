@@ -141,7 +141,7 @@ class Standalone(unittest.TestCase):
             u, g, p, src = self.new(); ns = Nasty(g, p, at); out = code(u.consume, ancestry=ns.get); self.assertTrue(out and "FENCE_MOVED" in out, (at, out)); self.assertEqual(u._writes, 0, at)      # every read of the call, including the guard's own reads
         u2 = S.SimMlStandalone.new(); u2.strict_integrated = True; self.assertIsNone(u2._take_fence((g, p)))
     def test_10_removal_control_the_r98_order_lets_the_before_write_loss_write_one(self):
-        u, g, p, src = self.new(); real = u._take_fence; u._take_fence = lambda a: None      # DELIBERATE BREAK: no fence token
+        u, g, p, src = self.new(); real = u._take_fence; u._take_fence = lambda a: 1      # DELIBERATE BREAK: a constant token (R100: `None` is now refused by the strict entry itself, so the control freezes the token instead)
         S.HOOKS["before_write"] = lambda: aba(src)
         try: z = u.consume(ancestry=src.get)
         finally: S.HOOKS.clear(); u._take_fence = real

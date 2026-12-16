@@ -12,7 +12,7 @@ from ..ml import consumer_path as CP, dataset_manifest as DM, dataset_authority 
 from ..shared import consumer_lanes as LN
 from ..tracker.health_wiring import make_supplier as HS
 from ..schema.encoding import Ref
-from . import sim_fw_ml as FM, sim_assembly as A
+from . import sim_fw_ml as FM, sim_assembly as A, sim_ancestry as AN
 from .sim_fixtures import fx_r50_h1_augmented as A50, fx_r28_h3 as H3, fx_boundaries as B
 from .sim_fixtures import fx_r53_row_route_delivery as RD, fx_r81_fw_ml_matrix as A_MX
 from .sim_feed import SNAP
@@ -213,6 +213,7 @@ class SimFwMlConsume:
         for k in self.st._d:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
         self._anc = ancestry; self._anc_fence = self._take_fence(ancestry)      # R99: the fence token of a strict integrated run is taken BEFORE the first ancestry read of this call
+        if self.strict_integrated and (ancestry is None or self._anc_fence is None): raise Refusal("ancestry", code="SIM_ML_CONSUME_STRICT_REQUIRES_A_BOUND_FENCED_SOURCE_HELD")      # R100 item 14: a STRICT consumer needs the bound, versioned authoritative source ITSELF (independent of `require_ancestry_when_strict` and of the provider type); a plain callable / tuple / lambda over a source is unfenced and is never strict (the optional routes stay PARTIAL)
         # R92 B: the SIM ancestry source (opt-in) for this call: a fresh effect classifies it, a retry re-checks it against the frozen request
         if pre is not None or com is not None: return self._retry(ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0)
         ev0 = self.f._gate("ml_consume"); accepted = self._basis(accepted_upstream); dec = self._decision(issued, accepted)
@@ -229,10 +230,14 @@ class SimFwMlConsume:
         if not self._effects_match(prep, self._expected_effects(issued)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_EFFECTS_DIFFER_FROM_THE_RECOMPUTED_IDENTITY_HELD")
         rec = {"schema": SCHEMA, "key": ident, "identity": self.identity(issued)[1], "request": req, "decision": dec, "desk": self.desk_record(), "effects": prep, "qualified": False, "blockers": []}
         with _fence(readback), self.f.r.chain.hold():
-            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt"); self._effect_guard(readback, req, ev0)      # R98: the joint authority / Health / approval state is proven at the SAME instant as the last provider + ancestry read, BEFORE the first (prepared) write on a fresh run too; R96: the provider is read ONCE MORE immediately before the writes, under its fence
-            self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec); _hook("after_consume")      # the REAL prepared effects are durable here
-            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); self._effect_guard(readback, req, ev0)      # R97: ONE defined effect instant THROUGH the commit: authority, Health and the provider are re-read after the prepared prefix and before the commit; a change holds the commit and leaves the RECOVERABLE prepared prefix
-            self._put(self._k(ident, "commit"), self._commit_body(ident, rec)); _hook("after_commit")
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True); _hook("before_adopt")
+            with AN.publication_window(self._anc):      # R100 item 13: the in-process exclusion with every withdrawal of a fenced source from the guard THROUGH the durable put
+                self._effect_guard(readback, req, ev0); self._put(PFX + "desk", rec["desk"]); self._put(self._k(ident, "prepared"), rec)
+            _hook("after_consume")      # R98: the joint authority / Health / approval state is proven at the SAME instant as the last provider + ancestry read, BEFORE the first (prepared) write on a fresh run too; R96: the provider is read ONCE MORE immediately before the writes, under its fence
+            self._recheck(dec, accepted_upstream, readback, req, issued, strict_authority=True)
+            with AN.publication_window(self._anc):
+                self._effect_guard(readback, req, ev0); self._put(self._k(ident, "commit"), self._commit_body(ident, rec))
+            _hook("after_commit")      # R97: ONE defined effect instant THROUGH the commit: authority, Health and the provider are re-read after the prepared prefix and before the commit; a change holds the commit and leaves the RECOVERABLE prepared prefix
         return Result((), False, rec, z, self._writes - w0)
     def _take_fence(self, ancestry):
         """R99 item 11: a STRICT integrated run needs a FENCED (versioned) authoritative ancestry source: -> its token. A source that exposes no token (a plain tuple or callable, the older demonstrations) is unfenced and returns None here: only the strict integrated ENTRY refuses an unfenced source; a lost source is a hold. Non-strict runs (the older optional demonstrations) take no token."""
@@ -331,8 +336,10 @@ class SimFwMlConsume:
         with _fence(readback), self.f.r.chain.hold():
             ev1 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev1)      # R94: the gate ran BEFORE the fence; the joint state is proven again INSIDE it
             self._recheck(pre["decision"], accepted_upstream, readback, rq, issued, strict_authority=False); ev2 = self._joint_now("ml_consume"); self._same_epoch(ev0, ev2)      # after the callbacks
-            _hook("before_adopt"); self._effect_guard(readback, rq, ev0)      # the single defined effect instant: immediately before the writes, under the fence
-            self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre)); _hook("after_commit")
+            _hook("before_adopt")
+            with AN.publication_window(self._anc):      # R100 item 13: the single defined effect instant THROUGH the durable puts, excluded in-process from every withdrawal of a fenced source
+                self._effect_guard(readback, rq, ev0); self._put(PFX + "desk", pre["desk"]); self._put(self._k(ident, "commit"), self._commit_body(ident, pre))
+            _hook("after_commit")
         return Result((), False, pre, None, self._writes - w0)
     def _joint_now(self, name):
         """R94: the JOINT program/ceiling/rights state at this instant; any problem is a typed hold. -> the evidence (epoch, digest)"""

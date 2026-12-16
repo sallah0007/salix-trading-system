@@ -15,6 +15,7 @@ class StrictIntegrated:
     def _preconditions(self, readback):
         if not PV.is_strict(readback): _held("PROVIDER_NOT_STRICT", type(readback).__name__)
         if readback is not self._provider or readback.ledger is not self.ledger or readback.anchor is not self.anchor: _held("PROVIDER_SUBSTITUTED", "not the provider bound at construction")
+        if type(self.anchor) is not PV.Anchor or type(readback.anchor) is not PV.Anchor: _held("ANCHOR_MISSING_OR_FOREIGN", type(self.anchor).__name__)      # R100 item 14: the carried anchor is part of the entry; clearing it (`entry.anchor = None`) is a hold, not a silently eligible entry
         if not callable(self.src): _held("ANCESTRY_SOURCE_NOT_AUTHORITATIVE", type(self.src).__name__)
         try: tok = AN.source_token(self.src)
         except LookupError as e: raise Refusal("ancestry", code="SIM_INTEGRATED_ANCESTRY_SOURCE_LOST_HELD") from e
@@ -57,6 +58,8 @@ class StrictIntegrated:
             try: self._provider(req["readback_args"][0], req["readback_args"][1], c._event()); cur["provider"] = "ELIGIBLE"
             except Refusal as e: cur["provider"] = e.code
         else: cur["provider"] = "NO_REQUEST_TO_CHECK"
+        try: self._preconditions(self._provider); cur["entry"] = "ELIGIBLE"
+        except Refusal as e: cur["entry"] = "HELD:" + e.code      # R100 item 14: the report applies the ENTRY's own preconditions (strict provider bound at construction, carried anchor, fenced authoritative source, complete integrated evidence), not only the provider read
         cur["ancestry"] = self._ancestry_current(req)      # R99 item 12: the SAME classification, world binding and strict-integrated checks a run applies (R98 only ran `integrated_problems`, which does not compare the pin digest: a corrupted pin read ELIGIBLE while a run refused it)
         cur["decision"] = self._decision_current(pre, req)      # R99: the approvals / rights / Health / accepted upstream decision a run recomputes at its effect instant
         ev, problems = c.f.w.auth.effect_state(); a = (com or {}).get("authority")
