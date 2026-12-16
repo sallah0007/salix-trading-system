@@ -1,4 +1,10 @@
-### r101_repro_item21 (R101 runtime, working tree on 5e47674)
+### r101_repro_item19 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
+19a widen alone -> (False, 'CHANGED_BETWEEN_EVIDENCE_READS_AND_PROMOTION')
+19b clear issuance alone -> (False, 'CHANGED_BETWEEN_EVIDENCE_READS_AND_PROMOTION')
+19c widen then mandatory=None -> (True, 'OK')
+19d clear then restore identical issuance -> (True, 'OK')
+19e widen+clear/restore+None -> (True, 'OK')
+### r101_repro_item21 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
 AUG ('before_consume', 'direct', {'run': 'OK'}, (0, 0), False)
 AUG ('before_adopt', 'direct', {'run': 'SIM_ML_CONSUME_HEALTH_BLOCK_PROVEN_DEPENDENCY_AT_THE_EFFECT_'}, (0, 0), False)
 AUG ('after_consume', 'direct', {'run': 'SIM_ML_CONSUME_HEALTH_BLOCK_PROVEN_DEPENDENCY_AT_THE_EFFECT_'}, (0, 0), False)
@@ -23,18 +29,18 @@ AUG ('after_consume', 'unrelated', {'run': 'OK'}, (1, 1), True)
 AUG ('after_consume_raise', 'unrelated', {'run': 'RuntimeError', 'retry': 'OK'}, (1, 1), True)
 SOLO ('before_consume', 'unrelated', {'run': 'OK'}, 1, 'VERIFIED')
 SOLO ('before_write', 'unrelated', {'run': 'OK'}, 1, 'VERIFIED')
-### r101_repro_item22 (R101 runtime, working tree on 5e47674)
-{'when': 'before_run', 'run': 'SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:INCONSISTENT', 'effects': (0, 0), 'feed': 'INCONSISTENT', 'eligible': False, 'seal': 'SIM_COMPOSITE_NOT_SEALABLE_HELD', 'retry_after_resto
-{'when': 'before_adopt', 'run': 'SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:INCONSISTENT', 'effects': (0, 0), 'feed': 'INCONSISTENT', 'eligible': False, 'seal': 'SIM_COMPOSITE_NOT_SEALABLE_HELD', 'retry_after_res
-{'when': 'after_consume', 'run': 'SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:INCONSISTENT', 'effects': (0, 0), 'feed': 'INCONSISTENT', 'eligible': False, 'seal': 'SIM_COMPOSITE_NOT_SEALABLE_HELD', 'retry_after_re
-### r101_repro_item24 (R101 runtime, working tree on 5e47674)
+### r101_repro_item22 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
+{'when': 'before_run', 'run': 'SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:INCONSISTENT', 'effects': (0, 0), 'feed': 'INCONSISTENT', 'eligible': False, 'seal': 'SIM_COMPOSITE_NOT_SEALABLE_HELD', 'retry_after_restore': 'OK', 'effects_after': (1, 1)}
+{'when': 'before_adopt', 'run': 'SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:INCONSISTENT', 'effects': (0, 0), 'feed': 'INCONSISTENT', 'eligible': False, 'seal': 'SIM_COMPOSITE_NOT_SEALABLE_HELD', 'retry_after_restore': 'OK', 'effects_after': (1, 1)}
+{'when': 'after_consume', 'run': 'SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:INCONSISTENT', 'effects': (0, 0), 'feed': 'INCONSISTENT', 'eligible': False, 'seal': 'SIM_COMPOSITE_NOT_SEALABLE_HELD', 'retry_after_restore': 'OK', 'effects_after': (1, 1)}
+### r101_repro_item24 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
 planned plan= None warm COMPLETE_VERIFIED cold ('COMPLETE_VERIFIED', '')
 admitted0 plan= None warm COMPLETE_VERIFIED cold ('COMPLETE_VERIFIED', '')
 legFW_done plan= None warm COMPLETE_VERIFIED cold ('COMPLETE_VERIFIED', '')
 legML_done plan= None warm COMPLETE_VERIFIED cold ('COMPLETE_VERIFIED', '')
 pre plan= None warm COMPLETE_VERIFIED cold ('COMPLETE_VERIFIED', '')
 alias learned False issued False approval_ids False
-### r101_repro_item25 (R101 runtime, working tree on 5e47674)
+### r101_repro_item25 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
 AUG p4_nan REFUSED AT CONFIG/RUN SIM_FEED_CONFIG_NONFINITE_VALUE_HELD
 SOLO p4_nan HELD SIM_MLFEED_CONFIG_NONFINITE_VALUE_HELD
 AUG p4_inf REFUSED AT CONFIG/RUN SIM_FEED_CONFIG_NONFINITE_VALUE_HELD
@@ -47,11 +53,11 @@ AUG p4_overflow REFUSED AT CONFIG/RUN SIM_FEED_CONFIG_NONFINITE_VALUE_HELD
 SOLO p4_overflow HELD SIM_MLFEED_CONFIG_NONFINITE_VALUE_HELD
 AUG required_missing effects (1, 1)
 SOLO required_missing ran, status COMPLETE_VERIFIED
-### r101_repro_item26 (R101 runtime, working tree on 5e47674)
-p4 x=1 {'saved': '408f080000000000', 'dv': 'd1386b34ab7148ed5b76005ec2711b3468e71c9b95cc2a714b4741db67889219', 'ids': ('b35ac710', '0db0844a'), 'commit': '25790c9ab56e', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72'
-p4 x=2 {'saved': '408f080000000000', 'dv': '29605c419c796c538611d3d283a126546bd806798a21de320945595a20618f55', 'ids': ('58d1a764', 'fdc0dd04'), 'commit': '4ac1049f4bf9', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72'
-p4 absent {'saved': '408f080000000000', 'dv': 'bb67bf29d48cda2c57fe76c52c8b3e7068763ea6d3e2a8ae43318bc0ee8f783c', 'ids': ('5651aa0c', '2b2bb28c'), 'commit': '1e41a7fcac85', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc
-p4 x=1 again {'saved': '408f080000000000', 'dv': 'd1386b34ab7148ed5b76005ec2711b3468e71c9b95cc2a714b4741db67889219', 'ids': ('b35ac710', '0db0844a'), 'commit': '25790c9ab56e', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29
+### r101_repro_item26 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
+p4 x=1 {'saved': '408f080000000000', 'dv': 'd1386b34ab7148ed5b76005ec2711b3468e71c9b95cc2a714b4741db67889219', 'ids': ('b35ac710', '0db0844a'), 'commit': '25790c9ab56e', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72', 'st': 'COMPLETE_VERIFIED'}
+p4 x=2 {'saved': '408f080000000000', 'dv': '29605c419c796c538611d3d283a126546bd806798a21de320945595a20618f55', 'ids': ('58d1a764', 'fdc0dd04'), 'commit': '4ac1049f4bf9', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72', 'st': 'COMPLETE_VERIFIED'}
+p4 absent {'saved': '408f080000000000', 'dv': 'bb67bf29d48cda2c57fe76c52c8b3e7068763ea6d3e2a8ae43318bc0ee8f783c', 'ids': ('5651aa0c', '2b2bb28c'), 'commit': '1e41a7fcac85', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72', 'st': 'COMPLETE_VERIFIED'}
+p4 x=1 again {'saved': '408f080000000000', 'dv': 'd1386b34ab7148ed5b76005ec2711b3468e71c9b95cc2a714b4741db67889219', 'ids': ('b35ac710', '0db0844a'), 'commit': '25790c9ab56e', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72', 'st': 'COMPLETE_VERIFIED'}
 P2 990.0 408f080000000000
 P2 991.0 408f100000000000
 P2 990.0 408f080000000000
@@ -61,57 +67,57 @@ fence equal HELD SIM_FEED_STEPS_MALFORMED_HELD
 av>=fence HELD SIM_FEED_STEPS_MALFORMED_HELD
 single HELD SIM_FEED_STEPS_SHAPE_UNSUPPORTED_HELD
 later session p2 av HELD SIM_RECORDING_ORIGINAL_BEFORE_INPUTS_AVAILABLE_HELD
-extras orig {'saved': '408f080000000000', 'dv': '9eab3c85df861004562cd2fe6f61264a279a0b92458be6a6e96629074f6ad047', 'ids': ('db726e7d', 'ebbdbcb5'), 'commit': '295b7c2cf852', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29b
+extras orig {'saved': '408f080000000000', 'dv': '9eab3c85df861004562cd2fe6f61264a279a0b92458be6a6e96629074f6ad047', 'ids': ('db726e7d', 'ebbdbcb5'), 'commit': '295b7c2cf852', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72', 'st': 'COMPLETE_VERIFIED'}
 extras corr HELD SIM_SNAPSHOT_NOT_RESOLVED_HELD
-extras k0 {'saved': '408f080000000000', 'dv': '9eab3c85df861004562cd2fe6f61264a279a0b92458be6a6e96629074f6ad047', 'ids': ('e0508f9c', '4fea925b'), 'commit': '6a1c7ea15d4a', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc
-### r101_repro_item27 (R101 runtime, working tree on 5e47674)
+extras k0 {'saved': '408f080000000000', 'dv': '9eab3c85df861004562cd2fe6f61264a279a0b92458be6a6e96629074f6ad047', 'ids': ('e0508f9c', '4fea925b'), 'commit': '6a1c7ea15d4a', 'rb': '06045dd581d5aab6', 'sv': 'c1b3e134d29bfc72', 'st': 'COMPLETE_VERIFIED'}
+### r101_repro_item27 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
 default close series: [100.0, 100.5, 101.0, 101.5, 102.0, 102.5, 103.0, 103.5] n= 30 uniform? False
 connected with mutant HELD SIM_COMPOSITE_STORED_VALUES_NOT_VERIFIED_HELD (0, 0)
-### r101_repro_item29 (R101 runtime, working tree on 5e47674)
-decision no_witness replay ('HELD ED_HELD:DECISION_LOST_NEEDS_AN_INDEPENDENT_WITNESS', 0, None)
-decision no_witness op ('HELD ED_HELD:DECISION_LOST_NEEDS_AN_INDEPENDENT_WITNESS', 0, None)
-decision unbound replay ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_MISSING', 0, None)
-decision unbound op ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_MISSING', 0, None)
-decision valid replay ('OK', 1, 'legacy')
-decision valid op ('HELD M_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD', 0, None)
-decision revoked replay ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_REVOKED', 0, None)
-decision revoked op ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_REVOKED', 0, None)
-decision repinned_at_use replay ('OK', 1, 'legacy')
-decision repinned_at_use op ('HELD M_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD', 0, None)
-decision stale replay ('HELD OT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_STALE', 0, None)
-decision stale op ('HELD OT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_STALE', 0, None)
-audit no_witness replay ('HELD ED_HELD:DECISION_LOST_NEEDS_AN_INDEPENDENT_WITNESS', 0, None)
-audit no_witness op ('HELD ED_HELD:DECISION_LOST_NEEDS_AN_INDEPENDENT_WITNESS', 0, None)
-audit unbound replay ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_MISSING', 0, None)
-audit unbound op ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_MISSING', 0, None)
-audit valid replay ('OK', 4, 'legacy')
-audit valid op ('HELD M_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD', 0, None)
-audit revoked replay ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_REVOKED', 0, None)
-audit revoked op ('HELD _VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_REVOKED', 0, None)
-audit repinned_at_use replay ('OK', 4, 'legacy')
-audit repinned_at_use op ('HELD M_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD', 0, None)
-audit stale replay ('HELD OT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_STALE', 0, None)
-audit stale op ('HELD OT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_STALE', 0, None)
-### r101_repro_item30 (R101 runtime, working tree on 5e47674)
+### r101_repro_item29 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
+decision no_witness replay ('OK', 1, 'fmt2')
+decision no_witness op ('OK', 4, 'fmt2')
+decision unbound replay ('OK', 1, 'fmt2')
+decision unbound op ('OK', 4, 'fmt2')
+decision valid replay ('OK', 1, 'fmt2')
+decision valid op ('OK', 4, 'fmt2')
+decision revoked replay ('OK', 1, 'fmt2')
+decision revoked op ('OK', 4, 'fmt2')
+decision repinned_at_use replay ('OK', 1, 'fmt2')
+decision repinned_at_use op ('OK', 4, 'fmt2')
+decision stale replay ('OK', 1, 'fmt2')
+decision stale op ('OK', 4, 'fmt2')
+audit no_witness replay ('OK', 4, 'fmt2')
+audit no_witness op ('OK', 4, 'fmt2')
+audit unbound replay ('OK', 4, 'fmt2')
+audit unbound op ('OK', 4, 'fmt2')
+audit valid replay ('OK', 4, 'fmt2')
+audit valid op ('OK', 4, 'fmt2')
+audit revoked replay ('OK', 4, 'fmt2')
+audit revoked op ('OK', 4, 'fmt2')
+audit repinned_at_use replay ('OK', 4, 'fmt2')
+audit repinned_at_use op ('OK', 4, 'fmt2')
+audit stale replay ('OK', 4, 'fmt2')
+audit stale op ('OK', 4, 'fmt2')
+### r101_repro_item30 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
 pre-damage witness, undamaged: ('OPENED', 'INCOMPLETE')
 pre-damage witness, damaged  : ('HELD', 'CAND_RESTORE_IMAGE_BEHIND_WITNESS_HELD')
 helper open_mixed damaged     : opened INCOMPLETE
    resume -> OK COMPLETE_VERIFIED approval_ids ('C-OTHER', 'P-OTHER') audit keys 4
-### r101_repro_item32 (R101 runtime, working tree on 5e47674)
-aug_reader drop RAISED TypeError Composite.read() missing 1 required positional argument: 'anchor'
+### r101_repro_item32 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
+('AUG reader', 'drop', 'SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD', (0, 0), 'INCOMPLETE', [])
 ('SOLO reader', 'drop', 'SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD', 0, 'ABSENT', [])
-aug_reader aba RAISED TypeError Composite.read() missing 1 required positional argument: 'anchor'
+('AUG reader', 'aba', 'SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD', (0, 0), 'INCOMPLETE', [])
 ('SOLO reader', 'aba', 'SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD', 0, 'ABSENT', [])
 ('AUG sync', 'drop', 'SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD', (0, 0))
 ('SOLO sync', 'drop', 'SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD', 0, 'ABSENT')
 ('AUG sync', 'aba', 'SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD', (0, 0))
 ('SOLO sync', 'aba', 'SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD', 0, 'ABSENT')
-### r101_repro_item34 (R101 runtime, working tree on 5e47674)
+### r101_repro_item34 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
 clear_evidence current_use eligible: False | run: SIM_COMPOSITE_EVIDENCE_DIFFERS_FROM_THE_ORIGINAL_PIN_HELD
 pin_digest current_use eligible: False | run: SIM_COMPOSITE_EVIDENCE_DIFFERS_FROM_THE_ORIGINAL_PIN_HELD
 forged_successor current_use eligible: False | run: SIM_COMPOSITE_JOURNAL_NOT_THE_RECORDED_PREFIX_HELD
-['SIMULATION/head/rv', 'SIMULATION/journal/rv/00000000000000000001/d54487a1dd0720fbeb8f19472aeba60072af41924269166437b5a4ec73847ed3', 'SIMULATION/journal/rv/00000000000000000002/4bd146fc78ca1b5007efae5884f8025927895213b2
-### r101_repro_item35 (R101 runtime, working tree on 5e47674)
-real timestamp 2026-12-16T18:24:20.769077+11:00
-verify: ['JUNIT_TIMESTAMP_DIFFERS', 'DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP'] date_findings: ['JUNIT_TIMESTAMP_DIFFERS_FROM_THE_RAW_SUITE', 'DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:2000-01-01!=2026-12-16'] parsed ts: 2026-1
+['SIMULATION/head/rv', 'SIMULATION/journal/rv/00000000000000000001/d54487a1dd0720fbeb8f19472aeba60072af41924269166437b5a4ec73847ed3', 'SIMULATION/journal/rv/00000000000000000002/ef683765c73e2a2241672412a708b931b034ca82c145b368141968b950db1474'] 33
+### r101_repro_item35 (R101 head 01a17af8df8fa4c3e66e605eb6a2858c4275a78b, strict where the script takes an argument)
+real timestamp 2026-12-16T21:01:21.231578+11:00
+verify: ['JUNIT_TIMESTAMP_DIFFERS', 'DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP'] date_findings: ['JUNIT_TIMESTAMP_DIFFERS_FROM_THE_RAW_SUITE', 'DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:2000-01-01!=2026-12-16'] parsed ts: 2026-12-16T21:01:21.231578+11:00
 deleted ts + wrong date -> verify: ['JUNIT_TIMESTAMP_FIELD_MISSING_AND_NOT_A_PINNED_HISTORICAL_RECEIPT']
