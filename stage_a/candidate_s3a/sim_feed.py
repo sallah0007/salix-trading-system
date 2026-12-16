@@ -119,6 +119,37 @@ def _fixtures(learned=None):
 
 class Feed:
     """the seven-role world; `new()` builds from scratch, `compose()` rebuilds over detached image copies"""
+    connected = False      # R104: a CONNECTED world was created strict (`new_connected`) or reopened through `compose_connected` with the independent expectation; legacy worlds stay readable but are never current-eligible
+    strict_basis = "LEGACY_ABSENT"
+    def __setattr__(self, name, value):
+        if name == "connected" and self.__dict__.get("connected") and value is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_MODE_IS_LOCKED_HELD")      # not toggled after opening
+        object.__setattr__(self, name, value)
+    @classmethod
+    def new_connected(cls, steps=STEPS, config=None):
+        """R104: the NORMAL connected creation: the strict recovery mode is part of the plan from the first write (a config that says otherwise is held, never overridden silently)"""
+        cfg = dict(config or {})
+        if "strict_loss" in cfg and cfg["strict_loss"] is not True: raise Refusal("config", code="SIM_FEED_CONNECTED_CONFIG_CONTRADICTS_STRICT_HELD")
+        cfg["strict_loss"] = True; f = cls.new(steps, cfg); f.strict_basis = "CREATED_STRICT"; f.connected = True; return f
+    @classmethod
+    def compose_connected(cls, images, anchors=None, *, historical=None, witness_source=None, expect_strict_loss=None):
+        """R104: the NORMAL connected reopen: the independent expectation is REQUIRED (omitted or False is held, never defaulted), the plan must say strict, and the pre-damage witness is verified NOW; a legacy plan stays readable through `compose` and is labelled LEGACY_ABSENT there"""
+        if expect_strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_NEEDS_THE_INDEPENDENT_STRICT_EXPECTATION_HELD")
+        f = cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True)
+        if f.strict_basis != "EXPECTED_INDEPENDENT" or f.rec.strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_STRICT_BASIS_NOT_INDEPENDENT_HELD")
+        f.connected = True; return f
+    def current_recovery(self):
+        """R104: 'ELIGIBLE' only for a connected world on an independent strict basis whose witness (when reopened) is verified NOW; 'LEGACY_ABSENT' for an unconnected world (never an approval); otherwise 'HELD:<why>'"""
+        if not self.connected: return "LEGACY_ABSENT"
+        rec = getattr(self, "rec", None)
+        if self.strict_basis not in ("CREATED_STRICT", "EXPECTED_INDEPENDENT") or getattr(rec, "strict_loss", None) is not True: return "HELD:STRICT_BASIS_NOT_INDEPENDENT"
+        if self.strict_basis == "EXPECTED_INDEPENDENT":
+            w, src = getattr(rec, "historical", None), getattr(rec, "witness_source", None)
+            try: bad = "WITNESS_UNBOUND" if w is None or src is None else (w.problems() or src.verify(w))
+            except Exception as e: bad = "WITNESS_" + type(e).__name__
+            if bad: return "HELD:" + str(bad)
+        return "ELIGIBLE"
+    def _require_recovery(self):
+        if self.connected and self.current_recovery() != "ELIGIBLE": raise Refusal(self.op, code="SIM_FEED_CONNECTED_RECOVERY_NOT_CURRENT_HELD:" + self.current_recovery())
     def __init__(self, steps=STEPS, config=None): self.w = None; self.r = None; self.cuts = []; self.steps = check_steps(steps); self.values = []; self.cfg = types.MappingProxyType(check_cfg(config)); self.op, self.ret = self.cfg["op"], self.cfg["ret"]; self.plan_key = "sim-feed/plan/" + self.op
     def stores(self):
         w = self.w
@@ -377,7 +408,7 @@ class Feed:
         f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; _check_strict(f, expect_strict_loss, historical, witness_source); return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
-        AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
+        self._require_recovery(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
         w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0)
         if plan is None: raise Refusal(self.op, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
         pre = self.read()

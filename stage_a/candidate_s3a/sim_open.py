@@ -55,3 +55,11 @@ def open_fresh(images, *, roles, empty_proof, expect_namespace, compose, readers
     if expected_roles is None: raise Refusal("roles", code="CAND_OPEN_ROLE_SET_NOT_SUPPLIED_HELD")
     cut = R.require_fresh(R.restore(images, bootstrap=True, roles=roles, empty_proof=empty_proof, expect_namespace=expect_namespace))
     return _open(cut, compose, readers_of, expected_roles)
+
+def open_connected(images, witness, *, trusted_hash, latest_hash, expect_namespace, compose, readers_of, expected_roles=None, expect_strict_loss=None):
+    """R104: the NORMAL connected reopen. The independent strict expectation is REQUIRED (exactly True; omitted, False or malformed is held and nothing is opened), the opened world must be a CONNECTED world on an independent strict basis (a legacy compose callable is held), and its recovery state must be current NOW."""
+    if expect_strict_loss is not True: raise Refusal("connected", code="CAND_OPEN_CONNECTED_NEEDS_THE_INDEPENDENT_STRICT_EXPECTATION_HELD")
+    ow = open_replay(images, witness, trusted_hash=trusted_hash, latest_hash=latest_hash, expect_namespace=expect_namespace, compose=compose, readers_of=readers_of, expected_roles=expected_roles, expect_strict_loss=True)
+    w = ow.world
+    if getattr(w, "connected", False) is not True or getattr(w, "strict_basis", None) != "EXPECTED_INDEPENDENT" or getattr(w, "current_recovery", lambda: "HELD")() != "ELIGIBLE": raise Refusal("connected", code="CAND_OPEN_CONNECTED_REQUIRES_THE_CONNECTED_COMPOSE_HELD")
+    return ow

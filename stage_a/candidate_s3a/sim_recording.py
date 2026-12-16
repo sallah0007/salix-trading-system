@@ -26,7 +26,7 @@ class HistoricalWitness:
     """R96/R97: INDEPENDENT provenance for output-key decisions written BEFORE the `fmt` marker existed (R93: no original content; R94: original content present, no marker). Supplied from OUTSIDE the image (never read from it).
     R97: the object is IMMUTABLE after construction (read-only properties; the content digest is fixed at construction and re-computed at every check, so a mutated private field is detected), the source id must be a non-empty exact `str`
     (None, "", False, 123 are malformed) and every entry must be (key under sim-recording/decision/, label in LABELS, 64 lower-hex sha256). A malformed witness never raises at construction; `problems()` names the first defect (fail closed at use)."""
-    LABELS = ("R93", "R94")
+    LABELS = ("R93", "R94", "CUR")      # R104: "CUR" = an independently captured CURRENT-format (fmt-bearing) decision: what a connected strict recorder may restore after a loss
     _HEX = re.compile(r"[0-9a-f]{64}")
     def __init__(self, source_id, entries):
         bad = None
@@ -53,12 +53,13 @@ class HistoricalWitness:
         return None
     def digest(self): return self._fixed
     @classmethod
-    def capture(cls, source_id, astore):
-        """a trusted capture of the CURRENT stored marker-less decisions (a test stands in for the external capture made when the image was written)"""
+    def capture(cls, source_id, astore, include_current=False):
+        """a trusted capture of the CURRENT stored marker-less decisions (a test stands in for the external capture made when the image was written). R104: `include_current=True` ALSO pins the current-format (`fmt`) decisions as "CUR" entries (the pre-damage witness of a normal connected world)"""
         out = {}
         for k in astore.list_prefix("sim-recording/decision/"):
-            raw = astore.get(k)[0]; d = json.loads(raw.decode("ascii") if isinstance(raw, bytes) else raw)
-            if "fmt" not in d: out[k] = ("R94" if "ct" in d else "R93", hashlib.sha256(raw if isinstance(raw, bytes) else raw.encode("ascii")).hexdigest())
+            raw = astore.get(k)[0]; d = json.loads(raw.decode("ascii") if isinstance(raw, bytes) else raw); h = hashlib.sha256(raw if isinstance(raw, bytes) else raw.encode("ascii")).hexdigest()
+            if "fmt" not in d: out[k] = ("R94" if "ct" in d else "R93", h)
+            elif include_current: out[k] = ("CUR", h)
         return cls(source_id, out)
 class WitnessSource:
     """R97 EXPLICIT OPT-IN SIMULATION of an external pinned-provenance source (NOT a real authority: no real historical provenance source is appointed; that stays with Sallah and the storage/publisher owner). It pins a witness's
@@ -390,13 +391,18 @@ class SimRecorder:
         bad = src.verify(w)
         if bad: held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_" + bad)
         e = dict(w.entries).get(self._okey(key))
-        if e is None or e[0] != "R94": held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_LOST_NOT_WITNESSED_WITH_ORIGINAL_CONTENT")
+        if e is None or e[0] not in ("R94", "CUR"): held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_LOST_NOT_WITNESSED_WITH_ORIGINAL_CONTENT")
         cd = self._adigest(content)
         if self._adigest(out[2]) != cd or self._strict(list(content)) != self._strict(json.loads(json.dumps(out[2], default=repr))): held("SIM_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD", ":content")
         for st in ("R", "K", "C", "X"):
-            raw = json.dumps({"op": opd, "cd": cd, "st": st, "ct": list(content)}, sort_keys=True).encode("ascii")
+            raw = json.dumps({"op": opd, "cd": cd, "st": st, "ct": list(content)}, sort_keys=True).encode("ascii") if e[0] == "R94" else self._orec(opd, cd, st, content)      # R104: a CUR entry is rebuilt in the CURRENT format
             if hashlib.sha256(raw).hexdigest() == e[1]: return raw
         held("SIM_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD", ":operation")
+    def _witnessed_total_loss(self, key):
+        """R104: True only when a VERIFIED, currently pinned independent witness has an entry for this decision key (the caller already saw the decision AND the output absent)"""
+        w, src = self.historical, self.witness_source
+        try: return type(w) is HistoricalWitness and not w.problems() and type(src) is WitnessSource and not src.verify(w) and self._okey(key) in dict(w.entries)
+        except Exception: return False
     def _historical_gate(self, key, content, excl, shared, opd):
         """R99 item 15 + R100 item 10 (SIM): a NEW effect never attaches to a decision that is not independently what it claims to be. R99 returned early for a missing, unreadable, non-object or `fmt`-carrying decision; R100 (reproduced on R99: tools/evidence/r100_repro_before.txt, 10a) found four malformed formats returning success with read_decision INCONSISTENT, a changed operation adding 3 audit keys over them, and a missing decision admitting a changed operation with 4 new keys.
         Before ANY reservation, claim or decision write (and AGAIN under the group reservation, before the first claim): (1) a MISSING decision keeps the R94 repair (disclosed residual); a missing decision with no durable output is a genuinely new key; (2) UNREADABLE, non-object, wrong-typed or wrong-state decision: SIM_RECORDING_DECISION_MALFORMED_HELD; (3) a `fmt` decision must be exactly the current format with an original-content list and a digest equal to the durable output's; (4) a MARKER-LESS decision must be VERIFIED by the independent witness at THIS use and accepts only its own operation and content. Unverified or different-operation: held, zero writes. No retention, deletion, rewrite or provenance is invented."""
@@ -408,6 +414,7 @@ class SimRecorder:
         except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
         if cur is None and out is not None and self.strict_loss:      # R101 item 29 (opt-in STRICT recovery): a decision LOST while its output survives is repaired ONLY as the exact operation an independent witness pinned before the loss
             self._loss_raw[key] = self._loss_gate(key, content, opd, out); return
+        if cur is None and out is None and self.strict_loss and self._witnessed_total_loss(key): held("SIM_RECORDING_STRICT_TOTAL_LOSS_OF_A_WITNESSED_DECISION_HELD", ":not a first use")      # R104: the independent pre-damage witness names this decision, so its absence WITH the output is a loss, never a first use
         if cur is None: return      # R100: a MISSING decision keeps the R94 repair (an exact retry re-creates it: R86 test_4 and R89 test_3 require it). A different operation with fresh ids over the same durable value is NOT distinguishable from a lost-everything exact retry: a DISCLOSED RESIDUAL (R100 closeout section 4), pinned by test_r100_decision_gate.test_3
         try: d = json.loads(cur[0].decode("ascii") if isinstance(cur[0], bytes) else cur[0])
         except Exception:
