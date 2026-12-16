@@ -175,7 +175,7 @@ class SimMlStandalone(PQ.ConnectedMixin):
         return {"status": "VERIFIED" if ok else "INCONSISTENT", "effects": 1 if ok else 0, "not_checked": ["current authority", "ancestry source"]}
     def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""
-        if self.connected and not (self.joint_strict is True and type(self.joint_expected) is dict and type(self.prereq) in PQ._BOUNDARIES): raise Refusal("connected", code="SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD")      # R104: inline (no call: the R103 trace is unchanged); refuses before anything else
+        if self.connected and not (self.joint_strict is True and type(self.joint_expected) in (dict, __import__("types").MappingProxyType) and type(self.prereq) in PQ._BOUNDARIES): raise Refusal("connected", code="SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD")      # R104: inline (no call: the R103 trace is unchanged); refuses before anything else
         with self._lock:
             AN.require_exclusion(ancestry, self.strict_integrated); fence0 = self._take_fence(ancestry)      # R99: the versioned token is taken BEFORE the first ancestry read of this call
             if self.strict_integrated and (ancestry is None or fence0 is None): raise Refusal("ancestry", code="SIM_MLSA_STRICT_REQUIRES_A_BOUND_FENCED_SOURCE_HELD")      # R100 item 14: see the composition; a strict standalone `lambda`/tuple used to write VERIFIED

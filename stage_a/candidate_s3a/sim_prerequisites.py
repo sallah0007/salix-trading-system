@@ -2,7 +2,7 @@
 WHY. R101 re-checked Health and the Feed prerequisite BEFORE the final reads and before the put, but a synchronous change made between that check and the REAL store insertion (a wrapper of `put_if_absent` that withdraws a prerequisite immediately before delegating, or a version that moves and returns) was not seen: the effect published and only a later current-use read said false. Another check outside the put is insufficient.
 WHAT. (1) `Boundary`: ONE in-process lock for the whole conditional publication, with separately injectable VERSIONED SIM inputs (`Versioned`): each has a name, an exact identity and scope, a monotone version and a value. Mutation takes the boundary lock, so a mutation from another thread cannot interleave with an insertion that holds it; a same-thread change before the insertion advances the version (an ABA - withdraw then restore the identical value - still moves it). (2) `install` puts a thin CONDITION LAYER on a store's `put_if_absent`: the condition runs INSIDE that call, immediately before the real insertion, whatever wrapper sits in front of it. (3) `Conditioned` is the context a consumer enters around its effect put to arm the layer for exactly that store and thread.
 LIMITS (named). In-process only: no cross-process exclusion and no durable-equivalent compare (that needs the storage/publisher owners). A store replaced by a wrapper that never delegates to the layer does not participate: the consumer detects that AFTER the put (typed hold, no success) because an in-process caller cannot prevent a foreign store from writing. The inputs are SIM inputs (HS_SYNTHETIC_INPUT), not governed Health, authority or approval sources."""
-import contextlib, threading
+import contextlib, threading, types
 from ..errors import Refusal
 from ..storage.object_store import InMemoryObjectStore as _Store
 from .sim_durable_store import DurableObjectStore as _Durable
@@ -103,7 +103,7 @@ JOINT_NAMES = ("APPROVAL", "AUTHORITY", "HEALTH", "PREREQUISITE")
 def joint_freeze(boundary, expected):
     """R103 (explicit strict JOINT mode): -> an immutable attempt token ((id of THIS boundary), the frozen expectation) or a typed hold. `expected` is supplied OUTSIDE the boundary by the caller (an independently held expectation of identity and scope per input): a boundary describing itself cannot establish anything. Missing, extra or duplicate names, non-str identities, a swapped object type or no expectation at all are holds."""
     if type(boundary) not in _BOUNDARIES: raise Refusal("joint", code="SIM_JOINT_BOUNDARY_ABSENT_OR_FOREIGN_HELD")
-    if type(expected) is not dict or set(expected) != set(JOINT_NAMES): raise Refusal("joint", code="SIM_JOINT_EXPECTATION_NOT_THE_EXACT_TYPED_SET_HELD")
+    if type(expected) not in (dict, types.MappingProxyType) or set(expected) != set(JOINT_NAMES): raise Refusal("joint", code="SIM_JOINT_EXPECTATION_NOT_THE_EXACT_TYPED_SET_HELD")      # R105: a connected object holds a read-only mapping
     for n, v in expected.items():
         if type(v) is not tuple or len(v) != 2 or type(v[0]) is not str or type(v[1]) is not str or not v[0] or not v[1]: raise Refusal(n, code="SIM_JOINT_EXPECTATION_MALFORMED_HELD")
     return (id(boundary), tuple((n, expected[n]) for n in JOINT_NAMES))
@@ -144,9 +144,12 @@ class ConnectedMixin:
     def _lock_connected(self):
         """switch THIS instance to a locked subclass (the lock is a class-level `__setattr__` of that subclass only: a legacy instance has no `__setattr__` hook, so legacy behaviour and the R103 call trace are byte-identical)"""
         base = type(self); sub = _LOCKED.get(base)
-        if sub is None: sub = _LOCKED[base] = type("Connected" + base.__name__, (base,), {"__setattr__": _locked_setattr, "__slots__": ()} if "__slots__" in base.__dict__ else {"__setattr__": _locked_setattr})
+        if sub is None: sub = _LOCKED[base] = type("Connected" + base.__name__, (base,), {"__setattr__": _locked_setattr, "__delattr__": _locked_delattr})
         self.__class__ = sub
 _LOCKED = {}
+def _locked_delattr(self, name):
+    if self.__dict__.get("connected") and name in ConnectedMixin._CONNECTED_LOCKED: raise Refusal(name, code="SIM_CONNECTED_JOINT_MODE_IS_LOCKED_HELD")      # R105: `del c.connected` re-exposed the class default (legacy) and let joint_strict / prereq be reset
+    object.__delattr__(self, name)
 def _locked_setattr(self, name, value):
     if self.__dict__.get("connected") and name in ConnectedMixin._CONNECTED_LOCKED and value is not self.__dict__.get(name): raise Refusal(name, code="SIM_CONNECTED_JOINT_MODE_IS_LOCKED_HELD")
     object.__setattr__(self, name, value)

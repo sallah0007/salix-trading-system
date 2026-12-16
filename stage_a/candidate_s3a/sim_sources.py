@@ -2,6 +2,7 @@
 WHY. R103's strict joint mode was reachable only when a caller set `joint_strict` and supplied `joint_expected`; omitting either silently left the object LEGACY_ABSENT and `current_eligible` accepted that as eligible (Manager R104 item 2).
 WHAT. `JointSources` is the SOURCE INTERFACE for the four independently expected identities (APPROVAL, AUTHORITY, HEALTH, PREREQUISITE: each (identity, scope)). `UnappointedSources` is the default and FAILS CLOSED (`SIM_JOINT_SOURCES_UNAPPOINTED_HELD`): no joint source is appointed anywhere in this repository. `SimFixtureSources` is an explicitly LABELLED independent SIM fixture for tests only (`SIM_FIXTURE_NOT_AN_APPOINTED_SOURCE`; an unlabelled one is refused). `connect(consume, sources, boundary)` is the ONE connected entry: it validates the expectation (typed, from the sources, never from the boundary), locks the strict joint mode on the object (`PQ.ConnectedMixin`) and, for a FW/ML object, requires its Feed to be a CONNECTED world with a current strict recovery basis.
 EXISTING SOURCES. The durable AUTHORITY (`DurableAuthority.effect_state`) and the Health decision are ALREADY re-read directly at every effect instant by the consume objects (R97-R101) and stay so; the joint inputs here are the ADDITIONAL versioned prerequisites. The SOURCES of APPROVAL and PREREQUISITE identities are UNAPPOINTED (governing reference: the Owner's appointment of joint-approval sources, owner Sallah with the storage/publisher owners; impact: the connected publication and current use stay HELD in production-like use; fixtures prove the mechanism only)."""
+import types
 from ..errors import Refusal
 from . import sim_prerequisites as PQ
 LABEL = "SIM_FIXTURE_NOT_AN_APPOINTED_SOURCE"
@@ -27,5 +28,5 @@ def connect(consume, sources, boundary):
     exp = expectation_of(sources); PQ.joint_freeze(boundary, exp)
     f = getattr(consume, "f", None)
     if f is not None and getattr(f, "current_recovery", lambda: "HELD")() != "ELIGIBLE": raise Refusal("feed", code="SIM_CONNECTED_NEEDS_A_CONNECTED_FEED_WITH_A_CURRENT_STRICT_BASIS_HELD")
-    consume.prereq = boundary; consume.joint_expected = exp; consume.joint_strict = True; consume.connected = True; consume._lock_connected()
+    consume.prereq = boundary; consume.joint_expected = types.MappingProxyType(dict(exp)); consume.joint_strict = True; consume.connected = True; consume._lock_connected()
     return consume

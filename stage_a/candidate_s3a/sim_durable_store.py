@@ -85,11 +85,19 @@ class DurableObjectStore:
         """READ-ONLY compatibility view ({key: (bytes, etag)}) for code and tests that inspect `_d`; it never writes"""
         with self._lock: return types.MappingProxyType({k: (bytes(d), e) for k, d, e in self._c.execute("SELECT key,data,etag FROM kv")})
     # ---- the shared versioned inputs (publishers AND revokers use the same write lock) ----
+    @staticmethod
+    def _typed(name, identity, scope, value, *, need_ident):
+        """R105 item 2: VALIDATE before any SQLite conversion. SQLite's TEXT affinity silently turns the integer 1 into '1' (and True into '1'), so an identity or scope of the wrong TYPE would equal the expected text '1'. Names, identities and scopes must be non-empty `str` exactly; a value must be exactly True, False or None"""
+        if type(name) is not str or not name: raise Refusal(str(name), code="SIM_DURABLE_INPUT_MALFORMED_HELD")
+        for x in (identity, scope):
+            if (x is None and need_ident) or (x is not None and (type(x) is not str or not x)): raise Refusal(name, code="SIM_DURABLE_INPUT_MALFORMED_HELD")
+        if value is not _UNSET and _val_to_db(value) is None: raise Refusal(name, code="SIM_DURABLE_INPUT_MALFORMED_HELD")
     def declare_input(self, name, identity, scope, value=True):
         """idempotent: an input that already exists is NEVER overwritten by a declaration (a second process must not reset a revocation)"""
-        if type(name) is not str or type(identity) is not str or type(scope) is not str or _val_to_db(value) is None: raise Refusal(name, code="SIM_DURABLE_INPUT_MALFORMED_HELD")
+        self._typed(name, identity, scope, value, need_ident=True)
         with self.transaction(): self._c.execute("INSERT OR IGNORE INTO inputs(name,identity,scope,version,value) VALUES(?,?,?,?,?)", (name, identity, scope, 1, _val_to_db(value)))
     def set_input(self, name, value=_UNSET, *, identity=None, scope=None):
+        self._typed(name, identity, scope, value, need_ident=False)      # before the transaction and before any conversion
         with self.transaction():
             r = self._c.execute("SELECT identity,scope,value FROM inputs WHERE name=?", (name,)).fetchone()
             if r is None: raise Refusal(name, code="SIM_DURABLE_INPUT_UNDECLARED_HELD")

@@ -168,7 +168,9 @@ class Composite:
         if prob or SV.digest(plan) != getattr(self, "_bound", None): raise Refusal("composite", code="SIM_COMPOSITE_BOUND_SNAPSHOT_CHANGED_BEFORE_THE_EFFECT_HELD:" + ",".join(prob)[:120])
     def run(self, **k):
         """the strict integrated augmented leg over the already-run Feed, then SEAL. A replay re-seals a verified successor of the IDENTICAL record or is held (never silently rebound)."""
-        self._world(); self._preflight(); cons = getattr(self.entry, "c", None); prev = getattr(cons, "_effect_binding", None)
+        self._world()
+        if getattr(self.c, "connected", False) and self.f.current_recovery() != "ELIGIBLE": _held("CONNECTED_RECOVERY_NOT_CURRENT", self.f.current_recovery()[:200])      # R105 item 2: no connected run starts on a recovery basis that is not current (revoked / unbound witness): nothing is written
+        self._preflight(); cons = getattr(self.entry, "c", None); prev = getattr(cons, "_effect_binding", None)
         if cons is not None: cons._effect_binding = self._binding_check      # R100: bound through each write
         try: z = self.entry.run(**k)
         finally:
@@ -176,7 +178,9 @@ class Composite:
         self.seal(); return z
     def _key(self, facts): return PFX + _d({"op": facts["fw_op"], "identity": facts["augmented_identity"]})
     def seal(self):
-        self._world(); facts = _facts(self.f, self.c, self.source)
+        self._world()
+        if getattr(self.c, "connected", False) and self.f.current_recovery() != "ELIGIBLE": _held("CONNECTED_RECOVERY_NOT_CURRENT", self.f.current_recovery()[:200])      # R105 item 2: the seal is an effect too: a witness revoked after the consume writes (after_consume / after_commit) seals nothing
+        facts = _facts(self.f, self.c, self.source)
         if facts["fw_status"] != "COMPLETE_VERIFIED" or facts["ml_local"] != "VERIFIED" or facts["effects"] != [1, 1] or not facts["strict"] or facts["ancestry"] is None: _held("NOT_SEALABLE", "fw=%s ml=%s effects=%s strict=%s" % (facts["fw_status"], facts["ml_local"], facts["effects"], facts["strict"]))
         if not _strict_entry_evidence(facts["ancestry"]): _held("NOT_SEALABLE", "no strict entry evidence: the run was not made by a strict integrated consume")
         jp = journal_problems(self.f.images())

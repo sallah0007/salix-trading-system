@@ -215,7 +215,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
         return z, calls
     def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None, ancestry=None):
         """fresh effect OR strict retry of the SAME frozen request. fresh: decision snapshot -> disposable staging of the REAL consume -> ONE adoption section (callbacks first, then SIM-owned rechecks, then the writes). A refusal anywhere leaves the durable state byte-identical. Historical, side-effect-free reading is `read()`/`observe()`, never this call"""
-        if self.connected and not (self.joint_strict is True and type(self.joint_expected) is dict and type(self.prereq) in PQ._BOUNDARIES): raise Refusal("connected", code="SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD")      # R104: inline (no call: the R103 trace is unchanged); refuses before anything else
+        if self.connected and not (self.joint_strict is True and type(self.joint_expected) in (dict, __import__("types").MappingProxyType) and type(self.prereq) in PQ._BOUNDARIES): raise Refusal("connected", code="SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD")      # R104: inline (no call: the R103 trace is unchanged); refuses before anything else
         if not callable(readback): raise Refusal("readback", code="SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD")
         if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
         if type(row_id) is not str or not row_id: raise Refusal("row_id", code="SIM_ML_CONSUME_ROW_ID_MALFORMED_HELD")
@@ -288,6 +288,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
             if jt is not None: PQ.joint_check(getattr(self, "prereq", None), jt, "SIM_ML_CONSUME")
             bind = getattr(self, "_effect_binding", None)
             if bind is not None: bind()
+            if self.connected and self.f.current_recovery() != "ELIGIBLE": raise Refusal(REQ_ML, code="SIM_ML_CONSUME_CONNECTED_RECOVERY_NOT_CURRENT_AT_THE_EFFECT_HELD:" + self.f.current_recovery()[:120])      # R105 item 2: the recovery basis is re-read at EVERY effect instant (inline: legacy traces unchanged)
             self._feed_prerequisite(); self._health_at_effect(); self._same_epoch(ev0, self._joint_now("ml_consume"))
             if getattr(self, "_anc", None) is not None and self._take_fence(self._anc) != getattr(self, "_anc_fence", None): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_FENCE_MOVED_AT_THE_INSERTION_HELD")
             if snap is not None: self.prereq.verify(snap, "SIM_ML_CONSUME_PREREQUISITE")
@@ -297,6 +298,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
         bind = getattr(self, "_effect_binding", None)
         if bind is not None: bind()      # R100 item 11: a bound validated snapshot (set by the composite for the duration of ONE run) is re-checked at this very effect instant
         self._feed_prerequisite(); self._health_at_effect()      # R101 items 21/22: the Feed prerequisite and the SAME Health decision, repeated at this effect instant
+        if self.connected and self.f.current_recovery() != "ELIGIBLE": raise Refusal(REQ_ML, code="SIM_ML_CONSUME_CONNECTED_RECOVERY_NOT_CURRENT_AT_THE_EFFECT_HELD:" + self.f.current_recovery()[:120])      # R105 item 2: the recovery basis is re-read at EVERY effect instant (inline: legacy traces unchanged)
         self._same_epoch(ev0, self._joint_now("ml_consume"))
         t0 = self._take_fence(getattr(self, "_anc", None)); self._final_read(readback, req); t1 = self._take_fence(getattr(self, "_anc", None))
         if t0 != getattr(self, "_anc_fence", None) or t1 != t0: raise Refusal(REQ_ML, code="SIM_ML_CONSUME_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
