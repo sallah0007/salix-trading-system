@@ -523,6 +523,13 @@ _r103(("B11", "B12", "B13", "B14", "B15", "B16", "B17", "B18", "D4", "TR-09", "T
 _r103(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "strict", "crash", "trace")
 _r103(("B11", "B12", "B13", "B14", "TR-09"), "numeric")
 _r103(("B21", "B23"), "journal")
+# R104 pointers (a row is pointed ONLY where the named R104 test file exercises that row's subject). B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED explicit gaps (R104 adds no test for them: no governed source is appointed).
+def _r104(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r104_%s.py" % f for f in files)
+_r104(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recovery")
+_r104(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "joint")
+_r104(("B11", "B12", "B13", "B14", "TR-09"), "positive")
+_r104(("B15", "B16", "B21", "B23"), "xproc")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
