@@ -40,6 +40,8 @@ NONE_, EXCL = ("ENUM", "REASON", "NONE"), ("ENUM", "REASON", "REQUIRED_DEPENDENC
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 
 class SimFwMlConsume:
+    joint_strict = False      # R103: explicit strict JOINT mode (the exact typed boundary set, expected identities supplied OUTSIDE it)
+    joint_expected = None
     prereq = None      # R102: an optional `sim_prerequisites.Boundary` of separately injectable versioned inputs, compared AT THE INSERTION
     """built from a Feed that RAN with `config={"fw_ml": <class>}`; every later step uses that Feed's own Gateway"""
     def __init__(self, feed, *, structural="pass"):
@@ -277,10 +279,18 @@ class SimFwMlConsume:
         try: st = self.f.read()["status"]
         except Exception as e: raise Refusal("feed", code="SIM_ML_CONSUME_FEED_PREREQUISITE_UNREADABLE_HELD") from e
         if st != "COMPLETE_VERIFIED": raise Refusal("feed", code="SIM_ML_CONSUME_FEED_PREREQUISITE_NOT_VERIFIED_HELD:" + str(st))
+    def joint_current(self):
+        """R103: the CURRENT joint approval in strict mode ('ELIGIBLE' or 'HELD:<why>'); LEGACY_ABSENT when the explicit strict mode is not selected (never confused with an approval)"""
+        if not self.joint_strict: return "LEGACY_ABSENT"
+        try: jt = PQ.joint_freeze(getattr(self, "prereq", None), self.joint_expected)
+        except Refusal as e: return "HELD:" + e.code
+        pb = PQ.joint_problems(self.prereq, jt); return "ELIGIBLE" if not pb else "HELD:" + ",".join(pb)
     def _insertion_cond(self, ev0):
         """R102: the condition evaluated INSIDE the store call at the real insertion: the bound snapshot, the Feed prerequisite, the SAME Health decision, the joint epoch, the ancestry fence token and (when injected) every versioned prerequisite against the snapshot taken here at the guard. No provider read and no callback: those stay at the guard"""
         snap = self.prereq.snapshot() if getattr(self, "prereq", None) is not None else None
+        jt = PQ.joint_freeze(getattr(self, "prereq", None), self.joint_expected) if self.joint_strict else None      # R103: frozen at the attempt (before desk), compared at every insertion
         def cond(key):
+            if jt is not None: PQ.joint_check(getattr(self, "prereq", None), jt, "SIM_ML_CONSUME")
             bind = getattr(self, "_effect_binding", None)
             if bind is not None: bind()
             self._feed_prerequisite(); self._health_at_effect(); self._same_epoch(ev0, self._joint_now("ml_consume"))

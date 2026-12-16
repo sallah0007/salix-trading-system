@@ -65,7 +65,8 @@ class StrictIntegrated:
         cur["health"] = c.health_current()      # R101 item 21: the SAME Health decision a run repeats at its effect instant; a committed record stays HISTORICAL success while its CURRENT eligibility turns false
         try: fst = c.f.read()["status"]; cur["feed_prerequisite"] = "ELIGIBLE" if fst == "COMPLETE_VERIFIED" else "HELD:FEED_" + str(fst)      # R101 item 22: a lost Feed prerequisite makes the CURRENT use ineligible (history keeps what it proves)
         except Exception as e: cur["feed_prerequisite"] = "UNKNOWN:" + type(e).__name__
+        if getattr(c, "joint_strict", False): cur["joint"] = c.joint_current()      # R103: in the explicit strict joint mode the CURRENT eligibility needs the exact joint approval now (history keeps what it proves)
         ev, problems = c.f.w.auth.effect_state(); a = (com or {}).get("authority")
         cur["authority"] = ("ELIGIBLE" if a and (ev.epoch, ev.digest) == (a[0], a[1]) else "MOVED_SINCE_THE_COMMIT") if not problems else problems[0]
         cur["eligible"] = all(v == "ELIGIBLE" for k, v in cur.items())
-        return {"label": LABEL, "qualified": False, "history": {"status": h["status"], "effects": h["effects"], "strict_request": req.get("provider_strict") is True, "ancestry_bound": "ancestry" in req}, "current": cur, "unresolved": list(UNRESOLVED)}
+        return {"label": LABEL, "qualified": False, "history": {"status": h["status"], "effects": h["effects"], "strict_request": req.get("provider_strict") is True, "ancestry_bound": "ancestry" in req}, "current": cur, "joint_mode": "STRICT" if getattr(c, "joint_strict", False) else "LEGACY_ABSENT", "unresolved": list(UNRESOLVED)}

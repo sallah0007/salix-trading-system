@@ -30,6 +30,8 @@ def _hook(n):
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 class SimMlStandalone:
+    joint_strict = False      # R103: explicit strict JOINT mode
+    joint_expected = None
     prereq = None      # R102: optional `sim_prerequisites.Boundary`
     def __init__(self, w, r, store, mlid, e):
         self.w, self.r, self.st, self.mlid, self.e = w, r, store, mlid, e; PQ.install(store); self._lock = threading.RLock(); self._writes = 0
@@ -118,6 +120,14 @@ class SimMlStandalone:
         w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"); w.decide(dsid, "ML", e); return w
     def _watch_probe(self):
         self._hw = self._probe_health(); return self._hw
+    def joint_current(self):
+        """R103: current joint approval in strict mode; LEGACY_ABSENT otherwise. `health_current` alone is Health only."""
+        if not self.joint_strict: return "LEGACY_ABSENT"
+        try: jt = PQ.joint_freeze(self.prereq, self.joint_expected)
+        except Refusal as e: return "HELD:" + e.code
+        pb = PQ.joint_problems(self.prereq, jt); return "ELIGIBLE" if not pb else "HELD:" + ",".join(pb)
+    def current_eligible(self):
+        h = self.health_current(); j = self.joint_current(); return (h == "ELIGIBLE" or h == "OK" or h is True) and j in ("ELIGIBLE", "LEGACY_ABSENT"), {"health": h, "joint": j}
     def health_current(self):
         try: hw = getattr(self, "_hw", None) or self._probe_health(); return hw.current()
         except Refusal as e: return "HELD:" + e.code
@@ -195,7 +205,9 @@ class SimMlStandalone:
                     raw = _dump(rec)
                     if not callable(getattr(self.st, "put_if_absent", None)): raise Refusal(key, code="SIM_MLSA_STORE_WITHOUT_CONDITIONAL_PUT_HELD")      # R101 item 32
                     snap = self.prereq.snapshot() if self.prereq is not None else None
-                    def cond(k):      # R102: evaluated INSIDE the store call at the real insertion, whatever wrapper sits in front of it
+                    jt = PQ.joint_freeze(self.prereq, self.joint_expected) if self.joint_strict else None      # R103
+                    def cond(k):
+                        if jt is not None: PQ.joint_check(self.prereq, jt, "SIM_MLSA")      # R102: evaluated INSIDE the store call at the real insertion, whatever wrapper sits in front of it
                         ev3 = self._gate()
                         if (ev3.epoch, ev3.digest) != (ev.epoch, ev.digest): raise Refusal(key, code="SIM_MLSA_AUTHORITY_MOVED_AT_THE_INSERTION_HELD")
                         if self._take_fence(ancestry) != fence0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_AT_THE_INSERTION_HELD")

@@ -24,6 +24,18 @@ def probe_for(manifest_bytes: bytes):
     p = parse(manifest_bytes)
     return make_probe(p["inputs"])
 
+_REC_STR = ("feature_key", "feature_version", "instrument", "timeframe", "object_key", "manifest_hash", "graph_hash", "program_hash", "materialization_hash")
+def record_shape_problems(record):
+    """R103: the exact field set and TYPES of a materialization record, checked BEFORE any indexing, split, concatenation, hashing or lookup (a malformed record from a producer is a typed FAIL, never an IndexError/AttributeError/TypeError that leaves a claim bound). The feature key must be exactly four non-empty segments."""
+    if type(record) is not dict: return ["record_not_a_dict"]
+    if set(record) != _REC_KEYS: return ["record_field_set"]
+    out = [k for k in _REC_STR if type(record[k]) is not str or not record[k]]
+    if type(record["byte_length"]) is not int or record["byte_length"] < 0: out.append("byte_length")
+    if not out:
+        parts = record["feature_key"].split("/")
+        if len(parts) != 4 or not all(parts): out.append("feature_key_shape")
+    return ["record_field_types:" + ",".join(out)] if out else []
+
 def verify_materialization(*, store_get, record: dict, declared: dict, expect_scope_key: str):
     """store_get(key)->bytes|None.  declared = hashes the producer (Composer) declared for the same attempt.
     expect_scope_key = 'INSTRUMENT/TIMEFRAME/FEATURE_ID/VERSION' the verifier was asked about."""
@@ -33,9 +45,13 @@ def verify_materialization(*, store_get, record: dict, declared: dict, expect_sc
         if not ok:
             reasons.append("%s%s" % (name, (":" + why) if why else ""))
         return ok
-    subject = {"expect_scope_key": expect_scope_key, "record_manifest_hash": str(record.get("manifest_hash"))}
+    subject = {"expect_scope_key": expect_scope_key, "record_manifest_hash": str(record.get("manifest_hash")) if type(record) is dict else "NOT_A_RECORD"}
 
     if not chk("record_field_set", isinstance(record, dict) and set(record) == _REC_KEYS):
+        return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
+    _shape = record_shape_problems(record)      # R103: types and shape BEFORE any use; recorded ONLY on failure (the PASS check profile is unchanged)
+    if _shape:
+        chk("record_field_types", False, _shape[0])
         return _issue_result(FAIL, SCOPE_MATERIALIZATION, subject, checks, reasons)
     chk("materialization_hash_recomputed", materialization_digest(record, enc_bytes) == record["materialization_hash"])      # a free-form hash label is never verified identity
     raw = store_get(record["object_key"])

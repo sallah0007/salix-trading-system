@@ -28,13 +28,13 @@ class Restore(unittest.TestCase):
         f, r, w, src, key = build(); before = f.images(); self.assertEqual(call(f), "OK"); b = raw(r, key); self.assertNotIn(b'"fmt"', b); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED")
     def test_2_a_false_result_that_stored_nothing_or_stored_empty_is_a_hold_not_a_success(self):
         for how in ("nothing", "empty"):
-            f, r, w, src, key = build(); real = r._astore.put_if_absent
+            f, r, w, src, key = build(); PQ.install(r._astore); real = r._astore.put_if_absent      # R103 (dated): the wrapper sits IN FRONT of the layer; a wrapper installed BEHIND it is refused earlier (test_10)
             def p(k, d, how=how, real=real):
                 if k == key:
                     if how == "empty": real(k, b"{}")
                     return False
                 return real(k, d)
-            r._astore.put_if_absent = p; self.assertEqual(call(f), "SIM_RECORDING_STRICT_RESTORE_PUT_NOT_APPLIED_HELD", how)
+            r._astore.put_if_absent = p; self.assertEqual(call(f), "SIM_RECORDING_STRICT_RESTORE_CONDITION_NOT_APPLIED_HELD" if how == "nothing" else "SIM_RECORDING_STRICT_RESTORE_PUT_NOT_APPLIED_HELD", how)      # R103 (dated): a wrapper that answers WITHOUT reaching the layer is now named as the condition not applied (still a hold, nothing written)
     def test_3_a_witness_revoked_just_before_the_put_is_held_by_the_insertion_condition_and_nothing_is_written(self):
         f, r, w, src, key = build(); PQ.install(r._astore); real = r._astore.put_if_absent
         def p(k, d):
@@ -51,11 +51,15 @@ class Restore(unittest.TestCase):
         try: self.assertEqual(call(f), "SIM_RECORDING_STRICT_RESTORE_STORE_CANNOT_CONDITION_HELD")
         finally: PQ.install = PQ_install
     def test_6_readback_that_differs_is_a_hold(self):
-        f, r, w, src, key = build(); real = r._astore.put_if_absent
+        f, r, w, src, key = build(); PQ.install(r._astore); real = r._astore.put_if_absent      # R103 (dated): in front of the layer
         def p(k, d):
             if k == key: real(k, b"{}"); return True
             return real(k, d)
         r._astore.put_if_absent = p; self.assertIn(call(f), ("SIM_RECORDING_STRICT_RESTORE_READBACK_DIFFERS_HELD", "SIM_RECORDING_STRICT_RESTORE_PUT_NOT_APPLIED_HELD"))
+class Behind(unittest.TestCase):
+    def test_10_R103_a_delegate_installed_behind_the_layer_is_refused_before_any_write(self):
+        f, r, w, src, key = build(); real = r._astore.put_if_absent; r._astore.put_if_absent = lambda k, d: real(k, d)      # installed BEFORE the layer: the layer's delegate is not the native insertion
+        self.assertEqual(call(f), "SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD"); self.assertIsNone(r._astore.get(key))
 class Modes(unittest.TestCase):
     def test_7_default_is_legacy_unqualified_and_the_feed_recorder_never_selects_strict(self):
         f, r, w, src, key = build(strict=False); self.assertFalse(r.strict_loss); self.assertFalse(W.F.Feed.compose(copy.deepcopy(W.IMG)).rec.strict_loss)

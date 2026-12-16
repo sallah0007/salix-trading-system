@@ -13,7 +13,7 @@ from ..composer.expression.artifacts import build_artifact
 from ..composer.expression.canonical_encoding import encode_manifest
 from ..identifiers import Scope, FeatureKey
 from .materialization.stateful_materializer import StatefulMaterializer
-from .verification.stateful_verifier import verify_materialization, probe_for
+from .verification.stateful_verifier import verify_materialization, probe_for, record_shape_problems
 from .verification.verification_result import PASS, FAIL, INSUFFICIENT_EVIDENCE, COMPOSED_VERIFIER_ID, split_levels
 from ..storage.authority_class import authority_class_of, SIMULATION, QUALIFIED
 from ..core.tracker_core import COMPOSED_RECOMPUTATION
@@ -58,6 +58,7 @@ def reverify_pinned(core, *, manifest, declared: dict, store, now: int, max_age:
     got = store.get(k); state = "PINNED_EXISTING"
     if got is None:
         rec = StatefulMaterializer(store).materialize(manifest, probe_for(encode_manifest(manifest)))
+        if record_shape_problems(rec): raise Refusal(k, code="PINNED_BUILD_RECORD_MALFORMED_HELD")      # R103: validated BEFORE it is pinned; a malformed producer record is never written as the pin
         store.put_if_absent(k, canonical_bytes(rec)); got = store.get(k); state = "PINNED_NEW"
         if got is None: raise Refusal(k, code="PINNED_EVIDENCE_NOT_READABLE")
     rec = strict_load(got[0]); rec = rec if isinstance(rec, dict) else {}          # R57 amendment 5: canonical writer bytes only; anything else is verified as found and fails
@@ -78,6 +79,7 @@ def reverify_manifest(core, *, manifest, declared: dict, store, now: int, max_ag
     if token is None: token = core.request_reverification(fk.key(), "SCHEDULED")          # R57 amendment 7: the durable evaluation token precedes every read; only the LATEST evaluation may promote
     raw = encode_manifest(manifest)
     rec = StatefulMaterializer(store).materialize(manifest, probe_for(raw))
+    if record_shape_problems(rec): raise Refusal(fk.key(), code="MATERIALIZATION_RECORD_MALFORMED_HELD")      # R103
     res = verify_materialization(store_get=lambda k: (lambda g: None if g is None else g[0])(store.get(k)), record=rec, declared=declared, expect_scope_key=fk.key())
     _record_prototype(core, res, fk.key(), manifest.feature_version, now, max_age, token, store, (rec or {}).get("materialization_hash"), l2_resolver)
     return res

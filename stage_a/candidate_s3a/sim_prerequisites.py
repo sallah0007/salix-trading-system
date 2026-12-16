@@ -4,6 +4,8 @@ WHAT. (1) `Boundary`: ONE in-process lock for the whole conditional publication,
 LIMITS (named). In-process only: no cross-process exclusion and no durable-equivalent compare (that needs the storage/publisher owners). A store replaced by a wrapper that never delegates to the layer does not participate: the consumer detects that AFTER the put (typed hold, no success) because an in-process caller cannot prevent a foreign store from writing. The inputs are SIM inputs (HS_SYNTHETIC_INPUT), not governed Health, authority or approval sources."""
 import contextlib, threading
 from ..errors import Refusal
+from ..storage.object_store import InMemoryObjectStore as _Store
+_NATIVE_PUT = _Store.put_if_absent      # R103: captured at IMPORT, before any later class-level replacement; the one trusted atomic SIM insertion
 _TL = threading.local()
 class Versioned:
     def __init__(self, boundary, name, identity, scope, value=True):
@@ -37,19 +39,48 @@ def install(store):
     """idempotent; -> True when the layer is in place (a store with no callable `put_if_absent` cannot participate -> False)"""
     cur = getattr(store, "put_if_absent", None)
     if not callable(cur): return False
-    if getattr(cur, "_r102_layer", False): return True
+    if getattr(cur, "_r102_layer", False) or getattr(store, "_r102_pq", None) is not None: return True      # R103: idempotent even when a wrapper was put IN FRONT of the layer after the first install
     orig = cur
+    native = type(store) is _Store and getattr(orig, "__func__", None) is _NATIVE_PUT and getattr(orig, "__self__", None) is store      # R103: the captured delegate IS the pristine in-memory insertion (a class-level replacement made before construction, an instance wrapper or a foreign store type is NOT)
     def put(key, data):
         arm = getattr(_TL, "arm", None)
         if arm is not None and arm[0] == id(store):
             _, cond, lock, flag = arm; flag["ran"] = True
+            if not native: raise Refusal(key, code="SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD")      # R103: an unsupported store is refused BEFORE the effect: a delegate behind the layer could change a prerequisite after the condition
             with (lock if lock is not None else contextlib.nullcontext()):
-                cond(key); return orig(key, data)
+                cond(key); return _NATIVE_PUT(store, key, data)      # R103: the condition and the real insertion are ONE step under the boundary lock; no foreign callback runs between the final comparison and the insertion
         return orig(key, data)
-    put._r102_layer = True; put._orig = orig; store.put_if_absent = put; return True
+    put._r102_layer = True; put._orig = orig; store.put_if_absent = put
+    try: store._r102_pq = native
+    except AttributeError: pass
+    return True
 @contextlib.contextmanager
 def conditioned(store, cond, lock=None):
     """arm the layer of `store` for this thread: `cond(key)` runs inside the store call immediately before the real insertion. Yields a dict whose `ran` is True when the layer evaluated the condition (False: the store did not participate)"""
     st = {"ran": False}; prev = getattr(_TL, "arm", None); _TL.arm = (id(store), cond, lock, st)
     try: yield st
     finally: _TL.arm = prev
+
+JOINT_NAMES = ("APPROVAL", "AUTHORITY", "HEALTH", "PREREQUISITE")
+def joint_freeze(boundary, expected):
+    """R103 (explicit strict JOINT mode): -> an immutable attempt token ((id of THIS boundary), the frozen expectation) or a typed hold. `expected` is supplied OUTSIDE the boundary by the caller (an independently held expectation of identity and scope per input): a boundary describing itself cannot establish anything. Missing, extra or duplicate names, non-str identities, a swapped object type or no expectation at all are holds."""
+    if type(boundary) is not Boundary: raise Refusal("joint", code="SIM_JOINT_BOUNDARY_ABSENT_OR_FOREIGN_HELD")
+    if type(expected) is not dict or set(expected) != set(JOINT_NAMES): raise Refusal("joint", code="SIM_JOINT_EXPECTATION_NOT_THE_EXACT_TYPED_SET_HELD")
+    for n, v in expected.items():
+        if type(v) is not tuple or len(v) != 2 or type(v[0]) is not str or type(v[1]) is not str or not v[0] or not v[1]: raise Refusal(n, code="SIM_JOINT_EXPECTATION_MALFORMED_HELD")
+    return (id(boundary), tuple((n, expected[n]) for n in JOINT_NAMES))
+def joint_problems(boundary, token):
+    """-> [] or the reasons the CURRENT state is not the exact joint approval: the same boundary object, exactly the four typed inputs, each value the boolean True (not 1, not None), each identity and scope equal to the independently expected one"""
+    if type(boundary) is not Boundary or id(boundary) != token[0]: return ["BOUNDARY_SWAPPED"]
+    with boundary.lock:
+        names = set(boundary._in)
+        if names != set(JOINT_NAMES): return ["INPUT_SET_NOT_EXACT:" + ",".join(sorted(names ^ set(JOINT_NAMES)))]
+        out = []
+        for n, (i, sc) in token[1]:
+            _, i2, sc2, ver, val = boundary._in[n].snapshot()
+            if val is not True: out.append(n + ":NOT_AFFIRMATIVE_TRUE")
+            if (i2, sc2) != (i, sc): out.append(n + ":IDENTITY_OR_SCOPE_NOT_THE_EXPECTED")
+        return out
+def joint_check(boundary, token, prefix):
+    pb = joint_problems(boundary, token)
+    if pb: raise Refusal("joint", code=prefix + "_JOINT_" + pb[0].replace(":", "_") + "_HELD")

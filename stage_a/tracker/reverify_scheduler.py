@@ -35,6 +35,7 @@ def _one(core, bindings, subject, trigger, now, max_age):
             res, st = reverify_accepted(core, journal=b.journal, store=b.store, feature_key=b.feature_key, now=now, max_age=max_age, token=token, l2_resolver=b.l2_resolver)
             return PassItem(subject, trigger, _outcome(core, subject, token), res.status, st)
         except Refusal as e: return PassItem(subject, trigger, "REFUSED", getattr(e, "code", "") or str(e))
+        except Exception as e: return PassItem(subject, trigger, "REFUSED", "PASS_ITEM_FAILED_CLOSED:" + type(e).__name__)      # R103
     manifest, declared, store, *rest = b; l2_resolver = rest[0] if len(rest) == 1 else None          # R57 amendment 10: an OPTIONAL 4th member is the applicability resolver for a re-resolved not-required scope (any other arity carries none: held)
     if FeatureKey(Scope(manifest.instrument, manifest.timeframe), manifest.feature_id, manifest.feature_version).key() != subject: return PassItem(subject, trigger, "KEY_MISMATCH")
     try:
@@ -42,6 +43,7 @@ def _one(core, bindings, subject, trigger, now, max_age):
         res, pin = reverify_pinned(core, manifest=manifest, declared=declared, store=store, now=now, max_age=max_age, token=token, l2_resolver=l2_resolver)      # verifies the EXISTING pinned record; builds+pins once only if none exists
         return PassItem(subject, trigger, _outcome(core, subject, token), res.status, pin)
     except Refusal as e: return PassItem(subject, trigger, "REFUSED", getattr(e, "code", "") or str(e))
+    except Exception as e: return PassItem(subject, trigger, "REFUSED", "PASS_ITEM_FAILED_CLOSED:" + type(e).__name__)      # R103: an unexpected failure of ONE item (a malformed record from a producer) is a typed per-item refusal; it never aborts the pass or poisons the other items
 
 SLOT_NAMES = ("max_age", "max_items", "max_cost")
 def check_slots(slots: dict) -> dict:
