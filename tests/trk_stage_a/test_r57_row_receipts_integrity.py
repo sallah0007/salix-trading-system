@@ -67,7 +67,7 @@ class Controls(unittest.TestCase):
         git(d, "add", "-A"); git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c1"); return git(d, "rev-parse", "HEAD")
     def _built(self, cases, skipped=0, tests=None, test_a="def test_a(): pass\n", pytest_version="9.1.1"):
         head = self._repo(test_a); xml = self._w(suite(cases, skipped=skipped, tests=tests)); ids = ["tests/x/test_a.py::" + __import__("re").search(r' name="([^"]+)"', c).group(1) for c in cases]
-        col = self.d / "c.txt"; col.write_text(collect_txt(ids)); rc = RR.build(xml, col, head, "r.xml", self.d, pytest_version=pytest_version); return head, xml, col, rc
+        col = self.d / "c.txt"; col.write_text(collect_txt(ids)); rc = RR.build(xml, col, head, "r.xml", self.d, date="2026-12-14", pytest_version=pytest_version); return head, xml, col, rc      # R100: these synthetic suites carry no timestamp, so the date is explicit (build fails closed without one; test_r100_receipts covers the derived date)
     def test_build_ties_identities_blobs_command_and_commit_and_verify_reproduces_it(self):
         head, xml, col, rc = self._built([case("tests.x.test_a", "t1"), case("tests.x.test_a", "t2", "skip")], skipped=1)
         self.assertEqual((rc["unlisted_passed_subtests"], rc["totals"], rc["argv"][:4], rc["junit_path"]), (0, {"passed": 1, "skipped": 1, "failed": 0}, ["python", "-B", "-m", "pytest"], "r.xml")); self.assertEqual(rc["command"], " ".join(rc["argv"]))

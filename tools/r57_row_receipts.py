@@ -108,9 +108,13 @@ def date_findings(rc, xml_path):
     return out
 def build(xml_path, collect_path, head, junit_rel, root=ROOT, date=None, pytest_version=None):
     root = pathlib.Path(root); collected = parse_collected(collect_path); files = load(xml_path, root, collected); raw = pathlib.Path(xml_path).read_bytes()
-    jts, jlocal, jutc = junit_timestamp(xml_path)      # R100 item 16: the date is DERIVED from the raw suite (the R99 default `2026-12-14` was never the execution date); an explicit date must agree with it
-    if date is None: date = jlocal
-    elif date not in (jlocal, jutc): raise Invalid("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:%s!=%s" % (date, jlocal))
+    try: jts, jlocal, jutc = junit_timestamp(xml_path)      # R100 item 16: the date is DERIVED from the raw suite (the R99 default `2026-12-14` was never the execution date); an explicit date must agree with it
+    except Invalid as e:
+        if date is None or str(e) != "JUNIT_TIMESTAMP_ABSENT": raise      # no timestamp and no explicit date: fail closed. A suite WITHOUT a timestamp (a synthetic control fixture) takes only an EXPLICIT date, and the receipt then carries no `junit_timestamp` (an unbound, historical-style receipt: `date_findings` names it)
+        jts = None
+    else:
+        if date is None: date = jlocal
+        elif date not in (jlocal, jutc): raise Invalid("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:%s!=%s" % (date, jlocal))
     if pytest_version is None:
         try: import pytest; pytest_version = pytest.__version__
         except Exception: pytest_version = "unknown"
@@ -119,7 +123,7 @@ def build(xml_path, collect_path, head, junit_rel, root=ROOT, date=None, pytest_
     for f, v in sorted(files.items()):
         ids = sorted(v["ids"]); out[f] = {"passed": v["passed"], "skipped": v["skipped"], "failed": v["failed"], "skipped_ids": sorted(v["skipped_ids"]), "ids_sha256": hashlib.sha256("\n".join(ids).encode()).hexdigest(), "blob": _git_blob(root, head, f)}
     argv = expected_argv(list(out), junit_rel)
-    return {"runtime_head": head, "date": date, "junit_timestamp": jts, "argv": argv, "command": " ".join(argv), "collect_argv": expected_collect_argv(list(out)), "junit_path": junit_rel, "python": platform.python_version(), "pytest": pytest_version, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
+    return {"runtime_head": head, "date": date, **({"junit_timestamp": jts} if jts is not None else {}), "argv": argv, "command": " ".join(argv), "collect_argv": expected_collect_argv(list(out)), "junit_path": junit_rel, "python": platform.python_version(), "pytest": pytest_version, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
             "collect_sha256": hashlib.sha256(pathlib.Path(collect_path).read_bytes()).hexdigest(), "collected": len(collected), "code_digest": code_digest_at(head, root),
             "totals": {k: sum(v[k] for v in out.values()) for k in ("passed", "skipped", "failed")}, "unlisted_passed_subtests": files.unlisted_subtests, "unlisted_passed_subtests_status": "REPORTED_BY_SUITE_TOTAL_NOT_ATTRIBUTABLE_TO_A_FILE_AND_NOT_COUNTED_IN_TOTALS", "files": out}
 def _git_blob(root, head, f): return _git(root, "rev-parse", "%s:%s" % (head, f)).decode().strip()
