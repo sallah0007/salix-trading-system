@@ -122,3 +122,13 @@ def joint_problems(boundary, token):
 def joint_check(boundary, token, prefix):
     pb = joint_problems(boundary, token)
     if pb: raise Refusal("joint", code=prefix + "_JOINT_" + pb[0].replace(":", "_") + "_HELD")
+
+class ConnectedMixin:
+    """R104: the CONNECTED mode of a consume object (`sim_sources.connect`). Once connected, the strict joint mode, its independently supplied expectation, the boundary and the mode itself cannot be switched off, replaced or omitted by a caller (a held result can never be made eligible by a switch); a connected object whose joint configuration is incomplete refuses BEFORE any write; and the CURRENT eligibility never accepts LEGACY_ABSENT."""
+    connected = False
+    _CONNECTED_LOCKED = ("joint_strict", "joint_expected", "prereq", "connected")
+    def __setattr__(self, name, value):
+        if self.__dict__.get("connected") and name in self._CONNECTED_LOCKED and value is not self.__dict__.get(name): raise Refusal(name, code="SIM_CONNECTED_JOINT_MODE_IS_LOCKED_HELD")
+        object.__setattr__(self, name, value)
+    def _connected_ready(self):
+        if self.connected and not (self.joint_strict is True and type(self.joint_expected) is dict and type(self.prereq) in _BOUNDARIES): raise Refusal("connected", code="SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD")

@@ -118,3 +118,29 @@ def check(mf, series, paths=PATHS):
     var = _varied_challenge(mf, list(series))      # R101 item 27: the SAME four producers over an UNEVEN, independently generated input; a uniform supplied series cannot tell a rolling window from "the current value"
     if var["status"] == NO_ORACLE: return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "prefix_varied": _varied_prefix(series, k), "why": "R101 item 27 / R103: the independent uneven challenge could not run (%s); a uniform or merely varied supplied series (its ACCEPTED prefix rows 0..%d only; the rejected suffix is never counted) does not stand in for it: no window or lag operator is discriminated, so no numeric credit" % (var["why"], k - 1)}
     return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) and var["status"] != MISMATCH and st["status"] == VERIFIED else MISMATCH, "state": st["status"], "state_why": st["why"], "varied": var["status"], "varied_why": var["why"], "varied_prefix": var.get("prefix", 0), "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}
+
+class PositiveGate:
+    """R104 (SIM; opt-in; imports no test): the independent POSITIVE-COMPARISON gate for the Tracker maintenance paths (accepted, pinned, scheduled and renewal: `reverification.reverify_*` / `reverify_scheduler` `positive=`).
+    WHY. A verifier PASS over a record whose recomputation only MATCHES REFUSALS (a program that never produces a defined finite value over the series), or that has no usable output or no supplied series, was recorded as Health while the numeric check of this module said NO_POSITIVE_ORACLE_HELD: Health and numeric disagreed (R103 `r104_repro_before.txt`).
+    `gate(subject, manifest_hash, store, manifest)` -> None (the positive comparison is ESTABLISHED: `check` returned VERIFIED over the supplied series) or a problem string. `series_for(subject)` is SUPPLIED from outside (a SIM stand-in for the raw rows; no governed oracle is appointed); `exempt` is an explicit, caller-supplied set of subjects for which no positive comparison is required (a LEGITIMATE exemption: it is labelled `EXEMPT_NO_POSITIVE_COMPARISON_REQUIRED` in `exempted` and never turns a problem into a pass for any other subject)."""
+    ART = "SIMULATION/artifact/"
+    def __init__(self, series_for, exempt=frozenset()):
+        if not callable(series_for) or not isinstance(exempt, (set, frozenset)): raise Refusal("gate", code="SIM_POSITIVE_GATE_MALFORMED_HELD")
+        self._sf = series_for; self._ex = frozenset(exempt); self.exempted = []; self.calls = []
+    def __call__(self, subject, manifest_hash, store, manifest=None):
+        self.calls.append(subject)
+        if subject in self._ex: self.exempted.append(subject); return None
+        mf = None
+        if manifest is not None: mf = getattr(manifest, "data", None)
+        if mf is None and store is not None and isinstance(manifest_hash, str):
+            import json as _j
+            from ..storage.keys import artifact_key
+            for k in (artifact_key(manifest_hash), self.ART + manifest_hash):      # the wrapped SimulationStore adds its own prefix; a raw store holds the prefixed key
+                try: got = store.get(k); mf = _j.loads(got[0]) if got is not None else None
+                except Exception: mf = None
+                if type(mf) is dict: break
+        if type(mf) is not dict: return "POSITIVE_MANIFEST_UNAVAILABLE"
+        series = self._sf(subject)
+        if type(series) is not dict or not series: return "POSITIVE_SERIES_UNSUPPLIED"
+        r = check(mf, series)
+        return None if r["status"] == VERIFIED else str(r["status"])

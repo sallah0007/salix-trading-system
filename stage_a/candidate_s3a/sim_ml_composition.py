@@ -39,7 +39,7 @@ NONE_, EXCL = ("ENUM", "REASON", "NONE"), ("ENUM", "REASON", "REQUIRED_DEPENDENC
 
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 
-class SimFwMlConsume:
+class SimFwMlConsume(PQ.ConnectedMixin):
     joint_strict = False      # R103: explicit strict JOINT mode (the exact typed boundary set, expected identities supplied OUTSIDE it)
     joint_expected = None
     prereq = None      # R102: an optional `sim_prerequisites.Boundary` of separately injectable versioned inputs, compared AT THE INSERTION
@@ -215,6 +215,7 @@ class SimFwMlConsume:
         return z, calls
     def consume(self, *, readback, accepted_upstream, feature_view=None, row_id="row-a", consumer_h1=None, ancestry=None):
         """fresh effect OR strict retry of the SAME frozen request. fresh: decision snapshot -> disposable staging of the REAL consume -> ONE adoption section (callbacks first, then SIM-owned rechecks, then the writes). A refusal anywhere leaves the durable state byte-identical. Historical, side-effect-free reading is `read()`/`observe()`, never this call"""
+        self._connected_ready()      # R104: a connected object with an incomplete joint configuration refuses before anything else
         if not callable(readback): raise Refusal("readback", code="SIM_ML_CONSUME_INDEPENDENT_READBACK_REQUIRED_HELD")
         if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
         if type(row_id) is not str or not row_id: raise Refusal("row_id", code="SIM_ML_CONSUME_ROW_ID_MALFORMED_HELD")

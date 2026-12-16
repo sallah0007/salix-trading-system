@@ -29,7 +29,7 @@ def _hook(n):
     if h is not None: h()
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
-class SimMlStandalone:
+class SimMlStandalone(PQ.ConnectedMixin):
     joint_strict = False      # R103: explicit strict JOINT mode
     joint_expected = None
     prereq = None      # R102: optional `sim_prerequisites.Boundary`
@@ -127,7 +127,7 @@ class SimMlStandalone:
         except Refusal as e: return "HELD:" + e.code
         pb = PQ.joint_problems(self.prereq, jt); return "ELIGIBLE" if not pb else "HELD:" + ",".join(pb)
     def current_eligible(self):
-        h = self.health_current(); j = self.joint_current(); return (h == "ELIGIBLE" or h == "OK" or h is True) and j in ("ELIGIBLE", "LEGACY_ABSENT"), {"health": h, "joint": j}
+        h = self.health_current(); j = self.joint_current(); return (h == "ELIGIBLE" or h == "OK" or h is True) and j in (("ELIGIBLE",) if self.connected else ("ELIGIBLE", "LEGACY_ABSENT")), {"health": h, "joint": j}      # R104: a connected object never accepts LEGACY_ABSENT
     def health_current(self):
         try: hw = getattr(self, "_hw", None) or self._probe_health(); return hw.current()
         except Refusal as e: return "HELD:" + e.code
@@ -178,6 +178,7 @@ class SimMlStandalone:
         return {"status": "VERIFIED" if ok else "INCONSISTENT", "effects": 1 if ok else 0, "not_checked": ["current authority", "ancestry source"]}
     def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""
+        self._connected_ready()      # R104
         with self._lock:
             AN.require_exclusion(ancestry, self.strict_integrated); fence0 = self._take_fence(ancestry)      # R99: the versioned token is taken BEFORE the first ancestry read of this call
             if self.strict_integrated and (ancestry is None or fence0 is None): raise Refusal("ancestry", code="SIM_MLSA_STRICT_REQUIRES_A_BOUND_FENCED_SOURCE_HELD")      # R100 item 14: see the composition; a strict standalone `lambda`/tuple used to write VERIFIED
