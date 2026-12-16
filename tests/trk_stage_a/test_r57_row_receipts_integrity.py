@@ -6,7 +6,7 @@ spec = importlib.util.spec_from_file_location("rr13", str(ROOT / "tools" / "r57_
 def case(cls, name, kind=None): return '<testcase classname="%s" name="%s" time="0.0">%s</testcase>' % (cls, name, {"fail": '<failure message="x"/>', "error": '<error message="x"/>', "skip": '<skipped message="s"/>', None: ""}[kind])
 def suite(cases, tests=None, failures=0, errors=0, skipped=0):
     n = len(cases) if tests is None else tests
-    return '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="%d" failures="%d" skipped="%d" tests="%d">%s</testsuite></testsuites>' % (errors, failures, skipped, n, "".join(cases))
+    return '<?xml version="1.0"?><testsuites><testsuite name="pytest" errors="%d" failures="%d" skipped="%d" tests="%d" timestamp="2026-12-14T12:00:00+11:00">%s</testsuite></testsuites>' % (errors, failures, skipped, n, "".join(cases))
 def collect_txt(ids, n=None): return "\n".join(ids) + "\n\n%d tests collected in 0.01s\n" % (len(ids) if n is None else n)
 def git(d, *a): return subprocess.run(["git", "-C", str(d)] + list(a), capture_output=True, check=True, text=True).stdout.strip()
 class Controls(unittest.TestCase):

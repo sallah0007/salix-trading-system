@@ -85,7 +85,10 @@ class SimFwMlConsume:
         return reg, wf, dsr, auth, gid, dsid
     # ---- durable evidence: the issuer role; put-if-absent, first writer wins ----
     def _put(self, key, body):
-        raw = _dump(body); created = self.st.put_if_absent(key, raw); got = self.st.get(key)
+        raw = _dump(body)
+        if not callable(getattr(self.st, "put_if_absent", None)): raise Refusal(key, code="SIM_ML_COMPOSITION_STORE_WITHOUT_CONDITIONAL_PUT_HELD")      # R101 item 32: no conditional put, no effect
+        with AN.put_phase(getattr(self, "_anc", None)): created = self.st.put_if_absent(key, raw)
+        got = self.st.get(key)
         if got is None or got[0] != raw: raise Refusal(key, code="SIM_ML_COMPOSITION_PERSISTED_RECORD_DIFFERS_HELD")      # a different record already stands: never overwritten, never accepted
         if created: self._writes += 1      # `writes` counts NEW durable records only (an idempotent identical put is not a write)
     def _load(self, key):
@@ -213,7 +216,7 @@ class SimFwMlConsume:
         self._hw = None; w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
         for k in self.st._d:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair
-        self._anc = ancestry; self._anc_fence = self._take_fence(ancestry)      # R99: the fence token of a strict integrated run is taken BEFORE the first ancestry read of this call
+        AN.require_exclusion(ancestry, self.strict_integrated); self._anc = ancestry; self._anc_fence = self._take_fence(ancestry)      # R99: the fence token of a strict integrated run is taken BEFORE the first ancestry read of this call
         if self.strict_integrated and (ancestry is None or self._anc_fence is None): raise Refusal("ancestry", code="SIM_ML_CONSUME_STRICT_REQUIRES_A_BOUND_FENCED_SOURCE_HELD")      # R100 item 14: a STRICT consumer needs the bound, versioned authoritative source ITSELF (independent of `require_ancestry_when_strict` and of the provider type); a plain callable / tuple / lambda over a source is unfenced and is never strict (the optional routes stay PARTIAL)
         # R92 B: the SIM ancestry source (opt-in) for this call: a fresh effect classifies it, a retry re-checks it against the frozen request
         if pre is not None or com is not None: return self._retry(ident, issued, pre, com, readback, accepted_upstream, feature_view, row_id, w0)

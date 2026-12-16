@@ -168,7 +168,7 @@ class SimMlStandalone:
     def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""
         with self._lock:
-            fence0 = self._take_fence(ancestry)      # R99: the versioned token is taken BEFORE the first ancestry read of this call
+            AN.require_exclusion(ancestry, self.strict_integrated); fence0 = self._take_fence(ancestry)      # R99: the versioned token is taken BEFORE the first ancestry read of this call
             if self.strict_integrated and (ancestry is None or fence0 is None): raise Refusal("ancestry", code="SIM_MLSA_STRICT_REQUIRES_A_BOUND_FENCED_SOURCE_HELD")      # R100 item 14: see the composition; a strict standalone `lambda`/tuple used to write VERIFIED
             req_anc = self._ancestry(ancestry, expected)      # classified BEFORE any effect, whether fresh or replay
             ident, body = self.identity(); key = self._k(ident); rec = self._load(key); w0 = self._writes
@@ -192,7 +192,9 @@ class SimMlStandalone:
                     if t0 != fence0 or t1 != t0: raise Refusal(key, code="SIM_MLSA_ANCESTRY_FENCE_MOVED_BEFORE_THE_EFFECT_HELD")
                     (getattr(self, "_hw", None) or self._watch_probe()).recheck()      # R101 item 21: the SAME Health decision, repeated at the effect instant
                     raw = _dump(rec)
-                    if self.st.put_if_absent(key, raw): self._writes += 1
+                    if not callable(getattr(self.st, "put_if_absent", None)): raise Refusal(key, code="SIM_MLSA_STORE_WITHOUT_CONDITIONAL_PUT_HELD")      # R101 item 32
+                    with AN.put_phase(ancestry): created = self.st.put_if_absent(key, raw)
+                    if created: self._writes += 1
                 got = self.st.get(key)
                 if got is None or got[0] != raw: raise Refusal(key, code="SIM_MLSA_PERSISTED_RECORD_DIFFERS_HELD")
             _hook("after_write")

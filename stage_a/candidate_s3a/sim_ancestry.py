@@ -170,6 +170,7 @@ class AuthoritativeSource:
         return self.version
     def _mutate(self, fn):
         """R100 item 13: every withdrawal/replacement is serialised with the PUBLICATION WINDOW of every consumer of this source. A thread that is not the publisher BLOCKS here until the window closes (its mutation then completes AFTER the durable publication: the effect is a legitimate pre-withdrawal one); the publisher's own thread (a harness callback inside the guard, e.g. the provider's final read) re-enters and is caught by the token bracket of the guard itself; there is NO callback between the last token read and the put."""
+        if getattr(self._tl, "put", False): raise Refusal("ancestry", code="SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD")      # R101 item 32: the publisher's OWN thread may not withdraw or replace the source while the durable put is in progress (a synchronous wrapper of the store used to drop it immediately before the real put: the withdrawal was then 'before' the window closed and the publication still went through)
         with self._wl: self.waiting += 1
         try:
             with self._mx: fn()
@@ -177,6 +178,12 @@ class AuthoritativeSource:
             with self._wl: self.waiting -= 1
     def replace(self, graph, pin): self._mutate(lambda: (setattr(self, "_v", (copy.deepcopy(graph), copy.deepcopy(pin))), setattr(self, "version", self.version + 1)))
     def drop(self): self._mutate(lambda: (setattr(self, "_v", None), setattr(self, "version", self.version + 1)))
+    @contextlib.contextmanager
+    def put_phase(self):
+        """R101 item 32: marks the ACTUAL durable put of this thread; any withdrawal or replacement attempted by this same thread while it is set is a typed hold (the put is then not performed). Re-entrant."""
+        prev = getattr(self._tl, "put", False); self._tl.put = True
+        try: yield
+        finally: self._tl.put = prev
     @contextlib.contextmanager
     def publication(self):
         """R100 item 13: the in-process exclusion a consumer holds from the effect guard THROUGH the durable put (re-entrant per thread). Cross-process exclusion is NOT provided here (named hold: it needs the storage/publisher owners' conditional commit)."""
@@ -196,6 +203,14 @@ def publication_window(ancestry):
     """-> the context manager a consumer holds from its effect guard through the durable put: the source's own exclusion for a fenced `AuthoritativeSource.get`, else a no-op (an unfenced source cannot be excluded: its callers keep the PARTIAL label)"""
     own = getattr(ancestry, "__self__", None)
     return own.publication() if own is not None and hasattr(own, "publication") and getattr(ancestry, "__name__", "") == "get" else contextlib.nullcontext()
+def require_exclusion(ancestry, strict):
+    """R101 item 32: a STRICT consumer needs BOTH the fence token AND the native in-process publication window; a source that exposes a token (a Reader-style wrapper) but NO `publication` is a FENCE WITHOUT EXCLUSION: a typed hold before any effect, never a no-op window (R100: such a source's withdrawal finished before the put and the effect still published). Non-strict callers keep the older behaviour."""
+    own = getattr(ancestry, "__self__", None)
+    if strict and ancestry is not None and own is not None and getattr(ancestry, "__name__", "") == "get" and hasattr(own, "token") and not hasattr(own, "publication"): raise Refusal("ancestry", code="SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD")
+def put_phase(ancestry):
+    """R101 item 32: the put-phase marker of the source (see `AuthoritativeSource.put_phase`), else a no-op"""
+    own = getattr(ancestry, "__self__", None)
+    return own.put_phase() if own is not None and hasattr(own, "put_phase") and getattr(ancestry, "__name__", "") == "get" else contextlib.nullcontext()
 def source_token(ancestry):
     """-> the fence token of a callable ancestry source that exposes one (`AuthoritativeSource.get`), else None (an unfenced source). Raises LookupError when the evidence is lost."""
     own = getattr(ancestry, "__self__", None)

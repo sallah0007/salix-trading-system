@@ -61,7 +61,26 @@ def world_problems(f, c):
     if getattr(c, "f", None) is not f: P.append("CONSUME_NOT_BUILT_OVER_THIS_FEED")
     return P
 REOPEN_KINDS = {"rows": frozenset(), "core": frozenset({"SNAPSHOT_RESOLVED"})}      # R100 item 15: the kind a legitimate reopen appends (read from a legitimate cold reopen of this SIM world; no governed source is cited)
+REOPEN_WRITER = "reopen"      # R101 item 34: the writer id of the cold reopen (sim_feed.compose)
 REOPEN_ADDS = {"rows": 0, "core": 1}      # a legitimate cold reopen advances every head epoch of a role by the number of reopens and appends AT MOST this many records per reopen to a namespace of that role (rows: none; core: one)
+def _reopen_semantics(role, ns, sq, hh, images_role, chain):
+    """R101 item 34: the SEMANTICS of a legitimate cold-reopen `SNAPSHOT_RESOLVED` record, checked against an INDEPENDENT expectation from the chain itself. A reopen re-resolves the SAME sealed snapshot, so its body (query_asof, entries with their selected-member hashes and vintages, base_seal_hash, resolved_manifest_hash, state) must equal, byte for byte, the body of the most recent EARLIER `SNAPSHOT_RESOLVED` record of the same namespace (the original resolution, inside the verified prefix), and its writer must be the declared reopen writer. R100 verified only the hash chain and the KIND: a record whose body had been changed and RE-HASHED (query_asof 28 -> 29, a missing availability, a changed base seal or manifest hash, another writer) was accepted warm, cold and on re-seal.
+    LIMIT (named): `seq`, `prev_hash`, `epoch` and `record_hash` are bound by the chain verification, not here; a first resolution with no earlier `SNAPSHOT_RESOLVED` to compare is not a reopen and is held (the independent expectation does not exist). No governed source for the reopen contents is appointed: this is a SIM expectation."""
+    def load(seq, h):
+        try: return json.loads(images_role[JV.JOURNAL + ns + "/%020d/%s" % (seq, h)].decode("ascii"))
+        except Exception: return None
+    me = load(sq, hh)
+    if me is None: return ["reopen_record_unreadable:%s:%s:%d" % (role, ns, sq)]
+    prev = None
+    for q, h, _e in chain:
+        if q >= sq: break
+        r = load(q, h)
+        if r is not None and r.get("kind") == "SNAPSHOT_RESOLVED": prev = r
+    out = []
+    if prev is None: return ["reopen_snapshot_without_an_original_resolution:%s:%s:%d" % (role, ns, sq)]
+    if me.get("body_json") != prev.get("body_json"): out.append("reopen_snapshot_body_differs_from_the_original_resolution:%s:%s:%d" % (role, ns, sq))
+    if me.get("writer") != REOPEN_WRITER: out.append("reopen_writer_not_the_declared_one:%s:%s:%d" % (role, ns, sq))
+    return out
 def chain_transition(role, want, images_role):
     """-> (missing, problems) of the VERIFIED chains of `images_role` against the recorded ones `want` ({ns: {chain, epoch}})"""
     miss, prob = [], []; cur, cp = JV.verify_image(images_role); prob += cp
@@ -78,6 +97,7 @@ def chain_transition(role, want, images_role):
                 try: kind = json.loads(images_role[JV.JOURNAL + ns + "/%020d/%s" % (sq, hh)].decode("ascii"))["kind"]
                 except Exception: kind = None
                 if kind not in REOPEN_KINDS[role]: prob.append("added_record_kind_not_a_reopen:%s:%s:%d" % (role, ns, sq))
+                elif kind == "SNAPSHOT_RESOLVED": prob += _reopen_semantics(role, ns, sq, hh, images_role, new)
     return miss, prob
 def _check(f, c, rec, images, source=None):
     """verify a record against the current world; -> (missing, problems). Pure reads."""
@@ -189,6 +209,11 @@ class Composite:
         cur["world"] = "ELIGIBLE" if not world_problems(self.f, self.c) else "HELD:" + ",".join(world_problems(self.f, self.c))
         try: sp = numeric_leg(self.f.images(), self.source)[1]; cur["stored_values"] = "ELIGIBLE" if not sp else "HELD:" + ",".join(sp)[:200]
         except Exception as e: cur["stored_values"] = "UNKNOWN:" + type(e).__name__
+        try: jp = journal_problems(self.f.images()); cur["journal"] = "ELIGIBLE" if not jp else "HELD:" + ",".join(jp)[:200]      # R101 item 34: the SAME journal verification a run applies in `_preflight` (R100: a forged valid successor, a cleared evidence store or a changed pin made `run` hold while `current_use` stayed eligible)
+        except Exception as e: cur["journal"] = "UNKNOWN:" + type(e).__name__
+        try: self._recorded_check(); cur["recorded"] = "ELIGIBLE"      # the pinned original evidence and the recorded journal prefix, exactly as a run applies them
+        except Refusal as e: cur["recorded"] = "HELD:" + e.code[-120:]
+        except Exception as e: cur["recorded"] = "UNKNOWN:" + type(e).__name__
         cur["eligible"] = all(v == "ELIGIBLE" for v in cur.values()); return cur
 def read_record(f, c, evidence, anchor, current_use=None, source=None):
     """-> {status, missing, problems, label, tiers, current_use}. NEVER raises on a partial loss."""
