@@ -117,26 +117,32 @@ def _fixtures(learned=None):
     fk = a.feature_key
     return fk, G.HealthBinding(wire, fk.feature_version, A.I, A.I), A._entry(fid=wire, ver=fk.feature_version)
 
+_LOCKED_FEEDS = {}
+def _feed_locked_setattr(self, name, value):
+    if name == "connected" and self.__dict__.get("connected") and value is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_MODE_IS_LOCKED_HELD")      # not toggled after opening
+    object.__setattr__(self, name, value)
+def _lock_feed(f):
+    """R104: a CONNECTED feed instance is switched to a locked subclass (the hook exists on that subclass only, so legacy feeds and the R103 call trace are unchanged)"""
+    base = type(f); sub = _LOCKED_FEEDS.get(base)
+    if sub is None: sub = _LOCKED_FEEDS[base] = type("Connected" + base.__name__, (base,), {"__setattr__": _feed_locked_setattr})
+    f.__class__ = sub
 class Feed:
     """the seven-role world; `new()` builds from scratch, `compose()` rebuilds over detached image copies"""
     connected = False      # R104: a CONNECTED world was created strict (`new_connected`) or reopened through `compose_connected` with the independent expectation; legacy worlds stay readable but are never current-eligible
     strict_basis = "LEGACY_ABSENT"
-    def __setattr__(self, name, value):
-        if name == "connected" and self.__dict__.get("connected") and value is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_MODE_IS_LOCKED_HELD")      # not toggled after opening
-        object.__setattr__(self, name, value)
     @classmethod
     def new_connected(cls, steps=STEPS, config=None):
         """R104: the NORMAL connected creation: the strict recovery mode is part of the plan from the first write (a config that says otherwise is held, never overridden silently)"""
         cfg = dict(config or {})
         if "strict_loss" in cfg and cfg["strict_loss"] is not True: raise Refusal("config", code="SIM_FEED_CONNECTED_CONFIG_CONTRADICTS_STRICT_HELD")
-        cfg["strict_loss"] = True; f = cls.new(steps, cfg); f.strict_basis = "CREATED_STRICT"; f.connected = True; return f
+        cfg["strict_loss"] = True; f = cls.new(steps, cfg); f.strict_basis = "CREATED_STRICT"; f.connected = True; _lock_feed(f); return f
     @classmethod
     def compose_connected(cls, images, anchors=None, *, historical=None, witness_source=None, expect_strict_loss=None):
         """R104: the NORMAL connected reopen: the independent expectation is REQUIRED (omitted or False is held, never defaulted), the plan must say strict, and the pre-damage witness is verified NOW; a legacy plan stays readable through `compose` and is labelled LEGACY_ABSENT there"""
         if expect_strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_NEEDS_THE_INDEPENDENT_STRICT_EXPECTATION_HELD")
         f = cls.compose(images, anchors, historical, witness_source, expect_strict_loss=True)
         if f.strict_basis != "EXPECTED_INDEPENDENT" or f.rec.strict_loss is not True: raise Refusal("connected", code="SIM_FEED_CONNECTED_STRICT_BASIS_NOT_INDEPENDENT_HELD")
-        f.connected = True; return f
+        f.connected = True; _lock_feed(f); return f
     def current_recovery(self):
         """R104: 'ELIGIBLE' only for a connected world on an independent strict basis whose witness (when reopened) is verified NOW; 'LEGACY_ABSENT' for an unconnected world (never an approval); otherwise 'HELD:<why>'"""
         if not self.connected: return "LEGACY_ABSENT"

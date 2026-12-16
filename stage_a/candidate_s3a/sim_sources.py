@@ -27,5 +27,5 @@ def connect(consume, sources, boundary):
     exp = expectation_of(sources); PQ.joint_freeze(boundary, exp)
     f = getattr(consume, "f", None)
     if f is not None and getattr(f, "current_recovery", lambda: "HELD")() != "ELIGIBLE": raise Refusal("feed", code="SIM_CONNECTED_NEEDS_A_CONNECTED_FEED_WITH_A_CURRENT_STRICT_BASIS_HELD")
-    consume.prereq = boundary; consume.joint_expected = exp; consume.joint_strict = True; consume.connected = True
+    consume.prereq = boundary; consume.joint_expected = exp; consume.joint_strict = True; consume.connected = True; consume._lock_connected()
     return consume

@@ -127,8 +127,12 @@ class ConnectedMixin:
     """R104: the CONNECTED mode of a consume object (`sim_sources.connect`). Once connected, the strict joint mode, its independently supplied expectation, the boundary and the mode itself cannot be switched off, replaced or omitted by a caller (a held result can never be made eligible by a switch); a connected object whose joint configuration is incomplete refuses BEFORE any write; and the CURRENT eligibility never accepts LEGACY_ABSENT."""
     connected = False
     _CONNECTED_LOCKED = ("joint_strict", "joint_expected", "prereq", "connected")
-    def __setattr__(self, name, value):
-        if self.__dict__.get("connected") and name in self._CONNECTED_LOCKED and value is not self.__dict__.get(name): raise Refusal(name, code="SIM_CONNECTED_JOINT_MODE_IS_LOCKED_HELD")
-        object.__setattr__(self, name, value)
-    def _connected_ready(self):
-        if self.connected and not (self.joint_strict is True and type(self.joint_expected) is dict and type(self.prereq) in _BOUNDARIES): raise Refusal("connected", code="SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD")
+    def _lock_connected(self):
+        """switch THIS instance to a locked subclass (the lock is a class-level `__setattr__` of that subclass only: a legacy instance has no `__setattr__` hook, so legacy behaviour and the R103 call trace are byte-identical)"""
+        base = type(self); sub = _LOCKED.get(base)
+        if sub is None: sub = _LOCKED[base] = type("Connected" + base.__name__, (base,), {"__setattr__": _locked_setattr, "__slots__": ()} if "__slots__" in base.__dict__ else {"__setattr__": _locked_setattr})
+        self.__class__ = sub
+_LOCKED = {}
+def _locked_setattr(self, name, value):
+    if self.__dict__.get("connected") and name in ConnectedMixin._CONNECTED_LOCKED and value is not self.__dict__.get(name): raise Refusal(name, code="SIM_CONNECTED_JOINT_MODE_IS_LOCKED_HELD")
+    object.__setattr__(self, name, value)

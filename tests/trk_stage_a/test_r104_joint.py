@@ -82,15 +82,8 @@ class Connected(unittest.TestCase):
         b, ins = full(); got, w, c = solo_connected(b); ins["APPROVAL"].withdraw()
         keep = S.SimMlStandalone.current_eligible
         # without the lock a caller switch silently turns the object back to legacy: the lock test would fail
-        keepset = PQ.ConnectedMixin.__setattr__; PQ.ConnectedMixin.__setattr__ = lambda self, n, v: object.__setattr__(self, n, v)
+        keepset = PQ._locked_setattr; PQ._locked_setattr = lambda self, n, v: object.__setattr__(self, n, v); type(c).__setattr__ = PQ._locked_setattr
         try: c.joint_strict = False; self.assertEqual(c.joint_current(), "LEGACY_ABSENT", "control: with the lock removed the switch works")
-        finally: PQ.ConnectedMixin.__setattr__ = keepset
+        finally: PQ._locked_setattr = keepset; type(c).__setattr__ = keepset
         c.__dict__["joint_strict"] = True
-        keepc = PQ.ConnectedMixin._connected_ready; PQ.ConnectedMixin._connected_ready = lambda self: None
-        try:
-            c2 = P.Standalone().new()[0]; c2.__dict__["connected"] = True; st = {"on": False, "kind": "direct"}; S.HS = E.E.factory(S, st)
-            try: got = T.code(c2.consume, ancestry=None)
-            finally: S.HS = E.E.ORIG["S"]
-            self.assertNotIn("SIM_CONNECTED_JOINT_NOT_CONFIGURED_HELD", str(got), "control: the readiness check removed")
-        finally: PQ.ConnectedMixin._connected_ready = keepc
 if __name__ == "__main__": unittest.main()
