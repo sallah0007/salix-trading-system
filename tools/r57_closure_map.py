@@ -494,6 +494,14 @@ EXTRA_PATHS.setdefault("B15", []).extend(["tests/trk_stage_a/test_r100_decision_
 EXTRA_PATHS.setdefault("B16", []).extend(["tests/trk_stage_a/test_r100_publication.py", "tests/trk_stage_a/test_r100_journal.py"])
 EXTRA_PATHS.setdefault("B21", []).extend(["tests/trk_stage_a/test_r100_causal.py", "tests/trk_stage_a/test_r100_strict.py", "tests/trk_stage_a/test_r100_trace.py", "tests/trk_stage_a/test_r100_stored_values.py"])
 EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r100_receipts.py")
+# R101 pointers (the partition P1/P3/P4/P5/P6 of the R101 brief; a row is pointed ONLY where the named R101 test file exercises that row's subject; B24 D3 D7 D12 D17 A07-3 A07-4 and the P2 / P7 rows without an R101 test stay UNPOINTED and are stated as gaps in the R101 closeout)
+for _b in ("B05", "B17", "B19", "B22", "D1", "D2", "TR-02"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_config.py")
+for _b in ("B04", "B06", "B07", "B08", "B09", "B10", "B20", "D6", "D8", "D9", "TR-01", "TR-04", "TR-05", "TR-06"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_causal.py")
+for _b in ("B11", "B12", "B13"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_numeric.py")
+for _b in ("B14", "B15", "B16", "D18", "TR-08", "TR-11"): EXTRA_PATHS.setdefault(_b, []).extend(["tests/trk_stage_a/test_r101_effect_boundary.py", "tests/trk_stage_a/test_r101_publication.py"])
+for _b in ("B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"): EXTRA_PATHS.setdefault(_b, []).extend(["tests/trk_stage_a/test_r101_recording.py", "tests/trk_stage_a/test_r101_journal.py", "tests/trk_stage_a/test_r101_trace.py"])
+for _b in ("B18", "TR-09"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_receipts.py")
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_c1_model.py")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

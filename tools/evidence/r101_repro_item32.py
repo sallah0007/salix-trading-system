@@ -20,7 +20,7 @@ def aug_reader(how):
         try: k.run(); out = 'RAN'
         except Refusal as x: out = x.code[:70]
     finally: P.finish(c.st)
-    return ("AUG reader", how, out, c.effects(), k.read()['status'] if hasattr(k, 'read') else '?', tl.ev)
+    return ("AUG reader", how, out, c.effects(), c.read()['status'], tl.ev)
 def solo_reader(how):
     c, g, p, s = P.Standalone().new() if False else (None, None, None, None)
     u = P.Standalone(); c, g, p, s = u.new(); tl = P.Timeline(); P.trip(c.st, lambda key: True, s, how, tl)
