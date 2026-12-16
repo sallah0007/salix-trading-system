@@ -54,7 +54,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | TR-01 | SD | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-02 | MR | S2 s27 | n/a (no module cited) | YES | not re-read in R54 |
 | TR-03 | SD | S2 s27 | composer/expression/canonical_encoding: importers=artifacts,composition,hashing,pipeline+2 | YES | not re-read in R54 |
-| TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+35 | YES | not re-read in R54 |
+| TR-04 | SD | S2 s27 | expression/manifest: importers=accepted_manifest,artifacts,build_output_check,canonical_encoding+36 | YES | not re-read in R54 |
 | TR-05 | MR | S2 s27; S7 | composer/request_record: importers=intake,quant_intake_adapter | YES | not re-read in R54 |
 | TR-06 | SF | S2 s27; Manager input | n/a (no module cited) | YES | not re-read in R54 |
 | TR-07 | IA | S2 s27; S6 | fw/receiver: importers=augmented_desk,composition,consumer_lanes,consumer_path+4; ml/receiver: importers=augmented_desk,composition,consumer_lanes,consumer_path+4 | YES | not re-read in R54 |
@@ -65,4 +65,4 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | TR-12 | IA | S2 s27; S8 | context/event_context_store: importers=adapter,news_hub_v2 | YES | R54 CALLSITE ANALYSIS: context/event_context_store has no owning caller (e05_sources references its table by name only; ports encode/decode/identity_of/columns_of are caller-supplied and HELD by D13); exercised by tests only; not consulted by Composition.deliver (the consumer requirement class relation is a named source gap). Remaining: the Context function caller that records and the Gateway/Health consumer that reads them. |
 | TR-13 | IA | S2 s27; S6 | gateway/h1_record: importers=adapter,augmented_desk,fx_r84_fw_ml_bridge,outcome_desk+2 | YES | not re-read in R54 |
 | TR-14 | IA | S2 s27; S9 | ml/augmented_desk: importers=fx_r84_fw_ml_bridge,sim_fw_ml,sim_ml_composition; ml/consumer_path: importers=sim_ml_composition,sim_ml_standalone; ml/shadow_ledger: importers=shadow_publication; ml/shadow_publication: TEST_ONLY | YES | R54: same as B23 for ML shadow/augmented: exercised generic only; association stays HELD; no Composition-level caller for the publisher. |
-| TR-15 | IA | S2 s27 | storage/keys: importers=accepted_manifest,composition,dataset_authority,e05_sources+8 | YES | not re-read in R54 |
+| TR-15 | IA | S2 s27 | storage/keys: importers=accepted_manifest,composition,dataset_authority,e05_sources+9 | YES | not re-read in R54 |
