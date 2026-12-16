@@ -26,13 +26,13 @@ def reference_prefix(mf, series):
         try: good = IT.reference_evaluate(p, {nm: list(series[nm][:k]) for nm in names})
         except IT.RefEvalError as e: fail = (k - 1, str(e)); break
     return good, len(good), fail
-def _paths(mf, series, k):
+def _paths(mf, series, k, poison=True):
     M = Manifest.from_dict(copy.deepcopy(mf)); pre = {nm: list(v[:k]) for nm, v in series.items()}; names = list(series)
     out = {"batch": EV.evaluate(M, pre), "lazy": EV.evaluate_lazy(M, pre, k)}
     inc = IncrementalEvaluator(M); out["incremental"] = [inc.push({nm: series[nm][i] for nm in names}) for i in range(k)]
     r = RetrySafeIncremental(M); got = []; chal = []
     for i in range(k):      # the retry path: a poisoned push (a non-finite row the evaluator refuses) before the middle row (before row 0 for a one-row prefix, so recovery is ALWAYS exercised) must be refused with the SPECIFIC refusal, leave the accepted history intact, and the later good rows must still come out right
-        if i == k // 2:
+        if poison and i == k // 2:
             before = len(getattr(r, "_rows", ()))
             try: r.push({nm: float("nan") for nm in names}); outcome = "ACCEPTED_OR_SWALLOWED"      # R100 item 9: an unexpected success is a hold, never a pass
             except Refusal as e: outcome = e.code      # the ONLY acceptable outcome is the typed refusal below
@@ -42,6 +42,23 @@ def _paths(mf, series, k):
     out["retry"] = got; out["_challenges"] = chal
     return out
 
+def _varied(series):
+    """True when EVERY supplied series has at least two distinct finite values (a uniform or all-missing series cannot discriminate a window operator)"""
+    return all(len({x for x in v if x is not None}) >= 2 for v in series.values())
+def varied_input(names, n=30, j=7):
+    """R101 item 27: the INTEGER-quarter input `q[t] = 400 + 2t + int(t >= j)` (close = q/4: exactly representable in binary64, uneven steps, so every window width and lag sees a different difference); each name gets its own step position so two series are never identical"""
+    return {nm: [(400 + 2 * t + (1 if t >= j + i else 0)) / 4 for t in range(n)] for i, nm in enumerate(names)}
+def _varied_challenge(mf, names):
+    ser = varied_input(names)
+    try: want, k, fail = reference_prefix(mf, ser)
+    except Exception as e: return {"status": NO_ORACLE, "why": "reference: " + type(e).__name__}
+    if k == 0 or not any(_defined_finite(v) for v in want): return {"status": NO_ORACLE, "prefix": k, "why": "no defined finite reference result on the varied input"}
+    try: got = _paths(mf, ser, k, poison=False)
+    except Exception as e: return {"status": MISMATCH, "prefix": k, "why": "producer raised on the varied input: " + type(e).__name__}
+    got.pop("_challenges", None); bad = {p: next((i for i in range(k) if B(got[p][i]) != B(want[i])), None) for p in PATHS if len(got[p]) == k}
+    bad.update({p: -1 for p in PATHS if len(got[p]) != k})
+    d = {p: i for p, i in bad.items() if i is not None}
+    return {"status": MISMATCH if d else VERIFIED, "prefix": k, "why": "varied-input differences at " + str(d) if d else "verified"}
 def check(mf, series, paths=PATHS):
     """-> {"status", "prefix", "refusal_only", "paths": {path: None | (index, got, expected)}}. Fail-closed."""
     if tuple(sorted(paths)) != tuple(sorted(PATHS)) or len(set(paths)) != len(PATHS): return {"status": NO_ORACLE, "prefix": 0, "refusal_only": None, "paths": {}, "why": "R99: the complete set of four DISTINCT producer paths (batch, lazy, incremental, retry) is required, got %r" % (tuple(paths),)}
@@ -57,4 +74,6 @@ def check(mf, series, paths=PATHS):
         g = got[p]; bad = next((i for i in range(k) if B(g[i]) != B(want[i])), None) if len(g) == k else -1
         res[p] = None if bad is None else (bad, None if bad < 0 else g[bad], None if bad < 0 else want[bad])
     if not chal or any(o != want_ref or d != 0 for (_, o, d) in chal): res["retry"] = (-2, [c[1:] for c in chal], want_ref)      # R100 item 9: the retry-safe recovery is credited ONLY when the poisoned push was actually exercised, refused with the specific code and left the accepted history unchanged
-    return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) else MISMATCH, "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}
+    var = _varied_challenge(mf, list(series))      # R101 item 27: the SAME four producers over an UNEVEN, independently generated input; a uniform supplied series cannot tell a rolling window from "the current value"
+    if var["status"] == NO_ORACLE and not _varied(series): return {"status": NO_ORACLE, "prefix": k, "refusal_only": fail, "paths": {}, "why": "R101 item 27: the supplied series is uniform AND the varied challenge could not run: no window or lag operator is discriminated (" + var["why"] + ")"}
+    return {"status": VERIFIED if len(res) == len(PATHS) and all(v is None for v in res.values()) and var["status"] != MISMATCH else MISMATCH, "varied": var["status"], "varied_why": var["why"], "varied_prefix": var.get("prefix", 0), "prefix": k, "defined_finite": sum(1 for v in want if _defined_finite(v)), "retry_challenges": [list(c) for c in chal], "refusal_only": fail, "paths": res, "why": "bounded SIM comparison against an independent reference; not a governed general oracle"}

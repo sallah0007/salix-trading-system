@@ -85,7 +85,7 @@ class WitnessSource:
 class SimRecorder:
     def __init__(self, admit, policies, rights, derived_store=None, audit_store=None):
         _need(callable(admit) and callable(rights) and type(policies) is dict, "ports", "SIM_RECORDING_PORTS_INCOMPLETE_HELD")
-        self._admit, self._pol, self._rights = admit, dict(policies), rights; self.audit = {}; self.derived = {}; self._contents = {}; self._records = {}; self._store = derived_store; self._astore = audit_store      # optional durable store (get / put_if_absent): a fresh recorder over it reads the ORIGINAL results
+        self._admit, self._pol, self._rights = admit, dict(policies), rights; self.audit = {}; self._loss_raw = {}; self.derived = {}; self._contents = {}; self._records = {}; self._store = derived_store; self._astore = audit_store      # optional durable store (get / put_if_absent): a fresh recorder over it reads the ORIGINAL results
     # ---- checks (no effect) ----
     def _policy(self, ref, version):
         _need(type(ref) is str and ref, "policy ref", "SIM_RECORDING_POLICY_MISSING_HELD")
@@ -336,7 +336,7 @@ class SimRecorder:
                 self._out_move(self._okey(key), opd, ("R", "K"), "C")      # R93: a retry that finds the value durable settles its own decision
                 try: gone = self._astore.get(self._okey(key)) is None
                 except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
-                if gone: self._astore.put_if_absent(self._okey(key), self._orec(opd, self._adigest(content), "C", content))      # R94: the durable output equals the exact content but its decision record is ABSENT: the exact retry re-establishes it as settled (nothing is guessed: the content is the one already durable)
+                if gone: self._astore.put_if_absent(self._okey(key), self._loss_raw.pop(key, None) or self._orec(opd, self._adigest(content), "C", content))      # R101 item 29: under STRICT recovery the EXACT witnessed legacy bytes come back (never the current format)      # R94: the durable output equals the exact content but its decision record is ABSENT: the exact retry re-establishes it as settled (nothing is guessed: the content is the one already durable)
             return (old[0], old[1])          # an exact retry also REPAIRS a missing claim; a different use of either id is REUSED
         for i, c in excl + shared: self._peek(i, c)      # contradictions determinable now are held BEFORE anything is written (no decision, no reservation)
         cd = self._adigest(content); box = []
@@ -359,6 +359,25 @@ class SimRecorder:
         r = self._once(pa, content, run); self._finish(held, op)
         if ok is not None: self._out_move(ok, opd, ("R", "K"), "C")
         return r
+    strict_loss = False      # R101 item 29: opt-in. False = the R100 behaviour (a lost decision is re-created by an exact retry, a DISCLOSED legacy-unqualified residual); True = a lost decision is re-created ONLY from an independently pinned witness entry
+    def _loss_gate(self, key, content, opd, out):
+        """R101 item 29: -> the exact LEGACY decision bytes to restore, or a typed hold. The witness (supplied from OUTSIDE the image) pins sha256 of the ORIGINAL R94 decision bytes {op, cd, st, ct}; the bytes are RECONSTRUCTED here from the recomputed request (operation digest of THIS call's approval ids, digest and exact content of the surviving durable output) in each legal state and compared with that pin. A different operation (other ids), a changed or re-typed content, a missing entry, an R93 entry (no original content) or an unverifiable witness is a hold with ZERO durable change; nothing is upgraded to the current format and nothing sealed is rewritten."""
+        def held(c, why=""): raise Refusal(str(key) + why, code=c)
+        w, src = self.historical, self.witness_source
+        if type(w) is not HistoricalWitness: held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_LOST_NEEDS_AN_INDEPENDENT_WITNESS")
+        pb = w.problems()
+        if pb: held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_MALFORMED_" + pb)
+        if type(src) is not WitnessSource: held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_HISTORICAL_SOURCE_UNBOUND")
+        bad = src.verify(w)
+        if bad: held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_" + bad)
+        e = dict(w.entries).get(self._okey(key))
+        if e is None or e[0] != "R94": held("SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_LOST_NOT_WITNESSED_WITH_ORIGINAL_CONTENT")
+        cd = self._adigest(content)
+        if self._adigest(out[2]) != cd or self._strict(list(content)) != self._strict(json.loads(json.dumps(out[2], default=repr))): held("SIM_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD", ":content")
+        for st in ("R", "K", "C", "X"):
+            raw = json.dumps({"op": opd, "cd": cd, "st": st, "ct": list(content)}, sort_keys=True).encode("ascii")
+            if hashlib.sha256(raw).hexdigest() == e[1]: return raw
+        held("SIM_RECORDING_HISTORICAL_DECISION_NEW_OPERATION_HELD", ":operation")
     def _historical_gate(self, key, content, excl, shared, opd):
         """R99 item 15 + R100 item 10 (SIM): a NEW effect never attaches to a decision that is not independently what it claims to be. R99 returned early for a missing, unreadable, non-object or `fmt`-carrying decision; R100 (reproduced on R99: tools/evidence/r100_repro_before.txt, 10a) found four malformed formats returning success with read_decision INCONSISTENT, a changed operation adding 3 audit keys over them, and a missing decision admitting a changed operation with 4 new keys.
         Before ANY reservation, claim or decision write (and AGAIN under the group reservation, before the first claim): (1) a MISSING decision keeps the R94 repair (disclosed residual); a missing decision with no durable output is a genuinely new key; (2) UNREADABLE, non-object, wrong-typed or wrong-state decision: SIM_RECORDING_DECISION_MALFORMED_HELD; (3) a `fmt` decision must be exactly the current format with an original-content list and a digest equal to the durable output's; (4) a MARKER-LESS decision must be VERIFIED by the independent witness at THIS use and accepts only its own operation and content. Unverified or different-operation: held, zero writes. No retention, deletion, rewrite or provenance is invented."""
@@ -368,6 +387,8 @@ class SimRecorder:
         try: cur = self._astore.get(self._okey(key)); out = self._read_derived(key)
         except Refusal: raise
         except Exception as e: raise Refusal(str(key), code="SIM_RECORDING_STORE_READ_FAILED_HELD") from e
+        if cur is None and out is not None and self.strict_loss:      # R101 item 29 (opt-in STRICT recovery): a decision LOST while its output survives is repaired ONLY as the exact operation an independent witness pinned before the loss
+            self._loss_raw[key] = self._loss_gate(key, content, opd, out); return
         if cur is None: return      # R100: a MISSING decision keeps the R94 repair (an exact retry re-creates it: R86 test_4 and R89 test_3 require it). A different operation with fresh ids over the same durable value is NOT distinguishable from a lost-everything exact retry: a DISCLOSED RESIDUAL (R100 closeout section 4), pinned by test_r100_decision_gate.test_3
         try: d = json.loads(cur[0].decode("ascii") if isinstance(cur[0], bytes) else cur[0])
         except Exception:

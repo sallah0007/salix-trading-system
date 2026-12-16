@@ -6,7 +6,7 @@ Reproducible (fresh interpreter, repository root as the working directory, no te
   python -B -m stage_a.candidate_s3a.sim_feed reopen <DIR>     a NEW process: verify the externally expected role set and witness, rebuild Composition+Gateway+route over COPIES, replay READ-ONLY by exact durable identity
 R89 notes: the Feed issuance now binds the ML-leg pinned forecast time when that leg carries an H1 (default Feed: none, typed edge SIM_FEED_ML_LEG_HAS_NO_H1_HELD); a REAL MLConsumerPath.consume over THIS Gateway is not built here (its R56 consume world owns its own Gateway/authority/registries: external dependency, see test_r89_fw_ml_forecast_time).
 No caller-returned assembled Composition, no retained world between the two processes, no second Gateway, no supplied expected value used as an output."""
-import base64, copy, hashlib, json, os, struct, sys, types
+import base64, copy, hashlib, json, math, os, struct, sys, types
 from ..errors import Refusal
 from ..core.tracker_core import TrackerCore
 from . import sim_authority as AU
@@ -43,14 +43,18 @@ def check_steps(steps):
         out.append((bar, x, y, av, fence))
     if out[0][0] == out[1][0] or out[0][3] > out[1][3] or out[0][4] >= out[1][4]: raise bad("order or duplicate bar")
     return tuple(out)
+INT_LIMIT = 2 ** 62
 def check_cfg(cfg):
     """typed validation of a supplied SIM configuration (unknown keys, wrong types and negative times are typed holds); omitted keys take the safe defaults above"""
     out = dict(DEFAULT_CFG)
     if cfg is not None:
         if type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
         out.update(cfg)
-    ints = lambda v: type(v) is int and v >= 0
-    p4 = out["p4"]; ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
+    ints = lambda v: type(v) is int and 0 <= v < INT_LIMIT      # R101 item 25: an overflowing integer is a typed hold too
+    p4 = out["p4"]
+    if p4 is not None and type(p4) in (list, tuple) and any(type(x) is float and not math.isfinite(x) for x in p4[:2]): raise Refusal("p4", code="SIM_FEED_CONFIG_NONFINITE_VALUE_HELD")      # R101 item 25: nan / inf never enter a plan, a recorder or a restore
+    if type(out["extras"]) in (list, tuple) and any(type(e) in (list, tuple) and any(type(x) is float and not math.isfinite(x) for x in e[2:4]) for e in out["extras"]): raise Refusal("extras", code="SIM_FEED_CONFIG_NONFINITE_VALUE_HELD")
+    ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
     if not ok: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
@@ -61,6 +65,7 @@ def check_cfg(cfg):
     req, ex = out["required"], out["extras"]
     if not (type(req) in (list, tuple) and all(x == "H4" for x in req) and len(set(req)) == len(req)): raise Refusal("required", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # unknown requirement kinds are held, never ignored
     if not (type(ex) in (list, tuple) and all(type(e) in (list, tuple) and len(e) == 6 and e[0] in (0, 1) and type(e[0]) is int and type(e[1]) is str and e[1] and type(e[2]) is float and type(e[3]) is float and type(e[4]) is int and e[4] >= 0 and type(e[5]) is str and e[5] in ("ORIGINAL_AS_OBSERVED", "CORRECTED") for e in ex)): raise Refusal("extras", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+    out["learned"] = None if out["learned"] is None else tuple(out["learned"]); out["issued"] = None if out["issued"] is None else tuple(out["issued"])      # R101 item 24: the config OWNS immutable copies; the caller's lists are never aliased, so a later change to them cannot reach a plan, a run or a restore
     out["required"] = tuple(req); out["extras"] = tuple(tuple(e) for e in ex)
     out["p4"] = None if p4 is None else tuple(p4); out["save"] = tuple(out["save"]); out["approval_ids"] = tuple(out["approval_ids"]); return out
 SEAL_KEYS = {"consumed": {"finals", "op"}, "recorded": {"derived", "audit"}, "issued": {"issuer"}}
