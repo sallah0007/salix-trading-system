@@ -486,6 +486,15 @@ for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("t
 EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r99_effect_instant.py", "tests/trk_stage_a/test_r99_new_effect.py"])      # R99: one fenced effect instant; marker-less decision gate on new effects
 EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r99_trace.py")      # R99: regenerated connected/standalone traces asserted by exact edges
 
+# R100: C1 token over the required/applicable/exemption/proof content; specific NaN refusal; closed recording decision gate; independent bounded stored values; opt-in causal demonstration; publication exclusion; strict consumer/entry; journal/evidence anchor; regenerated strict traces; receipt dates
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r100_c1_model.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r100_numeric.py", "tests/trk_stage_a/test_r100_stored_values.py", "tests/trk_stage_a/test_r100_journal.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r100_decision_gate.py", "tests/trk_stage_a/test_r100_strict.py"])
+EXTRA_PATHS.setdefault("B15", []).extend(["tests/trk_stage_a/test_r100_decision_gate.py", "tests/trk_stage_a/test_r100_publication.py"])
+EXTRA_PATHS.setdefault("B16", []).extend(["tests/trk_stage_a/test_r100_publication.py", "tests/trk_stage_a/test_r100_journal.py"])
+EXTRA_PATHS.setdefault("B21", []).extend(["tests/trk_stage_a/test_r100_causal.py", "tests/trk_stage_a/test_r100_strict.py", "tests/trk_stage_a/test_r100_trace.py", "tests/trk_stage_a/test_r100_stored_values.py"])
+EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r100_receipts.py")
+
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
 
