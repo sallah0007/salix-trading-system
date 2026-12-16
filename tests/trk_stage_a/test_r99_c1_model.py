@@ -69,7 +69,7 @@ def history_problem(reg, ex, preds):
         then = [d for e, d in reg.ob_log.get(ex["key"], []) if e <= ex["issued_epoch"]]
         if not then or then[-1] != ex["ob"]: return "obligation_at_issue"
     return None
-def use4(view, key, scope, reg, v, proof, now, preds=PRED4, epoch=None, anchor=None, hooks=None):
+def use4(view, key, scope, reg, v, proof, now, preds=PRED4, epoch=None, anchor=None, hooks=None, tokenf=None):      # R100: `tokenf` is the (documented, default-preserving) seam for a stronger joint token
     """-> (allowed, reason). Every stage read is guarded; `hooks[stage]()` is the mutation seam of R98 (after_base, after_health, after_proof, after_exemption, before_promote)."""
     H = hooks or {}; hk = lambda s: H[s]() if s in H else None
     if "domain" in preds and (type(now) is not int or now < 0 or (epoch is not None and (type(epoch) is not int or epoch < 0))): return False, "TIME_OR_EPOCH_DOMAIN_HELD"
@@ -80,7 +80,7 @@ def use4(view, key, scope, reg, v, proof, now, preds=PRED4, epoch=None, anchor=N
         if a is None: return False, "ANCHOR_UNAVAILABLE_HELD"
         if a != (reg.epoch, reg.content(), reg.history): return False, "ANCHOR_MISMATCH_HELD"
     try:
-        t0 = token4(view, key, reg, proof, ap); ob = reg.rows.get(key)
+        tk = tokenf or (lambda *a: token4(*a[:5])); t0 = tk(view, key, reg, proof, ap, v); ob = reg.rows.get(key)
         if ob is None: return False, "OBLIGATION_NOT_DURABLE"
         if epoch is not None and reg.epoch != epoch: return False, "REGISTRY_STALE_HELD"
         if ob["authority"] not in reg.live or ob["authority"] in reg.revoked: return False, "OBLIGATION_AUTHORITY_NOT_AFFIRMATIVELY_CURRENT"
@@ -120,9 +120,9 @@ def use4(view, key, scope, reg, v, proof, now, preds=PRED4, epoch=None, anchor=N
     except Exception: return False, "STATE_UNREADABLE_HELD"
     if "joint_token" in preds:
         if "final_read_typed" in preds:
-            try: t1 = token4(view, key, reg, proof, ap)
+            try: t1 = tk(view, key, reg, proof, ap, v)
             except Exception: return False, "FINAL_READ_UNAVAILABLE_HELD"
-        else: t1 = token4(view, key, reg, proof, ap)      # removal control: the R98 shape raises
+        else: t1 = tk(view, key, reg, proof, ap, v)      # removal control: the R98 shape raises
         if t1 != t0: return False, "CHANGED_BETWEEN_EVIDENCE_READS_AND_PROMOTION"
     return res
 
@@ -130,7 +130,7 @@ class Rig4(B3.Rig3):
     def __init__(self, covers=("SEGMENTS",), kinds=("ROWS", "SEGMENTS"), history="H1", applicable=None):
         self.c = R86.real(l2="PASS"); self.view = RV4(self.c, covers); self.reg = Reg4(history); self.v = Verifier4(self.reg); self.reg.grant("AUTH-1"); self.reg.record("K", kinds, "AUTH-1", applicable=applicable); self.reg.grant("X"); self.anchor = Anchor4(); self.anchor.publish(self.reg)
     def use(self, now=1, preds=PRED4, reg=None, scope="XAUUSD", proof=None, epoch=None, anchor="own", hooks=None):
-        return use4(self.view, "K", scope, reg or self.reg, self.v, proof or self.v.prove(self.view, "K"), now, preds, epoch, self.anchor if anchor == "own" else anchor, hooks)
+        return use4(self.view, "K", scope, reg or self.reg, self.v, proof or self.v.prove(self.view, "K"), now, preds, epoch, self.anchor if anchor == "own" else anchor, hooks, getattr(self, "tokenf", None))
 def raw4(r, **over):
     row = dict(kinds=("ROWS",), authority="X", expires=5, starts=0, key="K", scope="XAUUSD", issued_epoch=0, issuer_gen=1, grant_epoch=0, ob=dg(r.reg.rows["K"]), history=r.reg.history); row.update(over); r.reg.raw_exempt("K", **row); r.anchor.publish(r.reg)
 
