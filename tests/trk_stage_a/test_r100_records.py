@@ -14,6 +14,7 @@ def parts():
     r98, rest = c.split("#### 4.1-R99 ", 1)
     if "#### 4.1-R100 " in rest:
         r99, r100 = rest.split("#### 4.1-R100 ", 1)
+        r100 = r100.split("#### 4.1-R101 ", 1)[0]          # R101 (dated 16 Dec 2026) appends its own sub-section after this one
     else: r99, r100 = rest, None
     return r98, r99, r100
 class Snapshots(unittest.TestCase):
@@ -27,10 +28,11 @@ class Snapshots(unittest.TestCase):
         raw = (ROOT / "tools/evidence/r99_candidate_receipt.json").read_bytes(); rc = json.loads(raw)
         self.assertEqual(hashlib.sha256(raw).hexdigest(), "80c19bfc583c4193b661cf96a2510549bf14b20cb66924d13a2c7b2394b606b2")
         self.assertEqual((rc["head"], len(rc["files"]), rc["junit_counts"]["tests"]), ("589c76cb85588a2541786a491cfaf22277486b37", 187, 1069))
-    def test_3_the_r100_tuple_is_separate_and_binds_the_current_receipts(self):
+    def test_3_the_r100_tuple_is_separate_and_binds_the_R100_receipts_kept_as_history(self):
+        """R101 (dated edit, 16 Dec 2026): the CURRENT row receipt moved to R101; the R100 row receipt is preserved byte-for-byte at tools/evidence/r100_row_receipt_historical.json and this test now binds THAT file (its sha is unchanged: bab10d95...)."""
         r98, r99, r100 = parts()
         if r100 is None: self.skipTest("the R100 sub-section is appended after the receipts are built (see the R100 closeout)")
-        rj = (ROOT / "tools/r57_row_receipts_13dec.json").read_bytes(); cand = (ROOT / "tools/evidence/r100_candidate_receipt.json").read_bytes()
+        rj = (ROOT / "tools/evidence/r100_row_receipt_historical.json").read_bytes(); cand = (ROOT / "tools/evidence/r100_candidate_receipt.json").read_bytes()
         h = hashlib.sha256(rj).hexdigest(); self.assertIn(h, r100); self.assertNotIn(h, r99)
         self.assertIn(hashlib.sha256(cand).hexdigest(), r100); self.assertIn(json.loads(rj)["runtime_head"], r100); self.assertIn(json.loads(cand)["head"], r100)
         self.assertNotIn("5f6556bd54175e189a5da211fdc394d8079b708b038dc06e8e2e643fa5e922fd", r100, "the R99 row receipt hash is never presented as the R100 one")
