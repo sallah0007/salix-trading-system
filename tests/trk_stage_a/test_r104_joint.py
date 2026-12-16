@@ -75,6 +75,9 @@ class Connected(unittest.TestCase):
         DurableObjectStore(db).set_input("APPROVAL", None); bd3 = PQ.DurableBoundary(DurableObjectStore(db))
         self.assertNotEqual(PQ.joint_problems(bd3, PQ.joint_freeze(bd3, EXP)), [], "a revocation made by another handle is visible after restart")
         self.assertNotEqual(PQ.joint_problems(bd, PQ.joint_freeze(bd, EXP)), [], "and to the original handle")
+    def test_9b_even_if_the_mode_were_bypassed_a_connected_object_is_not_eligible_as_LEGACY_ABSENT(self):
+        b, ins = full(); got, w, c = solo_connected(b); self.assertTrue(c.current_eligible()[0])
+        c.__dict__["joint_strict"] = False; ok, why = c.current_eligible(); self.assertEqual(why["joint"], "LEGACY_ABSENT"); self.assertFalse(ok, "defence in depth: LEGACY_ABSENT is never eligible when connected")
     def test_10_removal_controls_connect_and_the_lock_and_the_legacy_acceptance(self):
         b, ins = full(); got, w, c = solo_connected(b); ins["APPROVAL"].withdraw()
         keep = S.SimMlStandalone.current_eligible
