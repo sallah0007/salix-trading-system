@@ -30,6 +30,13 @@ def _split(images):
         out["static"][r] = {k: _h(v) for k, v in sorted(images[r].items()) if not k.startswith(JV.HEAD) and not k.startswith(JV.JOURNAL)}
         ch, _p = JV.verify_image(images[r]); out["chains"][r] = {ns: {"chain": [list(x) for x in c], "epoch": JV.head_epoch(images[r], ns)} for ns, c in sorted(ch.items())}
     return out
+def journal_problems(images):
+    """R100 item 15: the verification problems of EVERY successor-role journal (canonical bytes, the full sequence from 1 to the head, epoch continuity, branch / beyond-head / missing-record orphans and gaps). `_split` used to DISCARD these (it recorded whatever verified prefix survived), so a seal over a corrupt journal recorded the corruption as history. Pure; never raises."""
+    P = []
+    for r in SUCC:
+        try: P += ["%s:%s" % (r, x) for x in JV.verify_image(images[r])[1]]
+        except Exception as e: P.append("%s:verify_raised:%s" % (r, type(e).__name__))
+    return sorted(set(P))
 def _source(source): return source if source is not None else SV.default_source()
 def _facts(f, c, source=None):
     """the run's own facts, read-only. A raise here is a typed problem at the caller, never an uncaught error"""
@@ -53,6 +60,7 @@ def world_problems(f, c):
     P = []
     if getattr(c, "f", None) is not f: P.append("CONSUME_NOT_BUILT_OVER_THIS_FEED")
     return P
+REOPEN_KINDS = {"rows": frozenset(), "core": frozenset({"SNAPSHOT_RESOLVED"})}      # R100 item 15: the kind a legitimate reopen appends (read from a legitimate cold reopen of this SIM world; no governed source is cited)
 REOPEN_ADDS = {"rows": 0, "core": 1}      # a legitimate cold reopen advances every head epoch of a role by the number of reopens and appends AT MOST this many records per reopen to a namespace of that role (rows: none; core: one)
 def chain_transition(role, want, images_role):
     """-> (missing, problems) of the VERIFIED chains of `images_role` against the recorded ones `want` ({ns: {chain, epoch}})"""
@@ -66,6 +74,10 @@ def chain_transition(role, want, images_role):
         if not P:
             reopens = ne - want[ns]["epoch"]; added = len(new) - len(old)
             if added > REOPEN_ADDS[role] * reopens: prob.append("chain_grew_beyond_the_legitimate_reopen:%s:%s" % (role, ns))
+            for sq, hh, _e in new[len(old):]:      # R100 item 15: an added record must also be of the KIND a legitimate reopen appends (observed: the Core `SNAPSHOT_RESOLVED` re-resolution); a valid-looking forged successor of any other kind is refused
+                try: kind = json.loads(images_role[JV.JOURNAL + ns + "/%020d/%s" % (sq, hh)].decode("ascii"))["kind"]
+                except Exception: kind = None
+                if kind not in REOPEN_KINDS[role]: prob.append("added_record_kind_not_a_reopen:%s:%s:%d" % (role, ns, sq))
     return miss, prob
 def _check(f, c, rec, images, source=None):
     """verify a record against the current world; -> (missing, problems). Pure reads."""
@@ -102,10 +114,10 @@ def _strict_entry_evidence(anc):
     from . import sim_ancestry as AN
     return AN.strict_evidence_ok(anc)
 class Composite:
-    def __init__(self, f, c, ledger, version, ancestry_source, evidence=None, source=None):
+    def __init__(self, f, c, ledger, version, ancestry_source, evidence=None, source=None, pin=None):
         P = world_problems(f, c)
         if P: _held("CROSS_WORLD", ",".join(P))
-        self.f, self.c, self.ledger, self.ver, self.src = f, c, ledger, version, ancestry_source; self.evidence = evidence if evidence is not None else InMemoryObjectStore(); self.source = source
+        self.f, self.c, self.ledger, self.ver, self.src = f, c, ledger, version, ancestry_source; self.pin = pin; self.evidence = evidence if evidence is not None else InMemoryObjectStore(); self.source = source
         from . import sim_provider as PV
         self.entry = SI.StrictIntegrated(c, ledger, PV.Anchor.of(ledger, version), ancestry_source)
     def _world(self):
@@ -113,10 +125,23 @@ class Composite:
         if P: _held("CROSS_WORLD", ",".join(P))
     def _preflight(self):
         """R99 item 10: BEFORE the first augmented write the independently derived stored values, accepted set, Core scope keys and artifacts must be exactly right. A defect is a hold with zero augmented writes (never blessed at the first seal)."""
+        jp = journal_problems(self.f.images())
+        if jp: _held("JOURNAL_NOT_VERIFIED", ",".join(jp)[:300])      # R100 item 15: BEFORE the first effect
+        self._recorded_check()
         num = numeric_leg(self.f.images(), self.source)[1]
         if num: _held("STORED_VALUES_NOT_VERIFIED", ",".join(num)[:300])
         plan, prob = SV.derive(self.f.images(), self.source); self._bound = SV.digest(plan) if not prob else None
         if self._bound is None: _held("STORED_VALUES_NOT_VERIFIED", ",".join(prob)[:300])
+    def _recorded_check(self):
+        """R100 item 15: when this run already has a sealed record (a replay / recovery), the CURRENT journals must be a verified successor of the EXACT recorded prefix (no orphan, gap, rollback or forged successor) and the stored evidence must still be the ORIGINAL pinned bytes (when a pin was carried): checked BEFORE any effect and again at seal/read."""
+        fr = self.f.read(); ident = self.c.identity(self.c._issued()); key = self._key({"fw_op": fr["fields"].get("op"), "augmented_identity": ident[0]}); got = self.evidence.get(key)
+        if self.pin is not None and (got is None or _h(got[0]) != self.pin.digest or self.pin.key != key): _held("EVIDENCE_DIFFERS_FROM_THE_ORIGINAL_PIN", key)
+        if got is None: return
+        try: rec = json.loads(got[0]); want = rec["history"]["chains"]; assert type(want) is dict
+        except Exception: _held("RECORDED_EVIDENCE_UNREADABLE", key)
+        for r in SUCC:
+            m, p = chain_transition(r, want.get(r, {}), self.f.images()[r])
+            if m or p: _held("JOURNAL_NOT_THE_RECORDED_PREFIX", ",".join(m + p)[:300])
     def _binding_check(self):
         """R100 item 11: the EXACT validated snapshot is re-derived and compared at EVERY augmented effect instant (before the prepared put and before the commit put, inside the consumer's effect guard): a changed, lost or substituted stored-value set holds BEFORE the write that would expose a commit."""
         plan, prob = SV.derive(self.f.images(), self.source)
@@ -134,11 +159,14 @@ class Composite:
         self._world(); facts = _facts(self.f, self.c, self.source)
         if facts["fw_status"] != "COMPLETE_VERIFIED" or facts["ml_local"] != "VERIFIED" or facts["effects"] != [1, 1] or not facts["strict"] or facts["ancestry"] is None: _held("NOT_SEALABLE", "fw=%s ml=%s effects=%s strict=%s" % (facts["fw_status"], facts["ml_local"], facts["effects"], facts["strict"]))
         if not _strict_entry_evidence(facts["ancestry"]): _held("NOT_SEALABLE", "no strict entry evidence: the run was not made by a strict integrated consume")
+        jp = journal_problems(self.f.images())
+        if jp: _held("JOURNAL_NOT_VERIFIED", ",".join(jp)[:300])      # R100 item 15: never record a corrupt journal as history
         nump = numeric_leg(self.f.images(), self.source)[1]
         if nump: _held("NUMERIC_NOT_VERIFIED", ",".join(nump)[:300])      # a numeric success is never credited (and nothing is sealed) unless every program verifies on every path and every stored value equals its independent recomputation
         rec = {"schema": "sim-composite/2", "label": LABEL, "run_id": _d({"op": facts["fw_op"], "identity": facts["augmented_identity"]}), "facts": facts, "history": _split(self.f.images())}; body = json.dumps(rec, sort_keys=True).encode("utf-8"); key = self._key(facts)
         if not self.evidence.put_if_absent(key, body):
             got = self.evidence.get(key)[0]
+            if self.pin is not None and (_h(got) != self.pin.digest or self.pin.key != key): _held("EVIDENCE_DIFFERS_FROM_THE_ORIGINAL_PIN", key)      # R100 item 15: the ORIGINAL external pin is compared; a fresh anchor is never minted over changed evidence
             if got != body and not self._verified_successor(got, rec): _held("REBIND", key)      # an existing record of this run differs and is not a verified successor: never overwritten, never silently rebound
             body = got
         return CompositeAnchor(rec["run_id"], key, _h(body))
@@ -146,6 +174,7 @@ class Composite:
         """R99 item 13 (replaces the R98 `_same_run`): an existing record is kept only if (a) it is the same run with the same facts and the same byte-bound roles AND (b) every recorded chain is a VERIFIED prefix of the current one with only a legitimate reopen added. No other difference is tolerated."""
         try: g = json.loads(got)
         except Exception: return False
+        if set(g) != set(rec) or set(g.get("history", {})) != set(rec["history"]) or g.get("label") != rec["label"]: return False      # R100 item 15: the exact top-level shape and label (a changed label was compared by nothing and a fresh anchor was minted over it)
         if not (g.get("facts") == rec["facts"] and g.get("run_id") == rec["run_id"] and g.get("schema") == rec["schema"] and g.get("history", {}).get("bound") == rec["history"]["bound"] and g.get("history", {}).get("static") == rec["history"]["static"]): return False
         for r in SUCC:
             try: m, p = chain_transition(r, g["history"]["chains"][r], self.f.images()[r])
@@ -181,6 +210,7 @@ def read_record(f, c, evidence, anchor, current_use=None, source=None):
             try: rec = json.loads(got[0]); assert type(rec) is dict
             except Exception: prob.append("composite_evidence_unreadable"); rec = None
             if rec is not None and (rec.get("run_id") != anchor.run_id or rec.get("schema") != "sim-composite/2"): prob.append("composite_run_not_the_anchored_one"); rec = None
+            if rec is not None and rec.get("label") != LABEL: prob.append("composite_evidence_label_differs"); rec = None      # R100 item 15: the recorded label is part of the evidence
             if rec is not None and not (type(rec.get("facts")) is dict and type(rec.get("history")) is dict and all(k in rec["history"] for k in ("bound", "static", "chains"))): prob.append("composite_evidence_shape"); rec = None
     if rec is not None and not prob:
         try: m2, p2 = _check(f, c, rec, f.images()) if source is None else _check(f, c, rec, f.images(), source); miss += m2; prob += p2

@@ -3,6 +3,8 @@ WHY. R98's composite `_check` only COUNTED journal keys: a forged head (`seq+1`,
 `successor(old, new)` is the SEMANTIC transition rule: the new chain must contain the old one verbatim as a prefix (same `(seq, hash)` for every old record) and its head epoch must not be lower; each added record must be a valid link and its epoch must not be lower than its predecessor's. Nothing here decides whether an appended record's KIND is legitimate for the world (the composite checks the exact count of legitimate cold-reopen records separately)."""
 import json
 from tracker_component.journal_port import GENESIS_HASH, record_hash
+from tracker_component.canonical import canonical_json
+from ..storage.byte_primitives import canonical_bytes
 HEAD, JOURNAL = "SIMULATION/head/", "SIMULATION/journal/"
 def _hex64(h): return type(h) is str and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 def namespaces(image):
@@ -24,6 +26,7 @@ def verify(image, ns):
         try: doc = json.loads(hb.decode("ascii"))
         except Exception: return [], ["head_malformed:" + ns]
         if not (type(doc) is dict and set(doc) == {"seq", "hash", "epoch"} and type(doc["seq"]) is int and doc["seq"] >= 0 and type(doc["epoch"]) is int and doc["epoch"] >= 1 and _hex64(doc["hash"])): return [], ["head_malformed:" + ns]
+        if hb != canonical_bytes(doc): P.append("head_bytes_not_canonical:" + ns)      # R100 item 15: the CANONICAL byte form the writer produces (a re-spaced, re-ordered or padded head with the same values is changed evidence)
         pre = JOURNAL + ns + "/"; seqs = {}
         for k in image:
             if k.startswith(pre):
@@ -43,6 +46,10 @@ def verify(image, ns):
                 f = (r["seq"], r["prev_hash"], r["kind"], r["body_json"], r["record_hash"], r["epoch"])
                 assert type(f[0]) is int and type(f[5]) is int and all(type(x) is str for x in f[1:5])
             except Exception: P.append("record_malformed:%s:%d" % (ns, s)); break
+            if set(r) != {"seq", "prev_hash", "kind", "body_json", "record_hash", "epoch", "writer"} or type(r["writer"]) is not str or got != canonical_bytes(r): P.append("record_bytes_not_canonical:%s:%d" % (ns, s)); break      # R100 item 15: exact field set and the writer's canonical bytes
+            try: bj_ok = canonical_json(json.loads(r["body_json"])) == r["body_json"]
+            except Exception: bj_ok = False
+            if not bj_ok: P.append("body_json_not_canonical:%s:%d" % (ns, s)); break
             if r["seq"] != s or r["record_hash"] != h or not _hex64(r["prev_hash"]) or record_hash(r["seq"], r["prev_hash"], r["kind"], r["body_json"]) != h: P.append("record_hash_mismatch:%s:%d" % (ns, s)); break
             if r["epoch"] > last_epoch or r["epoch"] < 1: P.append("epoch_regression:%s:%d" % (ns, s)); break
             last_epoch = r["epoch"]; rev.append((s, h, r["epoch"])); h, s = r["prev_hash"], s - 1

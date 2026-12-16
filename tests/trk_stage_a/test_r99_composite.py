@@ -106,7 +106,7 @@ class Chains(unittest.TestCase):
         from .r91_world import cold
         k, a, src = done(); g2, c2 = cold(k.f); k2 = K.Composite(g2, c2, k.ledger, k.ver, src.get, evidence=k.evidence); r = k2.read(a); self.assertEqual((stat(r), r["problems"]), ("COMPLETE_VERIFIED", []), "a legitimate cold reopen advances head epochs / one core record and stays complete")
         self.assertEqual(k2.seal().digest, a.digest, "a re-seal after a legitimate reopen keeps the existing record (a verified successor)")
-        k, a, _ = done(); self.forge(k, ("rows", "claims", "tail")); self.assertEqual(code(k.seal), "SIM_COMPOSITE_REBIND_HELD"); self.assertFalse(hasattr(K.Composite, "_same_run"), "the R98 `_same_run` bypass is removed")
+        k, a, _ = done(); self.forge(k, ("rows", "claims", "tail")); self.assertIn(code(k.seal), ("SIM_COMPOSITE_REBIND_HELD", "SIM_COMPOSITE_JOURNAL_NOT_VERIFIED_HELD")); self.assertFalse(hasattr(K.Composite, "_same_run"), "the R98 `_same_run` bypass is removed")
     def test_9_the_chain_verifier_applies_the_real_readers_rules_and_names_what_it_cannot_see(self):
         k, a, _ = done(); im = k.f.images()["rows"]; ch, P = JV.verify_image(im); self.assertEqual(P, []); self.assertEqual(len(ch["claims"]), 6)
         from stage_a.coordination.object_store_journal import ObjectStoreJournal

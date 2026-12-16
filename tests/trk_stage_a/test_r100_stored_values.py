@@ -27,9 +27,13 @@ class Plan(unittest.TestCase):
     def test_2_each_role_alone_and_both_roles_and_the_paired_coordinated_alteration(self):
         for field, val in (("graph_hash", "0" * 64), ("manifest_hash", "1" * 64), ("program_hash", "2" * 64), ("materialization_hash", "3" * 64), ("feature_key", "XAUUSD/H4/zzz/1"), ("byte_length", 1), ("probe_incremental", [])):
             code, f, k, b, a = attempt(lambda f, c, k, d, ak, mh, rec, sk, fld=field, v=val: edit(d, ak, **{fld: v})); self.assertEqual(code, "SIM_COMPOSITE_STORED_VALUES_NOT_VERIFIED_HELD", field)
-        def paired(f, c, k, d, ak, mh, rec, sk):      # the accepted record AND the issuance journal body both say graph_hash 0*64: the Tracker's own recomputation still disagrees
-            edit(d, ak, graph_hash="0" * 64); jk = next(x for x in d if "journal/XAUUSD/H4/mom3/" in x); j = json.loads(d[jk][0]); bd = json.loads(j["body_json"]); bd["graph_hash"] = "0" * 64; j["body_json"] = json.dumps(bd, sort_keys=True, separators=(",", ":")); d[jk] = (enc(j), d[jk][1])
-        code, f, k, b, a = attempt(paired); self.assertEqual(code, "SIM_COMPOSITE_STORED_VALUES_NOT_VERIFIED_HELD"); self.assertTrue(no_augmented_write(f, b))
+        def paired(f, c, k, d, ak, mh, rec, sk, rehash):      # the accepted record AND the issuance journal body both say graph_hash 0*64
+            edit(d, ak, graph_hash="0" * 64); jk = max((x for x in d if x.startswith("SIMULATION/journal/XAUUSD/H4/mom3/")), key=lambda x: x.split("/")[-2]); j = json.loads(d[jk][0]); bd = json.loads(j["body_json"]); bd["graph_hash"] = "0" * 64; j["body_json"] = json.dumps(bd, sort_keys=True, separators=(",", ":"))
+            if not rehash: d[jk] = (enc(j), d[jk][1]); return
+            from tracker_component.journal_port import record_hash; from tracker_component.canonical import canonical_json; from stage_a.storage.byte_primitives import canonical_bytes
+            j["body_json"] = canonical_json(bd); j["record_hash"] = record_hash(j["seq"], j["prev_hash"], j["kind"], j["body_json"]); d.pop(jk); nk = "SIMULATION/journal/XAUUSD/H4/mom3/%020d/%s" % (j["seq"], j["record_hash"]); d[nk] = (canonical_bytes(j), "e"); hk = "SIMULATION/head/XAUUSD/H4/mom3"; h = json.loads(d[hk][0]); h["hash"] = j["record_hash"]; d[hk] = (canonical_bytes(h), d[hk][1])
+        code, f, k, b, a = attempt(lambda *x: paired(*x, False)); self.assertEqual(code, "SIM_COMPOSITE_JOURNAL_NOT_VERIFIED_HELD", "an edited journal record whose hash is stale is held at the journal"); self.assertTrue(no_augmented_write(f, b))
+        code, f, k, b, a = attempt(lambda *x: paired(*x, True)); self.assertEqual(code, "SIM_COMPOSITE_STORED_VALUES_NOT_VERIFIED_HELD", "a journal record forged WITH a recomputed hash and head, agreeing with the edited accepted record, is still refused by the Tracker's own independent recomputation"); self.assertTrue(no_augmented_write(f, b))
     def test_3_a_whole_subject_that_vanishes_from_one_role_is_still_bounded_by_the_other_independent_roles(self):
         for victim in ("journal", "core", "claims"):
             f, c, k, d, ak, mh, rec, sk = setup(); delall(f, c, k, d, ak, mh, rec, sk); b = copy.deepcopy(f.images())
@@ -42,7 +46,7 @@ class Plan(unittest.TestCase):
                 for x in [x for x in cd if "/journal/rv/" in x and "mom3" in x or ("/journal/rv/" in x and "mom3" in json.dumps(json.loads(cd[x][0]) if cd[x][0][:1] == b"{" else {}))]: cd.pop(x)
             probs = SV.derive(f.images(), None)[1]; self.assertIn("subject_lost:XAUUSD/H4/mom3/1", probs, (victim, probs))      # the bound survives the loss of one independent role
             with self.assertRaises(Refusal) as cm: k.run()
-            self.assertIn("STORED_VALUES_NOT_VERIFIED", cm.exception.code, victim)
+            self.assertTrue("STORED_VALUES_NOT_VERIFIED" in cm.exception.code or "JOURNAL_NOT_VERIFIED" in cm.exception.code, (victim, cm.exception.code))      # R100 item 15 also verifies the journals first: a vanished journal record is held there before the stored values
     def test_4_malformed_artifact_and_observed_and_stored_bytes_are_typed_holds_never_a_raise(self):
         for how in ("art", "obs", "sv"):
             f, c, k, d, ak, mh, rec, sk = setup(); key = {"art": SV.ART + rec["manifest_hash"], "obs": SV.OBS + mh + ".json", "sv": sk}[how]; d[key] = (b"{", d[key][1])
