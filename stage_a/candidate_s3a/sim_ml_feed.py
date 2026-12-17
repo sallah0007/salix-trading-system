@@ -122,9 +122,9 @@ class MlFeed(F.Feed):
     # ---- run ----
     def run(self, ancestry=None, stages=None):
         """admit -> derive -> evaluate -> commit -> accept -> publish -> recover -> RECORD (approved) -> Gateway ML final (`use(kinds=("ML",))`) -> consumer path receipt. `stages(label)` is called at every durable boundary"""
-        ancestry = _freeze(ancestry); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
+        ancestry = _freeze(ancestry); self._check_source_contract(); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
-            w.admit(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
+            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; self.sn = MX.snap(w, F.SNAP)

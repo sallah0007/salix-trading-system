@@ -202,9 +202,9 @@ class Feed:
         return fid, (RP.ap("CALCULATE", self.cfg["approval_t"], self.cfg["approval_ids"][0], fid, source_view=sv, formula_version=fver), RP.ap("PERSIST_DERIVED", self.cfg["approval_t"], self.cfg["approval_ids"][1], fid, source_view=sv, formula_version=fver))
     def run(self, stages=None):
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
-        w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
+        self._check_source_contract(); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
-            w.admit(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
+            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); self.sn = sn
@@ -266,6 +266,20 @@ class Feed:
                 if got.result.to_json() != exp.to_json() or got.fw_digest != FM.binding_digest(fwb) or got.rebind_digest != FM.binding_digest(mlb): pr.append("SIM_FEED_CROSS_STORE_BINDING_DIFFERS:issuance:finals")
         except Refusal as e: pr.append("SIM_FEED_CROSS_STORE_UNCHECKABLE:" + getattr(e, "code", "REFUSAL"))
         except (KeyError, TypeError, ValueError, AttributeError) as e: pr.append("SIM_FEED_CROSS_STORE_UNCHECKABLE:" + type(e).__name__)
+    def bind_source_contract(self, steps):
+        """R106 OPT-IN (SIM; NOT an appointed source): the independently supplied contract of the raw inputs, ((bar, x, y, available_asof, fence), ...). Once bound, `run` refuses any plan whose steps differ from it BEFORE the plan write or any dependent effect. A changed plan is a NEW contract, bound explicitly (e.g. P1(110.25,3), P2(990,4) -> 1107.25); reassigning `steps` alone is no contract."""
+        c = check_steps(steps)
+        if getattr(self, "_contract", None) not in (None, c): raise Refusal("contract", code="SIM_FEED_SOURCE_CONTRACT_REBOUND_HELD")
+        self._contract = c
+    def _check_source_contract(self):
+        c = getattr(self, "_contract", None)
+        if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
+    def _verify_admitted(self, bar, x, y, av):
+        """R106: the opaque raw tag is not proof of the decoded economics. After each admission and BEFORE any dependent effect (derive, evaluate, commit, issue) the observation the Core role actually stored for this bar is decoded and compared, field by field, with the plan step (and the bound source contract when present). Exactly one stored observation per bar."""
+        have = {o for o in self._stored_observations() if o[0] == bar}; want = {(bar, float(x), float(y), int(av))}
+        if have != want: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
+        c = getattr(self, "_contract", None)
+        if c is not None and not any((b, float(cx), float(cy), int(ca)) in want for b, cx, cy, ca, _f in c if b == bar): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _stored_observations(self):
         """R90: (bar, x, y, availability) of every ORIGINAL/CORRECTED observation the Core role stored (payload `x=..;y=..;`), read from the role itself (a pure read)"""
         out = set()
