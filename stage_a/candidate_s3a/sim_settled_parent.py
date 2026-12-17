@@ -1,0 +1,48 @@
+"""R112 (10/11, SIM; CODER_AUTHORED; `qualified` False; imports nothing from fw/ml/tests): the strict-profile V6 PARENT SETTLEMENT port. For each consumer side it (1) ADMITS the declared child sub-calls (a, b) through the feed's OWN Gateway before the principal window, (2) after the principal window is decided, re-reads the children through the SAME Gateway (genuine resolution, no seeded outcome), ISSUES the parent response with the supplied `ResponseIssuer`, recovers it with a FRESH issuer built from the durable store, requires the governed-exact policy status and READS IT BACK against the actual outcome - all BEFORE the receiver (Composition.deliver / deliver_ml call `admit` / `settle`). `gate(kind, where)` is the V5 response gate over the same evidence: a preflight `LEG` asks only that the side is declared; every later effect needs the side to have settled AND a fresh recover to return the identical package hash (never a stored boolean). LABEL: the registry, issuer ports, policy authority and child entries are SUPPLIED SIM values, not governed sources; no invented authority, clock, provider, rights or storage."""
+from ..errors import Refusal
+class SettledParent:
+    def __init__(self, *, gateway_of, issuer_for, sides, query_asof):
+        if not callable(gateway_of) or not callable(issuer_for) or type(sides) is not dict or not sides or set(sides) - {"FW", "ML"} or type(query_asof) is not int: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_MALFORMED_HELD")
+        for s in sides.values():
+            if set(s) != {"parent", "keys", "subs", "children", "context", "principal"} or len(s["subs"]) != 3 or len(s["keys"]) != 3 or len(s["children"]) != 2: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_MALFORMED_HELD")
+        self._g, self._iss, self.sides, self.asof = gateway_of, issuer_for, sides, query_asof; self.issued = {}; self.log = []
+    def principals(self):
+        """the declared per-operation expectation bound up front (profile V6): the principal window identity and BOTH child identities per side"""
+        from .sim_feed import _ident
+        return {k: {"principal": _ident(s["principal"]), "children": [_ident(c[1]) for c in s["children"]]} for k, s in self.sides.items()}
+    def _side(self, request_id, identity):
+        side = getattr(identity, "consumer_id", None); sd = self.sides.get(side)
+        if sd is None or request_id != sd["subs"][2]: raise Refusal(str(request_id), code="SIM_SETTLED_PARENT_UNDECLARED_REQUEST_HELD")
+        return side, sd
+    def _children(self, g, sd, inst, tf, step, fence):
+        out = []
+        for sub, fid, dep, tgt in sd["children"]:
+            try: out.append(g.resolve_window(sub, fid, dep, inst, tf, step, fence, None, target_instrument=tgt))
+            except Refusal as e:
+                if e.code != "RESOLUTION_BEFORE_SETTLEMENT": raise      # the pending admission is the ONLY tolerated refusal; anything else is the child's real result
+                out.append(None)
+        return out
+    def admit(self, request_id, identity, inst, tf, step, fence):
+        side, sd = self._side(request_id, identity); self._children(self._g(), sd, inst, tf, step, fence); self.log.append(("ADMIT", side))
+    def settle(self, request_id, identity, d, inst=None, tf=None, step=None, fence=None):
+        side, sd = self._side(request_id, identity); g = self._g()
+        if inst is not None:
+            if any(o is None for o in self._children(g, sd, inst, tf, step, fence)): raise Refusal(side, code="SIM_SETTLED_PARENT_CHILD_NOT_DECIDED_HELD")
+        sub = dict(zip(sd["keys"], sd["subs"])); it = self._iss(g)
+        try: pkg = it.recover(sd["parent"])
+        except Refusal as e:
+            if e.code != "CONSUMER_RESPONSE_NOT_ISSUED": raise
+            pkg = it.issue(sd["parent"], sub, query_asof=self.asof)
+        j = self._iss(g); j.recover(sd["parent"])
+        from ..gateway.response_issue import GOVERNED_EXACT
+        if j.policy_status(sd["parent"]) != GOVERNED_EXACT: raise Refusal(side, code="SIM_SETTLED_PARENT_POLICY_NOT_GOVERNED_EXACT_HELD")
+        j.readback(request_id, side, pkg, dict(sd["context"]), d)
+        self.issued[side] = pkg.package_hash; self.log.append(("SETTLED", side))
+    def gate(self, kind, where):
+        sd = self.sides.get(kind)
+        if sd is None: return False
+        if str(where).startswith("LEG") or where == "EFFECT_RECORD": return True      # preflight of a leg, and the Tracker's OWN recording of the calculated value (an ML-only feed records BEFORE it consumes): neither is a consumer effect of the parent response; EVERY other effect needs the settled, freshly recovered parent
+        h = self.issued.get(kind)
+        if h is None: return False
+        try: return self._iss(self._g()).recover(sd["parent"]).package_hash == h
+        except Refusal: return False

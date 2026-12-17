@@ -64,7 +64,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
+    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5", "SIM_STRICT_CONNECTED_V6"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -307,8 +307,8 @@ class Feed:
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
-            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf not in ("SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5") or self.failed_source is not None), ("failed_subject_closure", pf != "SIM_STRICT_CONNECTED_V4" or self.failed_closure is not None)) if not ok]
-            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
+            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf not in ("SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5", "SIM_STRICT_CONNECTED_V6") or self.failed_source is not None), ("failed_subject_closure", pf != "SIM_STRICT_CONNECTED_V4" or self.failed_closure is not None)) if not ok]
+            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5", "SIM_STRICT_CONNECTED_V6") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     failed_source = None      # R109 (04/13): ONE shared failed-subject source (SIM injection) for every consumer of this world
@@ -323,11 +323,32 @@ class Feed:
         return None if closure is None else hashlib.sha256(json.dumps(sorted([k.hex(), [x.hex() for x in v]] for k, v in closure.items())).encode()).hexdigest()
     def _integrity(self):
         """R111 (16): a strict profile that bound a pre-effect port or a closure keeps them: a removed / substituted port or a changed closure is a hold at startup, run, every effect and use (never a fallback to the V3 default)"""
-        if getattr(self, "_profile", None) == "SIM_STRICT_CONNECTED_V5" and self._gate_port is None: raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_REMOVED_HELD")
+        if getattr(self, "_profile", None) in ("SIM_STRICT_CONNECTED_V5", "SIM_STRICT_CONNECTED_V6") and self._gate_port is None: raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_REMOVED_HELD")
+        if getattr(self, "_profile", None) == "SIM_STRICT_CONNECTED_V6" and (self._pr is None or self._pr_digest != self.principals_digest(self._pr)): raise Refusal("principals", code="SIM_FEED_OPERATION_PRINCIPALS_REMOVED_OR_CHANGED_HELD")
         if self.failed_source is None and getattr(self, "_receipts", None) is None: return
         if self.r.ports.get("pre_effect") != self._pre_effect: raise Refusal("pre_effect", code="SIM_FEED_PRE_EFFECT_PORT_REMOVED_OR_SUBSTITUTED_HELD")
         if self._fc_digest != self.closure_digest(self.failed_closure): raise Refusal("failed_closure", code="SIM_FEED_FAILED_CLOSURE_CHANGED_HELD")
     _gate_port = None
+    _pr = None; _pr_digest = None
+    @staticmethod
+    def principals_digest(spec):
+        import hashlib, json
+        return None if spec is None else hashlib.sha256(json.dumps(sorted(spec.items()), separators=(",", ":")).encode("ascii")).hexdigest()
+    def bind_operation_principals(self, spec):
+        """R112 (10/11, profile V6): the declared PRINCIPAL final and the declared CHILD finals (a, b, omissions bound up front) of THIS operation, per consumer kind, as full `_ident` strings. Immutable once bound; a rebind with different content is held. The principal is selected ONLY when the stored finals of the kind are EXACTLY principal + children (never first, never silently filtered, never a global count)."""
+        if type(spec) is not dict or not spec or set(spec) - {"FW", "ML"}: raise Refusal("principals", code="SIM_FEED_OPERATION_PRINCIPALS_MALFORMED_HELD")
+        out = {}
+        for k, v in spec.items():
+            if type(v) is not dict or set(v) != {"principal", "children"} or type(v["principal"]) is not str or not v["principal"] or type(v["children"]) not in (list, tuple) or any(type(c) is not str or not c for c in v["children"]) or len(set(v["children"])) != len(v["children"]) or v["principal"] in v["children"]: raise Refusal("principals", code="SIM_FEED_OPERATION_PRINCIPALS_MALFORMED_HELD")
+            out[k] = (v["principal"], tuple(sorted(v["children"])))
+        if self._pr is not None and self._pr != out: raise Refusal("principals", code="SIM_FEED_OPERATION_PRINCIPALS_REBOUND_HELD")
+        self._pr = out; self._pr_digest = self.principals_digest(out)
+    def _select_principal(self, kind, allf):
+        """exact union proof: the stored finals of `kind` are EXACTLY the declared principal + declared children; the principal is then the one declared"""
+        self._integrity(); pr, ch = self._pr[kind]; have = sorted(_ident(i) for i in allf if i.consumer_id == kind)
+        if pr not in have: raise Refusal(kind, code="SIM_FEED_DECLARED_PRINCIPAL_MISSING_HELD")
+        if have != sorted((pr,) + ch): raise Refusal(kind, code="SIM_FEED_FINALS_DIFFER_FROM_THE_DECLARED_OPERATION_HELD")
+        return [i for i in allf if _ident(i) == pr][0]
     def bind_response_gate(self, gate):
         """R111 (10/11, profile V5): ONE SUPPLIED response gate `gate(kind, where) -> True` is called before EVERY consumer effect (each fresh leg, its receipt, the consumed record, the actual record / issue / consumer receipt). It must answer exactly True (a complete, current, governed response exists for THIS consumer now); anything else - False, None, a raise - holds with no effect. Rebinding is refused."""
         if not callable(gate): raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_MALFORMED_HELD")
@@ -459,6 +480,11 @@ class Feed:
     def _fw_ids(self, plan=None):
         """FULL-identity resolution: the stored finals of THIS operation are selected by the plan's exact (consumer|scope|window) identity, never by consumer id alone (a second operation or scope must not shadow the first); without a plan a consumer id that maps to more than one identity is refused"""
         fs = self.w.o["B"][1].gateway.final_store; plan = plan if plan is not None else self.plan(); allf = [i for i, _ in fs.outcomes()]; ident = {}
+        if self._pr is not None:
+            for kind in self._pr:
+                if plan is not None and plan["identities"].get(kind) is not None and sorted(plan["identities"][kind]) != sorted((self._pr[kind][0],) + self._pr[kind][1]): raise Refusal(kind, code="SIM_FEED_FINALS_DIFFER_FROM_THE_DECLARED_OPERATION_HELD")
+                ident[kind] = self._select_principal(kind, allf)
+            return fs, ident
         if plan is not None and plan["identities"]:
             for kind, names in plan["identities"].items():
                 if kind not in ("FW", "ML"): continue      # R88: other plan identities (recording) are not Gateway finals

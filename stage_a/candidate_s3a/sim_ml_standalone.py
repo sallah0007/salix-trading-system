@@ -35,10 +35,11 @@ class SimMlStandalone(PQ.ConnectedMixin):
     joint_strict = False      # R103: explicit strict JOINT mode
     joint_expected = None
     prereq = None      # R102: optional `sim_prerequisites.Boundary`
-    def __init__(self, w, r, store, mlid, e):
+    def __init__(self, w, r, store, mlid, e, principal=None):
         self.w, self.r, self.st, self.mlid, self.e = w, r, store, mlid, e; PQ.install(store); self._lock = threading.RLock(); self._writes = 0
         self.gw = w.o["B"][1].gateway; self.fs = self.gw.final_store
         ids = [i for i, _ in self.fs.outcomes()]
+        if principal is not None: ids = [principal(ids)]      # R112: the Feed's EXACT union proof already selected the ONE declared ML principal (children a, b are declared, not foreign); without it the historical single-ML-final rule below applies unchanged
         if any(i.consumer_id == "FW" for i in ids) or [i.consumer_id for i in ids] != ["ML"]: raise Refusal("finals", code="SIM_MLSA_WORLD_HAS_A_NON_ML_FINAL_HELD")
         self.ident = ids[0]; self.mlb = self.gw.outcome(REQ_ML, "ML")
         if self.mlb is None:      # R95: a COLD-OPENED world (the ML-only Feed's `compose`) holds the final in the durable final store, not in the Gateway's in-memory outcome map: the stored final is the same object the original read

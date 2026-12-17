@@ -58,7 +58,7 @@ class MlFeed(F.Feed):
         _fw, mlid = A.window_identities("a"); e = w.o["B"][4]; w.h1 = {"ML": FM.h1_carrier("ML", "ml-a", mlid, e, A.FENCE, authority_class="ML_STANDALONE")}      # NO "FW" carrier
     def _sa(self):
         """the standalone ML consumer over THIS world's Gateway, routes and durable receipt role; never `new()`: the authority store is the image's own"""
-        _fw, mlid = A.window_identities("a"); s = S.SimMlStandalone(self.w, self.r, self.receipt_store, mlid, self.w.o["B"][4]); s.astore = self.authority_store; s.failed_source = self.failed_source; return s
+        _fw, mlid = A.window_identities("a"); s = S.SimMlStandalone(self.w, self.r, self.receipt_store, mlid, self.w.o["B"][4], principal=(None if self._pr is None else (lambda allf: self._select_principal("ML", allf)))); s.astore = self.authority_store; s.failed_source = self.failed_source; return s
     def _pre_check(self, ancestry):
         """the supplied ancestry is validated against THIS world's actual identity BEFORE the plan or any effect (pure: nothing is written)"""
         if ancestry is None: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_REQUIRED_HELD")
