@@ -327,6 +327,7 @@ class Feed:
     def _integrity(self):
         """R111 (16): a strict profile that bound a pre-effect port or a closure keeps them: a removed / substituted port or a changed closure is a hold at startup, run, every effect and use (never a fallback to the V3 default)"""
         if getattr(self, "_profile", None) in ("SIM_STRICT_CONNECTED_V5", "SIM_STRICT_CONNECTED_V6") and self._gate_port is None: raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_REMOVED_HELD")
+        if getattr(self, "_profile", None) == "SIM_STRICT_CONNECTED_V6" and (getattr(getattr(self.w, "settlement", None), "gate", None) != self._gate_port or self._gate_port is None): raise Refusal("settled_parent", code="SIM_FEED_SETTLEMENT_PORT_REMOVED_OR_NOT_THE_GATE_HELD")      # R113 (1)
         if getattr(self, "_profile", None) == "SIM_STRICT_CONNECTED_V6" and (self._pr is None or self._pr_digest != self.principals_digest(self._pr)): raise Refusal("principals", code="SIM_FEED_OPERATION_PRINCIPALS_REMOVED_OR_CHANGED_HELD")
         if self.failed_source is None and getattr(self, "_receipts", None) is None: return
         if self.r.ports.get("pre_effect") != self._pre_effect: raise Refusal("pre_effect", code="SIM_FEED_PRE_EFFECT_PORT_REMOVED_OR_SUBSTITUTED_HELD")

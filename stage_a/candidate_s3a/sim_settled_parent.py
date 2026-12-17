@@ -5,13 +5,34 @@ class SettledParent:
         if not callable(gateway_of) or not callable(issuer_for) or type(sides) is not dict or not sides or set(sides) - {"FW", "ML"} or type(query_asof) is not int: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_MALFORMED_HELD")
         for s in sides.values():
             if set(s) != {"parent", "keys", "subs", "children", "context", "principal"} or len(s["subs"]) != 3 or len(s["keys"]) != 3 or len(s["children"]) != 2: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_MALFORMED_HELD")
+        import copy
         self._g, self._iss, self.sides, self.asof = gateway_of, issuer_for, sides, query_asof; self.issued = {}; self.log = []; self._pre = {}
+        self._own = copy.deepcopy(sides); self._seal = repr(self._own)      # R113 (1): the declaration is OWNED (deep copy) at construction; every operation uses the owned copy and refuses if the caller's dict was edited afterwards
+    def _chk(self):
+        if repr(self.sides) != self._seal: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_DECLARATION_CHANGED_HELD")
+    def _bound(self, g, side):
+        """R113 (1): the declared request membership and context are checked against the INDEPENDENT registry the issuer holds (the issued parent's manifest and its bound sub-requests), not against the declaration alone"""
+        self._chk(); sd = self._own[side]; reg = getattr(self._iss(g), "_r", None); m = getattr(reg, "_m", {}).get(sd["parent"]); par = getattr(reg, "_parent", None)
+        if m is None or par is None: raise Refusal(side, code="SIM_SETTLED_PARENT_REGISTRY_MANIFEST_NOT_AVAILABLE_HELD")
+        if {k for k, v in par.items() if v == sd["parent"]} != set(sd["subs"]): raise Refusal(side, code="SIM_SETTLED_PARENT_MEMBERSHIP_DIFFERS_FROM_THE_REGISTRY_HELD")
+        c = sd["context"]
+        if m.consumer != side or any(c.get(f) != getattr(m, f) for f in ("build", "run", "attempt", "policy")): raise Refusal(side, code="SIM_SETTLED_PARENT_CONTEXT_DIFFERS_FROM_THE_MANIFEST_HELD")
+        return sd
+    def validity(self):
+        """history (what this process once settled) is kept apart from CURRENT validity (does the evidence still hold now)"""
+        out = {}
+        for side, h in self.issued.items():
+            try: cur = self._iss(self._g()).recover(self._own[side]["parent"]).package_hash == h
+            except Refusal: cur = False
+            out[side] = {"settled_in_history": True, "current": cur}
+        return out
     def principals(self):
         """the declared per-operation expectation bound up front (profile V6): the principal window identity and BOTH child identities per side"""
         from .sim_feed import _ident
-        return {k: {"principal": _ident(s["principal"]), "children": [_ident(c[1]) for c in s["children"]]} for k, s in self.sides.items()}
+        self._chk()
+        return {k: {"principal": _ident(s["principal"]), "children": [_ident(c[1]) for c in s["children"]]} for k, s in self._own.items()}
     def _side(self, request_id, identity):
-        side = getattr(identity, "consumer_id", None); sd = self.sides.get(side)
+        self._chk(); side = getattr(identity, "consumer_id", None); sd = self._own.get(side)
         if sd is None or request_id != sd["subs"][2]: raise Refusal(str(request_id), code="SIM_SETTLED_PARENT_UNDECLARED_REQUEST_HELD")
         return side, sd
     def _children(self, g, sd, inst, tf, step, fence):
@@ -23,10 +44,10 @@ class SettledParent:
                 out.append(None)
         return out
     def admit(self, request_id, identity, inst, tf, step, fence):
-        side, sd = self._side(request_id, identity); g = self._g(); self._pre[side] = g.final_store.outcome_for(sd["principal"]) is not None      # was the principal final ALREADY stored before this call (a replay / adoption), or is this call about to decide it
+        side, sd = self._side(request_id, identity); g = self._g(); self._bound(g, side); self._pre[side] = g.final_store.outcome_for(sd["principal"]) is not None      # was the principal final ALREADY stored before this call (a replay / adoption), or is this call about to decide it
         self._children(g, sd, inst, tf, step, fence); self.log.append(("ADMIT", side))
     def settle(self, request_id, identity, d, inst=None, tf=None, step=None, fence=None):
-        side, sd = self._side(request_id, identity); g = self._g()
+        side, sd = self._side(request_id, identity); g = self._g(); self._bound(g, side)
         if inst is not None:
             if any(o is None for o in self._children(g, sd, inst, tf, step, fence)): raise Refusal(side, code="SIM_SETTLED_PARENT_CHILD_NOT_DECIDED_HELD")
         sub = dict(zip(sd["keys"], sd["subs"])); it = self._iss(g)
@@ -42,7 +63,7 @@ class SettledParent:
         self.issued[side] = pkg.package_hash; self.log.append(("SETTLED", side))
     def verify_stored(self, side):
         """cold-reopen / replay path: the leg was settled by an EARLIER process, so this process never ran `settle`. The parent is recovered by a FRESH issuer from the durable store, must be governed-exact, and is read back against the STORED principal final of the feed's own Gateway; only then is the side recorded as settled here. Any refusal leaves the side unsettled (the gate then holds)"""
-        sd = self.sides[side]; g = self._g(); j = self._iss(g); pkg = j.recover(sd["parent"])
+        g = self._g(); sd = self._bound(g, side); j = self._iss(g); pkg = j.recover(sd["parent"])
         from ..gateway.response_issue import GOVERNED_EXACT
         if j.policy_status(sd["parent"]) != GOVERNED_EXACT: raise Refusal(side, code="SIM_SETTLED_PARENT_POLICY_NOT_GOVERNED_EXACT_HELD")
         out = g.final_store.outcome_for(sd["principal"])
@@ -50,8 +71,9 @@ class SettledParent:
         j.readback(sd["subs"][2], side, pkg, dict(sd["context"]), g.outcome(sd["subs"][2], side) or out)
         self.issued[side] = pkg.package_hash; self.log.append(("RECOVERED", side))
     def gate(self, kind, where):
-        sd = self.sides.get(kind)
+        self._chk(); sd = self._own.get(kind)
         if sd is None: return False
+        self._bound(self._g(), kind)
         if str(where).startswith("LEG") or where == "EFFECT_RECORD": return True      # preflight of a leg, and the Tracker's OWN recording of the calculated value (an ML-only feed records BEFORE it consumes): neither is a consumer effect of the parent response; EVERY other effect needs the settled, freshly recovered parent
         h = self.issued.get(kind)
         if h is None and self._g().final_store.outcome_for(sd["principal"]) is None: return True      # this side has stored NO principal final in the feed's own Gateway: it has consumed nothing, so no consumer effect of its parent can exist yet (a mid-operation resume before the second leg); the moment a final is stored, the settled + fresh-recover proof below is required

@@ -21,10 +21,11 @@ class Settlement(unittest.TestCase):
             self.assertEqual(sp.issued, {}); self.assertEqual(sp.log, [])
             g = f.w.o['B'][1].gateway; kinds = sorted(i.window_fence_id for i, _ in g.final_store.outcomes()); self.assertEqual(len(kinds), 2 if k == 'fw' else 1, kinds); self.assertFalse(any(x.startswith('Waa') or x.startswith('Wab') for x in kinds), "no a/b child was ever resolved")
             with self.assertRaises(Refusal) as cm: make_issuer(g, registry(), store).issue('parent' + ('FW' if k == 'fw' else 'ML'), {}, query_asof=60)
-    def test_5_a_mutated_readback_context_holds_before_the_receiver_and_the_second_leg(self):
+    def test_5_a_mutated_readback_context_is_refused_before_any_effect(self):      # R113 dated edit: the declaration is OWNED, so an edit before the feed starts is refused at construction use (it used to be found only at readback)
         def mut(sp, store): sp.sides['FW']['context']['run'] = 'wrong-run'
-        with legacy_off(): f, sp, store, c = trial('fw', mutate=mut, strict=False)
-        self.assertIsNotNone(c); self.assertNotEqual(f.read()['status'], 'COMPLETE_VERIFIED'); self.assertEqual(sp.issued, {}); self.assertNotIn(('ADMIT', 'ML'), sp.log, "the second leg never started")
+        with legacy_off():
+            with self.assertRaises(Refusal) as cm: trial('fw', mutate=mut, strict=False)
+        self.assertEqual(cm.exception.code, 'SIM_SETTLED_PARENT_DECLARATION_CHANGED_HELD')
     def test_6_the_durable_parent_removed_after_the_settlement_holds_the_next_effect(self):
         def stg(sp, store):
             def st(l):
