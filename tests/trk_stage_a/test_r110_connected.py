@@ -24,6 +24,22 @@ class Timing(unittest.TestCase):
         def st(l):
             if l == "legFW_done": fail.append(FID)
         self.assertIsNotNone(code(run, f, "fw", stages=st)); s = legs(f); self.assertEqual(s.get("FW"), "DONE", "the completed FW effect is kept honestly"); self.assertNotEqual(s.get("ML"), "DONE")
+    def _count(self, f):
+        calls = {"deliver": 0, "receipt": 0}
+        for n in calls:
+            real = f.r.ports[n]
+            def w(*a, real=real, n=n, **kw): calls[n] += 1; return real(*a, **kw)
+            f.r.ports[n] = w
+        return calls
+    def test_2b_the_next_delivery_and_the_next_receipt_are_never_attempted_after_the_failure(self):
+        fail = []; f = strict3("fw", lambda: tuple(fail)); c = self._count(f)
+        def st(l):
+            if l == "legFW_done": fail.append(FID)
+        self.assertIsNotNone(code(run, f, "fw", stages=st)); self.assertEqual(c["deliver"], 1, "only the FW leg (before the failure) was delivered; the ML leg never"); self.assertEqual(c["receipt"], 1)
+        fail2 = []; g = strict3("fw", lambda: tuple(fail2)); c2 = self._count(g); real = g.r.ports["deliver"]
+        def dl(*a, **kw): o = real(*a, **kw); fail2.append(FID); return o      # the subject fails AFTER the leg is delivered and BEFORE its receipt
+        g.r.ports["deliver"] = dl
+        self.assertIsNotNone(code(run, g, "fw")); self.assertEqual(c2["receipt"], 0, "no leg receipt was written after the failed subject appeared"); self.assertNotEqual(g.read()["status"], "COMPLETE_VERIFIED")
     def test_3_a_late_second_contract_at_every_timing_holds_the_next_effect_both_feeds(self):
         for k, labels in TIMINGS.items():
             for lab in labels:
