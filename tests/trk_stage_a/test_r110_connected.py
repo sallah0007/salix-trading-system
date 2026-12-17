@@ -43,7 +43,7 @@ class Timing(unittest.TestCase):
     def test_3_a_late_second_contract_at_every_timing_holds_the_next_effect_both_feeds(self):
         for k, labels in TIMINGS.items():
             for lab in labels:
-                if (k, lab) == ("ml", "consumed"): continue      # after `consumed` the solo run has NO later effect: it completes honestly (the failed-subject case there is held by the consumer, test 1)
+                # R111 dated edit: the solo `consumed` case is NO LONGER skipped (R110 wrongly claimed no later effect: the consumer receipt is a later effect, now gated)
                 f = strict3(k, lambda: ())
                 def st(l, f=f, lab=lab):
                     if l == lab: late(f)

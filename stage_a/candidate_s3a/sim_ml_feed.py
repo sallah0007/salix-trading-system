@@ -106,7 +106,9 @@ class MlFeed(F.Feed):
         self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]}); return out
     def _receive(self, ancestry):
         """the REAL consumer path via the standalone route over the durable receipt role (a fresh effect needs current joint authority; a committed receipt replays with zero writes)"""
-        self._gate("receive"); pl = self.plan()
+        self._gate("receive")
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("ACTUAL_FINAL")      # R111 (15): the actual consumer receipt is a fresh effect: re-decided at its own instant (an ambiguous source or failed subject that appeared after `consumed` holds it with zero writes)
+        pl = self.plan()
         if pl is None or _graph_digests(ancestry) != pl["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")      # R96: the plan is verified immediately before the effect
         self._adopt_final()
         res = self._sa().consume(ancestry=ancestry, row_id=self.cfg["row_id"]); self.receipt_result = res

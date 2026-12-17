@@ -12,8 +12,9 @@ def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=Non
     if getattr(feed, "connected", False) is not True or getattr(getattr(feed, "rec", None), "strict_loss", None) is not True: raise Refusal("feed", code="SIM_STRICT_PROFILE_NEEDS_A_CONNECTED_STRICT_FEED_HELD")
     pl = feed.plan() if hasattr(feed, "plan") else None
     if pl is not None and (pl.get("config") or {}).get("profile") != pid: raise Refusal("plan", code="SIM_STRICT_PROFILE_NOT_IN_THE_DURABLE_PLAN_HELD")      # R108: reopening a plan that does not record the profile (historical, or stripped) is never upgraded in place
+    if pl is not None and failed_closure is not None and (pl.get("config") or {}).get("closure_digest") != feed.closure_digest(failed_closure): raise Refusal("failed_closure", code="SIM_STRICT_PROFILE_V4_CLOSURE_DIFFERS_FROM_THE_PLAN_HELD")      # R111: reopening binds the SAME closure the plan recorded
     if pl is None:
-        import types; feed.cfg = types.MappingProxyType(dict(feed.cfg, profile=pid))      # R108: a fresh strict feed records the profile in its plan at the first write
+        import types; feed.cfg = types.MappingProxyType(dict(feed.cfg, profile=pid, **({"closure_digest": feed.closure_digest(failed_closure)} if failed_closure is not None else {})))      # R108: a fresh strict feed records the profile in its plan at the first write
     if not callable(expected_delivery): raise Refusal("expected_delivery", code="SIM_STRICT_PROFILE_NEEDS_THE_FULL_EXPECTED_DELIVERY_HELD")
     feed.bind_source_contract(steps); feed.bind_source_facts(facts); feed.r.ports["expected_delivery"] = expected_delivery; feed.r.ports["require_expected_delivery"] = True; feed._profile = pid
     if receipts is not None: feed.bind_source_receipts(receipts, contracts)

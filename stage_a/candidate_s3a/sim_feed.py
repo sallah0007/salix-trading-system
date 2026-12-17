@@ -303,6 +303,7 @@ class Feed:
         if getattr(self, "_receipts", None) not in (None, t): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
         self._receipts = t
     def _check_source_contract(self):
+        self._integrity()
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
@@ -311,17 +312,31 @@ class Feed:
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     failed_source = None      # R109 (04/13): ONE shared failed-subject source (SIM injection) for every consumer of this world
-    failed_closure = None      # R110: the SUPPLIED dependency closure {feature_id: (dependency ids)} (profile V4); None = the V3 fixture-only closure
+    _fc = None; _fc_digest = None      # R111: the SUPPLIED dependency closure is OWNED (deep-frozen at bind); `failed_closure` returns a copy and cannot be rebound
+    @property
+    def failed_closure(self): return None if self._fc is None else {k: tuple(v) for k, v in self._fc}
+    @failed_closure.setter
+    def failed_closure(self, v): raise Refusal("failed_closure", code="SIM_FEED_FAILED_CLOSURE_IMMUTABLE_HELD")
+    @staticmethod
+    def closure_digest(closure):
+        import hashlib, json
+        return None if closure is None else hashlib.sha256(json.dumps(sorted([k.hex(), [x.hex() for x in v]] for k, v in closure.items())).encode()).hexdigest()
+    def _integrity(self):
+        """R111 (16): a strict profile that bound a pre-effect port or a closure keeps them: a removed / substituted port or a changed closure is a hold at startup, run, every effect and use (never a fallback to the V3 default)"""
+        if self.failed_source is None and getattr(self, "_receipts", None) is None: return
+        if self.r.ports.get("pre_effect") != self._pre_effect: raise Refusal("pre_effect", code="SIM_FEED_PRE_EFFECT_PORT_REMOVED_OR_SUBSTITUTED_HELD")
+        if self._fc_digest != self.closure_digest(self.failed_closure): raise Refusal("failed_closure", code="SIM_FEED_FAILED_CLOSURE_CHANGED_HELD")
     def bind_failed_subjects(self, src, closure=None):
         if not callable(src): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_MALFORMED_HELD")
         if closure is not None and (type(closure) is not dict or not closure or any(type(k) is not bytes or type(v) not in (tuple, list) or any(type(x) is not bytes for x in v) for k, v in closure.items()) or self.w.o["B"][4].feature_id not in closure): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_CLOSURE_MALFORMED_HELD")
-        if self.failed_source is not None and (self.failed_source is not src or self.failed_closure != (None if closure is None else {k: tuple(v) for k, v in closure.items()})): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_REBOUND_HELD")
-        self.failed_source = src; self.failed_closure = None if closure is None else {k: tuple(v) for k, v in closure.items()}; self.r.ports["pre_effect"] = self._pre_effect
+        if self.failed_source is not None and (self.failed_source is not src or self._fc_digest != self.closure_digest(closure)): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_REBOUND_HELD")
+        self.failed_source = src; self._fc = None if closure is None else tuple(sorted((k, tuple(v)) for k, v in closure.items())); self._fc_digest = self.closure_digest(closure); self.r.ports["pre_effect"] = self._pre_effect
     def _failed_gate(self, kinds):
+        self._integrity()
         HW.failed_gate(self.failed_source, self.w.o["B"][4], kinds, "SIM_FEED", self.failed_closure)
     GATE_KINDS = ("FW", "ML")
     def _pre_effect_all(self, where):
-        self._recheck_receipts(len(self.steps), where)
+        self._integrity(); self._recheck_receipts(len(self.steps), where)
         if self.failed_source is not None: self._failed_gate(self.GATE_KINDS)
     def _pre_effect(self, kind, where):
         """R110 (13 timing): called by the route before EVERY fresh consumer leg and before its receipt: the scoped source receipts are re-resolved and the shared failed-subject source is asked for THIS leg NOW (a completed earlier leg is kept honestly; the next effect is held)"""
@@ -394,6 +409,7 @@ class Feed:
             ev, problems = self.w.auth.effect_state()
             if problems: raise Refusal(name, code=problems[0])
             self._moved(name, ev)
+            if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("EFFECT_" + name.upper())      # R111 (15): the ACTUAL record / issue effect is gated at its own instant (also on resume and inside callbacks); trace-neutral without a strict profile
             out = fn()
             if self.w.auth.evidence() != ev: raise Refusal(name, code="SIM_EFFECT_AUTHORITY_MOVED_DURING_EFFECT_HELD")
             return out
