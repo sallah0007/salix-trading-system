@@ -6,7 +6,7 @@ from .test_r109_ledger import pk
 from .test_r109_schedule import streams, DAY
 P = "SIM_DAILY_CONSUMER_"; S = "SIM_NATIVE_"
 def full(p, rv=None):
-    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv); L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1")
+    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id=None if rv is None else "V1"); L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1")
     want = {"dispatch_id": "D1", "effective_version": "v1", "side": "FW", "cutoff": p["cutoff"]}
     for i, k in enumerate(L.ORDER): L.evidence("r", k, ["H1_LAST"], binding=dict(want), receipt_ref="RC-%d" % i)
     return L, want
@@ -27,10 +27,10 @@ class Ledger(unittest.TestCase):
     def test_4_an_independent_receipt_verifier_can_refuse_a_receipt_it_does_not_recognise(self):
         p = pk(); seen = []
         def ok(rid, kind, ref, want, ids): seen.append((kind, ref)); return ref in ("RC-1", "RC-2", "RC-3")
-        L = D.ConsumerLedger(p, strict=True, receipt_verify=ok); L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); want = {"dispatch_id": "D1", "effective_version": "v1", "side": "FW", "cutoff": p["cutoff"]}
+        L = D.ConsumerLedger(p, strict=True, receipt_verify=ok, verifier_id="V1"); L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); want = {"dispatch_id": "D1", "effective_version": "v1", "side": "FW", "cutoff": p["cutoff"]}
         L.evidence("r", "dispatched", ["H1_LAST"], binding=dict(want)); self.assertEqual(code(L.evidence, "r", "acknowledged", ["H1_LAST"], binding=dict(want), receipt_ref="RC-FORGED"), P + "EVIDENCE_RECEIPT_NOT_VERIFIED_HELD")
         self.assertIsNone(L.account("r")["acknowledged"]); L.evidence("r", "acknowledged", ["H1_LAST"], binding=dict(want), receipt_ref="RC-1"); self.assertTrue(seen)
-        self.assertEqual(code(D.ConsumerLedger, p, strict=True, receipt_verify="x"), P + "RECEIPT_VERIFIER_MALFORMED_HELD")
+        self.assertEqual(code(D.ConsumerLedger, p, strict=True, receipt_verify="x", verifier_id="V1"), P + "RECEIPT_VERIFIER_MALFORMED_HELD")
 class Prior(unittest.TestCase):
     def pr(self, n, **k): return dict({"close_id": n + "-prev", "available": 100, "stream": n, "state": "VERIFIED"}, **k)
     def test_5_a_foreign_blank_or_untyped_prior_is_a_typed_hold(self):

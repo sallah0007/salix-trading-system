@@ -15,6 +15,9 @@ CASES = [
  ("closure digest integrity", SF, 'if self._fc_digest != self.closure_digest(self.failed_closure): raise', "if False: raise", T("connected"), 1),
  ("response gate must answer exactly True", SF, 'if ok is not True: raise Refusal(where, code="SIM_FEED_RESPONSE_NOT_ISSUED_OR_NOT_CURRENT_HELD")', "pass", T("gate"), 1),
  ("response gate cannot be removed", SF, 'and self._gate_port is None: raise', "and False: raise", T("gate"), 1),
+ ("ledger: verifier recorded at export is the one replayed", SD, 'if b.get("verifier") != verifier_id: _hold(', "if False: _hold(", T("guards"), 1),
+ ("daily: ordered parents are part of the value identity", SD, "[b[0] for b in have], v, pd)", "[b[0] for b in have], v)", T("guards"), 1),
+ ("recall: later evidence without dispatch is contradictory", SN, 'elif any(ev[k] is not None and c in ev[k] for k in ("acknowledged", "received", "used")): out[c] = "CONTRADICTORY', 'elif False and any(ev[k] is not None and c in ev[k] for k in ("acknowledged", "received", "used")): out[c] = "CONTRADICTORY', T("guards"), 1),
  ("JOINT: actual effect gate + actual consumer receipt gate + port integrity", [(SF, 'self._pre_effect_all("EFFECT_" + name.upper())', "pass", 1), (ML, 'self._pre_effect_all("ACTUAL_FINAL")', "pass", 1), (SF, 'if self.r.ports.get("pre_effect") != self._pre_effect: raise', "if False: raise", 1)], None, None, T("connected"), 1),
 ]
 H.CASES = CASES

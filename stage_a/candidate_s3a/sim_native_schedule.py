@@ -61,10 +61,11 @@ class RecallRegister:
             if rc is not None:
                 if ev["dispatched"] is None: out[c] = "UNRESOLVED_UNKNOWN_HISTORY"
                 elif c in ev["dispatched"]: out[c] = "UNEXPECTED_POST_STOP_DELIVERY"
+                elif any(ev[k] is not None and c in ev[k] for k in ("acknowledged", "received", "used")): out[c] = "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH"      # R111: later evidence with NO dispatch is shown as a contradiction, never read as ENDED, a dispatch or a revival
                 else: out[c] = "ENDED"
                 continue
             if any(v is None for v in ev.values()): out[c] = "UNRESOLVED_UNKNOWN_HISTORY"; continue
-            if c not in ev["dispatched"]: out[c] = "EXPECTED_BUT_NO_DISPATCH_EVIDENCE" if c <= cutoff else "NOT_DUE"
+            if c not in ev["dispatched"]: out[c] = ("CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH" if any(c in ev[k] for k in ("acknowledged", "received", "used")) else "EXPECTED_BUT_NO_DISPATCH_EVIDENCE") if c <= cutoff else "NOT_DUE"
             elif c not in ev["acknowledged"]: out[c] = "DISPATCHED_UNACKNOWLEDGED"
             elif c not in ev["received"]: out[c] = "ACKNOWLEDGED_NOT_RECEIVED"
             elif c not in ev["used"]: out[c] = "RECEIPT_ONLY"

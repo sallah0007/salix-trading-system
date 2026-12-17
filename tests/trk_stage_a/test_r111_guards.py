@@ -23,4 +23,39 @@ class Guards(unittest.TestCase):
         self.assertEqual(code(N.snapshot_gate, 1001, streams(D1={"due": False, "prior": dict(ok, unexpected=1)})), "SIM_NATIVE_NOT_DUE_STREAM_HAS_NO_TYPED_PRIOR_HELD")
     def test_5_non_dict_priors_are_typed_holds_separately(self):
         for bad in (("D1-prev", 100, "D1", "VERIFIED"), ["D1-prev"], "x", 5, set()): self.assertEqual(code(N.snapshot_gate, 1001, streams(D1={"due": False, "prior": bad})), "SIM_NATIVE_NOT_DUE_STREAM_HAS_NO_TYPED_PRIOR_HELD", repr(bad))
+
+class Patterns(unittest.TestCase):
+    """item 29: all 16 evidence patterns (dispatched/acknowledged/received/used present or absent at ONE cutoff) on both sides, at 180 (before the stop) and 181 (after it); the later-evidence-without-dispatch cases are CONTRADICTORY, never ENDED"""
+    def reg(self, side):
+        r = N.RecallRegister(__import__("tests.trk_stage_a.test_r109_schedule", fromlist=["DAY"]).DAY)
+        r.append("R1", requester="own", reason="stop", authority="A1", decided_at=170, effective_at=181, first_excluded_cutoff=181, before_version="v1", after_version="v2", side=side, variable="MN1_MEAN12", parent_ids=("P",)); return r
+    def test_6_sixteen_patterns_both_sides_both_cutoffs(self):
+        import itertools
+        KS = ("dispatched", "acknowledged", "received", "used")
+        for side in ("FW", "ML"):
+            r = self.reg(side); other = "ML" if side == "FW" else "FW"
+            for c in (180, 181):
+                for bits in itertools.product((0, 1), repeat=4):
+                    ev = {k: ({c} if b else set()) for k, b in zip(KS, bits)}; got = r.account(side, "MN1_MEAN12", 200, [c], ev)[c]
+                    if c == 180: continue_ok = got in ("EXPECTED_BUT_NO_DISPATCH_EVIDENCE", "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH", "DISPATCHED_UNACKNOWLEDGED", "ACKNOWLEDGED_NOT_RECEIVED", "RECEIPT_ONLY", "USED"); self.assertTrue(continue_ok, (side, c, bits, got))
+                    else:
+                        want = "UNEXPECTED_POST_STOP_DELIVERY" if bits[0] else ("CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH" if any(bits[1:]) else "ENDED"); self.assertEqual(got, want, (side, c, bits))
+                    self.assertNotEqual(got, "ENDED" if (bits[0] or any(bits[1:])) else "x", (side, c, bits))
+                    self.assertIn(r.account(other, "MN1_MEAN12", 200, [c], ev)[c], ("EXPECTED_BUT_NO_DISPATCH_EVIDENCE", "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH", "DISPATCHED_UNACKNOWLEDGED", "ACKNOWLEDGED_NOT_RECEIVED", "RECEIPT_ONLY", "USED"), "the other side is never recalled")
+class Ledger(unittest.TestCase):
+    def test_7_the_bound_export_carries_the_verifier_and_the_ordered_parents(self):
+        from .test_r110_ledger_schedule import full
+        from .test_r109_ledger import pk
+        p = pk(); ok = lambda rid, kind, ref, want, ids: True; L, _ = full(p, ok); b = L.export_bound(); self.assertEqual(b["verifier"], "V1"); self.assertTrue(all(v[2] is not None for v in b["values"] if v[1] is not None))
+        self.assertIsNotNone(D.ConsumerLedger.replay(p, b, strict=True, receipt_verify=ok, verifier_id="V1"))
+        for kw in ({}, {"receipt_verify": ok, "verifier_id": "V2"}):
+            self.assertEqual(code(D.ConsumerLedger.replay, p, b, strict=True, **kw), "SIM_DAILY_CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD", kw)
+        self.assertEqual(code(D.ConsumerLedger, p, strict=True, receipt_verify=ok), "SIM_DAILY_CONSUMER_RECEIPT_VERIFIER_ID_REQUIRED_HELD")
+        L0, _ = full(p); b0 = L0.export_bound(); self.assertIsNone(b0["verifier"]); self.assertEqual(code(D.ConsumerLedger.replay, p, b0, strict=True, receipt_verify=ok, verifier_id="V1"), "SIM_DAILY_CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD", "an added verifier is a substitution")
+    def test_8_a_history_with_the_same_mean_is_a_different_value_identity(self):
+        a = stream("MN1"); bars = list(a.bars); (c0, x0, v0), (c1, x1, v1) = bars[0], bars[1]; bars[0], bars[1] = (c0, x1, v0), (c1, x0, v1)
+        pa = D.build(six(), FEATS, a.calendar[-1] + 100); pb = D.build(six(MN1=D.Stream("MN1", bars, a.calendar, raw_ref=a.raw_ref)), FEATS, a.calendar[-1] + 100)
+        ga = {r["variable_definition_id"]: r for r in pa["features"]}["MN1_MEAN12"]; gb = {r["variable_definition_id"]: r for r in pb["features"]}["MN1_MEAN12"]
+        self.assertEqual(ga["value"], gb["value"]); self.assertNotEqual(ga["value_id"], gb["value_id"]); self.assertNotEqual(pa["downstream_ref"], pb["downstream_ref"])
+        L = D.ConsumerLedger(pa, strict=False); self.assertIsNone(code(D.ConsumerLedger.replay, pa, L.export()))
 if __name__ == "__main__": unittest.main()

@@ -1,0 +1,11 @@
+review: closure must contain the entry (real removal)	ASSERTION_BROKEN		restored=True
+review: typed prior exact key set (real removal)	ASSERTION_BROKEN		restored=True
+review: daily raw coverage complete (real removal)	ASSERTION_BROKEN		restored=True
+actual effect gate in _effect (record / issue)	ASSERTION_BROKEN		restored=True
+actual consumer receipt gate (_receive)	ASSERTION_BROKEN		restored=True
+pre_effect port integrity	ASSERTION_BROKEN		restored=True
+closure immutable setter	ASSERTION_BROKEN		restored=True
+closure digest integrity	ASSERTION_BROKEN		restored=True
+response gate must answer exactly True	ASSERTION_BROKEN		restored=True
+response gate cannot be removed	ASSERTION_BROKEN		restored=True
+JOINT: actual effect gate + actual consumer receipt gate + port integrity	ASSERTION_BROKEN		restored=True

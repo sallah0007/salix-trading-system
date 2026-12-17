@@ -1,6 +1,6 @@
 """R107 DAILY SIM PACKAGE (SIM; CODER_AUTHORED; SYNTHETIC values only; `qualified` False; imports nothing from fw/ml/tests/gateway; NOT a frozen-contract change: six native intervals are a SEPARATE versioned simulation, Manager ruling). Six DIRECT native streams M15 H1 H4 D1 W1 MN1; NO aggregation, substitution, retired IC defaults or mixing of old exports. One exact eligible snapshot per stream (mature close, available STRICTLY before the cutoff, required contiguous history against a SUPPLIED expected-close calendar). A missing or malformed stream holds the PACKAGE; a feature whose own inputs are short holds only itself unless it is explicitly OPTIONAL with a permission id. Snapshot ids and times are preserved when no new close is due. FW and ML demand are recorded SEPARATELY and unknown (None) is not none (()).
 LIMITS (named): the calendars (DST, short sessions, holidays are expressed as supplied expected UTC close times), raw sources and permissions are supplied synthetic references; no real MT5 export, provider, rights or clock is used; ML training requires actual run evidence which this module does not produce."""
-import hashlib, json, math
+import hashlib, json, math, struct
 from ..errors import Refusal
 INTERVALS = ("M15", "H1", "H4", "D1", "W1", "MN1")
 REFUSED_SOURCES = ("IC_DEFAULT", "OLD_EXPORT")
@@ -59,11 +59,12 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         elif len(have) < f.n:
             if not _coverage_complete(s, cutoff): _hold("RAW_COVERAGE_NOT_INDEPENDENTLY_COMPLETE_PACKAGE_HELD", f.fid)
             reason = "INPUT_CLOSES_MISSING:%d_OF_%d" % (len(have), f.n)
-        rec = {"variable_definition_id": f.fid, "version": f.version, "units": f.units, "formula": f.formula, "input_interval": f.interval, "output_interval": f.interval, "lookback": f.n, "ordered_inputs": [b[0] for b in have] if reason is None else [], "raw_parent_ref": s.raw_ref, "cutoff": cutoff}
+        rec = {"parents": (), "parents_digest": None, "variable_definition_id": f.fid, "version": f.version, "units": f.units, "formula": f.formula, "input_interval": f.interval, "output_interval": f.interval, "lookback": f.n, "ordered_inputs": [b[0] for b in have] if reason is None else [], "raw_parent_ref": s.raw_ref, "cutoff": cutoff}
         if reason is None:
             v = FORMULAS[f.formula]([b[1] for b in have])
             if type(v) not in (int, float) or not math.isfinite(v): _hold("RESULT_NOT_FINITE_HELD", f.fid)      # R108: an overflowing or non-finite result is never issued
-            rec.update(status="ISSUED", value=v, value_id=_h(f.fid, f.version, [b[0] for b in have], v), reasons=[])
+            parents = tuple((b[0], struct.pack(">d", float(b[1])).hex(), b[2], s.raw_ref) for b in have); pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, parents)      # R111 (28): the ORDERED parents (close time, exact value bits, availability, raw reference) are part of the value identity: a different history with the same mean is a different value
+            rec.update(status="ISSUED", value=v, value_id=_h(f.fid, f.version, [b[0] for b in have], v, pd), reasons=[], parents=parents, parents_digest=pd)
         elif f.optional and type(f.permission) is str and f.permission: rec.update(status="EXCLUDED_OPTIONAL", value=None, value_id=None, reasons=[reason, "PERMISSION:" + f.permission])
         else: rec.update(status="HELD_FEATURE", value=None, value_id=None, reasons=[reason])
         out.append(rec)
@@ -87,10 +88,11 @@ def _coverage_complete(s, cutoff):
 class ConsumerLedger:
     """R108/R109: SEPARATE immutable consumer evidence. The package says what could be requested; only explicit dispatch / acknowledgement / receipt / use evidence supplied by the consumer path moves a variable to those states. NEVER inferred from the demand or from an equal snapshot reference. Unknown evidence is None, not empty. R109: the ledger OWNS a frozen deep copy of the package (a later mutation of the caller's dict cannot change what was issued); a request outside the side's declared demand needs an explicit authorised-extra binding; evidence is write-once (an exact repeat is idempotent, a conflict or an empty overwrite is held with no mutation), unique by variable, ordered, and in `strict` mode bound to the exact dispatch / version / recipient / cutoff with a unique receipt reference; `export` / `replay` reopen the same ledger."""
     ORDER = ("dispatched", "acknowledged", "received", "used")
-    def __init__(self, pkg, *, strict=False, receipt_verify=None):
+    def __init__(self, pkg, *, strict=False, receipt_verify=None, verifier_id=None):
         import copy
         if receipt_verify is not None and not callable(receipt_verify): _hold("CONSUMER_RECEIPT_VERIFIER_MALFORMED_HELD")
-        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._rv = receipt_verify      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
+        if (receipt_verify is None) != (verifier_id is None) or (verifier_id is not None and (type(verifier_id) is not str or not verifier_id)): _hold("CONSUMER_RECEIPT_VERIFIER_ID_REQUIRED_HELD")      # R111: a verifier is bound by an explicit id (policy identity), never anonymous
+        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._rv = receipt_verify; self._vid = verifier_id      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
     def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
         if type(ids) not in (list, tuple) or any(type(i) is not str for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
@@ -132,17 +134,19 @@ class ConsumerLedger:
     def export_bound(self):
         """R110: the log BOUND to the exact package (digest), its value ids, the strict flag and the verifier presence; `replay(strict=True)` accepts ONLY this form."""
         import copy
-        return {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
+        return {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "verifier": self._vid, "values": tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in self.pkg["features"])), "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
     @classmethod
-    def replay(cls, pkg, log, *, strict=False, receipt_verify=None):
+    def replay(cls, pkg, log, *, strict=False, receipt_verify=None, verifier_id=None):
         if strict:
             b = log
             if type(b) is not dict or b.get("format") != "CONSUMER_LEDGER_BOUND_V1" or b.get("strict") is not True: _hold("CONSUMER_REPLAY_UNBOUND_HELD")      # a bare / non-strict log is never replayed as strict evidence
             probe = cls(pkg, strict=True)
             if b.get("package_digest") != probe.package_digest() or b.get("value_ids") != tuple(sorted(r["variable_definition_id"] for r in probe.pkg["features"])) or b.get("cutoff") != probe.pkg["cutoff"] or b.get("downstream_ref") != probe.pkg["downstream_ref"]: _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
             if type(b.get("log")) is not tuple or b.get("log_digest") != _h("LOG", b["log"]): _hold("CONSUMER_REPLAY_LOG_DIGEST_DIFFERS_HELD")
+            if b.get("verifier") != verifier_id: _hold("CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD")      # R111: the verifier policy recorded at export is the one replayed: dropped, added or substituted is held
+            if b.get("values") != tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in probe.pkg["features"])): _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
             log = b["log"]
-        l = cls(pkg, strict=strict, receipt_verify=receipt_verify)
+        l = cls(pkg, strict=strict, receipt_verify=receipt_verify, verifier_id=verifier_id)
         for e in log:
             if e[0] == "request": l.request(e[1], e[2], e[3], effective_version=e[4], schedule=e[5], dispatch_id=e[6], authorised_extra=e[7])
             else: l.evidence(e[1], e[2], e[3], binding=e[4], receipt_ref=e[5])
