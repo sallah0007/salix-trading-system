@@ -53,6 +53,11 @@ class Recovery(unittest.TestCase):
                     g = reopen(kind, box); before = copy.deepcopy(g.images()); c = with_payload(lambda: code(resume, g, kind), fake)
                     self.assertEqual(c, "SIM_FEED_SELECTED_MEMBER_DIFFERS_FROM_THE_PLANNED_STEP_HELD" if label == "published1" else "SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD", (kind, label, name)); self.assertEqual(g.images().get("outcomes"), before.get("outcomes"), "no Gateway final was written")
                 g = reopen(kind, box); self.assertIsNone(code(resume, g, kind), (kind, label)); self.assertEqual(g.read()["status"], "COMPLETE_VERIFIED", (kind, label))      # restored: the original contract and authority resume cleanly
+    def test_10_a_non_canonical_but_numerically_equal_published_body_is_held_on_both_feeds(self):
+        """the stored bytes must be the canonical SIM_PAYLOAD_V0 body of the planned economics, not merely a body that parses to equal numbers"""
+        for kind in ("fw", "ml"):
+            f = make(kind); c = with_payload(lambda: code(run, f, kind), lambda real: (lambda x, y=3.0, tag="": b"x=990.00;y=3.00;" + tag.encode() if x == 990.0 else real(x, y, tag)))
+            self.assertEqual(c, "SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD", kind); self.assertEqual(len(f.values), 1, "P2 produced no value")
     def test_5_without_a_bound_contract_the_plan_still_checks_the_stored_bytes_and_a_wrong_contract_is_refused_at_resume(self):
         f, box = cut_at("fw", "planned"); g = reopen("fw", box, contract=False); self.assertIsNone(code(resume, g, "fw"))
         g = reopen("fw", box, contract=False); g.bind_source_contract((("P1", 110.0, 3.0, 8, 20), ("P2", 991.0, 2.0, 10, 21))); self.assertEqual(code(resume, g, "fw"), "SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")

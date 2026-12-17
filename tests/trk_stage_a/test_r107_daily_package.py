@@ -22,7 +22,10 @@ class Package(unittest.TestCase):
         self.assertEqual((v["H1_LAST"], v["MN1_MEAN12"]), (102.0, 106.5)); self.assertEqual(p["qualified"], False); self.assertEqual(sorted(p["snapshots"]), sorted(D.INTERVALS))
     def test_2_each_missing_stream_holds_the_package(self):
         for n in D.INTERVALS:
-            sx = six(); del sx[n]; self.assertEqual(code(D.build, sx, FEATS, T0 + 10**9), "SIM_DAILY_STREAM_MISSING_PACKAGE_HELD", n)
+            sx = six(); del sx[n]
+            try: c = code(D.build, sx, FEATS, T0 + 10**9)
+            except KeyError as e: self.fail("a missing stream reached a later lookup instead of the typed package hold: %r (%s)" % (e, n))
+            self.assertEqual(c, "SIM_DAILY_STREAM_MISSING_PACKAGE_HELD", n)
     def test_3_h12_and_any_unsupported_interval_is_refused(self):
         sx = six(); sx["H12"] = D.Stream("H12", [], []); self.assertEqual(code(D.build, sx, FEATS, T0 + 10**9), "SIM_DAILY_INTERVAL_NOT_SUPPORTED_HELD")
         self.assertEqual(code(D.build, six(), [D.Feature("X", "1", "H12", 1, "last")], T0 + 30 * 86400 * 13), "SIM_DAILY_INTERVAL_NOT_SUPPORTED_HELD")

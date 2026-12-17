@@ -1,0 +1,16 @@
+symmetric intent matching (key presence)	ASSERTION_BROKEN		restored=True
+owned snapshot in issue_order	ASSERTION_BROKEN		restored=True
+observer is not a winner (journal status)	ASSERTION_BROKEN		restored=True
+strict acknowledgement never invents a winner	ASSERTION_BROKEN		restored=True
+guarded duty callback	ASSERTION_BROKEN		restored=True
+order active at return	ASSERTION_BROKEN		restored=True
+single payload reader (verify admitted bytes)	ASSERTION_BROKEN		restored=True
+adopted prefix verified	STILL_PASSES		restored=True
+source contract at resume	ASSERTION_BROKEN		restored=True
+stored facts compared with the bound table	ASSERTION_BROKEN		restored=True
+strict profile requires every port	ASSERTION_BROKEN		restored=True
+final ML row compared (standalone)	ASSERTION_BROKEN		restored=True
+final ML row compared (augmented)	ASSERTION_BROKEN		restored=True
+DOUBLE removal: both final-row checks	ASSERTION_BROKEN		restored=True
+daily package: strict availability before the cutoff	ASSERTION_BROKEN		restored=True
+daily package: missing stream holds the package	ASSERTION_BROKEN		restored=True
