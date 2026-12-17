@@ -41,13 +41,14 @@ NONE_, EXCL = ("ENUM", "REASON", "NONE"), ("ENUM", "REASON", "REQUIRED_DEPENDENC
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 
 class SimFwMlConsume(PQ.ConnectedMixin):
+    failed_source = None      # R109 (04/13): the ONE shared failed-subject source (SIM injection), set from the feed; None = the historical local empty default
     joint_strict = False      # R103: explicit strict JOINT mode (the exact typed boundary set, expected identities supplied OUTSIDE it)
     joint_expected = None
     prereq = None      # R102: an optional `sim_prerequisites.Boundary` of separately injectable versioned inputs, compared AT THE INSERTION
     """built from a Feed that RAN with `config={"fw_ml": <class>}`; every later step uses that Feed's own Gateway"""
     def __init__(self, feed, *, structural="pass"):
         if feed.cfg["fw_ml"] is None: raise Refusal("feed", code="SIM_ML_COMPOSITION_FEED_HAS_NO_H1_CARRIERS_HELD")
-        self.f = feed; co = feed.w.o["B"][1]; self.co = co; self.gw = co.gateway; self.fs = self.gw.final_store; self.st = feed.issuer_store; PQ.install(self.st); self.dec = FM.SimForecastDecisions(self.st)      # ONE durable role (the issuer role) holds the issuance, the decision records, the desk record and the consume evidence
+        self.f = feed; self.failed_source = feed.failed_source; co = feed.w.o["B"][1]; self.co = co; self.gw = co.gateway; self.fs = self.gw.final_store; self.st = feed.issuer_store; PQ.install(self.st); self.dec = FM.SimForecastDecisions(self.st)      # ONE durable role (the issuer role) holds the issuance, the decision records, the desk record and the consume evidence
         if self.gw.outcome(REQ_FW, "FW") is None or self.gw.outcome(REQ_ML, "ML") is None: self._rehydrate(feed)
         fs, ident = feed._fw_ids()
         if "FW" not in ident or "ML" not in ident: raise Refusal("feed", code="SIM_ML_COMPOSITION_FEED_FINALS_MISSING_HELD")
@@ -265,7 +266,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
     def _probe_health(self):
         """a retry (no staging in this call): the SAME decision the real path makes, built now through the same factory"""
         issued = self._issued(); reg, wf, dsr, auth, gid, dsid = self.registries(issued); e = self.entry
-        w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_ML_CONSUME"); w.decide(dsid, "ML", e); return w
+        w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, (self.failed_source or (lambda: ())), ()), "SIM_ML_CONSUME"); w.decide(dsid, "ML", e); return w
     def _health_at_effect(self):
         hw = getattr(self, "_hw", None)
         if hw is None: hw = self._hw = self._probe_health()
@@ -465,7 +466,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
         ev = self._event()
         z = p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
                       e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=gid, event=ev, request_start_ts=ft, fence=issued.result.eligible_from, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
-                      health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_ML_CONSUME"), consumer_h1=TypedH1(self.h1ml), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
+                      health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, (self.failed_source or (lambda: ())), ()), "SIM_ML_CONSUME"), consumer_h1=TypedH1(self.h1ml), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                       upstream_forecast_relation=rel, feature_view=feature_view)
         if not z.blockers and z.row is not None:      # R107 item 12: the ACTUAL returned row against an independent expectation, before any adoption or write (inline: no new traced call edge on a clean run; the typed field list comes from sim_row_check only on failure)
             _r = z.row; _got = (_r.row_id, _r.generation_binding_ref, _r.row_eligibility_reason, _r.row_exclusion_reason, _r.bindings, _r.absence_applied); _exp = (row_id, Ref("R", b"gen", b"v", None), NONE_, None, (self.mlb,), ())

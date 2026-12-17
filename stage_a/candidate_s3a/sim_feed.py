@@ -10,6 +10,7 @@ import base64, copy, hashlib, json, math, os, struct, sys, types
 from ..errors import Refusal
 from ..core.tracker_core import TrackerCore
 from ..storage.byte_primitives import domain_hash
+from . import sim_health_watch as HW
 from . import sim_authority as AU
 from ..storage.object_store import InMemoryObjectStore
 from ..storage.authority_class import SimulationStore
@@ -63,7 +64,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
+    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -207,7 +208,7 @@ class Feed:
         self._check_source_contract(); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
-            self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
+            self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("FW", "ML")) if self.failed_source is not None else None; r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); self.sn = sn
         ledger_op = r.ledger.op_leg
@@ -217,7 +218,9 @@ class Feed:
             if state == "DONE": st("leg%s_done" % kind)
             return res
         r.ledger.op_leg = watch
-        try: self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op)
+        try:
+            if self.failed_source is not None: self._failed_gate(("FW", "ML"))
+            self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
         self.out = o; self.status = dict(r.status); self._progress("consumed", self._identities())
         fid, approvals = self._approvals(d)
@@ -300,10 +303,17 @@ class Feed:
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
-            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf != "SIM_STRICT_CONNECTED_V2" or getattr(self, "_receipts", None) is not None)) if not ok]
-            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
+            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf != "SIM_STRICT_CONNECTED_V3" or self.failed_source is not None)) if not ok]
+            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
+    failed_source = None      # R109 (04/13): ONE shared failed-subject source (SIM injection) for every consumer of this world
+    def bind_failed_subjects(self, src):
+        if not callable(src): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_MALFORMED_HELD")
+        if self.failed_source is not None and self.failed_source is not src: raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_REBOUND_HELD")
+        self.failed_source = src
+    def _failed_gate(self, kinds):
+        HW.failed_gate(self.failed_source, self.w.o["B"][4], kinds, "SIM_FEED")
     def _receipt_match(self, bar, raw, av):
         """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
         rc = self._receipts; ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
@@ -494,7 +504,9 @@ class Feed:
             self._gate("use")      # R88: the consumer use is a NEW effect; the joint state is checked before any re-derivation consults current rights
             d = r.pinned_view(op["key"]) if op is not None else self.d; h = op["row"] if op is not None else self.h
             v = r.rehydrate(d, h, 1, self.op) if op is not None else self.v; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); calls["use"] += 1
-            self._recheck_receipts(len(self.steps), "USE"); self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
+            self._recheck_receipts(len(self.steps), "USE")
+            if self.failed_source is not None: self._failed_gate(("FW", "ML"))
+            self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
         if rd["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(rd["problems"])[:200])      # R88: never complete, publish or repair on top of stores that do not bind to each other
@@ -520,7 +532,7 @@ class Feed:
             w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
             h = r.reattach_row(d, i, v)
             if h is None: self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); calls["record"] += 1
-            self._recheck_receipts(i + 1, "PUBLISH"); r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
+            self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("FW", "ML")) if self.failed_source is not None else None; r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
         if not out or out[-1][0] != len(plan["steps"]) - 1:      # the LAST step was already published: its derivation is needed again only for the consumer use, and only after every admission (the original derived it after both)
             i = len(plan["steps"]) - 1; fence = plan["steps"][i][4]; d = r.derive(fence); calls["derive"] += 1; v, _ = r.evaluate(d); h = r.reattach_row(d, i, v)
             if h is None: raise Refusal(str(i), code="SIM_FEED_PUBLISHED_ROW_NOT_FOUND_HELD")

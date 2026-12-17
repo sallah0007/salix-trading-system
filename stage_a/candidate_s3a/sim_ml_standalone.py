@@ -31,6 +31,7 @@ def _hook(n):
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
 def _d(*p): return hashlib.sha256("|".join(map(str, p)).encode()).hexdigest()
 class SimMlStandalone(PQ.ConnectedMixin):
+    failed_source = None      # R109 (04/13): the ONE shared failed-subject source (SIM injection), set from the feed; None = the historical local empty default
     joint_strict = False      # R103: explicit strict JOINT mode
     joint_expected = None
     prereq = None      # R102: optional `sim_prerequisites.Boundary`
@@ -118,7 +119,7 @@ class SimMlStandalone(PQ.ConnectedMixin):
         self._hw = HealthWatch(supplier, prefix); return self._hw
     def _probe_health(self):
         reg, wf, dsr, auth, dsid = self._registries(); e = self.entry
-        w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"); w.decide(dsid, "ML", e); return w
+        w = HealthWatch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, (self.failed_source or (lambda: ())), ()), "SIM_MLSA"); w.decide(dsid, "ML", e); return w
     def _watch_probe(self):
         self._hw = self._probe_health(); return self._hw
     def current_eligible(self):
@@ -149,7 +150,7 @@ class SimMlStandalone(PQ.ConnectedMixin):
         ev = GL.EventIdentity(forecast_ts=ft, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=ft)
         z = p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
                          e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=GEN, event=ev, request_start_ts=ft, fence=elig, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
-                         health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
+                         health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, (self.failed_source or (lambda: ())), ()), "SIM_MLSA"), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                          upstream_forecast_relation=None, feature_view=None)
         if not z.blockers and z.row is not None:      # R107 item 12: the ACTUAL returned row against an independent expectation, before any adoption or write (inline: no new traced call edge on a clean run; the typed field list comes from sim_row_check only on failure)
             _r = z.row; _got = (_r.row_id, _r.generation_binding_ref, _r.row_eligibility_reason, _r.row_exclusion_reason, _r.bindings, _r.absence_applied); _exp = (row_id, Ref("R", b"gen", b"v", None), NONE_, None, (self.mlb,), ())

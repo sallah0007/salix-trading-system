@@ -57,7 +57,7 @@ class MlFeed(F.Feed):
         _fw, mlid = A.window_identities("a"); e = w.o["B"][4]; w.h1 = {"ML": FM.h1_carrier("ML", "ml-a", mlid, e, A.FENCE, authority_class="ML_STANDALONE")}      # NO "FW" carrier
     def _sa(self):
         """the standalone ML consumer over THIS world's Gateway, routes and durable receipt role; never `new()`: the authority store is the image's own"""
-        _fw, mlid = A.window_identities("a"); s = S.SimMlStandalone(self.w, self.r, self.receipt_store, mlid, self.w.o["B"][4]); s.astore = self.authority_store; return s
+        _fw, mlid = A.window_identities("a"); s = S.SimMlStandalone(self.w, self.r, self.receipt_store, mlid, self.w.o["B"][4]); s.astore = self.authority_store; s.failed_source = self.failed_source; return s
     def _pre_check(self, ancestry):
         """the supplied ancestry is validated against THIS world's actual identity BEFORE the plan or any effect (pure: nothing is written)"""
         if ancestry is None: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_REQUIRED_HELD")
@@ -125,7 +125,7 @@ class MlFeed(F.Feed):
         ancestry = _freeze(ancestry); self._check_source_contract(); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
-            self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
+            self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("ML",)) if self.failed_source is not None else None; r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; self.sn = MX.snap(w, F.SNAP)
         self._record(self.plan(), d); st("recorded")
@@ -136,7 +136,9 @@ class MlFeed(F.Feed):
             if state == "DONE": st("leg%s_done" % kind)
             return res
         r.ledger.op_leg = watch
-        try: self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=self.sn, kinds=("ML",), operation=self.op)
+        try:
+            if self.failed_source is not None: self._failed_gate(("ML",))
+            self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=self.sn, kinds=("ML",), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
         self.out = o; self.status = dict(r.status); self._progress("consumed", extra=self._identities()); st("consumed")
         self._receive(ancestry); self._progress("received"); st("received"); return o
@@ -268,7 +270,9 @@ class MlFeed(F.Feed):
         if op is None or not op["complete"]:
             self._gate("use"); d = r.pinned_view(op["key"]) if op is not None else self.d; h = op["row"] if op is not None else self.h
             v = r.rehydrate(d, h, 1, self.op) if op is not None else self.v; self.d, self.v, self.h = d, v, h; sn = MX.snap(self.w, F.SNAP); calls["use"] += 1
-            self._recheck_receipts(len(self.steps), "USE"); self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation=self.op); self.status = dict(r.status)
+            self._recheck_receipts(len(self.steps), "USE")
+            if self.failed_source is not None: self._failed_gate(("ML",))
+            self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation=self.op); self.status = dict(r.status)
         self._progress("consumed", extra=self._identities() if not self.plan()["identities"].get("ML") else None)
         if self._sa().read()["status"] != "VERIFIED": calls["receive"] += 1; self._receive(ancestry)
         self._progress("received"); calls["progress"] = getattr(self, "_pw", 0) - pw0; return calls
