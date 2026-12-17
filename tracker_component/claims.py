@@ -233,6 +233,10 @@ class ClaimService:
             except HeadMismatch:
                 continue
             self._p.apply(rec); self._writes += 1
+            try:
+                from stage_a.coordination.object_store_journal import last_append_won
+                self.last_commit_authored = last_append_won() is not False      # R107: False = the identical record landed through another writer or an earlier attempt: this call authored NO effect
+            except Exception: self.last_commit_authored = True
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")
 

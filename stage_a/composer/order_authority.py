@@ -32,9 +32,16 @@ def intent_check(rr, oc, fail, require=True):
     if "REQUESTER_ID" not in oc: return      # legacy order that bound no intent
     ri = {k: rr[k] for k in INTENT_KEYS if k in rr}
     if not ri and not require: return      # a build request that states no intent of its own (the build gate; the package record is checked at admission)
-    if all(k in rr for k in INTENT_KEYS if k in oc) and all(same(oc[k], rr[k]) for k in INTENT_KEYS if k in oc and k in rr): return
-    if any(same(a, ri) for a in oc.get("ORDER_ASSOCIATIONS", ()) if type(a) is dict): return
+    if intent_matches(ri, {k: oc[k] for k in INTENT_KEYS if k in oc}): return
+    if any(type(a) is dict and intent_matches(ri, {k: a[k] for k in INTENT_KEYS if k in a}) for a in oc.get("ORDER_ASSOCIATIONS", ())): return
     fail("REQUEST_RECORD", "ORDER_INTENT_NOT_THE_ORIGINAL_OR_AN_AUTHORISED_ASSOCIATION")
+
+def intent_matches(a: dict, b: dict) -> bool:
+    """R107: SYMMETRIC typed comparison of two intents: the SAME key set (a key present on one side only, e.g. REQUEST_ORIGIN removed or added, is a difference) and canonical-byte-equal typed values."""
+    from ..storage.byte_primitives import canonical_bytes
+    if set(a) != set(b): return False
+    try: return all(canonical_bytes(a[k]) == canonical_bytes(b[k]) for k in a)
+    except Exception: return False
 
 def local_family(k) -> bool:
     return k in CONSUMER_LOCAL_ORDER_FIELDS or (isinstance(k, str) and k.partition(":")[0] in ("FW_LOCAL", "ML_LOCAL") and k.partition(":")[2] in CONSUMER_LOCAL_ORDER_FIELDS)
@@ -71,8 +78,9 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
         if diff or ex["subject_key"] != subject_key: return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_CONSTRAINTS_CONFLICT:" + ",".join(diff or ["subject_key"])], "order_id": oid}         # never silently coalesce a changed contract
         intent = {k: rec[k] for k in INTENT_KEYS if k in rec}      # R106: the WHOLE declared intent, not requester + target only
         ctx = {"requester_id": rec["REQUESTER_ID"], "requester_type": rec["REQUESTER_TYPE"], "target_consumer": rec["TARGET_CONSUMER"], "constraints": cons, "intent": intent}
-        if all(ec.get(k) == v for k, v in intent.items()) or any(p.get("intent") == intent for p in claims.order_provenance(oid)): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        orig = {k: ec[k] for k in INTENT_KEYS if k in ec}      # R107: presence AND value, symmetric (a REQUEST_ORIGIN removed at retry is NOT an idempotent retry)
+        if intent_matches(intent, orig) or any(type(p.get("intent")) is dict and intent_matches(intent, p["intent"]) for p in claims.order_provenance(oid)): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         wrote = claims.attach_provenance(oid, ctx)
-        if wrote is None: return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        if wrote is None or getattr(claims, "last_commit_authored", True) is False: return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         return {"status": "ATTACHED_AS_PROVENANCE", "order_id": oid, "reasons": list(d.reasons)}
     raise Refusal(oid, code="ORDER_ISSUE_RACE_EXHAUSTED")

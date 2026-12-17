@@ -16,6 +16,11 @@ from ..errors import Refusal, StaleFence, IntegrityFailure, UnknownCommit
 from ..storage.byte_primitives import canonical_bytes
 from ..storage.keys import head_key, journal_key
 
+import threading as _th
+_AUTH = _th.local()
+def last_append_won():
+    """R107: True only if the LAST `append` on THIS thread won its own conditional head write; False = the identical record landed by another writer or an earlier attempt (indeterminate authorship); None = no append yet"""
+    return getattr(_AUTH, "won", None)
 class ObjectStoreJournal:
     def __init__(self, store, namespace: str, writer_id: str):
         head_key(namespace)  # validates namespace
@@ -92,10 +97,10 @@ class ObjectStoreJournal:
         self._s.put_if_absent(journal_key(self._ns, seq, rh), blob)   # False = identical content already there
         new_head = canonical_bytes({"seq": seq, "hash": rh, "epoch": self._epoch})
         if self._s.put_if_match(head_key(self._ns), new_head, etag):
-            return rec
+            _AUTH.won = True; return rec
         cur, _ = self._read_head_doc()
         if cur is not None and cur["seq"] == seq and cur["hash"] == rh and cur["epoch"] == self._epoch:
-            return rec                                   # own earlier attempt already landed
+            _AUTH.won = False; return rec                # R107: IDENTICAL content landed but THIS call's conditional write did not win: an observer or an earlier lost-ack attempt of ours; authorship is INDETERMINATE (`last_append_won()` is False), never reported as this call's effect
         if cur is None or cur["epoch"] != self._epoch:
             raise StaleFence("fenced out during append")
         raise HeadMismatch(expected_head, Head(cur["seq"], cur["hash"]))
