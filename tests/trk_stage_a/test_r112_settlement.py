@@ -5,11 +5,11 @@ from stage_a.gateway import contracts as C
 from .r112_settlement_fixture import trial, legacy_off, KEYS, make_issuer, registry
 class Settlement(unittest.TestCase):
     def test_1_paired_fw_a_b_c_settle_through_the_feeds_own_gateway_issue_recover_readback_then_receiver(self):
-        with legacy_off(): f, sp, store = trial('fw')
-        self.assertEqual(f.read()['status'], 'COMPLETE_VERIFIED'); self.assertEqual(set(sp.issued), {'FW', 'ML'}); self.assertEqual([x for x in sp.log if x[0] == 'SETTLED'], [('SETTLED', 'FW'), ('SETTLED', 'ML')])
+        with legacy_off(): f, sp, store, c = trial('fw', strict=False)
+        self.assertIsNone(c); self.assertEqual(f.read()['status'], 'COMPLETE_VERIFIED'); self.assertEqual(set(sp.issued), {'FW', 'ML'}); self.assertEqual([x for x in sp.log if x[0] == 'SETTLED'], [('SETTLED', 'FW'), ('SETTLED', 'ML')])
     def test_2_solo_ml_the_same_with_the_matched_synthetic_h1_label(self):
-        with legacy_off(): f, sp, store = trial('ml')
-        self.assertEqual(f.read()['status'], 'COMPLETE_VERIFIED'); self.assertEqual(set(sp.issued), {'ML'})
+        with legacy_off(): f, sp, store, c = trial('ml', strict=False)
+        self.assertIsNone(c); self.assertEqual(f.read()['status'], 'COMPLETE_VERIFIED'); self.assertEqual(set(sp.issued), {'ML'})
     def test_3_the_legacy_label_is_off_and_the_gateway_is_governed(self):
         with legacy_off():
             f, sp, store = trial('fw'); g = f.w.o['B'][1].gateway
@@ -33,6 +33,14 @@ class Settlement(unittest.TestCase):
         for k in ('fw', 'ml'):
             with legacy_off(): f, sp, store, c = trial(k, stages=stg, strict=False)
             self.assertEqual(c, 'SIM_FEED_RESPONSE_NOT_ISSUED_OR_NOT_CURRENT_HELD', k); self.assertNotEqual(f.read()['status'], 'COMPLETE_VERIFIED', k)
+    def test_6b_a_remembered_package_hash_that_differs_from_the_fresh_recover_holds(self):
+        def stg(sp, store):
+            def st(l):
+                if l == 'legML_done': sp.issued['ML'] = 'f' * 64      # a caller-edited label is never the evidence: the gate compares it with a FRESH recover
+            return st
+        for k in ('fw', 'ml'):
+            with legacy_off(): f, sp, store, c = trial(k, stages=stg, strict=False)
+            self.assertEqual(c, 'SIM_FEED_RESPONSE_NOT_ISSUED_OR_NOT_CURRENT_HELD', k)
     def test_7_a_wrong_declared_principal_or_child_holds_by_the_exact_union_proof(self):
         for label, edit, want in (('principal', lambda p: p['ML'].__setitem__('principal', 'x'), 'SIM_FEED_FINALS_DIFFER_FROM_THE_DECLARED_OPERATION_HELD'), ('child', lambda p: p['ML'].__setitem__('children', p['ML']['children'][:1]), 'SIM_FEED_FINALS_DIFFER_FROM_THE_DECLARED_OPERATION_HELD')):
             def mut(sp, store, edit=edit):
