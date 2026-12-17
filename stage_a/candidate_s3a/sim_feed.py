@@ -271,11 +271,29 @@ class Feed:
         c = check_steps(steps)
         if getattr(self, "_contract", None) not in (None, c): raise Refusal("contract", code="SIM_FEED_SOURCE_CONTRACT_REBOUND_HELD")
         self._contract = c
+    FACT_KEYS = ("instrument", "timeframe", "bar_identity", "broker_time", "utc_time", "broker_utc_rule", "source_provider", "raw_source_version", "schema_version")
+    def bind_source_facts(self, table):
+        """R107 07/08/09 OPT-IN (SIM; NOT an appointed source): the independently supplied, EXACT recorded facts of every planned observation, {bar: {instrument, timeframe, bar_identity, broker_time, utc_time, broker_utc_rule, source_provider, raw_source_version, schema_version}}. Once bound, every observation the Core role stored (fresh, resumed, adopted) must carry exactly these facts and no stored observation may be outside the table; the numeric contract alone left a whole-feed change of any of these fields unnoticed. LIMIT: a supplied table, not a governed source."""
+        if type(table) is not dict or not table: raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_MALFORMED_HELD")
+        t = {}
+        for bar, d in table.items():
+            if type(bar) is not str or type(d) is not dict or tuple(sorted(d)) != tuple(sorted(self.FACT_KEYS)) or any(type(v) is not str or not v for v in d.values()) or d["bar_identity"] != bar: raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_MALFORMED_HELD")
+            t[bar] = tuple(sorted(d.items()))
+        if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
+        self._facts_contract = t
+    def _check_stored_facts(self):
+        t = getattr(self, "_facts_contract", None)
+        if t is None: return
+        for v in list(self.stores()["core"]._d.values()):
+            try: b = json.loads(json.loads(v[0])["body_json"]); f = b["facts"]
+            except (ValueError, KeyError, TypeError): continue
+            if type(f) is not dict or t.get(f.get("bar_identity")) != tuple(sorted(f.items())): raise Refusal(str(f.get("bar_identity") if type(f) is dict else "?"), code="SIM_FEED_ADMITTED_FACTS_DIFFER_FROM_SOURCE_FACTS_HELD")
     def _check_source_contract(self):
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _verify_admitted(self, bar, x, y, av):
         """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE SIM_PAYLOAD_V0 interpretation (`sim_assembly.parse_payload`: first two fields, opaque tag) and compared field by field AND byte for byte (`payload(x, y, tag)`) with the plan step (and the bound source contract when present). Exactly one stored observation per bar; a malformed payload is a hold, never skipped."""
+        self._check_stored_facts()
         mine = [o for o in self._stored_payloads() if o[0] == bar]
         if len(mine) != 1: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
         _b, raw, avail, bad = mine[0]
