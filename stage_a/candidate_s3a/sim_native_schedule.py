@@ -7,7 +7,7 @@ from ..errors import Refusal
 NATIVE = ("M15", "H1", "H4", "D1", "W1", "MN1")
 def _hold(code, why=""): raise Refusal(str(why), code="SIM_NATIVE_" + code)
 def snapshot_gate(cutoff, streams, *, version="NATIVE6_V1"):
-    """streams: {interval: {"close_id": str, "available": int, "due": bool, "state": "VERIFIED"|"HELD"|"MISSING", "prior": (close_id, available) or None}} -> {"version", "cutoff", "closes": {interval: close_id}, "carried": (intervals kept from the prior verified close)}"""
+    """streams: {interval: {"close_id": str, "available": int, "due": bool, "state": "VERIFIED"|"HELD"|"MISSING", "prior": {"close_id", "available", "stream" (== the interval), "state": "VERIFIED"} or None}}   (R110: the prior is typed and same-stream) -> {"version", "cutoff", "closes": {interval: close_id}, "carried": (intervals kept from the prior verified close)}"""
     if type(cutoff) is not int or isinstance(cutoff, bool) or type(version) is not str or not version: _hold("SNAPSHOT_INPUT_MALFORMED_HELD", "cutoff")
     if type(streams) is not dict or set(streams) - set(NATIVE): _hold("INTERVAL_UNKNOWN_REJECTED", ",".join(sorted(map(str, set(streams) - set(NATIVE)))))
     if set(NATIVE) - set(streams): _hold("INTERVAL_MISSING_HELD", ",".join(sorted(set(NATIVE) - set(streams))))
@@ -22,8 +22,11 @@ def snapshot_gate(cutoff, streams, *, version="NATIVE6_V1"):
             closes[n] = s["close_id"]
         else:
             p = s.get("prior")
-            if p is None or type(p[0]) is not str or type(p[1]) is not int or not p[1] < cutoff: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)      # kept ONLY from a verified earlier close with the same id; never zero-filled or fabricated
-            closes[n] = p[0]; carried.append(n)
+            if p is None: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)
+            if type(p) is not dict or set(p) != {"close_id", "available", "stream", "state"}: _hold("NOT_DUE_STREAM_HAS_NO_TYPED_PRIOR_HELD", n)      # R110: a typed prior only (a tuple, an empty tuple or None is a typed hold, never an IndexError or a guess)
+            if p["stream"] != n: _hold("PRIOR_IS_FROM_A_FOREIGN_STREAM_HELD", n + ":" + str(p["stream"]))      # R110: a prior closed on ANOTHER stream (an H1 close kept under D1) is refused
+            if p["state"] != "VERIFIED" or type(p["close_id"]) is not str or not p["close_id"].strip() or type(p["available"]) is not int or isinstance(p["available"], bool) or not p["available"] < cutoff: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)      # kept ONLY from a verified earlier close with the same id; never zero-filled or fabricated; a blank id is refused
+            closes[n] = p["close_id"]; carried.append(n)
     return {"version": version, "cutoff": cutoff, "closes": closes, "carried": tuple(carried)}
 class RecallRegister:
     FIELDS = ("requester", "reason", "authority", "decided_at", "effective_at", "first_excluded_cutoff", "before_version", "after_version", "side", "variable", "parent_ids")
@@ -44,15 +47,16 @@ class RecallRegister:
         d = self._day(cutoff)
         if not isinstance(d, datetime.date): _hold("BROKER_CALENDAR_PORT_MALFORMED_HELD")
         return datetime.date(year, 1, 1) <= d <= datetime.date(year, 6, 30)      # Jan 1 .. Jun 30 INCLUSIVE; Jul 1 is the first excluded day
-    def recall_for(self, side, variable, cutoff):
-        """the latest event for this side+variable whose effective instant is <= cutoff and whose first excluded cutoff is <= cutoff (the other side is never touched)"""
-        hit = [e for e in self._ev if e["side"] == side and e["variable"] == variable and e["effective_at"] <= cutoff and e["first_excluded_cutoff"] <= cutoff]
-        return max(hit, key=lambda e: e["effective_at"]) if hit else None
+    def recall_for(self, side, variable, cutoff, *, known_at=None):
+        """R110: KNOWN-AT is separate from EFFECTIVE time. The latest DECISION (decided_at, then effective_at) for this side+variable that was already decided by `known_at` (default: the asked cutoff) and whose effective instant and first excluded cutoff are <= cutoff; an event decided after `known_at` is invisible (no future leak). The other side is never touched. Returns a deep COPY (history cannot be edited through it)."""
+        k = cutoff if known_at is None else known_at
+        hit = [e for e in self._ev if e["side"] == side and e["variable"] == variable and e["decided_at"] <= k and e["effective_at"] <= cutoff and e["first_excluded_cutoff"] <= cutoff]
+        return copy.deepcopy(max(hit, key=lambda e: (e["decided_at"], e["effective_at"]))) if hit else None
     def account(self, side, variable, cutoff, due_cutoffs, evidence):
         """evidence: {"dispatched"|"acknowledged"|"received"|"used": set of cutoffs, or None when the history is unknown}. -> {cutoff: state}"""
         out = {}
         for c in due_cutoffs:
-            rc = self.recall_for(side, variable, c)
+            rc = self.recall_for(side, variable, c, known_at=cutoff)      # R110: `cutoff` is the AS-OF (known-at) instant of this accounting
             ev = {k: evidence.get(k) for k in ("dispatched", "acknowledged", "received", "used")}
             if rc is not None:
                 if ev["dispatched"] is None: out[c] = "UNRESOLVED_UNKNOWN_HISTORY"
@@ -68,4 +72,4 @@ class RecallRegister:
         return out
     def late_acknowledgements(self, side, variable, evidence_ack_after):
         """an acknowledgement that arrived AFTER the recall for a dispatch made BEFORE it is a LATE ACK OF A PRIOR DISPATCH, not a post-stop delivery"""
-        return {c: ("LATE_ACK_OF_PRIOR_DISPATCH" if self.recall_for(side, variable, a) is not None and self.recall_for(side, variable, c) is None else "ACK_IN_TIME") for c, a in evidence_ack_after.items()}
+        return {c: ("LATE_ACK_OF_PRIOR_DISPATCH" if self.recall_for(side, variable, a, known_at=a) is not None and self.recall_for(side, variable, c, known_at=a) is None else "ACK_IN_TIME") for c, a in evidence_ack_after.items()}

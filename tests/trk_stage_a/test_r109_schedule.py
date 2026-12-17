@@ -6,8 +6,9 @@ P = "SIM_NATIVE_"
 def code(fn, *a, **k):
     try: fn(*a, **k); return None
     except Refusal as e: return e.code
+# R110 dated edit: the prior is typed and same-stream
 def streams(**over):
-    s = {n: {"due": False, "prior": ("%s-prev" % n, 100)} for n in N.NATIVE}; s["M15"] = {"due": True, "state": "VERIFIED", "close_id": "M15-now", "available": 1000}
+    s = {n: {"due": False, "prior": {"close_id": "%s-prev" % n, "available": 100, "stream": n, "state": "VERIFIED"}} for n in N.NATIVE}; s["M15"] = {"due": True, "state": "VERIFIED", "close_id": "M15-now", "available": 1000}
     for k, v in over.items(): s[k] = v
     return s
 DAY = lambda c: datetime.date(2026, 1, 1) + datetime.timedelta(days=c)      # SUPPLIED test calendar: cutoff = day offset from 2026-01-01
@@ -18,9 +19,9 @@ class Gate(unittest.TestCase):
         for bad in ({"due": True, "state": "MISSING", "close_id": "x", "available": 5}, {"due": True, "state": "HELD", "close_id": "x", "available": 5}, {"due": True, "state": "VERIFIED", "close_id": "x", "available": 1001}, {"due": True, "state": "VERIFIED", "close_id": "x", "available": 2000}, {"due": True, "state": "VERIFIED", "close_id": "", "available": 5}):
             self.assertIn(code(N.snapshot_gate, 1001, streams(H1=bad)), (P + "DUE_STREAM_MISSING_OR_HELD", P + "DUE_STREAM_NOT_AVAILABLE_BEFORE_THE_CUTOFF_HELD"), repr(bad))
     def test_3_unknown_or_missing_intervals_and_a_not_due_stream_without_a_verified_prior_are_held_never_aggregated(self):
-        s = streams(); s["H12"] = {"due": False, "prior": ("x", 1)}; self.assertEqual(code(N.snapshot_gate, 1001, s), P + "INTERVAL_UNKNOWN_REJECTED")
+        s = streams(); s["H12"] = {"due": False, "prior": {"close_id": "x", "available": 1, "stream": "H12", "state": "VERIFIED"}}; self.assertEqual(code(N.snapshot_gate, 1001, s), P + "INTERVAL_UNKNOWN_REJECTED")
         s = streams(); del s["MN1"]; self.assertEqual(code(N.snapshot_gate, 1001, s), P + "INTERVAL_MISSING_HELD")
-        self.assertEqual(code(N.snapshot_gate, 1001, streams(D1={"due": False, "prior": None})), P + "NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD"); self.assertEqual(code(N.snapshot_gate, 1001, streams(D1={"due": False, "prior": ("D1-prev", 1001)})), P + "NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", "a prior not strictly before the cutoff")
+        self.assertEqual(code(N.snapshot_gate, 1001, streams(D1={"due": False, "prior": None})), P + "NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD"); self.assertEqual(code(N.snapshot_gate, 1001, streams(D1={"due": False, "prior": {"close_id": "D1-prev", "available": 1001, "stream": "D1", "state": "VERIFIED"}})), P + "NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", "a prior not strictly before the cutoff")
         self.assertEqual(code(N.snapshot_gate, True, streams()), P + "SNAPSHOT_INPUT_MALFORMED_HELD")
 class Recall(unittest.TestCase):
     def reg(self): return N.RecallRegister(DAY)

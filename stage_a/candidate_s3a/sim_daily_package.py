@@ -87,9 +87,10 @@ def _coverage_complete(s, cutoff):
 class ConsumerLedger:
     """R108/R109: SEPARATE immutable consumer evidence. The package says what could be requested; only explicit dispatch / acknowledgement / receipt / use evidence supplied by the consumer path moves a variable to those states. NEVER inferred from the demand or from an equal snapshot reference. Unknown evidence is None, not empty. R109: the ledger OWNS a frozen deep copy of the package (a later mutation of the caller's dict cannot change what was issued); a request outside the side's declared demand needs an explicit authorised-extra binding; evidence is write-once (an exact repeat is idempotent, a conflict or an empty overwrite is held with no mutation), unique by variable, ordered, and in `strict` mode bound to the exact dispatch / version / recipient / cutoff with a unique receipt reference; `export` / `replay` reopen the same ledger."""
     ORDER = ("dispatched", "acknowledged", "received", "used")
-    def __init__(self, pkg, *, strict=False):
+    def __init__(self, pkg, *, strict=False, receipt_verify=None):
         import copy
-        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []
+        if receipt_verify is not None and not callable(receipt_verify): _hold("CONSUMER_RECEIPT_VERIFIER_MALFORMED_HELD")
+        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._rv = receipt_verify      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
     def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
         if type(ids) not in (list, tuple) or any(type(i) is not str for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
@@ -109,10 +110,12 @@ class ConsumerLedger:
         if len(set(ids)) != len(ids): _hold("CONSUMER_EVIDENCE_DUPLICATE_VARIABLE_HELD", request_id)
         if any(i not in r["ids"] or i not in issued for i in ids): _hold("CONSUMER_EVIDENCE_OUTSIDE_THE_ISSUED_REQUEST_HELD", request_id)
         want = {"dispatch_id": r["dispatch_id"], "effective_version": r["effective_version"], "side": r["side"], "cutoff": self.pkg["cutoff"]}
+        import copy; binding = copy.deepcopy(binding)      # R110: the ledger OWNS its copy; a caller that later edits the binding dict cannot change the stored log
         if self.strict:
             if binding != want or r["dispatch_id"] is None: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
             if kind != "dispatched" and (type(receipt_ref) is not str or not receipt_ref): _hold("CONSUMER_EVIDENCE_RECEIPT_REF_MISSING_HELD", request_id + ":" + kind)
         elif binding is not None and binding != want: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
+        if self.strict and self._rv is not None and kind != "dispatched" and self._rv(request_id, kind, receipt_ref, dict(want), ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind)      # R110: the receipt is verified by the SUPPLIED independent port against the exact binding and ids; a ref string alone is not evidence
         key = (request_id, kind)
         if key in self._ev:
             if self._ev[key] == ids and self._ev.get(("ref",) + key) == receipt_ref: return      # exact repeat: idempotent, nothing written
@@ -123,10 +126,23 @@ class ConsumerLedger:
             if receipt_ref in self._rcpt: _hold("CONSUMER_EVIDENCE_RECEIPT_REUSED_HELD", request_id + ":" + kind)
             self._rcpt.add(receipt_ref)
         self._ev[key] = ids; self._ev[("ref",) + key] = receipt_ref; self._log.append(("evidence", request_id, kind, ids, binding, receipt_ref))
-    def export(self): return tuple(self._log)
+    def export(self):
+        import copy; return copy.deepcopy(tuple(self._log))      # R110: an immutable-by-copy view
+    def package_digest(self): return _h("PKG", self.pkg)
+    def export_bound(self):
+        """R110: the log BOUND to the exact package (digest), its value ids, the strict flag and the verifier presence; `replay(strict=True)` accepts ONLY this form."""
+        import copy
+        return {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
     @classmethod
-    def replay(cls, pkg, log, *, strict=False):
-        l = cls(pkg, strict=strict)
+    def replay(cls, pkg, log, *, strict=False, receipt_verify=None):
+        if strict:
+            b = log
+            if type(b) is not dict or b.get("format") != "CONSUMER_LEDGER_BOUND_V1" or b.get("strict") is not True: _hold("CONSUMER_REPLAY_UNBOUND_HELD")      # a bare / non-strict log is never replayed as strict evidence
+            probe = cls(pkg, strict=True)
+            if b.get("package_digest") != probe.package_digest() or b.get("value_ids") != tuple(sorted(r["variable_definition_id"] for r in probe.pkg["features"])) or b.get("cutoff") != probe.pkg["cutoff"] or b.get("downstream_ref") != probe.pkg["downstream_ref"]: _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
+            if type(b.get("log")) is not tuple or b.get("log_digest") != _h("LOG", b["log"]): _hold("CONSUMER_REPLAY_LOG_DIGEST_DIFFERS_HELD")
+            log = b["log"]
+        l = cls(pkg, strict=strict, receipt_verify=receipt_verify)
         for e in log:
             if e[0] == "request": l.request(e[1], e[2], e[3], effective_version=e[4], schedule=e[5], dispatch_id=e[6], authorised_extra=e[7])
             else: l.evidence(e[1], e[2], e[3], binding=e[4], receipt_ref=e[5])
