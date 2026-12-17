@@ -116,3 +116,43 @@ class Snapshot(unittest.TestCase):
         rig = Rig(); bad = side_rec("FORWARD_WALK"); bad["REQUESTER_ID"] = object()
         with self.assertRaises(Exception): issue(rig.claims, bad)
         self.assertIsNone(rig.claims.order(OA.order_id_for(bad["CANDIDATE_IDENTITY"])))
+class Authorship(unittest.TestCase):
+    """R107 03 remaining: authorship is OPERATION-BOUND (`append_status` -> (record, WON|OBSERVED)); no thread-local winner, no mutable service flag. A journal that cannot say who won is INDETERMINATE and the STRICT acknowledgement never invents a winner."""
+    def test_12_a_journal_without_the_port_is_indeterminate_and_strict_never_invents_a_winner(self):
+        rig = Rig(); issue(rig.claims, side_rec("FORWARD_WALK")); c = ClaimService(rig.claims_journal, ANCHOR); j = c._j
+        class NoPort:
+            def __init__(s, j): s._j = j
+            def __getattr__(s, n):
+                if n == "append_status": raise AttributeError(n)
+                return getattr(s._j, n)
+        c._j = NoPort(j); r = side_rec("FORWARD_WALK", REQUESTER_ID="agent-2")
+        got = issue(c, r, strict_ack=True); self.assertEqual(got["status"], "ATTACHED_ACK_INDETERMINATE"); self.assertEqual(c.commit_authorship(), "INDETERMINATE")
+        self.assertEqual(len(ClaimService(rig.claims_journal, ANCHOR).order_provenance(got["order_id"])), 1, "the association landed once")
+    def test_13_nested_cross_journal_commits_on_one_thread_and_the_reset_per_commit_never_leak(self):
+        r1, r2 = Rig(), Rig(); a = ClaimService(r1.claims_journal, ANCHOR); b = ClaimService(r2.claims_journal, ANCHOR); self.assertIsNone(a.commit_authorship())
+        issue(a, side_rec("FORWARD_WALK")); issue(b, side_rec("FORWARD_WALK")); self.assertEqual(a.commit_authorship(), "WON"); self.assertEqual(b.commit_authorship(), "WON")
+        issue(a, side_rec("FORWARD_WALK", REQUESTER_ID="agent-2")); issue(b, side_rec("FORWARD_WALK")); self.assertEqual(a.commit_authorship(), "WON", "b's later commit never changes a's answer")
+    def test_14_an_exception_in_the_journal_port_never_yields_a_winner(self):
+        rig = Rig(); issue(rig.claims, side_rec("FORWARD_WALK")); c = ClaimService(rig.claims_journal, ANCHOR); real = c._j.append_status
+        def boom(*a, **k): raise RuntimeError("port raised")
+        c._j.append_status = boom
+        try:
+            with self.assertRaises(RuntimeError): issue(c, side_rec("FORWARD_WALK", REQUESTER_ID="agent-2"))
+        finally: c._j.append_status = real
+        self.assertNotEqual(c.commit_authorship(), "WON")
+    def test_15_threads_interleaving_on_one_service_each_see_their_own_commit(self):
+        rig = Rig(); issue(rig.claims, side_rec("FORWARD_WALK")); c = ClaimService(rig.claims_journal, ANCHOR); out = {}; bar = threading.Barrier(2, timeout=30)
+        def w(n, rid):
+            bar.wait(); issue(c, side_rec("FORWARD_WALK", REQUESTER_ID=rid)); out[n] = c.commit_authorship()
+        ts = [threading.Thread(target=w, args=(n, rid)) for n, rid in (("a", "agent-2"), ("b", "agent-3"))]; [t.start() for t in ts]; [t.join(60) for t in ts]
+        self.assertEqual(out, {"a": "WON", "b": "WON"})
+class Takeover(unittest.TestCase):
+    def test_16_a_real_process_takes_over_the_epoch_fences_the_old_writer_and_replays_exactly(self):
+        import os, subprocess, sys, tempfile
+        from stage_a.candidate_s3a.sim_durable_store import DurableObjectStore
+        d = tempfile.mkdtemp(); path = os.path.join(d, "s.db"); st = DurableObjectStore(path); j = ObjectStoreJournal(st, "claims", "w1"); j.acquire_epoch(); c = ClaimService(j, ANCHOR); issue(c, side_rec("FORWARD_WALK"))
+        env = dict(os.environ, PYTHONPATH=os.getcwd()); run = lambda *a: subprocess.run([sys.executable, "-B", "tools/r107_intake_worker.py", path, *a], capture_output=True, text=True, env=env, timeout=120).stdout.strip()
+        self.assertEqual(run("w2", "agent-2"), "OK ATTACHED_AS_PROVENANCE WON")
+        with self.assertRaises(Exception) as cm: issue(c, side_rec("FORWARD_WALK", REQUESTER_ID="agent-3"))
+        self.assertIn("Fence", type(cm.exception).__name__, "the stale writer cannot act")
+        r = run("w4", "agent-2"); self.assertTrue(r.startswith("OK ATTACHED_EXISTING_IDEMPOTENT"), r)

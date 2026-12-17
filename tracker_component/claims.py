@@ -221,6 +221,15 @@ class ClaimService:
                 return head
         raise Refusal("FENCE_RACE_EXHAUSTED", "projection never matched HEAD")
 
+    @property
+    def _tl(self):
+        t = self.__dict__.get('_tl_obj')
+        if t is None:
+            import threading; t = self.__dict__.setdefault('_tl_obj', threading.local())
+        return t
+    def commit_authorship(self):
+        """'WON' | 'OBSERVED' | 'INDETERMINATE' for the LAST commit made by THIS thread through this service (set fresh by every commit); None if this thread has committed nothing."""
+        return getattr(self._tl, 'authorship', None)
     def _commit(self, build):
         """build(head) verifies against self._p AT that exact head and returns (kind, body); retried on head race. Every builder re-checks its own state/idempotency on each retry."""
         for _ in range(self._max):
@@ -229,13 +238,13 @@ class ClaimService:
             if kind is None:
                 return None
             try:
-                rec = self._j.append(head, kind, body)
+                _ap = getattr(self._j, "append_status", None)
+                if callable(_ap): rec, st = _ap(head, kind, body)
+                else: rec, st = self._j.append(head, kind, body), "INDETERMINATE"      # R107: a journal that cannot say who won is INDETERMINATE, never assumed to be the winner
             except HeadMismatch:
                 continue
             self._p.apply(rec); self._writes += 1
-            _w = getattr(self._j, "last_append_won", None)          # R107: a journal MAY report whether THIS call won its conditional write (duck-typed: no import of the stage layer); absent = authored
-            try: self.last_commit_authored = (_w() is not False) if callable(_w) else True      # False = the identical record landed through another writer or an earlier attempt: this call authored NO effect
-            except Exception: self.last_commit_authored = True
+            self._tl.authorship = st      # R107: per-thread, re-set by EVERY commit, operation-bound (no mutable service attribute)
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")
 

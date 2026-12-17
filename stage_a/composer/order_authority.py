@@ -53,7 +53,7 @@ def ambiguous_local(d: dict) -> list:
 def order_id_for(candidate_identity) -> str:
     return domain_hash("TRK/CONSTRUCTION_ORDER_PROTOTYPE", canonical_bytes({"identity": candidate_identity}))       # INTERNAL prototype digest: no source-defined ORDER_ID composition; candidate identity alone, TARGET_CONSUMER excluded
 
-def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_binding_hash: str, issued_by: str, valid_until_seq=None) -> dict:
+def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_binding_hash: str, issued_by: str, valid_until_seq=None, strict_ack=False) -> dict:
     from tracker_component.order import ConstructionOrder
     for n, v in (("subject_key", subject_key), ("source_binding_hash", source_binding_hash), ("issued_by", issued_by)):
         if not (type(v) is str and v): raise Refusal(n, code="ORDER_AUTHORITY_INPUT_MISSING")          # Root269-sweep: EXACT str (a str subclass with a forged __bool__/__len__ could write an empty or forged identity into the one-per-candidate order slot and poison it)
@@ -84,6 +84,8 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
         orig = {k: ec[k] for k in INTENT_KEYS if k in ec}      # R107: presence AND value, symmetric (a REQUEST_ORIGIN removed at retry is NOT an idempotent retry)
         if intent_matches(intent, orig) or any(type(p.get("intent")) is dict and intent_matches(intent, p["intent"]) for p in claims.order_provenance(oid)): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         wrote = claims.attach_provenance(oid, ctx)
-        if wrote is None or getattr(claims, "last_commit_authored", True) is False: return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        ca = getattr(claims, "commit_authorship", None); au = ca() if callable(ca) else None      # R107: the authorship of THIS thread's last commit
+        if wrote is not None and strict_ack and au != "WON": return {"status": "ATTACHED_ACK_INDETERMINATE" if au in (None, "INDETERMINATE") else "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}      # strict: no invented winner
+        if wrote is None or au == "OBSERVED": return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         return {"status": "ATTACHED_AS_PROVENANCE", "order_id": oid, "reasons": list(d.reasons)}
     raise Refusal(oid, code="ORDER_ISSUE_RACE_EXHAUSTED")
