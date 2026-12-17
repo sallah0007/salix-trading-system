@@ -28,12 +28,13 @@ class Receiver(unittest.TestCase):
             self.assertNotEqual(r.ledger.get(S.KEY)["state"], "DECIDED", field); leg = r.ledger.op_get("op|%s|%s|FW+ML" % (S.KEY, h))["legs"]["ML"]; self.assertNotEqual(leg["state"], "DONE", field)
     def test_3_a_foreign_binding_substituted_into_the_row_is_refused_including_after_validation(self):
         w0, r0, (d0, v0, h0) = S.world(110.25, 3.0); foreign = r0.use(d0, v0, 0, h0, snapshot=S.snap(w0))["ML"].bindings      # a validly built row of ANOTHER value (1106.25-class), same shape
-        for name, b in (("foreign", foreign), ("empty", ())):
-            w, r, (d, v, h) = armed(); swap(r, bindings=b); self.assertTrue(S.code(r.use, d, v, 0, h, snapshot=S.snap(w)).startswith("SIM_"), name); self.assertNotEqual(r.ledger.get(S.KEY)["state"], "DECIDED", name)
+        for name, b, want in (("foreign", foreign, "SIM_DELIVERED_OBJECT_DIFFERS_FROM_EXPECTED_HELD:bindings"), ("empty", (), "SIM_LEG_RECEIPT_MISSING_HELD")):      # R107 (dated open edit): the EXACT intended refusal, not a prefix a crash could satisfy; the empty row is held earlier, by the leg receipt guard
+            w, r, (d, v, h) = armed(); swap(r, bindings=b); self.assertEqual(S.code(r.use, d, v, 0, h, snapshot=S.snap(w)), want, name); self.assertNotEqual(r.ledger.get(S.KEY)["state"], "DECIDED", name)
     def test_4_without_an_expectation_the_legacy_path_is_unchanged_and_the_strict_option_holds(self):
         w, r, (d, v, h) = S.world(); swap(r, row_id="OTHER-ROW"); self.assertTrue(r.use(d, v, 0, h, snapshot=S.snap(w)), "legacy: a substituted row id still completes (named gap, not a pass)")
         w, r, (d, v, h) = S.world(); r.ports["require_expected_delivery"] = True; self.assertEqual(S.code(r.use, d, v, 0, h, snapshot=S.snap(w)), "SIM_DELIVERED_OBJECT_DIFFERS_FROM_EXPECTED_HELD:EXPECTATION_NOT_SUPPLIED")
     def test_5_a_wrong_or_missing_expectation_holds_never_passes(self):
-        for bad in (lambda k, d, s: None, lambda k, d, s: {}, lambda k, d, s: {"row_id": "x"} if k == "ML" else {"bindings_encoded": ()}):
-            w, r, (d, v, h) = S.world(); r.ports["expected_delivery"] = bad; self.assertTrue(S.code(r.use, d, v, 0, h, snapshot=S.snap(w)).startswith("SIM_DELIVERED_OBJECT_DIFFERS_FROM_EXPECTED_HELD:"))
+        P = "SIM_DELIVERED_OBJECT_DIFFERS_FROM_EXPECTED_HELD:"      # R107 (dated open edit): EXACT codes (the prefix form passed on a crash or on any suffix)
+        for bad, want in ((lambda k, d, s: None, P + "EXPECTATION_MISSING"), (lambda k, d, s: {}, P + "EXPECTATION_MISSING"), (lambda k, d, s: {"row_id": "x"} if k == "ML" else {"bindings_encoded": ()}, P + "bindings")):
+            w, r, (d, v, h) = S.world(); r.ports["expected_delivery"] = bad; self.assertEqual(S.code(r.use, d, v, 0, h, snapshot=S.snap(w)), want)
 if __name__ == "__main__": unittest.main()
