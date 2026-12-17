@@ -64,7 +64,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
+    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -222,7 +222,9 @@ class Feed:
             if self.failed_source is not None: self._failed_gate(("FW", "ML"))
             self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
-        self.out = o; self.status = dict(r.status); self._progress("consumed", self._identities())
+        self.out = o; self.status = dict(r.status)
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")      # R110: recording the consumed identities is a later effect: the completed legs stay, the record is held
+        self._progress("consumed", self._identities())
         fid, approvals = self._approvals(d)
         self.rec_result = self._effect("record", lambda: self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, self.cfg["save"][0], self.cfg["save"][1], approvals=approvals, inputs_available=self._inputs_available())); self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]}); st("recorded")
         self._effect("issue", self.issue); self._progress("issued"); st("issued")
@@ -287,6 +289,7 @@ class Feed:
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
     def bind_source_receipts(self, receipts, contracts):
+        self.r.ports["pre_effect"] = self._pre_effect      # R110
         """R108 item 12 OPT-IN (SIM; NOT an appointed source): the independent scoped receipt of every planned observation, {bar: {"contract": (id, version), "raw_digest": sha256 hex of TRK/RAW}}, and the contracts the Core must hold ((id, version, max_staleness), battery passed). At every admission (fresh, resumed, adopted) the Core's own `resolve_contract` over the ACTUAL stored raw and envelope must resolve EXACTLY ONE contract equal to the receipt and the raw digest must equal the receipt's: ZERO_MATCH, MULTI_MATCH, stale or future watermark and a different raw are typed holds before any dependent effect. Contracts are registered once (idempotent by id)."""
         if type(receipts) is not dict or not receipts or type(contracts) not in (list, tuple) or not contracts: raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_MALFORMED_HELD")
         t = {}
@@ -303,17 +306,27 @@ class Feed:
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
-            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf != "SIM_STRICT_CONNECTED_V3" or self.failed_source is not None)) if not ok]
-            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
+            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf not in ("SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4") or self.failed_source is not None), ("failed_subject_closure", pf != "SIM_STRICT_CONNECTED_V4" or self.failed_closure is not None)) if not ok]
+            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     failed_source = None      # R109 (04/13): ONE shared failed-subject source (SIM injection) for every consumer of this world
-    def bind_failed_subjects(self, src):
+    failed_closure = None      # R110: the SUPPLIED dependency closure {feature_id: (dependency ids)} (profile V4); None = the V3 fixture-only closure
+    def bind_failed_subjects(self, src, closure=None):
         if not callable(src): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_MALFORMED_HELD")
-        if self.failed_source is not None and self.failed_source is not src: raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_REBOUND_HELD")
-        self.failed_source = src
+        if closure is not None and (type(closure) is not dict or not closure or any(type(k) is not bytes or type(v) not in (tuple, list) or any(type(x) is not bytes for x in v) for k, v in closure.items()) or self.w.o["B"][4].feature_id not in closure): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_CLOSURE_MALFORMED_HELD")
+        if self.failed_source is not None and (self.failed_source is not src or self.failed_closure != (None if closure is None else {k: tuple(v) for k, v in closure.items()})): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_REBOUND_HELD")
+        self.failed_source = src; self.failed_closure = None if closure is None else {k: tuple(v) for k, v in closure.items()}; self.r.ports["pre_effect"] = self._pre_effect
     def _failed_gate(self, kinds):
-        HW.failed_gate(self.failed_source, self.w.o["B"][4], kinds, "SIM_FEED")
+        HW.failed_gate(self.failed_source, self.w.o["B"][4], kinds, "SIM_FEED", self.failed_closure)
+    GATE_KINDS = ("FW", "ML")
+    def _pre_effect_all(self, where):
+        self._recheck_receipts(len(self.steps), where)
+        if self.failed_source is not None: self._failed_gate(self.GATE_KINDS)
+    def _pre_effect(self, kind, where):
+        """R110 (13 timing): called by the route before EVERY fresh consumer leg and before its receipt: the scoped source receipts are re-resolved and the shared failed-subject source is asked for THIS leg NOW (a completed earlier leg is kept honestly; the next effect is held)"""
+        self._recheck_receipts(len(self.steps), where + "_" + kind)
+        if self.failed_source is not None: self._failed_gate((kind,))
     def _receipt_match(self, bar, raw, av):
         """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
         rc = self._receipts; ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
@@ -507,6 +520,7 @@ class Feed:
             self._recheck_receipts(len(self.steps), "USE")
             if self.failed_source is not None: self._failed_gate(("FW", "ML"))
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
         if rd["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(rd["problems"])[:200])      # R88: never complete, publish or repair on top of stores that do not bind to each other

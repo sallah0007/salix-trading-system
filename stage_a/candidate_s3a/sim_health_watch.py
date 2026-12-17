@@ -24,12 +24,12 @@ class HealthWatch:
         try: self.recheck(); return "ELIGIBLE"
         except Refusal as e: return "HELD:" + e.code
 
-def failed_gate(failed, entry, kinds, prefix):
+def failed_gate(failed, entry, kinds, prefix, closure=None):
     """R109 (04/13; SIM injection): ONE shared failed-subject source is asked, through the SAME real Health impact supplier, for EACH consumer leg that is about to be used. A blocking, refusing or unreadable answer is a typed hold BEFORE any final, delivery, receipt or use; an unrelated subject passes. This is a SIM port (`HS_SYNTHETIC_INPUT`); Health owns incident disposition and no escalation owner is appointed here."""
     from ..tracker.health_wiring import make_supplier as HS
     from ..shared import consumer_lanes as LN
     for k in kinds:
         dsid = "%s-%s" % (prefix, k)
-        use, _imp = HS({dsid: LN.ConsumerManifest(dsid, k, (entry.feature_id,))}, {entry.feature_id: ()}, failed, ()).decide(dsid, k, entry)
+        use, _imp = HS({dsid: LN.ConsumerManifest(dsid, k, (entry.feature_id,))}, (closure if closure is not None else {entry.feature_id: ()}), failed, ()).decide(dsid, k, entry)
         if _blocked(use): raise Refusal(k, code="%s_FAILED_SUBJECT_%s_BEFORE_USE_HELD" % (prefix, use))
 

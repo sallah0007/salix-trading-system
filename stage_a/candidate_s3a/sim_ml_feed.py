@@ -41,6 +41,7 @@ def _freeze(ancestry):
 def _graph_digests(ancestry):
     g, pin = ancestry; return {"graph": g.digest(), "pin": pin.digest}
 class MlFeed(F.Feed):
+    GATE_KINDS = ("ML",)
     NS, ROLES = NS, ROLES
     def __init__(self, steps=F.STEPS, config=None):
         self.w = None; self.r = None; self.cuts = []; self.steps = F.check_steps(steps); self.values = []; self.cfg = types.MappingProxyType(check_cfg(config)); self.op = self.cfg["op"]; self.ret = None; self.plan_key = PFX + self.op
@@ -140,7 +141,9 @@ class MlFeed(F.Feed):
             if self.failed_source is not None: self._failed_gate(("ML",))
             self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=self.sn, kinds=("ML",), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
-        self.out = o; self.status = dict(r.status); self._progress("consumed", extra=self._identities()); st("consumed")
+        self.out = o; self.status = dict(r.status)
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")
+        self._progress("consumed", extra=self._identities()); st("consumed")
         self._receive(ancestry); self._progress("received"); st("received"); return o
     # ---- read (PURE) ----
     def _bind_check(self, plan, out):
@@ -273,6 +276,7 @@ class MlFeed(F.Feed):
             self._recheck_receipts(len(self.steps), "USE")
             if self.failed_source is not None: self._failed_gate(("ML",))
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation=self.op); self.status = dict(r.status)
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", extra=self._identities() if not self.plan()["identities"].get("ML") else None)
         if self._sa().read()["status"] != "VERIFIED": calls["receive"] += 1; self._receive(ancestry)
         self._progress("received"); calls["progress"] = getattr(self, "_pw", 0) - pw0; return calls

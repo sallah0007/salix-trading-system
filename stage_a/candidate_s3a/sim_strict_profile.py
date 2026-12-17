@@ -1,10 +1,12 @@
 """R107 decision 1 (SIM; CODER_AUTHORED; `qualified` False; imports nothing from fw/ml/tests): ONE versioned strict connected SIM profile `SIM_STRICT_CONNECTED_V1`. `enter` binds, in ONE call and with no optional part, the independent source contract (planned steps), the independent source facts and the full typed expected delivery of the receivers on a CONNECTED feed on a STRICT recovery basis; `reopen` composes a connected feed from images and enters the profile atomically. From then on `run` and `resume` refuse (typed, before any effect) if any required port is absent. Historical profiles stay isolated: a feed that never enters the profile behaves exactly as before (named gap, not a pass), and entering is one-way for the object. LIMITS: the contract, facts and expectation are SUPPLIED synthetic values, not governed sources; the ManifestRegistry requirement of items 10/11 is NOT part of this profile yet (OPEN)."""
 from ..errors import Refusal
 PROFILE_ID = "SIM_STRICT_CONNECTED_V1"
+PROFILE_V4 = "SIM_STRICT_CONNECTED_V4"      # R110: V3 + the SUPPLIED dependency closure for the failed-subject check (replaces the fixture-only closure; V3 stays valid and isolated)
 PROFILE_V3 = "SIM_STRICT_CONNECTED_V3"      # R109: V2 + ONE shared failed-subject source bound to the feed and to every consumer of its world (V1/V2 stay valid and isolated)
 PROFILE_V2 = "SIM_STRICT_CONNECTED_V2"      # R108: V1 + the independent scoped source receipts (V1 plans stay valid and isolated; V2 is a different durable identity)
-def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None):
-    pid = PROFILE_V3 if failed_subjects is not None else PROFILE_ID if receipts is None else PROFILE_V2
+def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, failed_closure=None):
+    pid = PROFILE_V4 if failed_closure is not None else PROFILE_V3 if failed_subjects is not None else PROFILE_ID if receipts is None else PROFILE_V2
+    if failed_closure is not None and failed_subjects is None: raise Refusal("failed_closure", code="SIM_STRICT_PROFILE_V4_NEEDS_THE_FAILED_SUBJECT_SOURCE_HELD")
     if failed_subjects is not None and receipts is None: raise Refusal("failed_subjects", code="SIM_STRICT_PROFILE_V3_NEEDS_THE_V2_RECEIPTS_HELD")
     if (receipts is None) != (contracts is None): raise Refusal("receipts", code="SIM_STRICT_PROFILE_RECEIPTS_AND_CONTRACTS_TOGETHER_HELD")
     if getattr(feed, "connected", False) is not True or getattr(getattr(feed, "rec", None), "strict_loss", None) is not True: raise Refusal("feed", code="SIM_STRICT_PROFILE_NEEDS_A_CONNECTED_STRICT_FEED_HELD")
@@ -15,7 +17,7 @@ def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=Non
     if not callable(expected_delivery): raise Refusal("expected_delivery", code="SIM_STRICT_PROFILE_NEEDS_THE_FULL_EXPECTED_DELIVERY_HELD")
     feed.bind_source_contract(steps); feed.bind_source_facts(facts); feed.r.ports["expected_delivery"] = expected_delivery; feed.r.ports["require_expected_delivery"] = True; feed._profile = pid
     if receipts is not None: feed.bind_source_receipts(receipts, contracts)
-    if failed_subjects is not None: feed.bind_failed_subjects(failed_subjects)
+    if failed_subjects is not None: feed.bind_failed_subjects(failed_subjects, failed_closure)
     return feed
-def reopen(cls, images, *, historical, witness_source, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, **kw):
-    return enter(cls.compose_connected(images, historical=historical, witness_source=witness_source, expect_strict_loss=True, **kw), steps=steps, facts=facts, expected_delivery=expected_delivery, receipts=receipts, contracts=contracts, failed_subjects=failed_subjects)
+def reopen(cls, images, *, historical, witness_source, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, failed_closure=None, **kw):
+    return enter(cls.compose_connected(images, historical=historical, witness_source=witness_source, expect_strict_loss=True, **kw), steps=steps, facts=facts, expected_delivery=expected_delivery, receipts=receipts, contracts=contracts, failed_subjects=failed_subjects, failed_closure=failed_closure)

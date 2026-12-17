@@ -280,7 +280,7 @@ class SimStrictRoute:
             self.ledger.pin(key, d.binding_hash, V.pin_id(d, 0).decode("utf-8")); old = self.ledger.op_begin(opid, key, d.binding_hash, row_hash, kinds, basis)       # first writer wins BEFORE the first decision
         elif (old["key"], old["binding_hash"], old["row"], old["kinds"]) != (key, d.binding_hash, row_hash, list(kinds)): raise Refusal(opid, code="SIM_OPERATION_ID_REUSED_FOR_ANOTHER_REQUEST_HELD")
         elif basis is not None and old["basis"] != basis and need_fresh: raise Refusal(opid, code="SIM_STRICT_FRESH_EFFECT_HELD:SIM_USE_BASIS_MOVED_SINCE_OPERATION_START")
-        out = {}; self.status = {}
+        out = {}; self.status = {}; pe = self.ports.get("pre_effect")      # R110: optional strict-profile port, called before EVERY fresh leg effect and before its receipt (None = historical behaviour)
         for k in kinds:
             leg = old["legs"][k]; sel = self._port("intent_fields")(k)
             if leg["state"] in ("DONE", "NON_DELIVERY"):                                  # immutable saved final: re-read from the OWNING store (read-only, never evaluated) and compared with the COMPLETE saved receipt identity
@@ -291,6 +291,7 @@ class SimStrictRoute:
                 continue
             try: pub_now = self._leg_checks(d, value, step, row_hash, snapshot)[1]          # instant: immediately before THIS leg
             except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
+            if pe is not None: pe(k, "LEG")
             pre = self._stored(k); pre_digest = None if pre is None else _h(_dump(_jx(DF.encode(pre))))
             intent = SI.SimIntent(k, step, pub_now, sel, lambda: self._leg_checks(d, value, step, row_hash, snapshot), hold=self.chain.hold)      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
             try: o = self.ports["deliver"](k, d, value, snapshot, intent)
@@ -311,6 +312,7 @@ class SimStrictRoute:
             stored = self._stored(k)
             if stored is None or DF.encode(stored) != DF.encode(bs[0]): raise Refusal(k, code="SIM_LEG_STORED_OUTCOME_DIFFERS_HELD")      # the returned object IS the owning store's durable final
             if pre is not None and pre_digest != _h(_dump(_jx(DF.encode(stored)))): raise Refusal(k, code="SIM_LEG_SAVED_FINAL_REWRITTEN_HELD")
+            if pe is not None: pe(k, "RECEIPT")
             rp = self.ports.get("receipt")
             if not callable(rp) or rp(k, d, o) is not True: raise Refusal(k, code="SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")                                  # additional owning receipt port (must be exactly True); never sufficient alone
             old = self.ledger.op_leg(opid, k, "DONE", _receipt_id(k, sel, stored)); out[k] = o; self.status[k] = "FRESH" if pre is None else ("REPLAY_CURRENT")      # a final that already existed is a replay of the saved decision, not a fresh one
