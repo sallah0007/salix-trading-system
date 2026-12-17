@@ -24,6 +24,7 @@ Coder finding, decides nothing (CODER FINDING != SALIX DECISION; NO_STEP_AUTO_AU
 - **Guard removal `adopted prefix verified` STILL_PASSES**: no reachable input differs on an adopted prefix without first breaking integrity; the guard is not proven by a failing test. Not claimed as proven.
 - The `published1` code differs from the other cuts (above); a test asserts each exact code.
 - **Trace-neutral constraint**: the committed R99-R103 call traces pin call edges; the R107 verification is therefore inline (a compiled regex is data) and a second field reading is kept on purpose so the committed `<genexpr>` edge is unchanged. `test_r107_source` test_9 pins that the inline reader and the published payload format cannot become a second interpretation. Regenerating those traces would be a historical rewrite and was not done.
+- **Full-suite finding, repaired**: the first full run at the earlier receipt head failed `test_r57_service_instance_concurrency` (public `commit_authorship` bypassed the instance lock). Repaired with the instance serialiser (a per-thread read under the re-entrant lock); both receipts were then re-executed at the repaired head (the earlier receipts were discarded, not edited). Execution head is named in the R68 4.1-R107 tuple.
 - The Manager brief said two local commits; the S0 chain was three commits (`31f3656a`, `477e48f9`, `00bff76c`) on `2cf15923`.
 
 ## Named limits and open items (not hidden)

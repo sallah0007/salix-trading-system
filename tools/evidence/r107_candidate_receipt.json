@@ -2031,16 +2031,16 @@
   "tests/trk_stage_a/test_r99_trace.py": "f7b0e606ca1fa64e398fa7ec6c8ac70785f9f4f39bd8021d874886883fd40e2d",
   "tools/r104_xproc_worker.py": "602ec066f94ea1683f11e4f581fbf0b87bde7a93cd97c2c6d78095ba6b70dcfc",
   "tools/r107_intake_worker.py": "73fa291b2db7a6254021a40af550cf3dda924888faead50ce8beab635667b00e",
-  "tracker_component/claims.py": "50133c42f73229433df5e8bd97e9c71cecfc11506a306c8ebb0671bb6d2a527c"
+  "tracker_component/claims.py": "769f5425bed8bc6d425e1a6998dc7d17b2e9f9d174e983921a903804053dca14"
  },
- "head": "205d8b1e28e602828efcf964ca360f000e5ad091",
+ "head": "49b3eb19dab056d9e1b970df01f87e70904c19a9",
  "junit_counts": {
   "errors": 0,
   "failures": 0,
   "skipped": 0,
   "tests": 1564
  },
- "junit_sha256": "94f3862d1ea7cc69a1943dbfdb67cb9448e9957c63c64eb27f8fa85665b55e09",
+ "junit_sha256": "9af7507c0b1a43ce39caf5761edb700395619c2ea20a2b162ecdc224a0611783",
  "kind": "R70_CANDIDATE_RECEIPT",
  "test_files": [
   "tests/trk_stage_a/test_r100_c1_model.py",
