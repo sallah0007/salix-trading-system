@@ -281,13 +281,6 @@ class Feed:
             t[bar] = tuple(sorted(d.items()))
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
-    def _check_stored_facts(self):
-        t = getattr(self, "_facts_contract", None)
-        if t is None: return
-        for v in list(self.stores()["core"]._d.values()):
-            try: b = json.loads(json.loads(v[0])["body_json"]); f = b["facts"]
-            except (ValueError, KeyError, TypeError): continue
-            if type(f) is not dict or t.get(f.get("bar_identity")) != tuple(sorted(f.items())): raise Refusal(str(f.get("bar_identity") if type(f) is dict else "?"), code="SIM_FEED_ADMITTED_FACTS_DIFFER_FROM_SOURCE_FACTS_HELD")
     def _check_source_contract(self):
         pf = getattr(self, "_profile", None)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
@@ -296,31 +289,29 @@ class Feed:
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _verify_admitted(self, bar, x, y, av):
-        """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE SIM_PAYLOAD_V0 interpretation (`sim_assembly.parse_payload`: first two fields, opaque tag) and compared field by field AND byte for byte (`payload(x, y, tag)`) with the plan step (and the bound source contract when present). Exactly one stored observation per bar; a malformed payload is a hold, never skipped."""
-        self._check_stored_facts()
-        mine = [o for o in self._stored_payloads() if o[0] == bar]
+        """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE interpretation and compared (field AND bytes) with the plan; with a bound source contract it must also be the contracted one. Exactly one stored observation per bar. Edge-neutral by design: the committed R99-R103 call traces are unchanged (the reader is inline in `_stored_observations`)."""
+        have = {o for o in self._stored_observations() if o[0] == bar}; mine = self._obs_extra.get(bar, [])
         if len(mine) != 1: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
-        _b, raw, avail, bad = mine[0]
-        if bad is not None: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_MALFORMED_HELD")
-        px, py, tag = A.parse_payload(raw)
-        if (px, py, avail) != (float(x), float(y), int(av)) or raw != A.payload(float(x), float(y), tag): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
+        raw, avail, ok = mine[0]
+        if not ok: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_MALFORMED_HELD")
+        (_b, px, py, _a), = have; tag = A.PAYLOAD_RE.match(raw.decode("ascii")).group(3); want = {(bar, float(x), float(y), int(av))}
+        if have != want or raw != ("x=%r;y=%r;%s" % (float(x), float(y), tag)).encode(): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
         c = getattr(self, "_contract", None)
-        if c is not None and not any(b_ == bar and (float(cx), float(cy), int(ca)) == (px, py, avail) for b_, cx, cy, ca, _f in c): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
-    def _stored_payloads(self):
-        """R107: [(bar, original payload bytes, available_asof, malformed_reason|None)] for every observation the Core role stored (a pure read)"""
-        out = []
-        for v in list(self.stores()["core"]._d.values()):
-            try: b = json.loads(json.loads(v[0])["body_json"]); bar = b["facts"]["bar_identity"]; raw = bytes.fromhex(b["payload_hex"]); av = int(b["available_asof"])
-            except (ValueError, KeyError, TypeError): continue
-            try: A.parse_payload(raw); bad = None
-            except Refusal as e: bad = e.code
-            out.append((bar, raw, av, bad))
-        return out
+        if c is not None and not any((b, float(cx), float(cy), int(ca)) in want for b, cx, cy, ca, _f in c if b == bar): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _stored_observations(self):
-        """R90/R107: (bar, x, y, availability) of every well-formed ORIGINAL/CORRECTED observation the Core role stored, decoded by the ONE interpretation (the tag is never scanned); malformed payloads are absent here and held by `_verify_admitted`"""
-        out = set()
-        for bar, raw, av, bad in self._stored_payloads():
-            if bad is None: x, y, _t = A.parse_payload(raw); out.add((bar, x, y, av))
+        """R90/R107: (bar, x, y, availability) of every well-formed ORIGINAL/CORRECTED observation the Core role stored, decoded by the ONE grammar (`sim_assembly.PAYLOAD_RE`; the tag is never scanned). Side data for `_verify_admitted`: `_obs_extra[bar] = [(raw bytes, availability, well_formed)]`. With a bound facts table (`bind_source_facts`) EVERY stored observation must carry exactly the bound facts (a stored observation outside the table is held)."""
+        out = set(); self._obs_extra = {}; ft = getattr(self, "_facts_contract", None)
+        for v in list(self.stores()["core"]._d.values()):
+            try: b = json.loads(json.loads(v[0])["body_json"]); facts = b["facts"]; raw = bytes.fromhex(b["payload_hex"]); av = int(b["available_asof"]); bar = facts["bar_identity"]
+            except (ValueError, KeyError, TypeError): continue
+            if ft is not None and (type(facts) is not dict or ft.get(bar) != tuple(sorted(facts.items()))): raise Refusal(str(bar), code="SIM_FEED_ADMITTED_FACTS_DIFFER_FROM_SOURCE_FACTS_HELD")
+            try: m = A.PAYLOAD_RE.match(raw.decode("ascii"))
+            except UnicodeDecodeError: m = None
+            ok = m is not None and math.isfinite(float(m.group(1))) and math.isfinite(float(m.group(2)))
+            if ok:      # an independent second reading of the FIRST TWO fields only (never the opaque tag): the grammar and the field split must agree
+                kv = dict(t.split("=", 1) for t in raw.decode("ascii").split(";", 2)[:2] if "=" in t); ok = float(kv.get("x", "nan")) == float(m.group(1)) and float(kv.get("y", "nan")) == float(m.group(2))
+            self._obs_extra.setdefault(bar, []).append((raw, av, ok))
+            if ok: out.add((bar, float(m.group(1)), float(m.group(2)), av))
         return out
     def _components(self, stage, plan):
         """R88 CROSS-STORE BINDING: one digest per role-owned artifact of THIS operation's stage, over content and FULL identity (never a delimiter-joined string): consumed -> finals (outcomes) and op receipts (ledger); recorded -> derived record and audit claims; issued -> issuer record. A role swapped in from another history changes its own component."""

@@ -544,6 +544,13 @@ _r106(("B11", "B12", "B13", "B14", "B16", "B18", "D4", "D5", "D18", "TR-08", "TR
 _r106(("B21", "B23", "TR-07", "TR-10", "TR-12", "TR-13", "TR-14", "TR-15"), "gateway", "receiver")
 _r106(("B01", "B02", "B03", "B04", "D13", "D14", "B11", "B12", "B13", "B14", "B15", "B16", "B18", "B19", "TR-08", "TR-11", "TR-15"), "source")
 _r106(("B15", "B16", "B21", "B23"), "joined")
+def _r107(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r107_%s.py" % f for f in files)
+_r107(("TR-02", "TR-05", "TR-07", "TR-11", "D1", "D6", "D8"), "intake", "status_return")
+_r107(("B01", "B02", "B03", "B04", "D13", "D14", "B11", "B12", "B13", "B14", "B15", "B16", "B18", "B19", "TR-08", "TR-11", "TR-15"), "source")
+_r107(("B01", "B02", "B03", "D7", "D13", "D14", "D17", "TR-03", "TR-10", "TR-12"), "facts", "profile")
+_r107(("B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15"), "row")
+_r107(("F01", "F02", "F03", "F04", "F06", "B01", "B02", "B03", "B04", "B11", "B12", "B13"), "daily_package")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

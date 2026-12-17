@@ -24,9 +24,9 @@ CASES = [
  ("source contract at resume", SF, "self._require_recovery(); self._check_source_contract(); AU.require_current(self.w.auth.evidence(), current_author", "self._require_recovery(); AU.require_current(self.w.auth.evidence(), current_author", T7("source"), 1),
  ("stored facts compared with the bound table", SF, "if type(f) is not dict or t.get(f.get(\"bar_identity\")) != tuple(sorted(f.items())): raise", "if False: raise", T7("facts"), 1),
  ("strict profile requires every port", SF, "if pf != \"SIM_STRICT_CONNECTED_V1\" or miss: raise", "if False: raise", T7("profile"), 1),
- ("final ML row compared (standalone)", C + "sim_ml_standalone.py", "if not z.blockers and z.row is not None: RC.require", "if False: RC.require", T7("row"), 1),
- ("final ML row compared (augmented)", C + "sim_ml_composition.py", "if not z.blockers and z.row is not None: RC.require", "if False: RC.require", T7("row"), 1),
- ("DOUBLE removal: both final-row checks", [(C + "sim_ml_standalone.py", "if not z.blockers and z.row is not None: RC.require", "if False: RC.require", 1), (C + "sim_ml_composition.py", "if not z.blockers and z.row is not None: RC.require", "if False: RC.require", 1)], None, None, T7("row"), 1),
+ ("final ML row compared (standalone)", C + "sim_ml_standalone.py", "if _got != _exp or repr(_got) != repr(_exp): RC.require", "if False: RC.require", T7("row"), 1),
+ ("final ML row compared (augmented)", C + "sim_ml_composition.py", "if _got != _exp or repr(_got) != repr(_exp): RC.require", "if False: RC.require", T7("row"), 1),
+ ("DOUBLE removal: both final-row checks", [(C + "sim_ml_standalone.py", "if _got != _exp or repr(_got) != repr(_exp): RC.require", "if False: RC.require", 1), (C + "sim_ml_composition.py", "if _got != _exp or repr(_got) != repr(_exp): RC.require", "if False: RC.require", 1)], None, None, T7("row"), 1),
  ("daily package: strict availability before the cutoff", C + "sim_daily_package.py", "b[0] <= cutoff and b[2] < cutoff", "b[0] <= cutoff and b[2] <= cutoff", T7("daily_package"), 1),
  ("daily package: missing stream holds the package", C + "sim_daily_package.py", "if missing: _hold(\"STREAM_MISSING_PACKAGE_HELD\"", "if False: _hold(\"STREAM_MISSING_PACKAGE_HELD\"", T7("daily_package"), 1),
 ]

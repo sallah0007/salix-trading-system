@@ -44,13 +44,14 @@ class Decoder(unittest.TestCase):
             f = make(kind); c = with_payload(lambda: code(run, f, kind), lambda real: (lambda x, y=3.0, tag="": real(x, y, "x=111.0;y=1;") if x == 990.0 else real(x, y, tag)))
             self.assertIsNone(c, kind); self.assertEqual(f.values, [113.0, 993.0]); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED")
 class Recovery(unittest.TestCase):
+    # at 'published1' both rows are ALREADY published from the original data, so the patched source reaches only the later selected-member check (a different, still typed, hold before any receiver)
     def test_4_a_changed_p2_at_resume_is_held_before_any_receiver_at_every_cut_on_both_feeds_and_the_clean_resume_still_completes(self):
         for kind in ("fw", "ml"):
             for label in LABELS:
                 f, box = cut_at(kind, label)
                 for name, fake in ALTER.items():
                     g = reopen(kind, box); before = copy.deepcopy(g.images()); c = with_payload(lambda: code(resume, g, kind), fake)
-                    self.assertEqual(c, "SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD", (kind, label, name)); self.assertEqual(g.images().get("outcomes"), before.get("outcomes"), "no Gateway final was written")
+                    self.assertEqual(c, "SIM_FEED_SELECTED_MEMBER_DIFFERS_FROM_THE_PLANNED_STEP_HELD" if label == "published1" else "SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD", (kind, label, name)); self.assertEqual(g.images().get("outcomes"), before.get("outcomes"), "no Gateway final was written")
                 g = reopen(kind, box); self.assertIsNone(code(resume, g, kind), (kind, label)); self.assertEqual(g.read()["status"], "COMPLETE_VERIFIED", (kind, label))      # restored: the original contract and authority resume cleanly
     def test_5_without_a_bound_contract_the_plan_still_checks_the_stored_bytes_and_a_wrong_contract_is_refused_at_resume(self):
         f, box = cut_at("fw", "planned"); g = reopen("fw", box, contract=False); self.assertIsNone(code(resume, g, "fw"))
@@ -68,3 +69,9 @@ class Process(unittest.TestCase):
         for mode, want in (("alter", "REFUSED SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD"), ("clean", "OK COMPLETE_VERIFIED")):
             r = subprocess.run([sys.executable, "-B", "-c", cons, mode], cwd=ROOT, env=env, capture_output=True, text=True); self.assertEqual(r.stdout.strip(), want, r.stderr[-400:])
 if __name__ == "__main__": unittest.main()
+class Grammar(unittest.TestCase):
+    def test_9_the_inline_feed_reader_and_the_published_payload_format_equal_the_one_interpretation(self):
+        """edge neutrality (the committed R99-R103 call traces are unchanged) is bought with an inline reader in the Feed; this pins that it cannot become a second interpretation"""
+        for x, y, t in ((990.0, 3.0, ""), (1e22, -0.0, "x=1;"), (113.5, 2.25, "tag;z"), (0.1, 0.2, "x=990.0;")):
+            self.assertEqual(A.payload(x, y, t), ("x=%r;y=%r;%s" % (x, y, t)).encode()); self.assertEqual(A.parse_payload(A.payload(x, y, t)), (x, y, t)); m = A.PAYLOAD_RE.match(A.payload(x, y, t).decode("ascii")); self.assertEqual((float(m.group(1)), float(m.group(2)), m.group(3)), (x, y, t))
+        for bad in (b"x=nan;y=3.0;", b"x=+1;y=2;", b"x=01;y=2;", b"y=1;x=2;", b"x=1;y=2", b"x=1e999;y=2;"): self.assertEqual(code(A.parse_payload, bad), "SIM_PAYLOAD_V0_MALFORMED_HELD", bad)

@@ -9,7 +9,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | B03 | IA | S4 Reg p104-124; S5 | tracker/registry_semantics: importers=adapter,registry_entry,registry_integrity,row_snapshot+2 | YES | not re-read in R54 |
 | B04 | SD | S4/S3 s6 | tracker/quant_intake_adapter: importers=composition,fx_fixtures,pipeline,request_classification+4 | YES | not re-read in R54 |
 | B05 | MR | S3 s6 p6-8 | n/a (no module cited) | YES | not re-read in R54 |
-| B06 | SD | S4 Reg p129 | storage/byte_primitives: importers=atomic_publication,b0_producer,build_gate,composition+26; tracker/accepted_manifest: importers=composition,row_maintenance,row_publication,sim_assembly+1 | YES | not re-read in R54 |
+| B06 | SD | S4 Reg p129 | storage/byte_primitives: importers=atomic_publication,b0_producer,build_gate,composition+28; tracker/accepted_manifest: importers=composition,row_maintenance,row_publication,sim_assembly+1 | YES | not re-read in R54 |
 | B07 | IA | S4 Reg p130-134,194-195 | n/a (no module cited) | YES | R54: composer/expression operators exercised by R45-R47 parity tests; invoked by the intake/verification path, normative bytes held. |
 | B08 | SD | S4 Reg p133-136,167-170,192-199 | n/a (no module cited) | YES | not re-read in R54 |
 | B09 | SD | S4 Reg p137-165,322,377 | n/a (no module cited) | YES | not re-read in R54 |
@@ -18,7 +18,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | B12 | SD | S4 Reg p219-222 | n/a (no module cited) | YES | not re-read in R54 |
 | B13 | IA | S4 Reg p260-287 | n/a (no module cited) | YES | not re-read in R54 |
 | B14 | IA | S4 Reg p203-212,254-259 | n/a (no module cited) | YES | not re-read in R54 |
-| B15 | SD | S4 Reg p367-381; S9 | health/envelope: importers=adapter,adapters,b0_producer,expectation+2; health/expectation: importers=composition,sim_feed,sim_golden | YES | not re-read in R54 |
+| B15 | SD | S4 Reg p367-381; S9 | health/envelope: importers=adapter,adapters,b0_producer,expectation+2; health/expectation: importers=composition,sim_feed,sim_golden,sim_row_check+1 | YES | not re-read in R54 |
 | B16 | SD | S4 Reg p382-408 | health/blast_radius: importers=impact_supplier | YES | not re-read in R54 |
 | B17 | MR | S10 bounded prefix (Manager evidence) | n/a (no module cited) | YES | not re-read in R54 |
 | B18 | OP | S4 Reg p394-399; S3 s4/s21 | n/a (no module cited) | YES | R54: planes enforced on restart (test_r54_shared_rebuild plane test) and E05 rebuild exercised on the shared assembly's own durable records; data/control/recording plane NAMES beyond the four source-named planes are not invented. |

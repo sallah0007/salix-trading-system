@@ -89,23 +89,20 @@ def window_identities(n="a"):
     return FI("FW", "M-" + n, "XAUUSD", "W" + n), FI("ML", "D-" + n, "XAUUSD", "W" + n)          # the R80 SYNTHETIC strict-settlement control values (not official)
 def payload(x, y=3.0, tag=""): return ("x=%r;y=%r;%s" % (x, y, tag)).encode()
 import re as _re
-_NUM = _re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z")
+_NUM_P = r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+PAYLOAD_RE = _re.compile(r"x=(" + _NUM_P + r");y=(" + _NUM_P + r");(.*)\Z", _re.S)      # R107: the ONE SIM_PAYLOAD_V0 grammar as DATA (a compiled pattern), shared by `parse_payload` and the Feed's inline reader so no second interpretation and no new traced call edge exists
 def parse_payload(b):
-    """R107: the ONE SIM_PAYLOAD_V0 interpretation (`x=<number>;y=<number>;<opaque tag>`; NOT an adopted wire format): ASCII bytes, the FIRST field is x, the SECOND is y, everything after the second ';' is an OPAQUE tag (never parsed, may contain '=' or ';'); numerics are plain finite decimals (no sign '+', whitespace, hex, nan/inf, underscores or leading zeros). -> (x, y, tag). Anything else is a typed hold."""
+    """R107: the ONE SIM_PAYLOAD_V0 interpretation (`x=<number>;y=<number>;<opaque tag>`; NOT an adopted wire format): ASCII bytes, the FIRST field is x, the SECOND is y, everything after the second ';' is an OPAQUE tag (never parsed, may contain anything incl. 'x=' and ';'); numerics are plain finite decimals. Failures are the typed hold SIM_PAYLOAD_V0_MALFORMED_HELD."""
     import math
     bad = lambda w: Refusal(w, code="SIM_PAYLOAD_V0_MALFORMED_HELD")
     if type(b) is not bytes: raise bad("type")
     try: t = b.decode("ascii")
     except UnicodeDecodeError: raise bad("ascii")
-    parts = t.split(";", 2)
-    if len(parts) != 3 or not parts[0].startswith("x=") or not parts[1].startswith("y="): raise bad("fields")
-    out = []
-    for f in (parts[0][2:], parts[1][2:]):
-        if not _NUM.match(f): raise bad("numeric")
-        v = float(f)
-        if not math.isfinite(v): raise bad("finite")
-        out.append(v)
-    return out[0], out[1], parts[2]
+    m = PAYLOAD_RE.match(t)
+    if m is None: raise bad("fields")
+    x, y = float(m.group(1)), float(m.group(2))
+    if not (math.isfinite(x) and math.isfinite(y)): raise bad("finite")
+    return x, y, m.group(3)
 def decoder(b, f):
     """SYNTHETIC explicit decoder port (SIM_PAYLOAD_V0, `parse_payload`): NOT an adopted wire format"""
     x, y, _tag = parse_payload(b); return {"x": x, "y": y}

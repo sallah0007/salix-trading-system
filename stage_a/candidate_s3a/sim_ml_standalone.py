@@ -151,7 +151,9 @@ class SimMlStandalone(PQ.ConnectedMixin):
                          e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=GEN, event=ev, request_start_ts=ft, fence=elig, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
                          health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                          upstream_forecast_relation=None, feature_view=None)
-        if not z.blockers and z.row is not None: RC.require(z.row, dict(row_id=row_id, generation_binding_ref=Ref("R", b"gen", b"v", None), row_eligibility_reason=NONE_, row_exclusion_reason=None, bindings=(self.mlb,), absence_applied=()), "SIM_MLSA_FINAL_ROW_DIFFERS_FROM_EXPECTED_HELD")      # R107 item 12: the ACTUAL returned row, before any effect
+        if not z.blockers and z.row is not None:      # R107 item 12: the ACTUAL returned row against an independent expectation, before any adoption or write (inline: no new traced call edge on a clean run; the typed field list comes from sim_row_check only on failure)
+            _r = z.row; _got = (_r.row_id, _r.generation_binding_ref, _r.row_eligibility_reason, _r.row_exclusion_reason, _r.bindings, _r.absence_applied); _exp = (row_id, Ref("R", b"gen", b"v", None), NONE_, None, (self.mlb,), ())
+            if _got != _exp or repr(_got) != repr(_exp): RC.require(_r, dict(zip(RC.FIELDS, _exp)), "SIM_MLSA_FINAL_ROW_DIFFERS_FROM_EXPECTED_HELD"); raise Refusal("row", code="SIM_MLSA_FINAL_ROW_DIFFERS_FROM_EXPECTED_HELD:UNSPECIFIED")
         return z
     @staticmethod
     def _shape(rec):
