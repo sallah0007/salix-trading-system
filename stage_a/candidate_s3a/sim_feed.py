@@ -206,8 +206,8 @@ class Feed:
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
         self._check_source_contract(); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
-            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
-            h = r.record(i, d, v); st("committed%d" % i); r.accept(d, v, h); st("accepted%d" % i); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
+            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
+            self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); self.sn = sn
         ledger_op = r.ledger.op_leg
@@ -217,7 +217,7 @@ class Feed:
             if state == "DONE": st("leg%s_done" % kind)
             return res
         r.ledger.op_leg = watch
-        try: o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op)
+        try: self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
         self.out = o; self.status = dict(r.status); self._progress("consumed", self._identities())
         fid, approvals = self._approvals(d)
@@ -304,6 +304,20 @@ class Feed:
             if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
+    def _receipt_match(self, bar, raw, av):
+        """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
+        rc = self._receipts; ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
+        if rr is None: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_MISSING_HELD")
+        res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, int(av))
+        if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % (res[1] if res[0] != "RESOLVED" else "DIFFERS"))
+    def _recheck_receipts(self, upto, where):
+        """R109 (13): every bar already admitted is re-resolved NOW, before the next dependent effect `where`; a later ambiguity or a lost match is a typed hold with no further effect (prior immutable reads stand)"""
+        if getattr(self, "_receipts", None) is None: return
+        for bar, x, y, av, _f in self.steps[:upto]:
+            m = self._obs_extra.get(bar, [])
+            if len(m) != 1 or not m[0][2]: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD")
+            try: self._receipt_match(bar, m[0][0], av)
+            except Refusal as e: raise Refusal(bar, code=e.code + "_BEFORE_" + where) from e
     def _verify_admitted(self, bar, x, y, av):
         """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE interpretation and compared (field AND bytes) with the plan; with a bound source contract it must also be the contracted one. Exactly one stored observation per bar. Edge-neutral by design: the committed R99-R103 call traces are unchanged (the reader is inline in `_stored_observations`)."""
         have = {o for o in self._stored_observations() if o[0] == bar}; mine = self._obs_extra.get(bar, [])
@@ -314,12 +328,7 @@ class Feed:
         if have != want or raw != ("x=%r;y=%r;%s" % (float(x), float(y), tag)).encode(): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
         c = getattr(self, "_contract", None)
         if c is not None and not any((b, float(cx), float(cy), int(ca)) in want for b, cx, cy, ca, _f in c if b == bar): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
-        rc = getattr(self, "_receipts", None)
-        if rc is not None:      # R108 item 12 (inline, only when bound): the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's
-            ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
-            if rr is None: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_MISSING_HELD")
-            res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, int(av))
-            if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % (res[1] if res[0] != "RESOLVED" else "DIFFERS"))
+        if getattr(self, "_receipts", None) is not None: self._receipt_match(bar, raw, av)      # R108 item 12 (only when bound)
     def _stored_observations(self):
         """R90/R107: (bar, x, y, availability) of every well-formed ORIGINAL/CORRECTED observation the Core role stored, decoded by the ONE grammar (`sim_assembly.PAYLOAD_RE`; the tag is never scanned). Side data for `_verify_admitted`: `_obs_extra[bar] = [(raw bytes, availability, well_formed)]`. With a bound facts table (`bind_source_facts`) EVERY stored observation must carry exactly the bound facts (a stored observation outside the table is held)."""
         out = set(); self._obs_extra = {}; ft = getattr(self, "_facts_contract", None)
@@ -485,7 +494,7 @@ class Feed:
             self._gate("use")      # R88: the consumer use is a NEW effect; the joint state is checked before any re-derivation consults current rights
             d = r.pinned_view(op["key"]) if op is not None else self.d; h = op["row"] if op is not None else self.h
             v = r.rehydrate(d, h, 1, self.op) if op is not None else self.v; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); calls["use"] += 1
-            self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
+            self._recheck_receipts(len(self.steps), "USE"); self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
         if rd["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(rd["problems"])[:200])      # R88: never complete, publish or repair on top of stores that do not bind to each other
@@ -508,10 +517,10 @@ class Feed:
         for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
             prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
             if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): self._verify_admitted(bar, x, y, av); continue                      # fully published already: never re-derived (a later admission would change what it sees); R107: the ADOPTED prefix is re-verified against the plan before it is reused
-            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
+            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
             h = r.reattach_row(d, i, v)
-            if h is None: h = r.record(i, d, v); calls["record"] += 1
-            r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
+            if h is None: self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); calls["record"] += 1
+            self._recheck_receipts(i + 1, "PUBLISH"); r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
         if not out or out[-1][0] != len(plan["steps"]) - 1:      # the LAST step was already published: its derivation is needed again only for the consumer use, and only after every admission (the original derived it after both)
             i = len(plan["steps"]) - 1; fence = plan["steps"][i][4]; d = r.derive(fence); calls["derive"] += 1; v, _ = r.evaluate(d); h = r.reattach_row(d, i, v)
             if h is None: raise Refusal(str(i), code="SIM_FEED_PUBLISHED_ROW_NOT_FOUND_HELD")
