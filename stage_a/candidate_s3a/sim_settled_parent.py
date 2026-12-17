@@ -11,7 +11,7 @@ class SettledParent:
     def _chk(self):
         if repr(self.sides) != self._seal: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_DECLARATION_CHANGED_HELD")
     def _bound(self, g, side):
-        """R113 (1): the declared request membership and context are checked against the INDEPENDENT registry the issuer holds (the issued parent's manifest and its bound sub-requests), not against the declaration alone"""
+        """R113 (1): the declared request membership and context are checked against the INDEPENDENT registry the issuer holds (the issued parent's manifest and its bound sub-calls), not against the declaration alone"""
         self._chk(); sd = self._own[side]; reg = getattr(self._iss(g), "_r", None); m = getattr(reg, "_m", {}).get(sd["parent"]); par = getattr(reg, "_parent", None)
         if m is None or par is None: raise Refusal(side, code="SIM_SETTLED_PARENT_REGISTRY_MANIFEST_NOT_AVAILABLE_HELD")
         if {k for k, v in par.items() if v == sd["parent"]} != set(sd["subs"]): raise Refusal(side, code="SIM_SETTLED_PARENT_MEMBERSHIP_DIFFERS_FROM_THE_REGISTRY_HELD")
