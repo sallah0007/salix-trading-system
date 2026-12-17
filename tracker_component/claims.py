@@ -233,9 +233,8 @@ class ClaimService:
             except HeadMismatch:
                 continue
             self._p.apply(rec); self._writes += 1
-            try:
-                from stage_a.coordination.object_store_journal import last_append_won
-                self.last_commit_authored = last_append_won() is not False      # R107: False = the identical record landed through another writer or an earlier attempt: this call authored NO effect
+            _w = getattr(self._j, "last_append_won", None)          # R107: a journal MAY report whether THIS call won its conditional write (duck-typed: no import of the stage layer); absent = authored
+            try: self.last_commit_authored = (_w() is not False) if callable(_w) else True      # False = the identical record landed through another writer or an earlier attempt: this call authored NO effect
             except Exception: self.last_commit_authored = True
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")

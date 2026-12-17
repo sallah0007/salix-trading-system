@@ -22,6 +22,7 @@ def last_append_won():
     """R107: True only if the LAST `append` on THIS thread won its own conditional head write; False = the identical record landed by another writer or an earlier attempt (indeterminate authorship); None = no append yet"""
     return getattr(_AUTH, "won", None)
 class ObjectStoreJournal:
+    def last_append_won(self): return last_append_won()          # R107: duck-typed port read by the claims service (no layer import)
     def __init__(self, store, namespace: str, writer_id: str):
         head_key(namespace)  # validates namespace
         if not writer_id:
