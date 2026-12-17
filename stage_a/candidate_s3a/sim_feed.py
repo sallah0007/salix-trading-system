@@ -56,7 +56,9 @@ def check_cfg(cfg):
     """typed validation of a supplied SIM configuration (unknown keys, wrong types and negative times are typed holds); omitted keys take the safe defaults above"""
     out = dict(DEFAULT_CFG)
     if cfg is not None:
-        if type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG) - DERIVED_PROFILE_KEYS or any(type(cfg[k]) is not str for k in DERIVED_PROFILE_KEYS & set(cfg)): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+        if type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG) - DERIVED_PROFILE_KEYS: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+        for k_ in DERIVED_PROFILE_KEYS:      # a plain loop (no generator: the committed R99 trace pins the exact call edges)
+            if k_ in cfg and type(cfg[k_]) is not str: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
         out.update(cfg)
     ints = lambda v: type(v) is int and 0 <= v < INT_LIMIT      # R101 item 25: an overflowing integer is a typed hold too
     p4 = out["p4"]

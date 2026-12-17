@@ -12,7 +12,7 @@ from stage_a.storage.object_store import InMemoryObjectStore
 from .test_r106_gateway import A
 from .test_r107_profile import DF, EXPS
 from .test_r109_failed import run
-from .test_r111_gate import Gate
+from . import test_r111_gate as _G111      # module import: a bare `Gate` name here would make this fixture collect the R111 test class
 IDS = [b'1' * 16, b'2' * 16, b'0123456789:;<=>?']
 KEYS = [(i.hex(), 1) for i in IDS]
 POLICY = C.Ref('RESOLVER_POLICY_REF', b'tracker.gateway.resolver', b'1', b'p' * 32)
@@ -78,7 +78,7 @@ def trial(k, *, settle=True, gate=None, mutate=None, stages=None, strict=True):
     with env.active():
         sp = env.sp()
         if mutate is not None: mutate(sp, env.store)
-        f = env.adopt(v6(k, sp) if settle else Gate().v5(k, gate or (lambda *x: True)))
+        f = env.adopt(v6(k, sp) if settle else _G111.Gate().v5(k, gate or (lambda *x: True)))
         if strict: run(f, k, **({} if stages is None else {'stages': stages(sp, env.store)}))
         else:
             from .test_r107_source import code
