@@ -1,0 +1,12 @@
+adopted prefix verified (R107 STILL_PASSES, now discriminated)	ASSERTION_BROKEN		restored=True
+durable profile fence in the plan (no strip / no downgrade)	ASSERTION_BROKEN		restored=True
+daily: exact finite typed bars	ASSERTION_BROKEN		restored=True
+daily: finite result	ASSERTION_BROKEN		restored=True
+daily: consumer evidence order	ASSERTION_BROKEN		restored=True
+daily: required not issued holds	ASSERTION_BROKEN		restored=True
+strict composition needs a StrictReturn	ASSERTION_BROKEN		restored=True
+strict composition refuses a supplied outcome	ASSERTION_BROKEN		restored=True
+source receipt resolved by the Core and matched	ASSERTION_BROKEN		restored=True
+source receipt required for every bar	ASSERTION_BROKEN		restored=True
+profile V2 requires receipts port	ASSERTION_BROKEN		restored=True
+JOINT removal: adopted verification + profile fence + receipt match	ASSERTION_BROKEN		restored=True
