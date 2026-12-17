@@ -44,4 +44,7 @@ class Failed(unittest.TestCase):
         from . import r91_world as RW
         f = F.Feed.new_connected(F.STEPS, {"fw_ml": "ML_FW_AUGMENTED", "learned": list(RW.LEARNED)}); f.run(); f.bind_failed_subjects(src); self.assertIs(M.SimFwMlConsume(f).failed_source, src)
         g = strict3("ml", src); self.assertIsNone(code(run, g, "ml")); self.assertIs(g._sa().failed_source, src)
+    def test_7_a_failed_subject_present_from_the_start_publishes_nothing(self):
+        for k in ("fw", "ml"):
+            f = strict3(k, lambda: (FID,)); c = code(run, f, k); self.assertIn("BEFORE_USE_HELD", c or "", k); self.assertEqual(len(f.values), 1, "the first bar was derived but never recorded, accepted or published")
 if __name__ == "__main__": unittest.main()

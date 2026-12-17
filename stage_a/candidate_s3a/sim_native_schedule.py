@@ -1,0 +1,71 @@
+"""R109 items 15/16/23 (SIM; CODER_AUTHORED; SYNTHETIC; `qualified` False; imports nothing from fw/ml/gateway/tests; NOT a frozen-contract change: the six native intervals are a SEPARATE versioned simulation, Manager ruling; the existing three exports are untouched).
+(1) `snapshot_gate`: one 15-minute cycle over the SIX native streams M15 H1 H4 D1 W1 MN1 as ONE versioned snapshot. A stream that is not due keeps its last verified close with the SAME id; a due stream that is missing, late (available not strictly before the cutoff) or held holds the whole package; an unknown interval (H12, M30, ...) is rejected; nothing is aggregated, defaulted or inferred.
+(2) `RecallRegister`: an append-only view of recall events (requester, reason, authority, decision and effective instants, first excluded cutoff, before/after versions, scope, variable, parent ids). The six-month window is Jan 1 through Jun 30 inclusive, Jul 1 the first excluded day, by a SUPPLIED broker-calendar port (no calendar is invented). `account` separates ended / not due / expected-but-no-evidence / dispatched-unacknowledged / receipt-only / used / unexpected post-stop delivery / late acknowledgement of a prior dispatch. Unknown history stays unresolved, old events are never altered, nothing is zero-filled, re-enable is a NEW identity.
+NOT built (OPEN): real broker session/DST/holiday calendars, the Streamlit-facing settings, retention decision table, a durable store for the register."""
+import copy, datetime
+from ..errors import Refusal
+NATIVE = ("M15", "H1", "H4", "D1", "W1", "MN1")
+def _hold(code, why=""): raise Refusal(str(why), code="SIM_NATIVE_" + code)
+def snapshot_gate(cutoff, streams, *, version="NATIVE6_V1"):
+    """streams: {interval: {"close_id": str, "available": int, "due": bool, "state": "VERIFIED"|"HELD"|"MISSING", "prior": (close_id, available) or None}} -> {"version", "cutoff", "closes": {interval: close_id}, "carried": (intervals kept from the prior verified close)}"""
+    if type(cutoff) is not int or isinstance(cutoff, bool) or type(version) is not str or not version: _hold("SNAPSHOT_INPUT_MALFORMED_HELD", "cutoff")
+    if type(streams) is not dict or set(streams) - set(NATIVE): _hold("INTERVAL_UNKNOWN_REJECTED", ",".join(sorted(map(str, set(streams) - set(NATIVE)))))
+    if set(NATIVE) - set(streams): _hold("INTERVAL_MISSING_HELD", ",".join(sorted(set(NATIVE) - set(streams))))
+    closes, carried = {}, []
+    for n in NATIVE:
+        s = streams[n]
+        if type(s) is not dict or type(s.get("due")) is not bool: _hold("STREAM_MALFORMED_HELD", n)
+        if s["due"]:
+            if s.get("state") != "VERIFIED" or type(s.get("close_id")) is not str or not s["close_id"]: _hold("DUE_STREAM_MISSING_OR_HELD", n)
+            a = s.get("available")
+            if type(a) is not int or isinstance(a, bool) or not a < cutoff: _hold("DUE_STREAM_NOT_AVAILABLE_BEFORE_THE_CUTOFF_HELD", n)      # strict available < cutoff; no future
+            closes[n] = s["close_id"]
+        else:
+            p = s.get("prior")
+            if p is None or type(p[0]) is not str or type(p[1]) is not int or not p[1] < cutoff: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)      # kept ONLY from a verified earlier close with the same id; never zero-filled or fabricated
+            closes[n] = p[0]; carried.append(n)
+    return {"version": version, "cutoff": cutoff, "closes": closes, "carried": tuple(carried)}
+class RecallRegister:
+    FIELDS = ("requester", "reason", "authority", "decided_at", "effective_at", "first_excluded_cutoff", "before_version", "after_version", "side", "variable", "parent_ids")
+    def __init__(self, day_of):
+        if not callable(day_of): _hold("BROKER_CALENDAR_PORT_REQUIRED_HELD")
+        self._day = day_of; self._ev = []
+    def append(self, rid, *, legacy=False, **f):
+        if type(rid) is not str or not rid or any(e["id"] == rid for e in self._ev): _hold("RECALL_IDENTITY_HELD", rid)
+        if set(f) != set(self.FIELDS): _hold("RECALL_FIELDS_HELD", rid)
+        if f["side"] not in ("FW", "ML") or type(f["variable"]) is not str or not f["variable"] or type(f["parent_ids"]) not in (list, tuple): _hold("RECALL_SCOPE_MALFORMED_HELD", rid)
+        for k in ("decided_at", "effective_at", "first_excluded_cutoff"):
+            if type(f[k]) is not int or isinstance(f[k], bool): _hold("RECALL_INSTANT_MALFORMED_HELD", rid)
+        r = f["reason"]; reason_ok = type(r) is str and r.strip() != ""
+        if not reason_ok and not legacy: _hold("RECALL_REASON_MISSING_HELD", rid)      # a NEW discretionary change needs a reason; an OLD record without one stays visible as UNRESOLVED, never edited
+        self._ev.append(dict(f, id=rid, legacy=bool(legacy), parent_ids=tuple(f["parent_ids"]), reason_status="OK" if reason_ok else "UNRESOLVED"))
+    def events(self): return copy.deepcopy(self._ev)
+    def in_window(self, cutoff, year):
+        d = self._day(cutoff)
+        if not isinstance(d, datetime.date): _hold("BROKER_CALENDAR_PORT_MALFORMED_HELD")
+        return datetime.date(year, 1, 1) <= d <= datetime.date(year, 6, 30)      # Jan 1 .. Jun 30 INCLUSIVE; Jul 1 is the first excluded day
+    def recall_for(self, side, variable, cutoff):
+        """the latest event for this side+variable whose effective instant is <= cutoff and whose first excluded cutoff is <= cutoff (the other side is never touched)"""
+        hit = [e for e in self._ev if e["side"] == side and e["variable"] == variable and e["effective_at"] <= cutoff and e["first_excluded_cutoff"] <= cutoff]
+        return max(hit, key=lambda e: e["effective_at"]) if hit else None
+    def account(self, side, variable, cutoff, due_cutoffs, evidence):
+        """evidence: {"dispatched"|"acknowledged"|"received"|"used": set of cutoffs, or None when the history is unknown}. -> {cutoff: state}"""
+        out = {}
+        for c in due_cutoffs:
+            rc = self.recall_for(side, variable, c)
+            ev = {k: evidence.get(k) for k in ("dispatched", "acknowledged", "received", "used")}
+            if rc is not None:
+                if ev["dispatched"] is None: out[c] = "UNRESOLVED_UNKNOWN_HISTORY"
+                elif c in ev["dispatched"]: out[c] = "UNEXPECTED_POST_STOP_DELIVERY"
+                else: out[c] = "ENDED"
+                continue
+            if any(v is None for v in ev.values()): out[c] = "UNRESOLVED_UNKNOWN_HISTORY"; continue
+            if c not in ev["dispatched"]: out[c] = "EXPECTED_BUT_NO_DISPATCH_EVIDENCE" if c <= cutoff else "NOT_DUE"
+            elif c not in ev["acknowledged"]: out[c] = "DISPATCHED_UNACKNOWLEDGED"
+            elif c not in ev["received"]: out[c] = "ACKNOWLEDGED_NOT_RECEIVED"
+            elif c not in ev["used"]: out[c] = "RECEIPT_ONLY"
+            else: out[c] = "USED"
+        return out
+    def late_acknowledgements(self, side, variable, evidence_ack_after):
+        """an acknowledgement that arrived AFTER the recall for a dispatch made BEFORE it is a LATE ACK OF A PRIOR DISPATCH, not a post-stop delivery"""
+        return {c: ("LATE_ACK_OF_PRIOR_DISPATCH" if self.recall_for(side, variable, a) is not None and self.recall_for(side, variable, c) is None else "ACK_IN_TIME") for c, a in evidence_ack_after.items()}
