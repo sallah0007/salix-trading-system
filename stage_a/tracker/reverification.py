@@ -45,7 +45,7 @@ def pinned_key(fk) -> str: return RECORDING_EVIDENCE_PREFIX + fk.key()
 
 _REQUIRED = {}      # R105 item 4: store identity -> (store, required gate). EMPTY by default: no store is bound, every legacy path is unchanged. Bound ONLY by `require_positive`; no caller parameter can remove or weaken a binding.
 def require_positive(store, gate, *, core=None, subjects=()):
-    """R105: bind a REQUIRED independent positive-comparison gate to `store`. From then on every maintenance path over that store (accepted, pinned, manifest, scheduled, triggered, renewal, restart) consults it EVEN WHEN `positive=` is omitted or a caller gate returns None. A LATE requirement durably requests reverification of `subjects` through `core` (so a prior green no longer stands). A second binding with a DIFFERENT gate is refused (no silent replacement)."""
+    """R105: bind a REQUIRED independent positive-comparison gate to `store`. From then on every maintenance path over that store (accepted, pinned, manifest, scheduled, triggered, renewal, restart) consults it EVEN WHEN `positive=` is omitted or a caller gate returns None. A LATE requirement durably asks for reverification of `subjects` through `core` (so a prior green no longer stands). A second binding with a DIFFERENT gate is refused (no silent replacement)."""
     if not callable(gate) or store is None: raise Refusal("required positive gate", code="SIM_POSITIVE_REQUIREMENT_MALFORMED_HELD")
     cur = _REQUIRED.get(id(store))
     if cur is not None and cur[1] is not gate: raise Refusal("required gate already bound", code="SIM_POSITIVE_REQUIREMENT_REBIND_REFUSED_HELD")
