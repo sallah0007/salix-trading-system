@@ -58,6 +58,9 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
     for n, v in (("subject_key", subject_key), ("source_binding_hash", source_binding_hash), ("issued_by", issued_by)):
         if not (type(v) is str and v): raise Refusal(n, code="ORDER_AUTHORITY_INPUT_MISSING")          # Root269-sweep: EXACT str (a str subclass with a forged __bool__/__len__ could write an empty or forged identity into the one-per-candidate order slot and poison it)
     if valid_until_seq is not None and not (type(valid_until_seq) is int and valid_until_seq >= 0): raise Refusal("valid_until_seq", code="ORDER_AUTHORITY_INPUT_INVALID")          # a non-int / bool / negative bound would be journaled and later make the order read raise instead of refuse
+    import copy as _copy
+    try: rec = _copy.deepcopy(rec); lookups = _copy.deepcopy(lookups); canonical_bytes(rec); canonical_bytes(lookups)      # R107 02b: ONE owned, validated snapshot taken BEFORE intake; constraints, intent, provenance, matching and read-back all use it, so a caller mutating the shared request mid-issue cannot split constraints from intent
+    except Exception: raise Refusal("request", code="ORDER_AUTHORITY_INPUT_NOT_SNAPSHOTTABLE")
     d = evaluate_intake(rec, "ORDER", lookups)
     if d.disposition != PROCEED: return {"status": d.disposition, "reasons": list(d.reasons), "order_id": None}
     amb = ambiguous_local(rec)

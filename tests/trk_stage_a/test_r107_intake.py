@@ -93,3 +93,26 @@ class Faults(unittest.TestCase):
         with self.assertRaises(ClaimRefusal) as cm2: issue(second, side_rec("FORWARD_WALK", REQUESTER_ID="agent-3"))
         self.assertEqual(cm2.exception.code, "ORDER_REVOKED"); self.assertEqual(len(ClaimService(j2, ANCHOR).order_provenance(oid)), 1)
 if __name__ == "__main__": unittest.main()
+class Snapshot(unittest.TestCase):
+    """R107 02b (Manager R106 proof): the shared request mutated between constraints_of and the intent read. R106: stored constraints said 'second' while intent said 'third'/empty in 40/40."""
+    def _race(self, side, mutate):
+        rig = Rig(); c = rig.claims; oid = issue(c, side_rec(side))["order_id"]; y = side_rec(side, PURPOSE_STATEMENT="second"); real = c.order; n = {"i": 0}
+        def order(o, *a, **k):
+            n["i"] += 1
+            if n["i"] == 1: y["PURPOSE_STATEMENT"] = mutate      # the caller mutates its own dict after constraints_of ran
+            return real(o, *a, **k)
+        c.order = order
+        try: res = issue(c, y)
+        finally: c.order = real
+        return rig, c, oid, res
+    def test_10_a_mid_issue_mutation_cannot_split_constraints_from_intent_fw_and_ml(self):
+        for side in SIDES:
+            for mutate in ("third", ""):
+                rig, c, oid, res = self._race(side, mutate)
+                for a in ClaimService(rig.claims_journal, ANCHOR).order_provenance(oid):
+                    self.assertEqual(a["intent"].get("PURPOSE_STATEMENT"), "second", (side, mutate, "R106: third/empty stored beside constraints second")); self.assertEqual(a["constraints"].get("PURPOSE_STATEMENT"), "second")
+                self.assertIn(res["status"], ("ATTACHED_AS_PROVENANCE", "ATTACHED_EXISTING_IDEMPOTENT"))
+    def test_11_the_snapshot_is_owned_and_a_non_canonical_request_is_refused_before_any_effect(self):
+        rig = Rig(); bad = side_rec("FORWARD_WALK"); bad["REQUESTER_ID"] = object()
+        with self.assertRaises(Exception): issue(rig.claims, bad)
+        self.assertIsNone(rig.claims.order(OA.order_id_for(bad["CANDIDATE_IDENTITY"])))
