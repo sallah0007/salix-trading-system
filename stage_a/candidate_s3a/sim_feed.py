@@ -9,6 +9,7 @@ No caller-returned assembled Composition, no retained world between the two proc
 import base64, copy, hashlib, json, math, os, struct, sys, types
 from ..errors import Refusal
 from ..core.tracker_core import TrackerCore
+from ..storage.byte_primitives import domain_hash
 from . import sim_authority as AU
 from ..storage.object_store import InMemoryObjectStore
 from ..storage.authority_class import SimulationStore
@@ -62,7 +63,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
+    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -282,12 +283,25 @@ class Feed:
             t[bar] = tuple(sorted(d.items()))
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
+    def bind_source_receipts(self, receipts, contracts):
+        """R108 item 12 OPT-IN (SIM; NOT an appointed source): the independent scoped receipt of every planned observation, {bar: {"contract": (id, version), "raw_digest": sha256 hex of TRK/RAW}}, and the contracts the Core must hold ((id, version, max_staleness), battery passed). At every admission (fresh, resumed, adopted) the Core's own `resolve_contract` over the ACTUAL stored raw and envelope must resolve EXACTLY ONE contract equal to the receipt and the raw digest must equal the receipt's: ZERO_MATCH, MULTI_MATCH, stale or future watermark and a different raw are typed holds before any dependent effect. Contracts are registered once (idempotent by id)."""
+        if type(receipts) is not dict or not receipts or type(contracts) not in (list, tuple) or not contracts: raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_MALFORMED_HELD")
+        t = {}
+        for bar, d in receipts.items():
+            c = d.get("contract") if type(d) is dict else None
+            if type(bar) is not str or type(d) is not dict or set(d) != {"contract", "raw_digest"} or type(c) is not tuple or len(c) != 2 or any(type(x) is not str or not x for x in c) or type(d["raw_digest"]) is not str or len(d["raw_digest"]) != 64: raise Refusal(str(bar), code="SIM_FEED_SOURCE_RECEIPTS_MALFORMED_HELD")
+            t[bar] = (c, d["raw_digest"])
+        reg = self.w.obs._replay()["contracts"]; fp = TrackerCore.derive_fingerprint({"symbol": "x", "timeframe": "x", "payload": "x", "watermark": 0})
+        for cid, ver, ms in contracts:
+            if (cid, ver) not in reg: self.w.obs.register_contract(cid, ver, fp, ms, True)
+        if getattr(self, "_receipts", None) not in (None, t): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
+        self._receipts = t
     def _check_source_contract(self):
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
-            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True)) if not ok]
-            if pf != "SIM_STRICT_CONNECTED_V1" or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
+            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf != "SIM_STRICT_CONNECTED_V2" or getattr(self, "_receipts", None) is not None)) if not ok]
+            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _verify_admitted(self, bar, x, y, av):
@@ -300,6 +314,12 @@ class Feed:
         if have != want or raw != ("x=%r;y=%r;%s" % (float(x), float(y), tag)).encode(): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
         c = getattr(self, "_contract", None)
         if c is not None and not any((b, float(cx), float(cy), int(ca)) in want for b, cx, cy, ca, _f in c if b == bar): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
+        rc = getattr(self, "_receipts", None)
+        if rc is not None:      # R108 item 12 (inline, only when bound): the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's
+            ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
+            if rr is None: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_MISSING_HELD")
+            res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, int(av))
+            if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % (res[1] if res[0] != "RESOLVED" else "DIFFERS"))
     def _stored_observations(self):
         """R90/R107: (bar, x, y, availability) of every well-formed ORIGINAL/CORRECTED observation the Core role stored, decoded by the ONE grammar (`sim_assembly.PAYLOAD_RE`; the tag is never scanned). Side data for `_verify_admitted`: `_obs_extra[bar] = [(raw bytes, availability, well_formed)]`. With a bound facts table (`bind_source_facts`) EVERY stored observation must carry exactly the bound facts (a stored observation outside the table is held)."""
         out = set(); self._obs_extra = {}; ft = getattr(self, "_facts_contract", None)

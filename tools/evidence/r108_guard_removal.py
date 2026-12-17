@@ -13,6 +13,9 @@ CASES = [
  ("daily: required not issued holds", C + "sim_daily_package.py", 'if any(r["status"] != "ISSUED" for r in out if r["variable_definition_id"] in need): _hold', "if False: _hold", T8("daily"), 1),
  ("strict composition needs a StrictReturn", "stage_a/tracker/strict_return.py", "if type(pipeline) is not StrictReturn: raise", "if False: raise", T8("composition"), 1),
  ("strict composition refuses a supplied outcome", "stage_a/tracker/strict_return.py", 'if kw.get("accept_fn") is not None:', "if False:", T8("composition"), 1),
+ ("source receipt resolved by the Core and matched", SF, "if res != (\"RESOLVED\", rr[0]) or domain_hash(\"TRK/RAW\", raw) != rr[1]: raise", "if False: raise", T8("receipts"), 1),
+ ("source receipt required for every bar", SF, "if rr is None: raise Refusal(bar, code=\"SIM_FEED_SOURCE_RECEIPT_MISSING_HELD\")", "if False: raise Refusal(bar, code=\"SIM_FEED_SOURCE_RECEIPT_MISSING_HELD\")", T8("receipts"), 1),
+ ("profile V2 requires receipts port", SF, '("source_receipts", pf != "SIM_STRICT_CONNECTED_V2" or getattr(self, "_receipts", None) is not None)', '("source_receipts", True)', T8("receipts"), 1),
 ]
 def extra(): return []
 H.CASES = CASES + extra()
