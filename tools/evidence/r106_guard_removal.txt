@@ -1,0 +1,17 @@
+atomic provenance recheck in attach_provenance (revoked/expired)	ASSERTION_BROKEN		restored=True
+idempotent exact-retry check in attach_provenance	ASSERTION_BROKEN		restored=True
+intent check in the strict intake adapter	ASSERTION_BROKEN		restored=True
+intent check in the build gate	ASSERTION_BROKEN		restored=True
+durable requirement record	ASSERTION_BROKEN		restored=True
+callable-only gate refused	ASSERTION_BROKEN		restored=True
+resolver-bound exemption	ASSERTION_BROKEN		restored=True
+provenance re-resolution at every use	ASSERTION_BROKEN		restored=True
+known-answer mismatch	ASSERTION_BROKEN		restored=True
+fence inside the declared as-of interval	ASSERTION_BROKEN		restored=True
+run port comparison	ASSERTION_BROKEN		restored=True
+provider port comparison	ASSERTION_BROKEN		restored=True
+receiver binds the returned object	ASSERTION_BROKEN		restored=True
+decoded observation verified before dependent effects	ASSERTION_BROKEN		restored=True
+source contract compared before the plan write	ASSERTION_BROKEN		restored=True
+DOUBLE removal: fence AND run comparison	ASSERTION_BROKEN		restored=True
+BEGIN IMMEDIATE (entry exclusion; the R105 test now reports the actual value)	ASSERTION_BROKEN		restored=True

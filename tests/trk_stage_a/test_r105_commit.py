@@ -43,7 +43,7 @@ class EntryExclusion(unittest.TestCase):
         d = tempfile.mkdtemp(); db = d + "/s.db"; w, rd = d + "/go", d + "/ready"
         p = spawn("publish", db, R104_PAUSE_AT="before_read", R104_PAUSE_READY=rd, R104_PAUSE_WAIT=w); wait_file(rd)      # REAL_SECOND_PROCESS paused INSIDE the write transaction, BEFORE the condition's first read
         v0 = inspect(db)["inputs"]["APPROVAL"]
-        r = run("revoke", db, "APPROVAL", "--busy-ms", "300"); self.assertEqual((r["ok"], r["code"]), (False, "SIM_DURABLE_STORE_BUSY_AT_ENTRY_HELD"), r)
+        r = run("revoke", db, "APPROVAL", "--busy-ms", "300"); self.assertEqual((r["ok"], r.get("code")), (False, "SIM_DURABLE_STORE_BUSY_AT_ENTRY_HELD"), r)
         self.assertEqual(inspect(db)["inputs"]["APPROVAL"], v0, "the excluded withdrawal changed nothing"); open(w, "w").write("go"); res = done(p)[1]
         self.assertEqual((res["code"], res["writes"], res["effects"]), (None, 1, 1), "the publisher saw the state it began with and published once")
         self.assertEqual(run("revoke", db, "APPROVAL", "--busy-ms", "300"), {"ok": True}); self.assertIsNone(inspect(db)["inputs"]["APPROVAL"][3], "after release the withdrawal succeeds"); self.assertEqual(len(inspect(db)["keys"]), 1, "history preserved")

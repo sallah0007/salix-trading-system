@@ -4,7 +4,7 @@ R105: `Feed.new_connected / compose_connected / compose` accept `issuer_store`; 
 LABELS (each output line carries `flow`): REAL = the calls above; FIXTURE = SimFixtureSources, the deterministic RouteWorld raw input, the in-memory witness; OMITTED = Gateway, production FW/ML, a durable seal store (the seal is process-local). Separate fixture runs are NOT credited as one flow: every assertion below reads one process's own joined output."""
 import os, tempfile, unittest
 from .test_r104_xproc import spawn, done, run, wait_file, inspect
-FLOW = "REAL:new_connected+issuer_store>compose_connected>connect>Composite.run;FIXTURE:SimFixtureSources,RouteWorld,witness;OMITTED:Gateway,production FW/ML,durable seal store"
+FLOW = "REAL:new_connected+issuer_store>compose_connected>connect>Composite.run,SimulatedGateway.resolve_window(SIM fixture of the governed exchange);FIXTURE:SimFixtureSources,RouteWorld,witness,SimulatedGateway;OMITTED:response-package check_response,positive-L2 require_positive,appointed Gateway/exchange,production FW/ML,durable seal store"      # R106 dated open edit: the R105 label said OMITTED:Gateway; measured calls show the SIM Gateway IS exercised (see test_r106_joined)
 class Joined(unittest.TestCase):
     def setUp(self): self.d = tempfile.mkdtemp(); self.db = self.d + "/j.db"
     def test_1_one_process_runs_the_whole_connected_flow_once_and_labels_it(self):
