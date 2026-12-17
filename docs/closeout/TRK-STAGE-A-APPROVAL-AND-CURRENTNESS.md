@@ -68,6 +68,8 @@ Retrieved full file versions and reviewed the status/navigation and approval pas
 
 ## 6. Current-head status and reconciled proposals
 
+> **Dated pointer (18 December 2026):** this section is the 13 December record and is history. The current work is draft #413; read the newest `### 7.NN` entry above instead (R112 = 7.67 when written).
+
 Recorded 13 December 2026, Sydney, at the combined delivery that follows Manager review of Amendment 13. A document cannot contain its own commit id: the final pushed head, full-suite result and hosted raw-log receipts of that delivery are recorded in the PR409 description and the Coder return, and a later push needs a fresh entry. Statements marked MANAGER_STATED come from the Manager's brief and were not re-derived by the Coder.
 
 | Item | Exact anchor | Distinct statuses (do not merge them into one flag) |
