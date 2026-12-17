@@ -88,9 +88,27 @@ def window_identities(n="a"):
     """R90: the FW and ML window identities of operation suffix `n`, defined ONCE (the deliver calls below use the same construction)"""
     return FI("FW", "M-" + n, "XAUUSD", "W" + n), FI("ML", "D-" + n, "XAUUSD", "W" + n)          # the R80 SYNTHETIC strict-settlement control values (not official)
 def payload(x, y=3.0, tag=""): return ("x=%r;y=%r;%s" % (x, y, tag)).encode()
+import re as _re
+_NUM = _re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z")
+def parse_payload(b):
+    """R107: the ONE SIM_PAYLOAD_V0 interpretation (`x=<number>;y=<number>;<opaque tag>`; NOT an adopted wire format): ASCII bytes, the FIRST field is x, the SECOND is y, everything after the second ';' is an OPAQUE tag (never parsed, may contain '=' or ';'); numerics are plain finite decimals (no sign '+', whitespace, hex, nan/inf, underscores or leading zeros). -> (x, y, tag). Anything else is a typed hold."""
+    import math
+    bad = lambda w: Refusal(w, code="SIM_PAYLOAD_V0_MALFORMED_HELD")
+    if type(b) is not bytes: raise bad("type")
+    try: t = b.decode("ascii")
+    except UnicodeDecodeError: raise bad("ascii")
+    parts = t.split(";", 2)
+    if len(parts) != 3 or not parts[0].startswith("x=") or not parts[1].startswith("y="): raise bad("fields")
+    out = []
+    for f in (parts[0][2:], parts[1][2:]):
+        if not _NUM.match(f): raise bad("numeric")
+        v = float(f)
+        if not math.isfinite(v): raise bad("finite")
+        out.append(v)
+    return out[0], out[1], parts[2]
 def decoder(b, f):
-    """SYNTHETIC explicit decoder port (SIM_PAYLOAD_V0 ascii `x=<float>;y=<float>;<tag>`): NOT an adopted wire format"""
-    d = dict(kv.split("=") for kv in b.decode().split(";")[:2]); return {k: float(v) for k, v in d.items()}
+    """SYNTHETIC explicit decoder port (SIM_PAYLOAD_V0, `parse_payload`): NOT an adopted wire format"""
+    x, y, _tag = parse_payload(b); return {"x": x, "y": y}
 def rights_allowed(key, f, avail, asof): return V.RightsEvidence("ALLOWED", 0, "rights-syn-1")
 
 class Chain:

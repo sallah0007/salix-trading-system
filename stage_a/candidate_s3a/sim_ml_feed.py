@@ -250,7 +250,7 @@ class MlFeed(F.Feed):
     # ---- resume ----
     def resume(self, current_authority, ancestry=None):
         """RECOVERY (separate from the pure read): completes ONLY what is not durable, by exact durable identity, after FRESH authority evidence AND the same ancestry the plan recorded. Missing/conflicting evidence makes no new effect."""
-        self._require_recovery(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority; ancestry = _freeze(ancestry)      # R104: a connected world resumes only on a current strict basis
+        self._require_recovery(); self._check_source_contract(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority; ancestry = _freeze(ancestry)      # R104: a connected world resumes only on a current strict basis
         plan = self.plan(); calls = {"use": 0, "record": 0, "receive": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0); r = self.r
         if plan is None: raise Refusal(self.op, code="SIM_MLFEED_NO_PLAN_TO_RESUME_HELD")
         if self._pre_check(ancestry) != plan["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")

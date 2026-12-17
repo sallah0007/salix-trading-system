@@ -275,20 +275,30 @@ class Feed:
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _verify_admitted(self, bar, x, y, av):
-        """R106: the opaque raw tag is not proof of the decoded economics. After each admission and BEFORE any dependent effect (derive, evaluate, commit, issue) the observation the Core role actually stored for this bar is decoded and compared, field by field, with the plan step (and the bound source contract when present). Exactly one stored observation per bar."""
-        have = {o for o in self._stored_observations() if o[0] == bar}; want = {(bar, float(x), float(y), int(av))}
-        if have != want: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
+        """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE SIM_PAYLOAD_V0 interpretation (`sim_assembly.parse_payload`: first two fields, opaque tag) and compared field by field AND byte for byte (`payload(x, y, tag)`) with the plan step (and the bound source contract when present). Exactly one stored observation per bar; a malformed payload is a hold, never skipped."""
+        mine = [o for o in self._stored_payloads() if o[0] == bar]
+        if len(mine) != 1: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
+        _b, raw, avail, bad = mine[0]
+        if bad is not None: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_MALFORMED_HELD")
+        px, py, tag = A.parse_payload(raw)
+        if (px, py, avail) != (float(x), float(y), int(av)) or raw != A.payload(float(x), float(y), tag): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
         c = getattr(self, "_contract", None)
-        if c is not None and not any((b, float(cx), float(cy), int(ca)) in want for b, cx, cy, ca, _f in c if b == bar): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
-    def _stored_observations(self):
-        """R90: (bar, x, y, availability) of every ORIGINAL/CORRECTED observation the Core role stored (payload `x=..;y=..;`), read from the role itself (a pure read)"""
-        out = set()
+        if c is not None and not any(b_ == bar and (float(cx), float(cy), int(ca)) == (px, py, avail) for b_, cx, cy, ca, _f in c): raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
+    def _stored_payloads(self):
+        """R107: [(bar, original payload bytes, available_asof, malformed_reason|None)] for every observation the Core role stored (a pure read)"""
+        out = []
         for v in list(self.stores()["core"]._d.values()):
-            try: b = json.loads(json.loads(v[0])["body_json"]); facts, pay = b["facts"], bytes.fromhex(b["payload_hex"]).decode("ascii")
+            try: b = json.loads(json.loads(v[0])["body_json"]); bar = b["facts"]["bar_identity"]; raw = bytes.fromhex(b["payload_hex"]); av = int(b["available_asof"])
             except (ValueError, KeyError, TypeError): continue
-            kv = dict(t.split("=", 1) for t in pay.split(";") if "=" in t)
-            try: out.add((facts["bar_identity"], float(kv["x"]), float(kv["y"]), int(b["available_asof"])))
-            except (KeyError, ValueError): continue
+            try: A.parse_payload(raw); bad = None
+            except Refusal as e: bad = e.code
+            out.append((bar, raw, av, bad))
+        return out
+    def _stored_observations(self):
+        """R90/R107: (bar, x, y, availability) of every well-formed ORIGINAL/CORRECTED observation the Core role stored, decoded by the ONE interpretation (the tag is never scanned); malformed payloads are absent here and held by `_verify_admitted`"""
+        out = set()
+        for bar, raw, av, bad in self._stored_payloads():
+            if bad is None: x, y, _t = A.parse_payload(raw); out.add((bar, x, y, av))
         return out
     def _components(self, stage, plan):
         """R88 CROSS-STORE BINDING: one digest per role-owned artifact of THIS operation's stage, over content and FULL identity (never a delimiter-joined string): consumed -> finals (outcomes) and op receipts (ledger); recorded -> derived record and audit claims; issued -> issuer record. A role swapped in from another history changes its own component."""
@@ -429,7 +439,7 @@ class Feed:
         f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; _check_strict(f, expect_strict_loss, historical, witness_source); return f
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
-        self._require_recovery(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
+        self._require_recovery(); self._check_source_contract(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
         w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0)
         if plan is None: raise Refusal(self.op, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
         pre = self.read()
@@ -462,8 +472,8 @@ class Feed:
         w, r = self.w, self.r; calls["pipeline"] += 1; out = []
         for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
             prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
-            if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): continue                      # fully published already: never re-derived (a later admission would change what it sees)
-            w.admit(bar, x, y, av); self._admit_p4(); self._extras(i); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
+            if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): self._verify_admitted(bar, x, y, av); continue                      # fully published already: never re-derived (a later admission would change what it sees); R107: the ADOPTED prefix is re-verified against the plan before it is reused
+            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
             h = r.reattach_row(d, i, v)
             if h is None: h = r.record(i, d, v); calls["record"] += 1
             r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
