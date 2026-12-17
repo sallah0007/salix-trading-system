@@ -32,13 +32,13 @@ class Evidence(unittest.TestCase):
         L = D.ConsumerLedger(p11); L.request("FW", "fw-r1", p11["requested"]["FW"], effective_version="v1", schedule="15m"); L.request("ML", "ml-r1", p11["requested"]["ML"], effective_version="v1", schedule="60m")
         a, b = L.account("fw-r1"), L.account("ml-r1"); self.assertEqual((len(a["requested"]), len(b["requested"])), (11, 10)); self.assertTrue(all(a[k] is None for k in ("dispatched", "acknowledged", "received", "used")), "no evidence = unknown, never inferred")
     def test_5_evidence_is_ordered_bound_to_the_issued_request_and_never_inferred(self):
-        s0 = six(); cut = cutoff_of(s0); p = D.build(s0, self.feats(11), cut); L = D.ConsumerLedger(p); ids = tuple("V%02d" % i for i in range(1, 12)); L.request("FW", "r", ids, effective_version="v1", schedule="15m")
+        s0 = six(); cut = cutoff_of(s0); ids = tuple("V%02d" % i for i in range(1, 12)); p = D.build(s0, self.feats(11), cut, demand={"FW": list(ids)}); L = D.ConsumerLedger(p); L.request("FW", "r", ids, effective_version="v1", schedule="15m")
         self.assertEqual(code(L.evidence, "r", "received"), "SIM_DAILY_CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD"); self.assertEqual(code(L.evidence, "nope", "dispatched"), "SIM_DAILY_CONSUMER_EVIDENCE_UNBOUND_HELD")
         issued = tuple(r["variable_definition_id"] for r in p["features"] if r["status"] == "ISSUED"); L.evidence("r", "dispatched", issued); L.evidence("r", "acknowledged", issued[:3]); L.evidence("r", "received", issued[:2])
         a = L.account("r"); self.assertEqual((a["dispatched"], a["acknowledged"], a["received"], a["used"]), (issued, issued[:3], issued[:2], None)); self.assertEqual(code(L.evidence, "r", "used", issued[:3]), "SIM_DAILY_CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD", "use only of what was received")
         L.evidence("r", "used", issued[:1]); self.assertEqual(L.account("r")["used"], issued[:1])
     def test_6_a_held_variable_is_excluded_with_its_reason_and_cannot_be_given_evidence(self):
-        s0 = six(); cut = cutoff_of(s0); p = D.build(s0, [D.Feature("V01", "1", "H1", 1, "mean"), D.Feature("V99", "1", "H1", 9999, "mean")], cut)
+        s0 = six(); cut = cutoff_of(s0); p = D.build(s0, [D.Feature("V01", "1", "H1", 1, "mean"), D.Feature("V99", "1", "H1", 9999, "mean")], cut, demand={"FW": ["V01", "V99"]})
         self.assertEqual({r["variable_definition_id"]: r["status"] for r in p["features"]}["V99"], "HELD_FEATURE"); L = D.ConsumerLedger(p); L.request("FW", "r", ("V01", "V99"), effective_version="v1", schedule="15m"); a = L.account("r")
         self.assertEqual(a["issued"], ("V01",)); self.assertEqual([e[0] for e in a["excluded"]], ["V99"]); self.assertEqual(code(L.evidence, "r", "dispatched", ("V99",)), "SIM_DAILY_CONSUMER_EVIDENCE_OUTSIDE_THE_ISSUED_REQUEST_HELD")
     def test_7_required_missing_holds_the_package_unknown_demand_differs_from_none_and_unknown_ids_hold(self):

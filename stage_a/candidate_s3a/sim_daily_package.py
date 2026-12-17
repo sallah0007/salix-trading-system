@@ -85,21 +85,52 @@ def _coverage_complete(s, cutoff):
     have = set(b[0] for b in s.bars); return all(c in have for c in s.calendar if c <= cutoff)
 
 class ConsumerLedger:
-    """R108: SEPARATE immutable consumer evidence. The package says what could be requested; only explicit dispatch / acknowledgement / receipt / use evidence supplied by the consumer path moves a variable to those states. NEVER inferred from the demand or from an equal snapshot reference. Unknown evidence is None, not empty."""
-    def __init__(self, pkg): self.pkg = pkg; self._req = {}; self._ev = {}
-    def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None):
+    """R108/R109: SEPARATE immutable consumer evidence. The package says what could be requested; only explicit dispatch / acknowledgement / receipt / use evidence supplied by the consumer path moves a variable to those states. NEVER inferred from the demand or from an equal snapshot reference. Unknown evidence is None, not empty. R109: the ledger OWNS a frozen deep copy of the package (a later mutation of the caller's dict cannot change what was issued); a request outside the side's declared demand needs an explicit authorised-extra binding; evidence is write-once (an exact repeat is idempotent, a conflict or an empty overwrite is held with no mutation), unique by variable, ordered, and in `strict` mode bound to the exact dispatch / version / recipient / cutoff with a unique receipt reference; `export` / `replay` reopen the same ledger."""
+    ORDER = ("dispatched", "acknowledged", "received", "used")
+    def __init__(self, pkg, *, strict=False):
+        import copy
+        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []
+    def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
+        if type(ids) not in (list, tuple) or any(type(i) is not str for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
         ids = tuple(ids); known = {r["variable_definition_id"] for r in self.pkg["features"]}
         if len(set(ids)) != len(ids) or any(i not in known for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
         if type(effective_version) is not str or not effective_version or type(schedule) is not str or not schedule: _hold("CONSUMER_REQUEST_VERSION_OR_SCHEDULE_MISSING_HELD", request_id)
-        self._req[request_id] = {"side": side, "ids": ids, "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id}; return request_id
-    def evidence(self, request_id, kind, ids=None):
-        if request_id not in self._req or kind not in ("dispatched", "acknowledged", "received", "used"): _hold("CONSUMER_EVIDENCE_UNBOUND_HELD", str(request_id))
-        r = self._req[request_id]; ids = tuple(r["ids"] if ids is None else ids); issued = {x["variable_definition_id"] for x in self.pkg["features"] if x["status"] == "ISSUED"}
+        declared = self.pkg["requested"].get(side); declared = () if declared is None else tuple(declared); extra = tuple(i for i in ids if i not in declared)
+        ae = {} if authorised_extra is None else authorised_extra
+        if type(ae) is not dict or any(type(k) is not str or type(v) is not str or not v for k, v in ae.items()) or set(ae) - set(extra): _hold("CONSUMER_REQUEST_EXTRA_AUTHORITY_MALFORMED_HELD", request_id)
+        if set(extra) - set(ae): _hold("CONSUMER_REQUEST_OUTSIDE_THE_DECLARED_DEMAND_HELD", request_id + ":" + ",".join(sorted(set(extra) - set(ae))))      # an extra variable needs its OWN separate binding; the side's declared demand never widens by a request
+        self._req[request_id] = {"side": side, "ids": ids, "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id, "extra": dict(ae)}; self._log.append(("request", side, request_id, ids, effective_version, schedule, dispatch_id, dict(ae))); return request_id
+    def evidence(self, request_id, kind, ids=None, *, binding=None, receipt_ref=None):
+        if request_id not in self._req or kind not in self.ORDER: _hold("CONSUMER_EVIDENCE_UNBOUND_HELD", str(request_id))
+        r = self._req[request_id]
+        if ids is not None and (type(ids) not in (list, tuple) or any(type(i) is not str for i in ids)): _hold("CONSUMER_EVIDENCE_MALFORMED_HELD", request_id)
+        ids = tuple(r["ids"] if ids is None else ids); issued = {x["variable_definition_id"] for x in self.pkg["features"] if x["status"] == "ISSUED"}
+        if len(set(ids)) != len(ids): _hold("CONSUMER_EVIDENCE_DUPLICATE_VARIABLE_HELD", request_id)
         if any(i not in r["ids"] or i not in issued for i in ids): _hold("CONSUMER_EVIDENCE_OUTSIDE_THE_ISSUED_REQUEST_HELD", request_id)
-        order = ("dispatched", "acknowledged", "received", "used"); prev = order[order.index(kind) - 1] if kind != "dispatched" else None
+        want = {"dispatch_id": r["dispatch_id"], "effective_version": r["effective_version"], "side": r["side"], "cutoff": self.pkg["cutoff"]}
+        if self.strict:
+            if binding != want or r["dispatch_id"] is None: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
+            if kind != "dispatched" and (type(receipt_ref) is not str or not receipt_ref): _hold("CONSUMER_EVIDENCE_RECEIPT_REF_MISSING_HELD", request_id + ":" + kind)
+        elif binding is not None and binding != want: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
+        key = (request_id, kind)
+        if key in self._ev:
+            if self._ev[key] == ids and self._ev.get(("ref",) + key) == receipt_ref: return      # exact repeat: idempotent, nothing written
+            _hold("CONSUMER_EVIDENCE_CONFLICT_HELD", request_id + ":" + kind)      # write-once: a different or EMPTY overwrite is a held conflict, no mutation
+        prev = self.ORDER[self.ORDER.index(kind) - 1] if kind != "dispatched" else None
         if prev is not None and not set(ids) <= set(self._ev.get((request_id, prev), ())): _hold("CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD", request_id + ":" + kind)
-        self._ev[(request_id, kind)] = ids
+        if receipt_ref is not None:
+            if receipt_ref in self._rcpt: _hold("CONSUMER_EVIDENCE_RECEIPT_REUSED_HELD", request_id + ":" + kind)
+            self._rcpt.add(receipt_ref)
+        self._ev[key] = ids; self._ev[("ref",) + key] = receipt_ref; self._log.append(("evidence", request_id, kind, ids, binding, receipt_ref))
+    def export(self): return tuple(self._log)
+    @classmethod
+    def replay(cls, pkg, log, *, strict=False):
+        l = cls(pkg, strict=strict)
+        for e in log:
+            if e[0] == "request": l.request(e[1], e[2], e[3], effective_version=e[4], schedule=e[5], dispatch_id=e[6], authorised_extra=e[7])
+            else: l.evidence(e[1], e[2], e[3], binding=e[4], receipt_ref=e[5])
+        return l
     def account(self, request_id):
         r = self._req[request_id]; issued = tuple(i for i in r["ids"] if any(x["variable_definition_id"] == i and x["status"] == "ISSUED" for x in self.pkg["features"]))
         excl = tuple((x["variable_definition_id"], tuple(x["reasons"])) for x in self.pkg["features"] if x["variable_definition_id"] in r["ids"] and x["status"] != "ISSUED")
