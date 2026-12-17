@@ -558,6 +558,12 @@ _r108(("B01", "B02", "B03", "B04", "D13", "D14", "B11", "B12", "B13", "B14", "B1
 _r108(("B01", "B02", "B03", "D7", "D13", "D14", "D17", "TR-03", "TR-10", "TR-12"), "profile", "receipts")
 _r108(("TR-02", "TR-05", "TR-07", "TR-11", "D1", "D6", "D8"), "composition")
 _r108(("F01", "F02", "F03", "F04", "F06", "B01", "B02", "B03", "B04", "B11", "B12", "B13"), "daily")
+def _r109(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r109_%s.py" % f for f in files)
+_r109(("B01", "B02", "B03", "D7", "D13", "D14", "D17", "TR-03", "TR-10", "TR-12"), "late")
+_r109(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "failed")
+_r109(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "schedule")
+_r109(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "recovery")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
