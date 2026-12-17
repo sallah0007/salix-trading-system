@@ -227,6 +227,7 @@ class ClaimService:
         if t is None:
             import threading; t = self.__dict__.setdefault('_tl_obj', threading.local())
         return t
+    @_serial
     def commit_authorship(self):
         """'WON' | 'OBSERVED' | 'INDETERMINATE' for the LAST commit made by THIS thread through this service (set fresh by every commit); None if this thread has committed nothing."""
         return getattr(self._tl, 'authorship', None)
