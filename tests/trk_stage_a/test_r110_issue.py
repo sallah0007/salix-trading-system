@@ -5,6 +5,14 @@ from stage_a.gateway import contracts as G, response_issue as RI
 from stage_a.storage.object_store import InMemoryObjectStore
 from .test_r56_step1_batch106_g4_aggregate_issue import Agg, KINDS, code
 from .test_r109_recovery import CHANGES, nd_changes
+_KEEP = []
+def setUpModule():      # R111: standalone-run parity with the package conftest; this is the EXPLICIT legacy-fixture label, NOT real settlement (real a,b,c settlement is OPEN, see the R111 closeout)
+    from stage_a.gateway import contracts as _G
+    _KEEP.append(_G.SimulatedGateway.legacy_fixture_scope)
+    if _G.SimulatedGateway.legacy_fixture_scope is None: _G.SimulatedGateway.legacy_fixture_scope = "TEST_LEGACY_FIXTURE_SCOPE_PRE_REV1"
+def tearDownModule():
+    from stage_a.gateway import contracts as _G
+    _G.SimulatedGateway.legacy_fixture_scope = _KEEP.pop()
 class Policy(unittest.TestCase):
     def _issue(self, kind, bind=True):
         store = InMemoryObjectStore(); a = Agg(kind, durable=store); iss = a.issuer(); iss.bind_outcomes = bind; p = a.issue(iss, a.decl()); return a, store, p

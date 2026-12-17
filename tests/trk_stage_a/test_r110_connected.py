@@ -11,6 +11,14 @@ TIMINGS = {"fw": ("finalFW_before_receipt", "legFW_done", "finalML_before_receip
 def late(f): f.w.obs.register_contract("SRC-C2", "v1", FP, 10, True)
 def legs(f):
     op = f.r.ledger.op_get(f.op); return {} if op is None else {k: v["state"] for k, v in op["legs"].items()}
+_KEEP = []
+def setUpModule():      # R111: standalone-run parity with the package conftest; this is the EXPLICIT legacy-fixture label, NOT real settlement (real a,b,c settlement is OPEN, see the R111 closeout)
+    from stage_a.gateway import contracts as _G
+    _KEEP.append(_G.SimulatedGateway.legacy_fixture_scope)
+    if _G.SimulatedGateway.legacy_fixture_scope is None: _G.SimulatedGateway.legacy_fixture_scope = "TEST_LEGACY_FIXTURE_SCOPE_PRE_REV1"
+def tearDownModule():
+    from stage_a.gateway import contracts as _G
+    _G.SimulatedGateway.legacy_fixture_scope = _KEEP.pop()
 class Timing(unittest.TestCase):
     def test_1_a_failed_subject_appended_at_every_timing_holds_the_next_effect_both_feeds(self):
         for k, labels in TIMINGS.items():
