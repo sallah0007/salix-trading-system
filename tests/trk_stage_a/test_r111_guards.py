@@ -37,11 +37,15 @@ class Patterns(unittest.TestCase):
             for c in (180, 181):
                 for bits in itertools.product((0, 1), repeat=4):
                     ev = {k: ({c} if b else set()) for k, b in zip(KS, bits)}; got = r.account(side, "MN1_MEAN12", 200, [c], ev)[c]
-                    if c == 180: continue_ok = got in ("EXPECTED_BUT_NO_DISPATCH_EVIDENCE", "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH", "DISPATCHED_UNACKNOWLEDGED", "ACKNOWLEDGED_NOT_RECEIVED", "RECEIPT_ONLY", "USED"); self.assertTrue(continue_ok, (side, c, bits, got))
+                    def pre(bits):      # R112: the EXACT expected state of a pre-stop cycle (the ladder), not a membership check
+                        d, a, rc, u = bits
+                        if not d: return "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH" if (a or rc or u) else "EXPECTED_BUT_NO_DISPATCH_EVIDENCE"
+                        return "DISPATCHED_UNACKNOWLEDGED" if not a else "ACKNOWLEDGED_NOT_RECEIVED" if not rc else "RECEIPT_ONLY" if not u else "USED"
+                    if c == 180: self.assertEqual(got, pre(bits), (side, c, bits))
                     else:
                         want = "UNEXPECTED_POST_STOP_DELIVERY" if bits[0] else ("CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH" if any(bits[1:]) else "ENDED"); self.assertEqual(got, want, (side, c, bits))
                     self.assertNotEqual(got, "ENDED" if (bits[0] or any(bits[1:])) else "x", (side, c, bits))
-                    self.assertIn(r.account(other, "MN1_MEAN12", 200, [c], ev)[c], ("EXPECTED_BUT_NO_DISPATCH_EVIDENCE", "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH", "DISPATCHED_UNACKNOWLEDGED", "ACKNOWLEDGED_NOT_RECEIVED", "RECEIPT_ONLY", "USED"), "the other side is never recalled")
+                    self.assertEqual(r.account(other, "MN1_MEAN12", 200, [c], ev)[c], pre(bits), "the other side is never recalled")
 class Ledger(unittest.TestCase):
     def test_7_the_bound_export_carries_the_verifier_and_the_ordered_parents(self):
         from .test_r110_ledger_schedule import full

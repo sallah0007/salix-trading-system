@@ -33,7 +33,7 @@ class RecallRegister:
     def __init__(self, day_of):
         if not callable(day_of): _hold("BROKER_CALENDAR_PORT_REQUIRED_HELD")
         self._day = day_of; self._ev = []
-    def append(self, rid, *, legacy=False, **f):
+    def append(self, rid, *, legacy=False, supersedes=None, **f):
         if type(rid) is not str or not rid or any(e["id"] == rid for e in self._ev): _hold("RECALL_IDENTITY_HELD", rid)
         if set(f) != set(self.FIELDS): _hold("RECALL_FIELDS_HELD", rid)
         if f["side"] not in ("FW", "ML") or type(f["variable"]) is not str or not f["variable"] or type(f["parent_ids"]) not in (list, tuple): _hold("RECALL_SCOPE_MALFORMED_HELD", rid)
@@ -41,7 +41,10 @@ class RecallRegister:
             if type(f[k]) is not int or isinstance(f[k], bool): _hold("RECALL_INSTANT_MALFORMED_HELD", rid)
         r = f["reason"]; reason_ok = type(r) is str and r.strip() != ""
         if not reason_ok and not legacy: _hold("RECALL_REASON_MISSING_HELD", rid)      # a NEW discretionary change needs a reason; an OLD record without one stays visible as UNRESOLVED, never edited
-        self._ev.append(dict(f, id=rid, legacy=bool(legacy), parent_ids=tuple(f["parent_ids"]), reason_status="OK" if reason_ok else "UNRESOLVED"))
+        if supersedes is not None:      # R112: a VALID supersession names an EXISTING earlier decision of the SAME side+variable and is decided no earlier than it; anything else is held, never trusted
+            old = [e for e in self._ev if e["id"] == supersedes]
+            if type(supersedes) is not str or not old or old[0]["side"] != f["side"] or old[0]["variable"] != f["variable"] or f["decided_at"] < old[0]["decided_at"]: _hold("RECALL_SUPERSESSION_INVALID_HELD", rid)
+        self._ev.append(dict(f, id=rid, legacy=bool(legacy), supersedes=supersedes, parent_ids=tuple(f["parent_ids"]), reason_status="OK" if reason_ok else "UNRESOLVED"))
     def events(self): return copy.deepcopy(self._ev)
     def in_window(self, cutoff, year):
         d = self._day(cutoff)
@@ -51,12 +54,22 @@ class RecallRegister:
         """R110: KNOWN-AT is separate from EFFECTIVE time. The latest DECISION (decided_at, then effective_at) for this side+variable that was already decided by `known_at` (default: the asked cutoff) and whose effective instant and first excluded cutoff are <= cutoff; an event decided after `known_at` is invisible (no future leak). The other side is never touched. Returns a deep COPY (history cannot be edited through it)."""
         k = cutoff if known_at is None else known_at
         hit = [e for e in self._ev if e["side"] == side and e["variable"] == variable and e["decided_at"] <= k and e["effective_at"] <= cutoff and e["first_excluded_cutoff"] <= cutoff]
-        return copy.deepcopy(max(hit, key=lambda e: (e["decided_at"], e["effective_at"]))) if hit else None
+        gone = {e["supersedes"] for e in hit if e.get("supersedes") is not None}; hit = [e for e in hit if e["id"] not in gone]      # R112: a proven supersession removes the superseded decision
+        if not hit: return None
+        top = max((e["decided_at"], e["effective_at"]) for e in hit); tied = [e for e in hit if (e["decided_at"], e["effective_at"]) == top]
+        same = lambda e: (e["reason"], e["requester"], e["authority"], e["before_version"], e["after_version"], e["first_excluded_cutoff"], e["parent_ids"])
+        if any(same(e) != same(tied[0]) for e in tied): _hold("RECALL_DECISIONS_CONFLICT_HELD", ",".join(sorted(e["id"] for e in tied)))      # R112: two different decisions at the SAME decision and effective instants are an explicit CONFLICT, never an insertion-order pick
+        return copy.deepcopy(tied[0])
     def account(self, side, variable, cutoff, due_cutoffs, evidence):
         """evidence: {"dispatched"|"acknowledged"|"received"|"used": set of cutoffs, or None when the history is unknown}. -> {cutoff: state}"""
         out = {}
         for c in due_cutoffs:
-            rc = self.recall_for(side, variable, c, known_at=cutoff)      # R110: `cutoff` is the AS-OF (known-at) instant of this accounting
+            if c > cutoff:      # R112 (MR09/MR13 timing): a FUTURE cycle is withheld even when evidence for it is supplied; a stop already decided for it is shown as a separate planned change
+                try: planned = self.recall_for(side, variable, c, known_at=cutoff) is not None
+                except Refusal: out[c] = "UNRESOLVED_CONFLICTING_RECALL_DECISIONS"; continue
+                out[c] = "NOT_DUE_PLANNED_STOP" if planned else "NOT_DUE"; continue
+            try: rc = self.recall_for(side, variable, c, known_at=cutoff)      # R110: `cutoff` is the AS-OF (known-at) instant of this accounting
+            except Refusal: out[c] = "UNRESOLVED_CONFLICTING_RECALL_DECISIONS"; continue
             ev = {k: evidence.get(k) for k in ("dispatched", "acknowledged", "received", "used")}
             if rc is not None:
                 if ev["dispatched"] is None: out[c] = "UNRESOLVED_UNKNOWN_HISTORY"
