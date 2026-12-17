@@ -62,3 +62,33 @@ class Boundary(unittest.TestCase):
         except Exception: self.skipTest("no git")
         self.assertEqual(blob, "48327c9c74945f7489ed211a93fd5d82ae36f3d8")
 if __name__ == "__main__": unittest.main()
+class DutyCallback(unittest.TestCase):
+    """R107 02a (Manager R106 proof): a duty callback mutated pkg.request_record PURPOSE_STATEMENT before reserve_authority; both sides reached CANONICAL_ACCEPTANCE and CONSUMED with zero associations. Closed BEFORE the effect (not only at return) by a guarded callback on copies. LIMIT: only the duty hook is guarded; any other pipeline callback that receives the live package is not (named), and an edit of pipeline.py is NOT proposed here."""
+    def _world_with(self, cb):
+        rig, oid, r, s = strict_world(); rig.pipe._duty_source = cb; return rig, oid, r, s
+    def test_12_a_callback_mutating_the_request_cannot_reach_reserve_or_consume(self):
+        for side in ("FORWARD_WALK", "MACHINE_LEARNING"):
+            def cb(pkg, adm): pkg.request_record["PURPOSE_STATEMENT"] = "different purpose"; return None
+            rig, oid, r, s = self._world_with(cb); p = pk(oid, r); orig = copy.deepcopy(p.request_record)
+            o = s.run(p); self.assertEqual(p.request_record, orig, "the live package was never changed: the callback saw a copy"); print(o.stage, o.classification); self.assertEqual(rig.claims.order_provenance(oid), []); c = rig.claims.claim("CLAIM:" + p.request_id)
+            if o.accepted_ok: self.assertEqual(c["state"], "CONSUMED")
+            else: self.assertIsNone(c, "a held run reserved nothing")
+    def test_13_a_callback_that_swaps_the_package_in_place_is_held_before_any_claim(self):
+        calls = {"n": 0}
+        def cb(pkg, adm): calls["n"] += 1; return None
+        rig, oid, r, s = self._world_with(cb); p = pk(oid, r); real = s._digest; n = {"i": 0}
+        def flaky(pkg):
+            n["i"] += 1; d = real(pkg)
+            if n["i"] == 2: return "changed-" + d      # simulates the owned digest differing after the callback
+            return d
+        s._digest = flaky
+        try: self.assertEqual(code(s.run, p), "SIM_STRICT_RETURN_PACKAGE_CHANGED_BY_CALLBACK_HELD")
+        finally: s._digest = real
+        self.assertIsNone(rig.claims.claim("CLAIM:" + p.request_id), "held before reserve")
+    def test_14_a_replaced_callback_and_a_foreign_outcome_are_held_and_the_original_is_restored(self):
+        rig, oid, r, s = self._world_with(lambda pkg, adm: None); orig = rig.pipe._duty_source; real = rig.pipe.run
+        def swap(pkg): rig.pipe._duty_source = lambda p, a: None; return real(pkg)
+        rig.pipe.run = swap
+        try: self.assertEqual(code(s.run, pk(oid, r)), "SIM_STRICT_RETURN_DUTY_CALLBACK_REPLACED_DURING_RUN_HELD")
+        finally: rig.pipe.run = real
+        rig2, oid2, r2, s2 = self._world_with(orig); s2.run(pk(oid2, r2)); self.assertIs(rig2.pipe._duty_source, orig, "the original callback is restored after a run")

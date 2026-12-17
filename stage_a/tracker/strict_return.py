@@ -2,7 +2,9 @@
 PRE-EFFECT (before `pipeline.run`, so nothing downstream happens on a refusal): the package names exact request/attempt/order strings; the pipeline is on the strict pin policy (`SIM_STRICT_PINS_V1`); the order is ACTIVE now (anchored, unrevoked, unexpired) with its association view; the request's claim row is absent (fresh) or BOUND to THIS order and request or CONSUMED by exactly this request's own acceptance. A RELEASED / ABANDONED / foreign / other-order claim, or a CONSUMED claim whose acceptance belongs to another attempt, is refused: a historical retry is no grant.
 POST-RESULT (before the status is returned): the outcome is a real `Outcome` of the exact type; an accepted outcome must carry a CANONICAL_ACCEPTED record whose body names THIS attempt and the feature key, a claim that is now CONSUMED for that same feature with the very witness the acceptance cites, and an order that is STILL active at return (a revocation between the run and the return makes the status a hold, never a success); a non-accepted outcome must not have consumed the claim. Any divergence raises a typed `Refusal`; the durable effects the pipeline already wrote are NOT undone here (named limit: the boundary refuses the RETURN, it is not a transaction around the pipeline).
 Limits (named): no appointed requester identity or order authority exists; the check reads the claims journal this process can see; an internal edit of `pipeline.py` would be needed for an atomic pre-claim check (isolated proposal in the R107 closeout)."""
+import copy
 from ..errors import Refusal
+from ..storage.byte_primitives import canonical_bytes, domain_hash
 from .pipeline import Outcome
 STRICT = "SIM_STRICT_PINS_V1"
 def _s(x): return type(x) is str and bool(x)
@@ -43,5 +45,23 @@ class StrictReturn:
         else:
             was = None if pre["claim"] is None else pre["claim"].get("state")
             if c is not None and c.get("state") == "CONSUMED" and was != "CONSUMED": self._hold("REFUSED_OUTCOME_CONSUMED_THE_CLAIM_HELD", cid)
+    @staticmethod
+    def _digest(pkg):
+        return domain_hash("SIM_STRICT_RETURN_PACKAGE_V1", canonical_bytes({"request_record": getattr(pkg, "request_record", None), "ids": [getattr(pkg, f, None) for f in ("request_id", "attempt_id", "order_id", "package_id")]}))
+    def _guard_duty(self, orig):
+        """R107 02a: the duty callback receives COPIES of the package and admission and cannot mutate what reserve/consume then use; a changed owned package after the callback is refused BEFORE the claim is reserved. A returned value that is not None or a DutyEvidence is refused."""
+        def guarded(pkg, adm):
+            before = self._digest(pkg); ev = orig(copy.deepcopy(pkg), copy.deepcopy(adm))
+            if self._digest(pkg) != before: raise Refusal("package", code="SIM_STRICT_RETURN_PACKAGE_CHANGED_BY_CALLBACK_HELD")
+            return ev
+        guarded._strict_return_guard = orig; return guarded
     def run(self, pkg):
-        pre = self._pre(pkg); out = self._p.run(pkg); self._post(pkg, pre, out); return out
+        pre = self._pre(pkg); orig = getattr(self._p, "_duty_source", None); installed = None
+        if orig is not None and not hasattr(orig, "_strict_return_guard"): installed = self._guard_duty(orig); self._p._duty_source = installed
+        try:
+            snap = self._digest(pkg); out = self._p.run(pkg)
+            if getattr(self._p, "_duty_source", None) is not (installed if installed is not None else orig): self._hold("DUTY_CALLBACK_REPLACED_DURING_RUN_HELD")
+            if self._digest(pkg) != snap: self._hold("PACKAGE_CHANGED_DURING_RUN_HELD")
+        finally:
+            if installed is not None and getattr(self._p, "_duty_source", None) is installed: self._p._duty_source = orig
+        self._post(pkg, pre, out); return out
