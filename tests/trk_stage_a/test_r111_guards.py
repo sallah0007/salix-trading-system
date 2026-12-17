@@ -40,6 +40,7 @@ class Patterns(unittest.TestCase):
                     def pre(bits):      # R112: the EXACT expected state of a pre-stop cycle (the ladder), not a membership check
                         d, a, rc, u = bits
                         if not d: return "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH" if (a or rc or u) else "EXPECTED_BUT_NO_DISPATCH_EVIDENCE"
+                        if bits not in ((1, 0, 0, 0), (1, 1, 0, 0), (1, 1, 1, 0), (1, 1, 1, 1)): return "CONTRADICTORY_EVIDENCE_OUT_OF_ORDER"      # R113 dated edit: 1001, 1010, 1011, 1101 were hidden behind the earlier state
                         return "DISPATCHED_UNACKNOWLEDGED" if not a else "ACKNOWLEDGED_NOT_RECEIVED" if not rc else "RECEIPT_ONLY" if not u else "USED"
                     if c == 180: self.assertEqual(got, pre(bits), (side, c, bits))
                     else:

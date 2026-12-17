@@ -31,7 +31,7 @@ class RecallConflict(_Base):
             self.assertIsNone(r.recall_for("ML", "MN1_MEAN12", 200), "the other recipient has no event"); self.assertEqual(r.account("ML", "MN1_MEAN12", 200, [181], FULL([181])), {181: "USED"})
     def test_e_a_valid_supersession_resolves_it_in_both_orders_and_an_invalid_one_is_held(self):
         for first in ("no value", "accuracy"):
-            r = self.reg(); r.append("A1", **self.ev(reason=first)); r.append("A2", supersedes="A1", **self.ev(reason="accuracy" if first == "no value" else "no value", after_version="v3"))
+            r = self.reg(); r.append("A1", **self.ev(reason=first)); r.append("A2", supersedes="A1", **self.ev(reason="accuracy" if first == "no value" else "no value", after_version="v3", parent_ids=("A1",)))      # R113 dated edit: a supersession must list the superseded decision as a parent
             self.assertEqual(r.recall_for("FW", "MN1_MEAN12", 200)["id"], "A2"); self.assertEqual(r.account("FW", "MN1_MEAN12", 200, [181], EMPTY), {181: "ENDED"})
         r = self.reg(); r.append("A1", **self.ev())
         for bad in ("missing", "A1"): self.assertEqual(code(r.append, "B" + bad, supersedes=bad, **self.ev(side="ML")), P + "RECALL_SUPERSESSION_INVALID_HELD", "foreign side or unknown id: " + bad)
