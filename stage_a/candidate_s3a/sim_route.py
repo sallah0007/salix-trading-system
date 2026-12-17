@@ -122,6 +122,7 @@ def _receipt_id(kind, sel, stored, denial=None):
     """the COMPLETE immutable receipt identity of one leg: the consumer, the request/window selectors, and the owning store's own canonical encoding of the STORED final outcome (every field incl. the entry's step, bits and transition ref), plus the exact denial type and reason for a terminal denial. Never a repr, never partial bits."""
     return _h(_dump({"kind": kind, "sel": _jx(sel), "outcome": _jx(DF.encode(stored)), "denial": denial}))
 
+_MISSING = object()
 class SimStrictRoute:
     """VALIDITY INSTANT (synthetic, defined here): a fresh effect is valid at instant I iff, at I, (a) the pinned members + rights recheck passes, (b) `chain.evaluate_strict` re-evaluates the ACTUAL program bytes to the SAME float bits (a revoked/changed program, ceiling, joint generation/sequence, rights version, decoder or pin refuses), (c) the coherent basis token equals the one registered when the value was evaluated, (d) the snapshot relation and the authoritative published-row comparison hold. I is taken at: evaluation (`evaluate`), row commit (`record`), accept, publish, and IMMEDIATELY BEFORE EACH fresh FW/ML leg in `use`. Between a check and the owning module's own durable write no cross-authority transaction exists: the route can only fence (check immediately before, compare the concrete entry after, hold the operation instead of completing it); a final already written is immutable and is never undone."""
     def __init__(self, chain, ledger, ports):
@@ -229,6 +230,18 @@ class SimStrictRoute:
         try: return self._port("stored_outcome")(k)
         except Refusal: raise
         except Exception as e: raise Refusal(k, code="SIM_STORED_OUTCOME_READ_FAILED_HELD") from e
+    def _delivery_problems(self, k, o, bs, d, step):
+        """R106: ports['expected_delivery'](kind, d, step) -> {attribute: expected value, 'bindings_encoded': (DF.encode(binding), ...)} supplied by something OTHER than the producer (a SIM fixture in tests; no appointed oracle). `ports['require_expected_delivery'] is True` HOLDS when none is supplied. Absent both = the legacy path (named, not a pass)."""
+        ex = self.ports.get("expected_delivery")
+        if ex is None: return "EXPECTATION_NOT_SUPPLIED" if self.ports.get("require_expected_delivery") is True else None
+        if not callable(ex): return "EXPECTATION_PORT_NOT_CALLABLE"
+        want = ex(k, d, step)
+        if type(want) is not dict or not want: return "EXPECTATION_MISSING"
+        for f, v in want.items():
+            if f == "bindings_encoded":
+                if tuple(DF.encode(b) for b in bs) != tuple(v): return "bindings"
+            elif getattr(o, f, _MISSING) != v: return f
+        return None
     @staticmethod
     def _bindings(k, o):
         if k == "FW":
@@ -290,6 +303,8 @@ class SimStrictRoute:
                 denial = {"code": "NON_DELIVERY", "reason": reason, "stored_type": type(stored).__name__}
                 old = self.ledger.op_leg(opid, k, "NON_DELIVERY", _receipt_id(k, sel, stored, denial), denial); self.status[k] = "NON_DELIVERY"; continue
             bs = self._bindings(k, o)                                                      # EXACT multiplicity: FW one Binding; ML an included row with exactly one Binding
+            bad = self._delivery_problems(k, o, bs, d, step)      # R106 OPT-IN: the ACTUAL returned object is compared with an INDEPENDENT expectation before any entry check, DONE or dependent issue (a substituted row/binding is no success even if it validated)
+            if bad: raise Refusal(k, code="SIM_DELIVERED_OBJECT_DIFFERS_FROM_EXPECTED_HELD:" + bad)
             for b in bs:
                 p = V.delivered_entry_problems(getattr(b, "entry", None), pub_now)
                 if p: self.ledger.op_leg(opid, k, "ENTRY_DIFFERS", ""); raise Refusal(p[0], code="SIM_STRICT_DELIVERED_ENTRY_DIFFERS:" + p[0])      # DETECTION only (the enforcement point is the intent inside the Gateway writer): the op is NOT completed
