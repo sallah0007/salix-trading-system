@@ -16,7 +16,7 @@ def snapshot_gate(cutoff, streams, *, version="NATIVE6_V1"):
         s = streams[n]
         if type(s) is not dict or type(s.get("due")) is not bool: _hold("STREAM_MALFORMED_HELD", n)
         if s["due"]:
-            if s.get("state") != "VERIFIED" or type(s.get("close_id")) is not str or not s["close_id"]: _hold("DUE_STREAM_MISSING_OR_HELD", n)
+            if s.get("state") != "VERIFIED" or type(s.get("close_id")) is not str or not s["close_id"].strip() or s["close_id"] != s["close_id"].strip(): _hold("DUE_STREAM_MISSING_OR_HELD", n)      # R113 (2): a blank or whitespace-padded close id is never a close, on all six intervals
             a = s.get("available")
             if type(a) is not int or isinstance(a, bool) or not a < cutoff: _hold("DUE_STREAM_NOT_AVAILABLE_BEFORE_THE_CUTOFF_HELD", n)      # strict available < cutoff; no future
             closes[n] = s["close_id"]
@@ -25,7 +25,7 @@ def snapshot_gate(cutoff, streams, *, version="NATIVE6_V1"):
             if p is None: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)
             if type(p) is not dict or set(p) != {"close_id", "available", "stream", "state"}: _hold("NOT_DUE_STREAM_HAS_NO_TYPED_PRIOR_HELD", n)      # R110: a typed prior only (a tuple, an empty tuple or None is a typed hold, never an IndexError or a guess)
             if p["stream"] != n: _hold("PRIOR_IS_FROM_A_FOREIGN_STREAM_HELD", n + ":" + str(p["stream"]))      # R110: a prior closed on ANOTHER stream (an H1 close kept under D1) is refused
-            if p["state"] != "VERIFIED" or type(p["close_id"]) is not str or not p["close_id"].strip() or type(p["available"]) is not int or isinstance(p["available"], bool) or not p["available"] < cutoff: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)      # kept ONLY from a verified earlier close with the same id; never zero-filled or fabricated; a blank id is refused
+            if p["state"] != "VERIFIED" or type(p["close_id"]) is not str or not p["close_id"].strip() or p["close_id"] != p["close_id"].strip() or type(p["available"]) is not int or isinstance(p["available"], bool) or not p["available"] < cutoff: _hold("NOT_DUE_STREAM_HAS_NO_VERIFIED_PRIOR_CLOSE_HELD", n)      # kept ONLY from a verified earlier close with the same id; never zero-filled or fabricated; a blank id is refused
             closes[n] = p["close_id"]; carried.append(n)
     return {"version": version, "cutoff": cutoff, "closes": closes, "carried": tuple(carried)}
 class RecallRegister:

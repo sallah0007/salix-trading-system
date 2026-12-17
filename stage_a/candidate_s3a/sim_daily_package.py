@@ -36,7 +36,7 @@ def _check_feature(f, seen):
     if type(f.fid) is not str or not f.fid or type(f.version) is not str or not f.version or f.fid in seen: _hold("FEATURE_IDENTITY_MALFORMED_OR_DUPLICATE_HELD", str(f.fid))
     if type(f.n) is not int or not 1 <= f.n <= 10**4: _hold("LOOKBACK_INVALID_HELD", f.fid)
     seen.add(f.fid)
-def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None):
+def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None):
     if type(cutoff) is not int or isinstance(cutoff, bool): _hold("CUTOFF_MALFORMED_HELD")
     if previous is not None and cutoff <= previous["cutoff"]: _hold("CUTOFF_NOT_AFTER_THE_PREVIOUS_HELD")      # stale or equal cutoff
     missing = [n for n in INTERVALS if n not in streams]
@@ -51,6 +51,17 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if not due or last[0] != due[-1]: _hold("LATEST_EXPECTED_CLOSE_NOT_AVAILABLE_PACKAGE_HELD", n)
         if max_lag is not None and cutoff - last[0] > max_lag.get(n, 10**18): _hold("STREAM_STALE_PACKAGE_HELD", n)
         snaps[n] = {"interval": n, "close_utc": last[0], "available_utc": last[2], "close": last[1], "raw_ref": s.raw_ref, "snapshot_id": _h(n, last[0], last[1], s.raw_ref)}      # id/time depend ONLY on the latest close: preserved when no new close is due
+    if coverage_window is not None:      # R113 (2): the REQUIRED coverage window is validated per stream INDEPENDENTLY of any feature length (a missing fifth bar of twelve is never hidden behind a lookback-one LAST)
+        if type(coverage_window) is not dict or set(coverage_window) - set(INTERVALS) or any(type(v) is not int or isinstance(v, bool) or not 1 <= v <= 10**4 for v in coverage_window.values()): _hold("COVERAGE_WINDOW_MALFORMED_HELD")
+        for n, w in coverage_window.items():
+            s = streams[n]; cal = [c for c in s.calendar if c <= cutoff][-w:]; have = {b[0] for b in _eligible(n, s, cutoff)}
+            if len(cal) < w: _hold("COVERAGE_WINDOW_CALENDAR_TOO_SHORT_HELD", n)
+            if any(c not in have for c in cal): _hold("COVERAGE_WINDOW_INCOMPLETE_HELD", n)
+    scope = {n: (coverage_window or {}).get(n, "FEATURE_LENGTH_ONLY") for n in INTERVALS}      # marks the NARROWER supported scope explicitly when no window was required
+    if definitions is not None:      # R113 (2): a feature id is bound to ONE approved definition (version, interval, lookback, formula); any other binding is an unapproved rebinding
+        if type(definitions) is not dict: _hold("DEFINITIONS_MALFORMED_HELD")
+        for f in features:
+            if definitions.get(f.fid) != (f.version, f.interval, f.n, f.formula): _hold("FEATURE_DEFINITION_REBINDING_HELD", str(f.fid))
     out = []; seen = set()
     for f in features:
         _check_feature(f, seen)
@@ -66,8 +77,8 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if reason is None:
             v = FORMULAS[f.formula]([b[1] for b in have])
             if type(v) not in (int, float) or not math.isfinite(v): _hold("RESULT_NOT_FINITE_HELD", f.fid)      # R108: an overflowing or non-finite result is never issued
-            parents = tuple((b[0], struct.pack(">d", float(b[1])).hex(), b[2], s.raw_ref) for b in have); pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, parents)      # R111 (28): the ORDERED parents (close time, exact value bits, availability, raw reference) are part of the value identity: a different history with the same mean is a different value
-            rec.update(status="ISSUED", value=v, value_id=_h(f.fid, f.version, [b[0] for b in have], v, pd), reasons=[], parents=parents, parents_digest=pd)
+            parents = tuple((b[0], struct.pack(">d", float(b[1])).hex(), b[2], s.raw_ref) for b in have); pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, f.interval, f.n, parents)      # R111 (28): the ORDERED parents (close time, exact value bits, availability, raw reference) are part of the value identity: a different history with the same mean is a different value
+            rec.update(status="ISSUED", value=v, value_id=_h(f.fid, f.version, f.interval, f.n, f.formula, [b[0] for b in have], v, pd), reasons=[], parents=parents, parents_digest=pd)
         elif f.optional and type(f.permission) is str and f.permission: rec.update(status="EXCLUDED_OPTIONAL", value=None, value_id=None, reasons=[reason, "PERMISSION:" + f.permission])
         else: rec.update(status="HELD_FEATURE", value=None, value_id=None, reasons=[reason])
         out.append(rec)
@@ -87,7 +98,7 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
     for side, need in (required or {}).items():      # R108: a REQUIRED variable that is not issued holds the package for that side (not a silent smaller request)
         if side not in ("FW", "ML") or dem.get(side) is None or any(i not in dem[side] for i in need): _hold("REQUIRED_NOT_IN_THE_DECLARED_DEMAND_HELD", side)
         if any(r["status"] != "ISSUED" for r in out if r["variable_definition_id"] in need): _hold("REQUIRED_VARIABLE_NOT_ISSUED_PACKAGE_HELD", side)
-    pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": None, "eligible_for_request": eligible, "excluded": excl, "qualified": False}
+    pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "coverage_scope": scope, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": None, "eligible_for_request": eligible, "excluded": excl, "qualified": False}
     pkg["digest"] = _h(pkg["version"], {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out]); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
     return pkg
 def _coverage_complete(s, cutoff):
@@ -169,4 +180,4 @@ class ConsumerLedger:
         r = self._req[request_id]; issued = tuple(i for i in r["ids"] if any(x["variable_definition_id"] == i and x["status"] == "ISSUED" for x in self.pkg["features"]))
         excl = tuple((x["variable_definition_id"], tuple(x["reasons"])) for x in self.pkg["features"] if x["variable_definition_id"] in r["ids"] and x["status"] != "ISSUED")
         g = lambda k: self._ev.get((request_id, k))
-        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"], "basis": {k: ("INDEPENDENTLY_VERIFIED:" + self._vid if (request_id, k) in self._ver else "CLAIMED_ONLY") for k in self.ORDER if g(k) is not None}}      # R113 (3): a claimed use is never shown as a verified one; only a receipt that passed the supplied independent verifier (by id) is VERIFIED; the dispatch has no receipt and is always CLAIMED
+        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"], "delivery_id": _h("DELIVERY", self.pkg["digest"], request_id, r["side"], r["effective_version"], r["schedule"], r["dispatch_id"]), "basis": {k: ("INDEPENDENTLY_VERIFIED:" + self._vid if (request_id, k) in self._ver else "CLAIMED_ONLY") for k in self.ORDER if g(k) is not None}}      # R113 (3): a claimed use is never shown as a verified one; only a receipt that passed the supplied independent verifier (by id) is VERIFIED; the dispatch has no receipt and is always CLAIMED
