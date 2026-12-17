@@ -48,25 +48,39 @@ def v6(k, sp):
     from .test_r107_source import make
     from .test_r107_facts import table; from .test_r107_profile import ed; from .test_r108_receipts import receipts, CONTRACTS; from .test_r109_failed import FID
     return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp)
+class Env:
+    """one SIM environment (registry, policy-authority port, durable parent store) that outlives the feed: a cold reopen builds a NEW feed and a NEW SettledParent over the SAME durable store"""
+    def __init__(self, k):
+        self.k = k; self.r = registry(); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}
+    def _install(self):
+        old = C.SimulatedGateway.set_settlement_authority; a = self.a
+        def install(g, st):
+            old(g, st)
+            g.set_policy_authority(SimpleNamespace(entries_for=lambda typ, i, v: [RP.GovernedEntry(x, i.decode(), 'CURRENT') for x in (POLICY, a) if (x.ref_type, x.target_id, x.target_version) == (typ, i, v)]), POLICY)
+        return install
+    def expect(self, kind, d, step):
+        x = EXPS[self.k][kind, step]
+        return dict(x, bindings_encoded=tuple(DF.encode(replace(DF.decode(w), resolver_policy_ref=POLICY)) for w in x['bindings_encoded']))
+    @contextlib.contextmanager
+    def active(self):
+        with patch.object(A, 'REQUEST_REGISTRY', lambda: self.r), patch.object(C.SimulatedGateway, 'set_settlement_authority', self._install()), patch.object(ResponseIssuer, 'bind_outcomes', True):
+            yield self
+    def sp(self):
+        g_of = lambda: self.box['f'].w.o['B'][1].gateway
+        return SettledParent(gateway_of=g_of, issuer_for=lambda g: make_issuer(g, self.r, self.store), sides=sides_for(self.k, g_of, self.a), query_asof=60)
+    def adopt(self, f):
+        self.box['f'] = f; f.r.ports['expected_delivery'] = self.expect
+        if self.k == 'ml': f.w.h1['ML']['RESOLVER_POLICY_ID'] = RP.RESOLVER_POLICY_ID
+        return f
 def trial(k, *, settle=True, gate=None, mutate=None, stages=None, strict=True):
     """Run the connected strict feed `k` ('fw' = paired, 'ml' = solo) with the genuine same-Gateway settlement through the SHIPPED SettledParent port (strict profile V6). `settle=False` = the pre-fix V5 True-gate baseline (a,b never resolved, parent never issued). Returns (feed, sp, store). The registry and the policy-authority port are SUPPLIED SIM values installed by this test fixture only (restored on exit)."""
-    r = registry(); a = SA.R('tc'); store = InMemoryObjectStore(); box = {}
-    old = C.SimulatedGateway.set_settlement_authority
-    def install(g, st):
-        old(g, st)
-        g.set_policy_authority(SimpleNamespace(entries_for=lambda typ, i, v: [RP.GovernedEntry(x, i.decode(), 'CURRENT') for x in (POLICY, a) if (x.ref_type, x.target_id, x.target_version) == (typ, i, v)]), POLICY)
-    def expect(kind, d, step):
-        x = EXPS[k][kind, step]
-        return dict(x, bindings_encoded=tuple(DF.encode(replace(DF.decode(w), resolver_policy_ref=POLICY)) for w in x['bindings_encoded']))
-    g_of = lambda: box['f'].w.o['B'][1].gateway
-    with patch.object(A, 'REQUEST_REGISTRY', lambda: r), patch.object(C.SimulatedGateway, 'set_settlement_authority', install), patch.object(ResponseIssuer, 'bind_outcomes', True):
-        sp = SettledParent(gateway_of=g_of, issuer_for=lambda g: make_issuer(g, r, store), sides=sides_for(k, g_of, a), query_asof=60)
-        if mutate is not None: mutate(sp, store)
-        f = v6(k, sp) if settle else Gate().v5(k, gate or (lambda *x: True)); box['f'] = f
-        f.r.ports['expected_delivery'] = expect
-        if k == 'ml': f.w.h1['ML']['RESOLVER_POLICY_ID'] = RP.RESOLVER_POLICY_ID
-        if strict: run(f, k, **({} if stages is None else {'stages': stages(sp, store)}))
+    env = Env(k)
+    with env.active():
+        sp = env.sp()
+        if mutate is not None: mutate(sp, env.store)
+        f = env.adopt(v6(k, sp) if settle else Gate().v5(k, gate or (lambda *x: True)))
+        if strict: run(f, k, **({} if stages is None else {'stages': stages(sp, env.store)}))
         else:
             from .test_r107_source import code
-            box['code'] = code(run, f, k, **({} if stages is None else {'stages': stages(sp, store)}))
-    return (f, sp, store) if strict else (f, sp, store, box['code'])
+            env.box['code'] = code(run, f, k, **({} if stages is None else {'stages': stages(sp, env.store)}))
+    return (f, sp, env.store) if strict else (f, sp, env.store, env.box['code'])

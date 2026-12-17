@@ -25,7 +25,7 @@ DEFAULT_CFG = {"op": "o-ml", "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "right
 FW_KEYS = {"fw_ml", "ret", "issued", "learned"}
 def check_cfg(cfg):
     """independent configuration: unknown keys (every FW/issuance key included) are a typed hold; the shared value rules are the FW+ML Feed's own validator applied to the common keys"""
-    if cfg is not None and (type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG)): raise Refusal("config", code="SIM_MLFEED_CONFIG_MALFORMED_HELD" if not (type(cfg) is dict and set(cfg) & FW_KEYS) else "SIM_MLFEED_FW_CONFIG_KEY_NOT_APPLICABLE_HELD")
+    if cfg is not None and (type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG) - F.DERIVED_PROFILE_KEYS): raise Refusal("config", code="SIM_MLFEED_CONFIG_MALFORMED_HELD" if not (type(cfg) is dict and set(cfg) & FW_KEYS) else "SIM_MLFEED_FW_CONFIG_KEY_NOT_APPLICABLE_HELD")
     out = dict(DEFAULT_CFG); out.update(cfg or {})
     if type(out["row_id"]) is not str or not out["row_id"]: raise Refusal("row_id", code="SIM_MLFEED_CONFIG_MALFORMED_HELD")
     common = {k: v for k, v in out.items() if k != "row_id"}; common["ret"] = "ret-unused"
@@ -278,6 +278,7 @@ class MlFeed(F.Feed):
             self._recheck_receipts(len(self.steps), "USE")
             if self.failed_source is not None: self._failed_gate(("ML",))
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation=self.op); self.status = dict(r.status)
+        if self._gate_port is not None and r.ledger.op_get(self.op) is not None: self._adopt_final()      # R112 (strict V5+ only): the earlier process's stored ML final is adopted through the route's own idempotent delivery so the parent response is re-verified against it
         if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", extra=self._identities() if not self.plan()["identities"].get("ML") else None)
         if self._sa().read()["status"] != "VERIFIED": calls["receive"] += 1; self._receive(ancestry)

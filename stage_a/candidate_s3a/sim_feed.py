@@ -29,6 +29,7 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
+DERIVED_PROFILE_KEYS = frozenset(("closure_digest", "principals_digest"))      # R112: the strict profile V4+ records these two DERIVED digests in the plan config (R111 defect: a cold reopen of a V4/V5 plan was refused as a malformed config); they are optional strings, never defaults, so every historical plan stays byte-identical
 DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None, "strict_loss": False, "profile": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
 INT_LIMIT = 2 ** 62      # R101 item 25, extended by R102: the ONE SIM range for every integer time / availability / fence field (steps, p4, save, rights, approval, extras, restore); NOT a governed cutoff, only the bound at which the SIM refuses typed instead of failing in a string conversion
 def check_steps(steps):
@@ -55,7 +56,7 @@ def check_cfg(cfg):
     """typed validation of a supplied SIM configuration (unknown keys, wrong types and negative times are typed holds); omitted keys take the safe defaults above"""
     out = dict(DEFAULT_CFG)
     if cfg is not None:
-        if type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
+        if type(cfg) is not dict or set(cfg) - set(DEFAULT_CFG) - DERIVED_PROFILE_KEYS or any(type(cfg[k]) is not str for k in DERIVED_PROFILE_KEYS & set(cfg)): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")
         out.update(cfg)
     ints = lambda v: type(v) is int and 0 <= v < INT_LIMIT      # R101 item 25: an overflowing integer is a typed hold too
     p4 = out["p4"]
@@ -346,6 +347,7 @@ class Feed:
     def _select_principal(self, kind, allf):
         """exact union proof: the stored finals of `kind` are EXACTLY the declared principal + declared children; the principal is then the one declared"""
         self._integrity(); pr, ch = self._pr[kind]; have = sorted(_ident(i) for i in allf if i.consumer_id == kind)
+        if not have: return None      # this consumer has not started (a mid-operation reopen / resume): nothing to select; the exact proof applies the moment ANY final of the kind is stored
         if pr not in have: raise Refusal(kind, code="SIM_FEED_DECLARED_PRINCIPAL_MISSING_HELD")
         if have != sorted((pr,) + ch): raise Refusal(kind, code="SIM_FEED_FINALS_DIFFER_FROM_THE_DECLARED_OPERATION_HELD")
         return [i for i in allf if _ident(i) == pr][0]
@@ -483,7 +485,8 @@ class Feed:
         if self._pr is not None:
             for kind in self._pr:
                 if plan is not None and plan["identities"].get(kind) is not None and sorted(plan["identities"][kind]) != sorted((self._pr[kind][0],) + self._pr[kind][1]): raise Refusal(kind, code="SIM_FEED_FINALS_DIFFER_FROM_THE_DECLARED_OPERATION_HELD")
-                ident[kind] = self._select_principal(kind, allf)
+                got = self._select_principal(kind, allf)
+                if got is not None: ident[kind] = got
             return fs, ident
         if plan is not None and plan["identities"]:
             for kind, names in plan["identities"].items():
@@ -560,6 +563,18 @@ class Feed:
             f.op, f.ret, f.plan_key = f.cfg["op"], f.cfg["ret"], keys[0]
             if keys[0] != "sim-feed/plan/" + f.op: raise Refusal(keys[0], code="SIM_FEED_PLAN_MALFORMED_HELD")
         f.r = n.make("B", ledger_store=f.ledger_store); f.r.chain.required = tuple(f.cfg["required"]); f._set_h1(n); f.r.ledger = PinLedger(f.ledger_store); f.rec = f._recorder(); f.rec.historical = historical; f.rec.witness_source = witness_source; _check_strict(f, expect_strict_loss, historical, witness_source); return f
+    def _adopt_finals(self):
+        """R112: a COLD-OPENED Gateway holds earlier finals only in its durable store; the response issuer re-derives the parent from the outcome objects THIS Gateway issued. The route's own idempotent delivery ADOPTS each stored final (decides nothing new, writes nothing); the store must be byte-identical afterwards"""
+        from . import sim_intent as SI
+        gw = self.w.o["B"][1].gateway; r = self.r; op = r.ledger.op_get(self.op)
+        if op is None: return
+        need = [k for k, rid in (("FW", "fw-a"), ("ML", "ml-a")) if r._port("stored_outcome")(k) is not None and gw.outcome(rid, k) is None]
+        if not need: return
+        d = r.pinned_view(op["key"]); h = op["row"]; v = r.rehydrate(d, h, 1, self.op); sn = MX.snap(self.w, SNAP); b = copy.deepcopy(self.images()["outcomes"])
+        for k in need:
+            basis, pub = r._leg_checks(d, v, 1, h, sn); sel = r._port("intent_fields")(k)
+            r.ports["deliver"](k, d, v, sn, SI.SimIntent(k, 1, pub, sel, lambda: r._leg_checks(d, v, 1, h, sn), hold=r.chain.hold))
+        if self.images()["outcomes"] != b: raise Refusal(self.op, code="SIM_FEED_FINAL_ADOPTION_CHANGED_THE_STORE_HELD")
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
         self._require_recovery(); self._check_source_contract(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
@@ -576,6 +591,7 @@ class Feed:
             self._recheck_receipts(len(self.steps), "USE")
             if self.failed_source is not None: self._failed_gate(("FW", "ML"))
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
+        if self._gate_port is not None: self._adopt_finals()      # R112 (strict V5+ only): finals stored by an EARLIER process are adopted through the route's own idempotent delivery so the parent response can be re-verified against them
         if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
