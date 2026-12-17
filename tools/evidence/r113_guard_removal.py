@@ -12,7 +12,7 @@ CASES = [
  ("feed holds a removed settlement port", SF, 'getattr(getattr(self.w, "settlement", None), "gate", None) != self._gate_port or self._gate_port is None', 'False', T("v6"), 1),
  ("daily: required type contract", SD, '_hold("REQUIRED_TYPE_UNSUPPORTED_HELD")', 'pass', T("ledger"), 1),
  ("daily: demand type contract", SD, '_hold("DEMAND_TYPE_UNSUPPORTED_HELD", side)', 'pass', T("ledger"), 1),
- ("daily: claimed vs verified basis", SD, 'in self._ver else "CLAIMED_ONLY"', 'if True else "CLAIMED_ONLY"', T("ledger"), 1),
+ ("daily: claimed vs verified basis", SD, 'in self._ver else "CLAIMED_ONLY"', 'in self._ver or True else "CLAIMED_ONLY"', T("ledger"), 1),
  ("daily: independent coverage window", SD, '_hold("COVERAGE_WINDOW_INCOMPLETE_HELD", n)', 'pass', T("native"), 1),
  ("daily: interval is part of the value identity (value id AND parents digest)", [(SD, 'value_id=_h(f.fid, f.version, f.interval, f.n, f.formula, [b[0] for b in have], v, pd)', 'value_id=_h(f.fid, f.version, [b[0] for b in have], v, pd)', 1), (SD, 'pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, f.interval, f.n, parents)', 'pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, parents)', 1)], "", "", T("native"), 1),
  ("daily: approved definitions", SD, '_hold("FEATURE_DEFINITION_REBINDING_HELD", str(f.fid))', 'pass', T("native"), 1),
