@@ -70,7 +70,9 @@ class DutyCallback(unittest.TestCase):
         for side in ("FORWARD_WALK", "MACHINE_LEARNING"):
             def cb(pkg, adm): pkg.request_record["PURPOSE_STATEMENT"] = "different purpose"; return None
             rig, oid, r, s = self._world_with(cb); p = pk(oid, r); orig = copy.deepcopy(p.request_record)
-            o = s.run(p); self.assertEqual(p.request_record, orig, "the live package was never changed: the callback saw a copy"); print(o.stage, o.classification); self.assertEqual(rig.claims.order_provenance(oid), []); c = rig.claims.claim("CLAIM:" + p.request_id)
+            try: o = s.run(p); hold = None
+            except Refusal as e: o = None; hold = e.code
+            self.assertEqual(p.request_record, orig, "the live package was never changed: the callback saw a copy"); self.assertIsNone(hold, "no late hold either: the mutation never existed"); print(o.stage, o.classification); self.assertEqual(rig.claims.order_provenance(oid), []); c = rig.claims.claim("CLAIM:" + p.request_id)
             if o.accepted_ok: self.assertEqual(c["state"], "CONSUMED")
             else: self.assertIsNone(c, "a held run reserved nothing")
     def test_13_a_callback_that_swaps_the_package_in_place_is_held_before_any_claim(self):
