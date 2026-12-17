@@ -71,7 +71,13 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         elif f.optional and type(f.permission) is str and f.permission: rec.update(status="EXCLUDED_OPTIONAL", value=None, value_id=None, reasons=[reason, "PERMISSION:" + f.permission])
         else: rec.update(status="HELD_FEATURE", value=None, value_id=None, reasons=[reason])
         out.append(rec)
-    dm = demand or {}
+    dm = {} if demand is None else demand
+    if type(dm) is not dict or set(dm) - {"FW", "ML"}: _hold("DEMAND_TYPE_UNSUPPORTED_HELD")      # R113 (3): normalise ONCE, or refuse out-of-contract types: a side's demand is the string "unknown", a list or a tuple of ids; None, a generator, a str or a set is refused
+    for side, v in dm.items():
+        if not (v == "unknown" and type(v) is str or type(v) in (list, tuple) and all(type(i) is str and i for i in v)): _hold("DEMAND_TYPE_UNSUPPORTED_HELD", side)
+    rq = {} if required is None else required
+    if type(rq) is not dict or set(rq) - {"FW", "ML"} or any(type(v) not in (list, tuple) or not v or any(type(i) is not str or not i for i in v) or len(set(v)) != len(v) for v in rq.values()): _hold("REQUIRED_TYPE_UNSUPPORTED_HELD")      # an iterator would be consumed by the first check and then read as empty
+    required = {side: tuple(v) for side, v in rq.items()}
     dem = {side: (None if dm.get(side, "unknown") == "unknown" else tuple(dm[side])) for side in ("FW", "ML")}      # None = UNKNOWN, () = explicitly none
     eligible = {side: (None if dem[side] is None else tuple(r["variable_definition_id"] for r in out if r["variable_definition_id"] in dem[side] and r["status"] == "ISSUED")) for side in dem}
     excl = {side: (None if dem[side] is None else tuple((r["variable_definition_id"], r["reasons"]) for r in out if r["variable_definition_id"] in dem[side] and r["status"] != "ISSUED")) for side in dem}
@@ -95,7 +101,7 @@ class ConsumerLedger:
         import copy
         if receipt_verify is not None and not callable(receipt_verify): _hold("CONSUMER_RECEIPT_VERIFIER_MALFORMED_HELD")
         if (receipt_verify is None) != (verifier_id is None) or (verifier_id is not None and (type(verifier_id) is not str or not verifier_id)): _hold("CONSUMER_RECEIPT_VERIFIER_ID_REQUIRED_HELD")      # R111: a verifier is bound by an explicit id (policy identity), never anonymous
-        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._rv = receipt_verify; self._vid = verifier_id      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
+        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._ver = set(); self._rv = receipt_verify; self._vid = verifier_id      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
     def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
         if type(ids) not in (list, tuple) or any(type(i) is not str for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
@@ -120,7 +126,8 @@ class ConsumerLedger:
             if binding != want or r["dispatch_id"] is None: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
             if kind != "dispatched" and (type(receipt_ref) is not str or not receipt_ref): _hold("CONSUMER_EVIDENCE_RECEIPT_REF_MISSING_HELD", request_id + ":" + kind)
         elif binding is not None and binding != want: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
-        if self.strict and self._rv is not None and kind != "dispatched" and self._rv(request_id, kind, receipt_ref, dict(want), ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind)      # R110: the receipt is verified by the SUPPLIED independent port against the exact binding and ids; a ref string alone is not evidence
+        if self.strict and self._rv is not None and kind != "dispatched" and self._rv(request_id, kind, receipt_ref, dict(want), ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind)
+        verified = self.strict and self._rv is not None and kind != "dispatched"      # R110: the receipt is verified by the SUPPLIED independent port against the exact binding and ids; a ref string alone is not evidence
         key = (request_id, kind)
         if key in self._ev:
             if self._ev[key] == ids and self._ev.get(("ref",) + key) == receipt_ref: return      # exact repeat: idempotent, nothing written
@@ -130,6 +137,7 @@ class ConsumerLedger:
         if receipt_ref is not None:
             if receipt_ref in self._rcpt: _hold("CONSUMER_EVIDENCE_RECEIPT_REUSED_HELD", request_id + ":" + kind)
             self._rcpt.add(receipt_ref)
+        if verified: self._ver.add(key)
         self._ev[key] = ids; self._ev[("ref",) + key] = receipt_ref; self._log.append(("evidence", request_id, kind, ids, binding, receipt_ref))
     def export(self):
         import copy; return copy.deepcopy(tuple(self._log))      # R110: an immutable-by-copy view
@@ -161,4 +169,4 @@ class ConsumerLedger:
         r = self._req[request_id]; issued = tuple(i for i in r["ids"] if any(x["variable_definition_id"] == i and x["status"] == "ISSUED" for x in self.pkg["features"]))
         excl = tuple((x["variable_definition_id"], tuple(x["reasons"])) for x in self.pkg["features"] if x["variable_definition_id"] in r["ids"] and x["status"] != "ISSUED")
         g = lambda k: self._ev.get((request_id, k))
-        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"]}
+        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"], "basis": {k: ("INDEPENDENTLY_VERIFIED:" + self._vid if (request_id, k) in self._ver else "CLAIMED_ONLY") for k in self.ORDER if g(k) is not None}}      # R113 (3): a claimed use is never shown as a verified one; only a receipt that passed the supplied independent verifier (by id) is VERIFIED; the dispatch has no receipt and is always CLAIMED
