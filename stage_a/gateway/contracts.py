@@ -422,13 +422,13 @@ class SimulatedGateway:
         sel = self._select_policy(entry)
         return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id, resolver_policy_ref=sel)
 
-    def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument):
+    def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument, fence=None):
         """Contract V0.38 H1: CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed grant for any other consumer is supplied to, or checkable by, this issuer (a registered request manifest names a requester; it is NOT a grant),
         so a consumer other than FW/ML is refused BEFORE any outcome lookup, pin, evaluation or binding, whether or not its request is registered. FW, ML and the unlabelled legacy path (consumer_id None) are unchanged."""
         if consumer_id is not None and consumer_id not in ("FW", "ML"):
             raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_GOVERNED_GRANT")
         if self.request_manifests is not None:
-            try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
+            try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument, **({} if fence is None else {"fence": fence}))
             except (Refusal, IntegrityFailure): raise      # (review 8 Dec L2: corruption is definitive, never 'retry later') a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
             except Exception as _le: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_LOOKUP_UNAVAILABLE_HELD") from _le      # O-24 (Manager 8 Dec): a registry that could not ANSWER is a TECHNICAL hold (typed, retryable, nothing committed); it is never a rejection, an absence or a purpose      # the governed request manifest (None where the registry holds none for this request): the owning source of the target consumer on routes without an H1
 
@@ -648,7 +648,7 @@ class SimulatedGateway:
         if intent is not None: intent.before_effect(request_id, identity, entry, instrument_id, timeframe_id, step_index, fence)      # R85 OPT-IN operation intent (duck-typed, default None = unchanged): the frozen intent is compared with THIS request BEFORE any admission, pin or decision write; a mismatch refuses with nothing durable
         from . import v038 as V
         if consumer_h1 is not None: consumer_h1 = self._snap_h1(request_id, consumer_h1)      # R58: snapshot ONCE, before any admission/pin/effect; every later read in this call is of the snapshot (the H2 record is read exactly once, by `_context_pin`, which snapshots it)
-        _mf = self._check_request_authority(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument)
+        _mf = self._check_request_authority(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument, fence)
         cid = getattr(identity, "consumer_id", None)
         from . import request_basis as RB
         _bm = None

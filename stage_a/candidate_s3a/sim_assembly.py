@@ -33,7 +33,11 @@ from .sim_fixtures.fx_r37_stored_values import SER, H
 from .sim_fixtures.fx_r53_real_assembly_base import FA, FB, EM
 from .sim_fixtures.fx_r50_status_emitter import MAP
 from stage_a.tracker.status_emitter import StatusEmitter
-from .sim_fixtures.fx_r53_row_route_delivery import GTAB, _gw
+from .sim_fixtures.fx_r53_row_route_delivery import GTAB, _gw as _gw0
+def _gw(proj, c, raw):
+    g = _gw0(proj, c, raw)
+    if REQUEST_REGISTRY is not None: g.request_manifests = REQUEST_REGISTRY()      # R106 OPT-IN hook (see _gr)
+    return g
 from .sim_fixtures.fx_r53_row_acceptance import T, FX, CP, Time, kw as rkw, SCHEMA, H as RH, _ref_step, _i_enc, _i_dec
 from .sim_fixtures.fx_r53_state_rows import step_fn, enc, dec
 from .sim_fixtures.fx_r44_snapshot_carrier import HI
@@ -54,8 +58,11 @@ def _ne(a, b):
     if a == b: raise Refusal(repr(a), code="SIM_ASSEMBLY_BUILD_UNEXPECTED_HELD")
 def _gt(a, b):
     if not a > b: raise Refusal(repr(a), code="SIM_ASSEMBLY_BUILD_UNEXPECTED_HELD")
+REQUEST_REGISTRY = None      # R106 OPT-IN SIM hook (default None = unchanged): a callable returning a gateway.consumer_request.ManifestRegistry installed on every gateway this assembly builds, so the real Gateway request checks run on the connected feed
 def _gr(proj, c, raw):
-    g = SimulatedGateway(T_BOUND, proj, watermark=100, health_source=c, allow_shape_only_health=False, allow_simulation_status=True); g.final_store = D.DurableFinalResolutionStore(raw); return g
+    g = SimulatedGateway(T_BOUND, proj, watermark=100, health_source=c, allow_shape_only_health=False, allow_simulation_status=True); g.final_store = D.DurableFinalResolutionStore(raw)
+    if REQUEST_REGISTRY is not None: g.request_manifests = REQUEST_REGISTRY()
+    return g
 T_BOUND = _BT
 
 class Assembly:
