@@ -107,7 +107,7 @@ class MlFeed(F.Feed):
     def _receive(self, ancestry):
         """the REAL consumer path via the standalone route over the durable receipt role (a fresh effect needs current joint authority; a committed receipt replays with zero writes)"""
         self._gate("receive")
-        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("ACTUAL_FINAL")      # R111 (15): the actual consumer receipt is a fresh effect: re-decided at its own instant (an ambiguous source or failed subject that appeared after `consumed` holds it with zero writes)
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("ACTUAL_FINAL")      # R111 (15): the actual consumer receipt is a fresh effect: re-decided at its own instant (an ambiguous source or failed subject that appeared after `consumed` holds it with zero writes)
         pl = self.plan()
         if pl is None or _graph_digests(ancestry) != pl["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")      # R96: the plan is verified immediately before the effect
         self._adopt_final()
@@ -144,7 +144,7 @@ class MlFeed(F.Feed):
             self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=self.sn, kinds=("ML",), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
         self.out = o; self.status = dict(r.status)
-        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", extra=self._identities()); st("consumed")
         self._receive(ancestry); self._progress("received"); st("received"); return o
     # ---- read (PURE) ----
@@ -278,7 +278,7 @@ class MlFeed(F.Feed):
             self._recheck_receipts(len(self.steps), "USE")
             if self.failed_source is not None: self._failed_gate(("ML",))
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("ML",), operation=self.op); self.status = dict(r.status)
-        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", extra=self._identities() if not self.plan()["identities"].get("ML") else None)
         if self._sa().read()["status"] != "VERIFIED": calls["receive"] += 1; self._receive(ancestry)
         self._progress("received"); calls["progress"] = getattr(self, "_pw", 0) - pw0; return calls

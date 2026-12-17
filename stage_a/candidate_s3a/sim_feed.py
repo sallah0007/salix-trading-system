@@ -64,7 +64,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
+    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -223,7 +223,7 @@ class Feed:
             self._recheck_receipts(len(self.steps), "USE"); o = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op)
         finally: r.ledger.op_leg = ledger_op
         self.out = o; self.status = dict(r.status)
-        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")      # R110: recording the consumed identities is a later effect: the completed legs stay, the record is held
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("PROGRESS")      # R110: recording the consumed identities is a later effect: the completed legs stay, the record is held
         self._progress("consumed", self._identities())
         fid, approvals = self._approvals(d)
         self.rec_result = self._effect("record", lambda: self.rec.save_from_route(r, d, "POLICY-SIM-1", 1, "XAUUSD", "H1", fid, self.cfg["save"][0], self.cfg["save"][1], approvals=approvals, inputs_available=self._inputs_available())); self._progress("recorded", extra={"recording": fid, "audit": [a.approval_id for a in approvals]}); st("recorded")
@@ -307,8 +307,8 @@ class Feed:
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
-            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf not in ("SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4") or self.failed_source is not None), ("failed_subject_closure", pf != "SIM_STRICT_CONNECTED_V4" or self.failed_closure is not None)) if not ok]
-            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
+            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True), ("source_receipts", pf == "SIM_STRICT_CONNECTED_V1" or getattr(self, "_receipts", None) is not None), ("failed_subject_source", pf not in ("SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5") or self.failed_source is not None), ("failed_subject_closure", pf != "SIM_STRICT_CONNECTED_V4" or self.failed_closure is not None)) if not ok]
+            if pf not in ("SIM_STRICT_CONNECTED_V1", "SIM_STRICT_CONNECTED_V2", "SIM_STRICT_CONNECTED_V3", "SIM_STRICT_CONNECTED_V4", "SIM_STRICT_CONNECTED_V5") or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     failed_source = None      # R109 (04/13): ONE shared failed-subject source (SIM injection) for every consumer of this world
@@ -323,9 +323,22 @@ class Feed:
         return None if closure is None else hashlib.sha256(json.dumps(sorted([k.hex(), [x.hex() for x in v]] for k, v in closure.items())).encode()).hexdigest()
     def _integrity(self):
         """R111 (16): a strict profile that bound a pre-effect port or a closure keeps them: a removed / substituted port or a changed closure is a hold at startup, run, every effect and use (never a fallback to the V3 default)"""
+        if getattr(self, "_profile", None) == "SIM_STRICT_CONNECTED_V5" and self._gate_port is None: raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_REMOVED_HELD")
         if self.failed_source is None and getattr(self, "_receipts", None) is None: return
         if self.r.ports.get("pre_effect") != self._pre_effect: raise Refusal("pre_effect", code="SIM_FEED_PRE_EFFECT_PORT_REMOVED_OR_SUBSTITUTED_HELD")
         if self._fc_digest != self.closure_digest(self.failed_closure): raise Refusal("failed_closure", code="SIM_FEED_FAILED_CLOSURE_CHANGED_HELD")
+    _gate_port = None
+    def bind_response_gate(self, gate):
+        """R111 (10/11, profile V5): ONE SUPPLIED response gate `gate(kind, where) -> True` is called before EVERY consumer effect (each fresh leg, its receipt, the consumed record, the actual record / issue / consumer receipt). It must answer exactly True (a complete, current, governed response exists for THIS consumer now); anything else - False, None, a raise - holds with no effect. Rebinding is refused."""
+        if not callable(gate): raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_MALFORMED_HELD")
+        if self._gate_port is not None and self._gate_port is not gate: raise Refusal("response_gate", code="SIM_FEED_RESPONSE_GATE_REBOUND_HELD")
+        self._gate_port = gate; self.r.ports["pre_effect"] = self._pre_effect
+    def _response_check(self, kind, where):
+        if self._gate_port is None: return
+        try: ok = self._gate_port(kind, where)
+        except Refusal: raise
+        except Exception as e: raise Refusal(where, code="SIM_FEED_RESPONSE_GATE_UNREADABLE_HELD") from e
+        if ok is not True: raise Refusal(where, code="SIM_FEED_RESPONSE_NOT_ISSUED_OR_NOT_CURRENT_HELD")
     def bind_failed_subjects(self, src, closure=None):
         if not callable(src): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_SOURCE_MALFORMED_HELD")
         if closure is not None and (type(closure) is not dict or not closure or any(type(k) is not bytes or type(v) not in (tuple, list) or any(type(x) is not bytes for x in v) for k, v in closure.items()) or self.w.o["B"][4].feature_id not in closure): raise Refusal("failed_subjects", code="SIM_FEED_FAILED_SUBJECT_CLOSURE_MALFORMED_HELD")
@@ -337,10 +350,11 @@ class Feed:
     GATE_KINDS = ("FW", "ML")
     def _pre_effect_all(self, where):
         self._integrity(); self._recheck_receipts(len(self.steps), where)
+        for k in self.GATE_KINDS: self._response_check(k, where)
         if self.failed_source is not None: self._failed_gate(self.GATE_KINDS)
     def _pre_effect(self, kind, where):
         """R110 (13 timing): called by the route before EVERY fresh consumer leg and before its receipt: the scoped source receipts are re-resolved and the shared failed-subject source is asked for THIS leg NOW (a completed earlier leg is kept honestly; the next effect is held)"""
-        self._recheck_receipts(len(self.steps), where + "_" + kind)
+        self._integrity(); self._recheck_receipts(len(self.steps), where + "_" + kind); self._response_check(kind, where)
         if self.failed_source is not None: self._failed_gate((kind,))
     def _receipt_match(self, bar, raw, av):
         """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
@@ -409,7 +423,7 @@ class Feed:
             ev, problems = self.w.auth.effect_state()
             if problems: raise Refusal(name, code=problems[0])
             self._moved(name, ev)
-            if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("EFFECT_" + name.upper())      # R111 (15): the ACTUAL record / issue effect is gated at its own instant (also on resume and inside callbacks); trace-neutral without a strict profile
+            if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("EFFECT_" + name.upper())      # R111 (15): the ACTUAL record / issue effect is gated at its own instant (also on resume and inside callbacks); trace-neutral without a strict profile
             out = fn()
             if self.w.auth.evidence() != ev: raise Refusal(name, code="SIM_EFFECT_AUTHORITY_MOVED_DURING_EFFECT_HELD")
             return out
@@ -536,7 +550,7 @@ class Feed:
             self._recheck_receipts(len(self.steps), "USE")
             if self.failed_source is not None: self._failed_gate(("FW", "ML"))
             self.out = r.use(d, v, 1, h, snapshot=sn, kinds=("FW", "ML"), operation=self.op); self.status = dict(r.status); op = r.ledger.op_get(self.op)
-        if self.failed_source is not None or getattr(self, "_receipts", None) is not None: self._pre_effect_all("PROGRESS")
+        if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("PROGRESS")
         self._progress("consumed", self._identities() if not self.plan()["identities"] else None)
         rd = self.read()
         if rd["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(rd["problems"])[:200])      # R88: never complete, publish or repair on top of stores that do not bind to each other
