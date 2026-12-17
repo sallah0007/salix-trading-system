@@ -9,3 +9,6 @@ closure digest integrity	ASSERTION_BROKEN		restored=True
 response gate must answer exactly True	ASSERTION_BROKEN		restored=True
 response gate cannot be removed	ASSERTION_BROKEN		restored=True
 JOINT: actual effect gate + actual consumer receipt gate + port integrity	ASSERTION_BROKEN		restored=True
+ledger: verifier recorded at export is the one replayed	ASSERTION_BROKEN		restored=True
+daily: ordered parents are part of the value identity	ASSERTION_BROKEN		restored=True
+recall: later evidence without dispatch is contradictory	ASSERTION_BROKEN		restored=True
