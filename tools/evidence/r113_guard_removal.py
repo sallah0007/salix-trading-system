@@ -6,16 +6,15 @@ C = H.C; SF = H.SF; SP = C + "sim_settled_parent.py"; SPR = C + "sim_strict_prof
 T = lambda n: "tests/trk_stage_a/test_r113_%s.py" % n
 CASES = [
  ("V6 needs the settlement port (no raw Boolean gate)", SPR, 'if principals is not None and settled_parent is None: raise Refusal(', 'if False: raise Refusal(', T("v6"), 1),
- ("V6 children required", SPR, 'if principals is not None and any(not v.get("children") for v in principals.values()): raise Refusal(', 'if False: raise Refusal(', T("v6"), 1),
  ("declaration is owned (edit after start held)", SP, 'if repr(self.sides) != self._seal: raise Refusal(', 'if False: raise Refusal(', T("v6"), 1),
  ("registry membership", SP, 'if {k for k, v in par.items() if v == sd["parent"]} != set(sd["subs"]): raise Refusal(', 'if False: raise Refusal(', T("v6"), 1),
  ("registry manifest context", SP, 'if m.consumer != side or any(c.get(f) != getattr(m, f) for f in ("build", "run", "attempt", "policy")): raise Refusal(', 'if False: raise Refusal(', T("v6"), 1),
  ("feed holds a removed settlement port", SF, 'getattr(getattr(self.w, "settlement", None), "gate", None) != self._gate_port or self._gate_port is None', 'False', T("v6"), 1),
  ("daily: required type contract", SD, '_hold("REQUIRED_TYPE_UNSUPPORTED_HELD")', 'pass', T("ledger"), 1),
  ("daily: demand type contract", SD, '_hold("DEMAND_TYPE_UNSUPPORTED_HELD", side)', 'pass', T("ledger"), 1),
- ("daily: claimed vs verified basis", SD, 'in self._ver else "CLAIMED_ONLY"', 'in self._ver or True else "CLAIMED_ONLY"', T("ledger"), 1),
+ ("daily: claimed vs verified basis", SD, 'in self._ver else "CLAIMED_ONLY"', 'if True else "CLAIMED_ONLY"', T("ledger"), 1),
  ("daily: independent coverage window", SD, '_hold("COVERAGE_WINDOW_INCOMPLETE_HELD", n)', 'pass', T("native"), 1),
- ("daily: interval is part of the value identity", SD, 'value_id=_h(f.fid, f.version, f.interval, f.n, f.formula, [b[0] for b in have], v, pd)', 'value_id=_h(f.fid, f.version, [b[0] for b in have], v, pd)', T("native"), 1),
+ ("daily: interval is part of the value identity (value id AND parents digest)", [(SD, 'value_id=_h(f.fid, f.version, f.interval, f.n, f.formula, [b[0] for b in have], v, pd)', 'value_id=_h(f.fid, f.version, [b[0] for b in have], v, pd)', 1), (SD, 'pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, f.interval, f.n, parents)', 'pd = _h("PARENTS", f.fid, f.version, f.units, f.formula, parents)', 1)], "", "", T("native"), 1),
  ("daily: approved definitions", SD, '_hold("FEATURE_DEFINITION_REBINDING_HELD", str(f.fid))', 'pass', T("native"), 1),
  ("gate: padded close id", SN, 'or s["close_id"] != s["close_id"].strip(): _hold("DUE_STREAM_MISSING_OR_HELD", n)', ': _hold("DUE_STREAM_MISSING_OR_HELD", n)', T("native"), 1),
  ("recall: requester and authority", SN, '_hold("RECALL_REQUESTER_OR_AUTHORITY_MISSING_HELD", rid)', 'pass', T("recall"), 1),

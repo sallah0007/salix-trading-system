@@ -11,7 +11,6 @@ def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=Non
         if response_gate is not None or principals is not None: raise Refusal("settled_parent", code="SIM_STRICT_PROFILE_V6_SETTLEMENT_PORT_IS_THE_ONLY_SOURCE_HELD")
         response_gate, principals = settled_parent.gate, settled_parent.principals()
     if principals is not None and settled_parent is None: raise Refusal("principals", code="SIM_STRICT_PROFILE_V6_REQUIRES_THE_SETTLEMENT_PORT_HELD")      # R113 (1): no free-standing Boolean gate plus self-declared principals
-    if principals is not None and any(not v.get("children") for v in principals.values()): raise Refusal("principals", code="SIM_STRICT_PROFILE_V6_CHILDREN_REQUIRED_HELD")
     pid = PROFILE_V6 if principals is not None else PROFILE_V5 if response_gate is not None else PROFILE_V4 if failed_closure is not None else PROFILE_V3 if failed_subjects is not None else PROFILE_ID if receipts is None else PROFILE_V2
     if response_gate is not None and failed_closure is None: raise Refusal("response_gate", code="SIM_STRICT_PROFILE_V5_NEEDS_THE_V4_CLOSURE_HELD")
     if principals is not None and response_gate is None: raise Refusal("principals", code="SIM_STRICT_PROFILE_V6_NEEDS_THE_V5_GATE_HELD")

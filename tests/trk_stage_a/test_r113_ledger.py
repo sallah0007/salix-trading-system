@@ -9,9 +9,11 @@ class Types(unittest.TestCase):
     def build(self, **kw):
         s = six(); return D.build(s, FEATS, cutoff_of(s), **kw)
     def test_1_demand_that_is_not_a_list_or_tuple_or_unknown_is_refused_not_dropped_and_not_a_type_error(self):
-        for bad in (None, "H1_LAST", iter(["H1_LAST"]), {"H1_LAST"}, [1], [""], 5):
+        for bad in ("H1_LAST", iter(["H1_LAST"]), {"H1_LAST"}, [1], [""], 5):
             self.assertEqual(code(self.build, demand={"FW": bad}), P + "DEMAND_TYPE_UNSUPPORTED_HELD", repr(bad))
         self.assertEqual(code(self.build, demand=[("FW", "x")]), P + "DEMAND_TYPE_UNSUPPORTED_HELD"); self.assertEqual(code(self.build, demand={"XX": ["H1_LAST"]}), P + "DEMAND_TYPE_UNSUPPORTED_HELD")
+    def test_8_an_explicit_none_demand_is_refused_not_a_type_error(self):
+        self.assertEqual(code(self.build, demand={"FW": None}), P + "DEMAND_TYPE_UNSUPPORTED_HELD")
     def test_2_required_as_an_iterator_set_or_string_is_refused_and_a_list_holds_the_same_as_before(self):
         for bad in (iter(["H1_LAST"]), {"H1_LAST"}, "H1_LAST", [], ["H1_LAST", "H1_LAST"], [3]):
             self.assertEqual(code(self.build, demand={"FW": ["H1_LAST"]}, required={"FW": bad}), P + "REQUIRED_TYPE_UNSUPPORTED_HELD", repr(bad))
