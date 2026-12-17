@@ -5,6 +5,7 @@ A SEPARATE real standalone route: ML_STANDALONE consumed through the REAL `MLCon
   - The ancestry (a pinned synthetic graph, sim_ancestry) must classify STANDALONE; WITHHELD, augmented or no source is held BEFORE the effect. The graph and its independent Pin are PASSED PER CALL (never an instance field) and are bound, with the pinned H1 and the exact row, into ONE durable request record; a replay re-checks the supplied graph/pin against it (a different pin is held, an omitted source is not a replay).
   - A fresh effect needs CURRENT joint authority under the fence (the same durable authority the Feed uses); an exact replay of the committed record is historical (zero writes, labelled).
 NOT DONE / BARRIERS (named): the Feed's plan, seals, `read()`, `report()` and predictive issuance are FW+ML-bound (a standalone Feed needs a design decision on what its recorded/issued stages are: Manager); there is NO predictive provider here because ML_STANDALONE has no FW predictive readback to read: the strict provider is therefore NOT APPLICABLE and is not counted as connected; no real ancestry resolver, completeness witness or clock domain is appointed (Manager / Parent assurance)."""
+from . import sim_row_check as RC
 import copy, hashlib, json, threading
 from ..errors import Refusal
 from ..gateway.h1_record import TypedH1
@@ -146,10 +147,12 @@ class SimMlStandalone(PQ.ConnectedMixin):
                  "J5_LIFECYCLE_LEDGER": {"manifest_id": GEN, "manifest_hash": gm.manifest_hash, "epoch": reg.epoch}, "J6_RESEARCH_FAMILY_EXPOSURE": {"family_ref": "fam", "ledger_ref": "l", "ledger_version": "1", "ledger_hash": "lh", "consulted_available_asof": elig - 1}}
         p = CP.MLConsumerPath(gateway=self.gw, final_store=self.fs, authority=auth, generations=reg, writer=wf, tables=RD.GTAB)
         ev = GL.EventIdentity(forecast_ts=ft, instrument_id="XAUUSD", target_horizon_id="T1", knowledge_boundary=ft)
-        return p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
+        z = p.consume("w", DM.DatasetProvenanceManifest(dataset_manifest_id=dsid, manifest_hash="h-" + dsid, dataset_hash="dh-" + dsid, source_contracts=("SC1",), source_identities=("SRC1",), row_provenance="RP1", instrument_scope=("XAUUSD",), construction_code_version="cv1", transformation_lineage=("T1",), feed_era_id="E1"),
                          e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=GEN, event=ev, request_start_ts=ft, fence=elig, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
                          health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_MLSA"), consumer_h1=TypedH1(self.h1), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                          upstream_forecast_relation=None, feature_view=None)
+        if not z.blockers and z.row is not None: RC.require(z.row, dict(row_id=row_id, generation_binding_ref=Ref("R", b"gen", b"v", None), row_eligibility_reason=NONE_, row_exclusion_reason=None, bindings=(self.mlb,), absence_applied=()), "SIM_MLSA_FINAL_ROW_DIFFERS_FROM_EXPECTED_HELD")      # R107 item 12: the ACTUAL returned row, before any effect
+        return z
     @staticmethod
     def _shape(rec):
         """R94: the stored record's SHAPE (type-checked before any field is trusted); -> problems"""

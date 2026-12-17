@@ -5,6 +5,7 @@ ONE Feed, ONE Gateway: the FW outcome desk, the augmented desk, the reverse-H1 a
   - forecast time: the pinned H1 `ELIGIBILITY_AS_OF_T` (three-record agreement is enforced by the adapter);
   - generation manifest id / dataset manifest id: the issued generation id and the issued window binding id; finalization time: the issuance's own `eligible_from`.
 LIMITS (stated): the registries, grants and manifests are SYNTHETIC SIM values (labels, not principals); the feature consumed here is the Feed's synthetic base feature, which has NO learned construction: the strict relation therefore REQUIRES a supplied `accepted_upstream` port reading a STORED accepted construction basis and an INDEPENDENT `readback`; without either the consume is held (never invented lineage). The accepted construction in the tests lives in a different Core/journal (its own Rig); no module relates that feature to the Feed's ML entry, and that join is the first broken connection reported in R90."""
+from . import sim_row_check as RC
 import contextlib, copy, dataclasses, hashlib, json, types
 from ..errors import Refusal
 from ..gateway.h1_record import TypedH1
@@ -466,4 +467,5 @@ class SimFwMlConsume(PQ.ConnectedMixin):
                       e, self.mlb, REQ_ML, row_id=row_id, generation_ref=Ref("R", b"gen", b"v", None), generation_manifest_id=gid, event=ev, request_start_ts=ft, fence=issued.result.eligible_from, eligibility_reason=NONE_, exclusion_reason_for_missing=lambda x: EXCL,
                       health=self._watch(HS({dsid: LN.ConsumerManifest(dsid, "ML", (e.feature_id,))}, {e.feature_id: ()}, lambda: (), ()), "SIM_ML_CONSUME"), consumer_h1=TypedH1(self.h1ml), joins=joins, catalog_snapshot={(bytes(e.feature_id).hex(), e.feature_version): (dh, _d("formula", dh), _d("graph", dh))},
                       upstream_forecast_relation=rel, feature_view=feature_view)
+        if not z.blockers and z.row is not None: RC.require(z.row, dict(row_id=row_id, generation_binding_ref=Ref("R", b"gen", b"v", None), row_eligibility_reason=NONE_, row_exclusion_reason=None, bindings=(self.mlb,), absence_applied=()), "SIM_ML_FINAL_ROW_DIFFERS_FROM_EXPECTED_HELD")      # R107 item 12: the ACTUAL returned row, before any adoption or write
         self.last = dict(reg=reg, dsr=dsr, wf=wf, auth=auth); return z
