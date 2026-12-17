@@ -289,6 +289,10 @@ class Feed:
             except (ValueError, KeyError, TypeError): continue
             if type(f) is not dict or t.get(f.get("bar_identity")) != tuple(sorted(f.items())): raise Refusal(str(f.get("bar_identity") if type(f) is dict else "?"), code="SIM_FEED_ADMITTED_FACTS_DIFFER_FROM_SOURCE_FACTS_HELD")
     def _check_source_contract(self):
+        pf = getattr(self, "_profile", None)
+        if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
+            miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True)) if not ok]
+            if pf != "SIM_STRICT_CONNECTED_V1" or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
         c = getattr(self, "_contract", None)
         if c is not None and tuple(tuple(x) for x in self.steps) != tuple(tuple(x) for x in c): raise Refusal("steps", code="SIM_FEED_PLAN_DIFFERS_FROM_SOURCE_CONTRACT_HELD")
     def _verify_admitted(self, bar, x, y, av):
