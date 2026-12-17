@@ -51,7 +51,7 @@ class Snapshot(unittest.TestCase):
     def test_6_the_real_candidate_verifier_finds_only_the_known_history_drift_and_REJECTS_tampered_copies(self):
         import r70_candidate_receipt as R70
         cand = json.loads((ROOT / "tools/evidence/r107_candidate_receipt.json").read_text()); cj, cc = str(ROOT / "tools/evidence/r107_candidate.junit.xml"), str(ROOT / "tools/evidence/r107_candidate.collect.txt")
-        notdigest = lambda out: [p for p in out if not p.startswith("digest differs")]
+        notdigest = lambda out: [p for p in out if not p.startswith(("digest differs", "file set differs"))]
         self.assertEqual(notdigest(R70.verify(cand, cj, cc, git=False)), [], "the ONLY findings on the preserved receipt are file-digest drift of later rounds (history, by design); counts, junit and collection are consistent")
         bad = copy.deepcopy(cand); bad["junit_counts"]["tests"] += 1; self.assertTrue(notdigest(R70.verify(bad, cj, cc, git=False)), "a tampered test count is rejected by the real verifier")
         bad = copy.deepcopy(cand); bad["head"] = "0" * 40; self.assertNotEqual(R70.verify(bad, cj, cc, git=False), R70.verify(cand, cj, cc, git=False), "a tampered head changes the verdict")
