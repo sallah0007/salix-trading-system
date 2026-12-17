@@ -38,4 +38,8 @@ def accept_build_start(claims, order_id, build_request: dict, *, pin_policy=None
         if not _same(build_request[k], cons[k]): raise Refusal(k, code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")
     extra = sorted(k for k in build_request if local_family(k) and k not in cons)
     if extra: raise Refusal(",".join(extra), code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")          # a local constraint (or another consumer's) the order never bound
+    if pin_policy is not None:      # R106 (strict SIM pins only): a build request that states its own intent must state the ORIGINAL order intent or an AUTHORISED association
+        from .order_authority import intent_check
+        bad = []; intent_check(build_request, cons, lambda d, c: bad.append(c), require=False)
+        if bad: raise Refusal(bad[0], code="COMPOSER_BUILD_DIFFERS_FROM_ORDER")
     return o

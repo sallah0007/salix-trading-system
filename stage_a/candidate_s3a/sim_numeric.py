@@ -172,26 +172,35 @@ class PositiveGate:
         return None if r["status"] == VERIFIED else str(r["status"])
 
 class RequiredGate:
-    """R105 item 4 (SIM; imports no test): the REQUIRED positive-L2 gate, bound to a store with `reverification.require_positive`. Unlike `PositiveGate` it has NO caller exemption parameter and NO caller series callback that is trusted on its own: evidence must be ADMITTED first (`admit(subject, manifest, series, label)`) and is then bound to (subject, manifest digest, feature version, series digest). The raw series supplied at evaluation must reproduce the admitted digest exactly (an unrelated or altered series is held); the manifest examined must hash to the admitted manifest; an unadmitted subject is held unless an ADJUDICATED exemption (`adjudicate_exemption`, a non-empty reference, logged and labelled) names it. LABEL: SIM_INDEPENDENT_INPUTS_NOT_AN_APPOINTED_ORACLE."""
+    """R105/R106 item 4 (SIM; imports no test): the REQUIRED positive-L2 gate, bound to a backend with `reverification.require_positive`. KIND = SIM_REQUIRED_GATE_V1 (a bare callable is not accepted as a required gate). Evidence must be ADMITTED first (`admit(subject, manifest, series, label)`) and is bound to (subject, manifest digest, feature version, series digest). R106: admission and exemption are accepted only through an INDEPENDENT `resolver` port supplied at construction: `resolver.provenance(subject, series_digest, label) -> True` (a source that really issued that series for that subject) and `resolver.exemption(subject, reference) -> True` (an adjudication that really names that subject); both are RE-RESOLVED at every use (revocable), and without a resolver nothing can be admitted or exempted (arbitrary text is not evidence). Optional `resolver.known_answers(subject) -> {"series":..., "expected":[...]}` gives labelled independent expected outputs compared bit for bit with the PRODUCER (the only thing that can tell a producer and a reference that are wrong TOGETHER); `require_known_answers=True` holds when none exists. LABEL: SIM_INDEPENDENT_INPUTS_NOT_AN_APPOINTED_ORACLE."""
     LABEL = "SIM_INDEPENDENT_INPUTS_NOT_AN_APPOINTED_ORACLE"
-    def __init__(self, series_for):
-        if not callable(series_for): raise Refusal("gate", code="SIM_POSITIVE_GATE_MALFORMED_HELD")
-        self._sf = series_for; self._adm = {}; self._ex = {}; self.exempted = []; self.calls = []; self.evaluations = 0
+    KIND = "SIM_REQUIRED_GATE_V1"
+    def __init__(self, series_for, resolver=None, require_known_answers=False):
+        if not callable(series_for) or type(require_known_answers) is not bool: raise Refusal("gate", code="SIM_POSITIVE_GATE_MALFORMED_HELD")
+        self._sf = series_for; self._res = resolver; self._rka = require_known_answers; self._adm = {}; self._ex = {}; self.exempted = []; self.calls = []; self.evaluations = 0
     @staticmethod
     def _dg(obj):
         import hashlib, json as _j
         return hashlib.sha256(_j.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=True).encode()).hexdigest()
+    def _resolve(self, name, *a):
+        f = getattr(self._res, name, None)
+        try: return f is not None and f(*a) is True
+        except Exception: return False
     def admit(self, subject, manifest, series, label):
         if type(subject) is not str or not subject or type(label) is not str or not label or type(series) is not dict or not series: raise Refusal("admission", code="SIM_POSITIVE_ADMISSION_MALFORMED_HELD")
         mf = getattr(manifest, "data", manifest)
         if type(mf) is not dict: raise Refusal("admission", code="SIM_POSITIVE_ADMISSION_MALFORMED_HELD")
+        if not self._resolve("provenance", subject, self._dg(series), label): raise Refusal("admission", code="SIM_POSITIVE_ADMISSION_UNRESOLVED_HELD")
         self._adm[subject] = (self._dg(mf), mf.get("feature_version"), self._dg(series), label)
     def adjudicate_exemption(self, subject, reference):
         if type(subject) is not str or not subject or type(reference) is not str or not reference: raise Refusal("exemption", code="SIM_POSITIVE_EXEMPTION_UNADJUDICATED_HELD")
+        if not self._resolve("exemption", subject, reference): raise Refusal("exemption", code="SIM_POSITIVE_EXEMPTION_UNADJUDICATED_HELD")
         self._ex[subject] = reference
     def __call__(self, subject, manifest_hash, store, manifest=None):
         self.calls.append(subject)
-        if subject in self._ex: self.exempted.append((subject, self._ex[subject])); return None
+        if subject in self._ex:
+            if not self._resolve("exemption", subject, self._ex[subject]): return "POSITIVE_EXEMPTION_NOT_CURRENT"      # revoked or never resolved
+            self.exempted.append((subject, self._ex[subject])); return None
         adm = self._adm.get(subject)
         if adm is None: return "POSITIVE_SUBJECT_NOT_ADMITTED"
         mf = getattr(manifest, "data", None) if manifest is not None else None
@@ -208,6 +217,14 @@ class RequiredGate:
         except Exception: return "POSITIVE_SERIES_UNREADABLE"
         if type(series) is not dict or not series: return "POSITIVE_SERIES_UNSUPPLIED"
         if self._dg(series) != adm[2]: return "POSITIVE_SERIES_NOT_THE_ADMITTED_RAW_SERIES"
+        if not self._resolve("provenance", subject, adm[2], adm[3]): return "POSITIVE_PROVENANCE_NOT_CURRENT"      # revocable: re-resolved at every use
         self.evaluations += 1
         r = check_required(mf, series)
-        return None if r["status"] == VERIFIED else str(r["status"])
+        if r["status"] != VERIFIED: return str(r["status"])
+        ka = getattr(self._res, "known_answers", None); ka = ka(subject) if callable(ka) else None
+        if ka is None: return "POSITIVE_KNOWN_ANSWER_MISSING" if self._rka else None
+        try:
+            got = EV.evaluate(Manifest.from_dict(copy.deepcopy(mf)), {nm: list(v) for nm, v in ka["series"].items()}); exp = ka["expected"]
+            if len(got) != len(exp) or any(B(g) != B(e) for g, e in zip(got, exp)): return "POSITIVE_KNOWN_ANSWER_MISMATCH"
+        except Exception: return "POSITIVE_KNOWN_ANSWER_UNEVALUABLE"
+        return None

@@ -43,20 +43,35 @@ def _require_class(core, store):
 RECORDING_EVIDENCE_PREFIX = "candidate-recording-evidence/"      # CANDIDATE storage reference under 2A: NOT a new canonical authority kind, not an accepted-persistence claim
 def pinned_key(fk) -> str: return RECORDING_EVIDENCE_PREFIX + fk.key()
 
-_REQUIRED = {}      # R105 item 4: store identity -> (store, required gate). EMPTY by default: no store is bound, every legacy path is unchanged. Bound ONLY by `require_positive`; no caller parameter can remove or weaken a binding.
+_REQUIRED = {}      # R106: ROOT backend identity -> (root, gate) for THIS process. EMPTY by default. The binding is only the in-process half: the DURABLE half is a requirement record in the backend itself (below), so a new wrapper, a fresh process or a restart over the same backend still sees "required".
+REQ_KEY = "positive-requirement/v1"
+GATE_KIND = "SIM_REQUIRED_GATE_V1"
+def _root(store):
+    n = 0
+    while hasattr(store, "_i") and n < 8: store = store._i; n += 1
+    return store
+def _held_gate(why):
+    def gate(subject, mh, st, manifest): return why
+    return gate
 def require_positive(store, gate, *, core=None, subjects=()):
-    """R105: bind a REQUIRED independent positive-comparison gate to `store`. From then on every maintenance path over that store (accepted, pinned, manifest, scheduled, triggered, renewal, restart) consults it EVEN WHEN `positive=` is omitted or a caller gate returns None. A LATE requirement durably asks for reverification of `subjects` through `core` (so a prior green no longer stands). A second binding with a DIFFERENT gate is refused (no silent replacement)."""
-    if not callable(gate) or store is None: raise Refusal("required positive gate", code="SIM_POSITIVE_REQUIREMENT_MALFORMED_HELD")
-    cur = _REQUIRED.get(id(store))
+    """R106: bind a REQUIRED independent positive-comparison gate to the BACKEND of `store` (every wrapper over the same backend). Two halves: (1) an in-process binding of the gate object, and (2) a DURABLE requirement record written into the backend (`positive-requirement/v1`, label SIM_POSITIVE_REQUIRED_V1). A later wrapper, process or restart that finds the record but no rebound gate HOLDS every path (`POSITIVE_REQUIREMENT_BOUND_BUT_GATE_NOT_REBOUND_HELD`); it never falls back to the legacy path. A callable that is not a required gate of kind SIM_REQUIRED_GATE_V1 (a lambda, a caller function) is refused: arbitrary callables are not evidence. A late requirement durably asks for reverification of `subjects` through `core`. A second binding with a DIFFERENT gate is refused."""
+    if getattr(gate, "KIND", None) != GATE_KIND or not callable(gate) or store is None: raise Refusal("required positive gate", code="SIM_POSITIVE_REQUIREMENT_MALFORMED_HELD")
+    root = _root(store); cur = _REQUIRED.get(id(root))
     if cur is not None and cur[1] is not gate: raise Refusal("required gate already bound", code="SIM_POSITIVE_REQUIREMENT_REBIND_REFUSED_HELD")
-    _REQUIRED[id(store)] = (store, gate)
+    try: store.put_if_absent(REQ_KEY, canonical_bytes({"label": "SIM_POSITIVE_REQUIRED_V1", "kind": GATE_KIND}))
+    except Exception as e: raise Refusal("requirement record", code="SIM_POSITIVE_REQUIREMENT_NOT_DURABLE_HELD") from e
+    _REQUIRED[id(root)] = (root, gate)
     if core is not None:
         for sub in subjects: core.request_reverification(sub, "SCHEDULED")
 def _effective(positive, store):
-    """The gate a path actually applies: the REQUIRED gate of the store (if any) AND the caller's gate (if any); both must pass, neither can weaken the other."""
-    cur = _REQUIRED.get(id(store)) if store is not None else None
-    req = cur[1] if cur is not None and cur[0] is store else None
-    if req is None: return positive
+    """The gate a path actually applies: the REQUIRED gate of the backend (if bound here) or a fail-closed hold (if the backend carries the durable record but no gate was rebound), AND the caller's gate (if any); neither can weaken the other."""
+    if store is None: return positive
+    root = _root(store); cur = _REQUIRED.get(id(root)); req = cur[1] if cur is not None and cur[0] is root else None
+    if req is None:
+        try: rec = store.get(REQ_KEY)
+        except Exception: rec = "UNREADABLE"
+        if rec is None: return positive
+        req = _held_gate("POSITIVE_REQUIREMENT_BOUND_BUT_GATE_NOT_REBOUND_HELD" if rec != "UNREADABLE" else "POSITIVE_REQUIREMENT_RECORD_UNREADABLE_HELD")
     if positive is None: return req
     def both(subject, mh, st, manifest):
         a = _positive(req, subject, mh, st, manifest)

@@ -361,6 +361,7 @@ def _check_order_local_contract(pkg, source, fail, pin_policy=None):
         if strict and k in oc and k not in rr: fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_MISSING:" + k); continue          # R82 strict SIM: a field the order pinned must be restated by the record
         if k not in oc or k not in rr: continue                                                    # an omission is not a contradiction: existing records that never restate a pinned field are unchanged (the schema version itself is mandatory in the record: `request_record`)
         if not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)
+    if strict: from ..composer.order_authority import intent_check; intent_check(rr, oc, fail)
     bo = pkg.build_output
     if strict and "REQUEST_SCHEMA_VERSION" in oc and (type(bo) is not dict or "REQUEST_SCHEMA_VERSION" not in bo): fail("BUILD_OUTPUT", "ORDER_PINNED_BUILD_OUTPUT_SCHEMA_VERSION_MISSING")
     if type(bo) is dict and "REQUEST_SCHEMA_VERSION" in bo and "REQUEST_SCHEMA_VERSION" in oc and not same(bo["REQUEST_SCHEMA_VERSION"], oc["REQUEST_SCHEMA_VERSION"]): fail("BUILD_OUTPUT", "ORDER_PINNED_BUILD_OUTPUT_SCHEMA_VERSION_DIFFERS")      # the OUTPUT copy is required to agree only when it exists (s27 group 2 token); no key is created in an output that lacks it

@@ -7,8 +7,9 @@ from ..storage.byte_primitives import canonical_bytes, domain_hash
 from tracker_component.claims import Refusal as ClaimRefusal
 from .intake import evaluate_intake, PROCEED, CONSUMER_LOCAL_ORDER_FIELDS, COMMON_FIELDS_ORDER
 
-ORDER_BINDING_FIELDS = ("REQUEST_SCHEMA_VERSION", "REQUEST_CLASS", "REQUESTER_TYPE", "REQUESTER_ID", "TARGET_CONSUMER", "REQUEST_CONTEXT", "PURPOSE_STATEMENT", "OUTCOME_INFORMATION_ACCESS", "RESEARCH_FAMILY_REFERENCE") + COMMON_FIELDS_ORDER
-NON_MATERIAL = frozenset({"TARGET_CONSUMER", "REQUESTER_ID", "REQUESTER_TYPE", "REQUEST_CONTEXT", "PURPOSE_STATEMENT", "REQUESTED_AT", "lookup_refs", "applicability"})      # who asked / when / why does not split or change the order
+ORDER_BINDING_FIELDS = ("REQUEST_SCHEMA_VERSION", "REQUEST_CLASS", "REQUESTER_TYPE", "REQUESTER_ID", "REQUEST_ORIGIN", "TARGET_CONSUMER", "REQUEST_CONTEXT", "PURPOSE_STATEMENT", "OUTCOME_INFORMATION_ACCESS", "RESEARCH_FAMILY_REFERENCE") + COMMON_FIELDS_ORDER
+INTENT_KEYS = ("REQUESTER_TYPE", "REQUESTER_ID", "REQUEST_ORIGIN", "TARGET_CONSUMER", "REQUEST_CONTEXT", "PURPOSE_STATEMENT", "REQUESTED_AT")      # R106: every declared part of who asked / for whom / why / when
+NON_MATERIAL = frozenset({"REQUEST_ORIGIN", "TARGET_CONSUMER", "REQUESTER_ID", "REQUESTER_TYPE", "REQUEST_CONTEXT", "PURPOSE_STATEMENT", "REQUESTED_AT", "lookup_refs", "applicability"})      # who asked / when / why does not split or change the order
 
 def constraints_of(rec: dict, lookups: dict, applicability: dict) -> dict:
     """Every applicable order field present on the request: s8 bindings, REQUESTED_AT, and ALL consumer-local fields (plain and FW_LOCAL:/ML_LOCAL: prefixed). Lookup refs and derived applicability are recorded alongside."""
@@ -20,6 +21,20 @@ def constraints_of(rec: dict, lookups: dict, applicability: dict) -> dict:
     c["lookup_refs"] = {k: lookups[k]["ref"] for k in sorted(lookups) if isinstance(lookups[k], dict)}
     c["applicability"] = dict(applicability)
     return c
+
+def intent_check(rr, oc, fail, require=True):
+    """R106 (strict SIM pins only; default unchanged): the package's declared request must be the EXACT original order intent or an EXACT authorised association (`ORDER_ASSOCIATIONS` view of the attached provenance). A changed requester, purpose, context, target, time, origin or REQUEST_CLASS is not an authorised association."""
+    from ..storage.byte_primitives import canonical_bytes
+    def same(x, y):
+        try: return canonical_bytes(x) == canonical_bytes(y)
+        except Exception: return False
+    if "REQUEST_CLASS" in oc and "REQUEST_CLASS" in rr and not same(rr["REQUEST_CLASS"], oc["REQUEST_CLASS"]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:REQUEST_CLASS")
+    if "REQUESTER_ID" not in oc: return      # legacy order that bound no intent
+    ri = {k: rr[k] for k in INTENT_KEYS if k in rr}
+    if not ri and not require: return      # a build request that states no intent of its own (the build gate; the package record is checked at admission)
+    if all(k in rr for k in INTENT_KEYS if k in oc) and all(same(oc[k], rr[k]) for k in INTENT_KEYS if k in oc and k in rr): return
+    if any(same(a, ri) for a in oc.get("ORDER_ASSOCIATIONS", ()) if type(a) is dict): return
+    fail("REQUEST_RECORD", "ORDER_INTENT_NOT_THE_ORIGINAL_OR_AN_AUTHORISED_ASSOCIATION")
 
 def local_family(k) -> bool:
     return k in CONSUMER_LOCAL_ORDER_FIELDS or (isinstance(k, str) and k.partition(":")[0] in ("FW_LOCAL", "ML_LOCAL") and k.partition(":")[2] in CONSUMER_LOCAL_ORDER_FIELDS)
@@ -54,10 +69,10 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
         mc = {k: v for k, v in cons.items() if k not in NON_MATERIAL}; me = {k: v for k, v in ec.items() if k not in NON_MATERIAL}
         diff = sorted(k for k in set(mc) | set(me) if (k in mc) != (k in me) or mc.get(k) != me.get(k))       # symmetric: added, removed or changed material fields are all reviewed, never discarded
         if diff or ex["subject_key"] != subject_key: return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_CONSTRAINTS_CONFLICT:" + ",".join(diff or ["subject_key"])], "order_id": oid}         # never silently coalesce a changed contract
-        ctx = {"requester_id": rec["REQUESTER_ID"], "requester_type": rec["REQUESTER_TYPE"], "target_consumer": rec["TARGET_CONSUMER"], "constraints": cons}
-        same = lambda p: (p.get("requester_id"), p.get("target_consumer")) == (ctx["requester_id"], ctx["target_consumer"])
-        if same({"requester_id": ec.get("REQUESTER_ID"), "target_consumer": ec.get("TARGET_CONSUMER")}) or any(same(p) for p in claims.order_provenance(oid)):
-            return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
-        claims.attach_provenance(oid, ctx)
+        intent = {k: rec[k] for k in INTENT_KEYS if k in rec}      # R106: the WHOLE declared intent, not requester + target only
+        ctx = {"requester_id": rec["REQUESTER_ID"], "requester_type": rec["REQUESTER_TYPE"], "target_consumer": rec["TARGET_CONSUMER"], "constraints": cons, "intent": intent}
+        if all(ec.get(k) == v for k, v in intent.items()) or any(p.get("intent") == intent for p in claims.order_provenance(oid)): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        wrote = claims.attach_provenance(oid, ctx)
+        if wrote is None: return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         return {"status": "ATTACHED_AS_PROVENANCE", "order_id": oid, "reasons": list(d.reasons)}
     raise Refusal(oid, code="ORDER_ISSUE_RACE_EXHAUSTED")
