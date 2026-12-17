@@ -5,5 +5,8 @@ from .fx_boundaries import T as GT, I
 from .fx_r53_row_acceptance import T
 from stage_a.schema.encoding import CodeTables
 GTAB = CodeTables(enums=dict(GT.enums, **{k: v for k, v in T.enums.items()}), ref_types=dict(T.ref_types, R=max(T.ref_types.values()) + 1), admitted_source=None)   # SIM merge: candidate row tables + the Gateway's test enums; code values UNADMITTED
+REQUEST_REGISTRY = None      # R106 OPT-IN SIM hook (default None = unchanged): a callable returning a gateway.consumer_request.ManifestRegistry installed on every gateway built here, so the real Gateway request checks run on the connected feed
 def _gw(proj, c, raw):
-    g = SimulatedGateway(GTAB, proj, watermark=100, health_source=c, allow_shape_only_health=False, allow_simulation_status=True); g.final_store = D.DurableFinalResolutionStore(raw); return g
+    g = SimulatedGateway(GTAB, proj, watermark=100, health_source=c, allow_shape_only_health=False, allow_simulation_status=True); g.final_store = D.DurableFinalResolutionStore(raw)
+    if REQUEST_REGISTRY is not None: g.request_manifests = REQUEST_REGISTRY()
+    return g

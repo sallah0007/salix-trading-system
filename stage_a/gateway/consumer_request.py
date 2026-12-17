@@ -166,11 +166,11 @@ class ManifestRegistry:
     SUPPLIED ports: vocabularies, `feature_key_of(entry)->(id, version:int)`, `instrument_of(bytes)->str`, `timeframe_of(bytes)->str` (the byte encodings are not defined by any source read here, so no decoding is invented).
     Requirement-class mapping: manifest REQUIRED <-> gateway REQUIRED, manifest OPTIONAL <-> gateway OPTIONAL; PREFERRED / EXPERIMENTAL have NO defined gateway class in the sources read => refused HELD (never guessed). State is in-memory in this process:
     a new registry (restart) holds nothing; with require=True an unregistered request then refuses (fail closed) until the manifest is registered again; with require=False it is the legacy unmanifested path (named, not a pass)."""
-    def __init__(self, *, label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require=False, raw_semantic_kinds=None, run_of=None, provider_of=None, require_full=False, require_context=False):
+    def __init__(self, *, label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require=False, raw_semantic_kinds=None, run_of=None, provider_of=None, require_full=False, require_context=False, enforce_fence=False):
         if not (callable(feature_key_of) and callable(instrument_of) and callable(timeframe_of)) or type(require) is not bool: raise Refusal("ports", code="CONSUMER_REQUEST_REGISTRY_PORTS_NOT_SUPPLIED_HELD")
         self._la, self._mb, self._fk, self._ic, self._tc, self._req, self._m, self._parent = label_access_classes, missingness_behaviors, feature_key_of, instrument_of, timeframe_of, require, {}, {}
-        if not (run_of is None or callable(run_of)) or not (provider_of is None or callable(provider_of)) or type(require_full) is not bool or type(require_context) is not bool: raise Refusal("ports", code="CONSUMER_REQUEST_REGISTRY_PORTS_NOT_SUPPLIED_HELD")
-        self._run_of, self._prov_of, self._rf, self._rc = run_of, provider_of, require_full, require_context      # R106 OPT-IN: SUPPLIED run / provider ports (no mapping is assumed); require_context holds what cannot be verified
+        if not (run_of is None or callable(run_of)) or not (provider_of is None or callable(provider_of)) or type(require_full) is not bool or type(require_context) is not bool or type(enforce_fence) is not bool: raise Refusal("ports", code="CONSUMER_REQUEST_REGISTRY_PORTS_NOT_SUPPLIED_HELD")
+        self._run_of, self._prov_of, self._rf, self._rc, self._ef = run_of, provider_of, require_full, require_context, enforce_fence      # R106 OPT-IN: SUPPLIED run / provider ports (no mapping is assumed); require_context holds what cannot be verified
         self._roles = RLock()
         self._rsk = raw_semantic_kinds                               # OPTIONAL SUPPLIED p320 raw/semantic kind vocabulary (needed only to register a manifest that carries raw_semantic_requirements)
     def register(self, request_id, manifest):
@@ -215,7 +215,7 @@ class ManifestRegistry:
         if self._ic(instrument_id) != m.instrument: raise Refusal("instrument", code="CONSUMER_REQUEST_INSTRUMENT_NOT_IN_MANIFEST")
         if self._tc(timeframe_id) not in m.timeframes: raise Refusal("timeframe", code="CONSUMER_REQUEST_TIMEFRAME_NOT_IN_MANIFEST")
         if target_instrument is not None and not m.cross_instrument_permission: raise Refusal("xinstr", code="CONSUMER_REQUEST_CROSS_INSTRUMENT_NOT_PERMITTED")
-        if fence is not None:      # R106: the governed decision FENCE of this window must lie inside the interval the consumer declared in its request (the fence and a response's query as-of are SEPARATE facts, each established from its own input)
+        if fence is not None and self._ef:      # R106 (OPT-IN enforce_fence): the governed decision FENCE of this window must lie inside the interval the consumer declared in its request (the fence and a response's query as-of are SEPARATE facts, each established from its own input)
             if type(fence) is not int or not (m.asof_interval[0] <= fence <= m.asof_interval[1]): raise Refusal(repr(fence), code="CONSUMER_REQUEST_FENCE_OUTSIDE_THE_DECLARED_ASOF_INTERVAL")
         if self._run_of is not None:
             run = self._run_of(request_id)

@@ -1,10 +1,11 @@
 """R106 S2 P6 (B21 B23 TR-07,10,12-15; SIM; CODER_AUTHORED_EXECUTION; `qualified` False): the full governed request is enforced by the Gateway before delivery, on the REAL connected feed.
 FOUND on R105 `c9bd5764` (Manager manifest73): with `ManifestRegistry(require=True)` and a registered manifest, changing ONLY the target interval (200,220) against fence 60, the run (other-run), the provider constraints ('OTHER',) or `raw_semantic_requirements=None` still completed 12/12 with the same receipts; only `check_response` looked at as-of.
-R106 (opt-in, constructor ports; defaults unchanged): `check(..., fence=)` refuses a fence outside the declared interval; `run_of` / `provider_of` SUPPLIED ports compare run and provider; `require_context=True` HOLDS what cannot be verified; `require_full=True` refuses a manifest without raw/semantic requirements. `resolve_window` passes its own fence. The feed reaches the registry through the opt-in `sim_assembly.REQUEST_REGISTRY` hook (restored in `finally`).
+R106 (opt-in, constructor ports; defaults unchanged): `check(..., fence=)` refuses a fence outside the declared interval; `run_of` / `provider_of` SUPPLIED ports compare run and provider; `require_context=True` HOLDS what cannot be verified; `require_full=True` refuses a manifest without raw/semantic requirements. `resolve_window` passes its own fence. The feed reaches the registry through the opt-in `fx_r53_row_route_delivery.REQUEST_REGISTRY` hook; the fence check is the opt-in `enforce_fence=True` (restored in `finally`).
 LABEL: the Gateway here is SimulatedGateway (a SIM fixture of the governed exchange, not a missing exchange and not an appointed one); run and provider ports are SIM fixtures; no stub is credited as a provider."""
 import unittest
 from stage_a.errors import Refusal
-from stage_a.candidate_s3a import sim_feed as F, sim_assembly as A
+from stage_a.candidate_s3a import sim_feed as F
+from stage_a.candidate_s3a.sim_fixtures import fx_r53_row_route_delivery as A
 from stage_a.gateway import consumer_request as CR
 from . import r91_world as RW
 FID = b'`abcdefghijklmno'
@@ -13,7 +14,7 @@ def manifest(consumer, **kw):
     d = dict(consumer=consumer, build="build", policy="policy", purpose="AS_KNOWN_REPLAY", run="run", attempt="try", instrument="XAUUSD", timeframes=("H1",), horizon="h", asof_interval=(0, 65), features=((FID.hex(), 1, "REQUIRED"),), vintage_requirements=(), event_context_request=(), source_provider_constraints=(), missingness_behavior="STOP", cross_instrument_permission=False, label_access_class="NONE", raw_semantic_requirements=((FID.hex(), 1, "RAW"),)); d.update(kw)
     return CR.ConsumerRequestManifest(**d)
 def registry(manifests, **ports):
-    r = CR.ManifestRegistry(label_access_classes=frozenset({"NONE"}), missingness_behaviors=frozenset({"STOP"}), feature_key_of=fk, instrument_of=lambda b: "XAUUSD", timeframe_of=lambda b: "H1", require=True, raw_semantic_kinds=frozenset({"RAW"}), **ports)
+    r = CR.ManifestRegistry(label_access_classes=frozenset({"NONE"}), missingness_behaviors=frozenset({"STOP"}), feature_key_of=fk, instrument_of=lambda b: "XAUUSD", timeframe_of=lambda b: "H1", require=True, raw_semantic_kinds=frozenset({"RAW"}), **dict({"enforce_fence": True}, **ports))
     for rid, m in manifests.items(): r.register(rid, m)
     return r
 def run_feed(reg):
