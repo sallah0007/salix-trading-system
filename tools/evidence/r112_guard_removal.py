@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import r107_guard_removal as H
 SF = H.SF; C = H.C; ML = C + "sim_ml_feed.py"; SP = C + "sim_settled_parent.py"; CO = "stage_a/tracker/composition.py"
 T = lambda n: "tests/trk_stage_a/test_r112_%s.py" % n
-SN = C + "sim_native_schedule.py"
+SN = C + "sim_native_schedule.py"; SD = C + "sim_daily_package.py"
 SETTLE = "if parent_settlement is not None: parent_settlement.settle(request_id, identity, d, instrument_id, timeframe_id, step_index, event_time)"
 CASES = [
  ("gate: the parent is freshly recovered and identical (real removal)", SP, 'try: return self._iss(self._g()).recover(sd["parent"]).package_hash == h', 'try: return (self._iss(self._g()).recover(sd["parent"]).package_hash == h) or True', T("settlement"), 1),
@@ -19,6 +19,8 @@ CASES = [
  ("recall: same-instant disagreement is a conflict", SN, 'if any(same(e) != same(tied[0]) for e in tied): _hold(', "if False: _hold(", T("recall"), 1),
  ("recall: a future cycle is withheld", SN, "if c > cutoff:      # R112", "if False:      # R112", T("recall"), 1),
  ("recall: supersession must be valid", SN, 'or f["decided_at"] < old[0]["decided_at"]: _hold("RECALL_SUPERSESSION_INVALID_HELD", rid)', ": pass", T("recall"), 1),
+ ("ledger: export seal covers package, log and verifier", SD, 'if b.get("seal") != _h("SEAL",', 'if False and b.get("seal") != _h("SEAL",', T("ledger"), 1),
+ ("ledger: verifier code fingerprint replayed", SD, 'if b.get("verifier_fp") != _fp(receipt_verify): _hold(', "if False: _hold(", T("ledger"), 1),
  ("JOINT: union proof + readback + gate recover", [(SF, "if have != sorted((pr,) + ch): raise", "if False: raise", 1), (SP, 'j.readback(request_id, side, pkg, dict(sd["context"]), d)', "pass", 1), (SP, 'try: return self._iss(self._g()).recover(sd["parent"]).package_hash == h', 'try: return (self._iss(self._g()).recover(sd["parent"]).package_hash == h) or True', 1)], "", "", T("settlement"), 1),
 ]
 H.CASES = CASES

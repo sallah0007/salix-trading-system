@@ -6,6 +6,9 @@ INTERVALS = ("M15", "H1", "H4", "D1", "W1", "MN1")
 REFUSED_SOURCES = ("IC_DEFAULT", "OLD_EXPORT")
 VERSION = "SIM_DAILY_PACKAGE_V1"
 def _h(*a): return hashlib.sha256(json.dumps(a, sort_keys=True, default=repr).encode()).hexdigest()
+def _fp(fn):
+    if fn is None: return None
+    import hashlib; c = fn.__code__; return hashlib.sha256(repr((getattr(fn, "__module__", None), fn.__qualname__, c.co_code.hex(), repr(c.co_consts), c.co_names)).encode()).hexdigest()
 def _hold(code, what=""): raise Refusal(what or code, code="SIM_DAILY_" + code)
 class Stream:
     """one DIRECT native stream: bars = ((close_utc, close, available_utc), ...); `calendar` = the independently supplied expected close times (UTC ints) of the session calendar (a holiday has none, a short session fewer); `raw_ref` the source parent ref."""
@@ -134,7 +137,8 @@ class ConsumerLedger:
     def export_bound(self):
         """R110: the log BOUND to the exact package (digest), its value ids, the strict flag and the verifier presence; `replay(strict=True)` accepts ONLY this form."""
         import copy
-        return {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "verifier": self._vid, "values": tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in self.pkg["features"])), "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
+        out = {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "verifier": self._vid, "verifier_fp": _fp(self._rv), "values": tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in self.pkg["features"])), "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
+        out["seal"] = _h("SEAL", out["package_digest"], out["values"], out["log_digest"], out["verifier"], out["verifier_fp"], out["cutoff"], out["downstream_ref"], out["strict"]); return out      # R112: ONE seal over the package, values, log AND the verifier id: an edited export (verifier set to None, a value or the log changed) no longer matches its own seal
     @classmethod
     def replay(cls, pkg, log, *, strict=False, receipt_verify=None, verifier_id=None):
         if strict:
@@ -143,7 +147,9 @@ class ConsumerLedger:
             probe = cls(pkg, strict=True)
             if b.get("package_digest") != probe.package_digest() or b.get("value_ids") != tuple(sorted(r["variable_definition_id"] for r in probe.pkg["features"])) or b.get("cutoff") != probe.pkg["cutoff"] or b.get("downstream_ref") != probe.pkg["downstream_ref"]: _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
             if type(b.get("log")) is not tuple or b.get("log_digest") != _h("LOG", b["log"]): _hold("CONSUMER_REPLAY_LOG_DIGEST_DIFFERS_HELD")
-            if b.get("verifier") != verifier_id: _hold("CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD")      # R111: the verifier policy recorded at export is the one replayed: dropped, added or substituted is held
+            if b.get("seal") != _h("SEAL", b.get("package_digest"), b.get("values"), b.get("log_digest"), b.get("verifier"), b.get("verifier_fp"), b.get("cutoff"), b.get("downstream_ref"), b.get("strict")): _hold("CONSUMER_REPLAY_SEAL_DIFFERS_HELD")      # R112
+            if b.get("verifier") != verifier_id: _hold("CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD")
+            if b.get("verifier_fp") != _fp(receipt_verify): _hold("CONSUMER_REPLAY_VERIFIER_CODE_DIFFERS_HELD")      # R112: the verifier CALLABLE replayed must have the code identity recorded at export (a substitute accepting function labelled V1 is held). LIMIT (OPEN): closure values are not part of the fingerprint; an independent authority record for the verifier is still needed
             if b.get("values") != tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in probe.pkg["features"])): _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
             log = b["log"]
         l = cls(pkg, strict=strict, receipt_verify=receipt_verify, verifier_id=verifier_id)
