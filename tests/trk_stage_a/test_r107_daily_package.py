@@ -61,8 +61,8 @@ class Package(unittest.TestCase):
         full = D.Stream("H1", bars, cal); self.assertEqual(code(D.build, six(H1=full), [D.Feature("H1_LAST", "1", "H1", 12, "mean")], T0 + 30 * 86400 * 13), "SIM_DAILY_RAW_COVERAGE_NOT_INDEPENDENTLY_COMPLETE_PACKAGE_HELD", "the same bars against the FULL calendar are a gap")
         dst = [c + 3600 for c in cal[6:]]; self.assertEqual(sorted(dst), dst, "UTC closes are monotone across a DST change; only the local label moves")
     def test_13_demand_is_recorded_separately_and_unknown_differs_from_none(self):
-        p = D.build(six(), FEATS, T0 + 30 * 86400 * 13, demand={"FW": ["H1_LAST"], "ML": []}); self.assertEqual((p["demand"]["FW"], p["demand"]["ML"]), (("H1_LAST",), ())); self.assertEqual(p["used"]["ML"], ())
-        q = D.build(six(), FEATS, T0 + 30 * 86400 * 13); self.assertEqual((q["demand"]["FW"], q["demand"]["ML"], q["used"]["FW"]), (None, None, None)); self.assertNotEqual(p["demand"]["ML"], q["demand"]["ML"]); self.assertIsNone(p["received"], "receipt needs actual run evidence")
+        p = D.build(six(), FEATS, T0 + 30 * 86400 * 13, demand={"FW": ["H1_LAST"], "ML": []}); self.assertEqual((p["demand"]["FW"], p["demand"]["ML"]), (("H1_LAST",), ())); self.assertEqual(p["eligible_for_request"]["ML"], ())  # R108 dated edit: derived part renamed; used is evidence only
+        q = D.build(six(), FEATS, T0 + 30 * 86400 * 13); self.assertEqual((q["demand"]["FW"], q["demand"]["ML"], q["eligible_for_request"]["FW"]), (None, None, None)); self.assertNotEqual(p["demand"]["ML"], q["demand"]["ML"]); self.assertIsNone(p["received"], "receipt needs actual run evidence")
     def test_14_the_record_names_ids_versions_units_formula_ordered_inputs_intervals_lookback_cutoff_digest_and_downstream_reference(self):
         p = D.build(six(), FEATS, T0 + 30 * 86400 * 13); r = p["features"][1]
         for k in ("variable_definition_id", "version", "units", "formula", "input_interval", "output_interval", "lookback", "ordered_inputs", "raw_parent_ref", "cutoff", "value_id", "reasons"): self.assertIn(k, r)

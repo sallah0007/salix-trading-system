@@ -27,7 +27,7 @@ NS = "NS-R86-FEED"
 ROLES = ("audit", "authority", "core", "derived", "issuer", "ledger", "outcomes", "rows")      # sorted; the EXACT role set expected from OUTSIDE the image (R87: EIGHT roles, `authority` is the separately pinned synthetic authority source)
 STEPS = (("P1", 110.0, 3.0, 8, 20), ("P2", 990.0, 3.0, 10, 21))      # R86 brief P1/P2: snapshot fence 28
 OP = "o"; RET = "ret-r86"; SNAP = 28; PLAN_KEY = "sim-feed/plan/" + OP
-DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None, "strict_loss": False}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
+DEFAULT_CFG = {"op": OP, "ret": RET, "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R86", "P-R86"], "required": [], "extras": [], "fw_ml": None, "learned": None, "issued": None, "strict_loss": False, "profile": None}      # R88: EXPLICIT, pinned SIM inputs; every default equals the former hardwired value and is written into the plan (a resume or a cold open uses the plan's, never a guess)
 INT_LIMIT = 2 ** 62      # R101 item 25, extended by R102: the ONE SIM range for every integer time / availability / fence field (steps, p4, save, rights, approval, extras, restore); NOT a governed cutoff, only the bound at which the SIM refuses typed instead of failing in a string conversion
 def check_steps(steps):
     """R89: the step plan is validated and DETACHED (tuple of tuples) up front, before any store or effect: a mutable list handed in can no longer change the run afterwards, and an unsupported shape is a typed hold, never an IndexError or a late INCONSISTENT. The supported shape is exactly TWO distinct observations (bar, x, y, availability, fence) with finite float values, availability < fence, nondecreasing availability and strictly increasing fences (a genuine duplicate observation admission is exercised separately at `Assembly.admit`)."""
@@ -46,6 +46,7 @@ def check_steps(steps):
     return tuple(out)
 def _plan_cfg(cfg):
     c = dict(cfg)
+    if c.get("profile") is None: c.pop("profile", None)      # R108: legacy and non-profile plans stay byte-identical; the versioned profile is recorded only when selected
     if c.get("strict_loss") is False: c.pop("strict_loss")      # R103: legacy plans stay byte-identical; strict is recorded only when selected
     return c
 def check_cfg(cfg):
@@ -61,7 +62,7 @@ def check_cfg(cfg):
     ok = (type(out["op"]) is str and bool(out["op"]) and "/" not in out["op"] and type(out["ret"]) is str and bool(out["ret"]) and (p4 is None or (type(p4) in (list, tuple) and len(p4) == 4 and all(type(x) is float for x in p4[:2]) and ints(p4[2]) and p4[3] == "H4"))
           and type(out["save"]) in (list, tuple) and len(out["save"]) == 2 and all(ints(x) for x in out["save"]) and out["save"][1] >= out["save"][0] and ints(out["rights_through"]) and ints(out["approval_t"])
           and type(out["approval_ids"]) in (list, tuple) and len(out["approval_ids"]) == 2 and all(type(x) is str and x for x in out["approval_ids"]) and out["approval_ids"][0] != out["approval_ids"][1])
-    if not ok or type(out["strict_loss"]) is not bool: raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
+    if not ok or type(out["strict_loss"]) is not bool or out["profile"] not in (None, "SIM_STRICT_CONNECTED_V1"): raise Refusal("config", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R103: the opt-in STRICT recovery mode is an explicit boolean config key (default False = legacy; written into a plan ONLY when True so every legacy plan is byte-identical)
     if out["fw_ml"] not in (None, "ML_FW_AUGMENTED", "ML_STANDALONE"): raise Refusal("fw_ml", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R90: opt-in H1 carriers for the FW and ML legs (the generation authority class); an unknown class is held
     from . import sim_learned as LN
     if out["issued"] is not None and not (type(out["issued"]) in (list, tuple) and len(out["issued"]) == 2 and all(type(x) is str and x for x in out["issued"])): raise Refusal("issued", code="SIM_FEED_CONFIG_MALFORMED_HELD")      # R91: opt-in (model, generation) of the predictive ISSUANCE (default = the R86 pair); a separate identity from the learned CONSTRUCTION pair
@@ -282,7 +283,8 @@ class Feed:
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
     def _check_source_contract(self):
-        pf = getattr(self, "_profile", None)
+        pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
+        if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
             miss = [n for n, ok in (("connected", self.connected is True), ("strict_recovery", getattr(getattr(self, "rec", None), "strict_loss", None) is True), ("source_contract", getattr(self, "_contract", None) is not None), ("source_facts", getattr(self, "_facts_contract", None) is not None), ("expected_delivery", callable(self.r.ports.get("expected_delivery")) and self.r.ports.get("require_expected_delivery") is True)) if not ok]
             if pf != "SIM_STRICT_CONNECTED_V1" or miss: raise Refusal(",".join(miss) or str(pf), code="SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + ",".join(miss))
@@ -291,7 +293,7 @@ class Feed:
     def _verify_admitted(self, bar, x, y, av):
         """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE interpretation and compared (field AND bytes) with the plan; with a bound source contract it must also be the contracted one. Exactly one stored observation per bar. Edge-neutral by design: the committed R99-R103 call traces are unchanged (the reader is inline in `_stored_observations`)."""
         have = {o for o in self._stored_observations() if o[0] == bar}; mine = self._obs_extra.get(bar, [])
-        if len(mine) != 1: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_DIFFERS_FROM_PLAN_HELD")
+        if len(mine) != 1 or len(have) != 1: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD")      # R108: exactly ONE stored observation for the bar AND exactly one side-evidence entry; a reader that lost the bar is a typed hold, never an unpack crash
         raw, avail, ok = mine[0]
         if not ok: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_MALFORMED_HELD")
         (_b, px, py, _a), = have; tag = A.PAYLOAD_RE.match(raw.decode("ascii")).group(3); want = {(bar, float(x), float(y), int(av))}

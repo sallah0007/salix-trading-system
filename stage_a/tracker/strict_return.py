@@ -65,3 +65,17 @@ class StrictReturn:
         finally:
             if installed is not None and getattr(self._p, "_duty_source", None) is installed: self._p._duty_source = orig
         self._post(pkg, pre, out); return out
+
+
+from .composition import Composition as _Composition, CompositionResult as _CR
+
+
+class StrictComposition(_Composition):
+    """R108 item 9: the MANDATORY strict caller. The actual `Composition.accept_and_publish -> pipeline.run` path is used unchanged, but a StrictComposition can only be built over a `StrictReturn` on the strict pin policy, and a caller-SUPPLIED outcome (`accept_fn`, which bypasses `pipeline.run`) is refused here: in the strict profile the only acceptance is the pipeline's own, judged by the guarded return. Legacy `Composition` and its defaults are unchanged (no default is switched). LIMITS: refuses the RETURN, not a transaction; only the duty hook is guarded (see StrictReturn); the pipeline's pinned blob is untouched."""
+    def __init__(self, *, pipeline, **kw):
+        if type(pipeline) is not StrictReturn: raise Refusal("pipeline", code="SIM_STRICT_COMPOSITION_NEEDS_A_STRICT_RETURN_HELD")
+        super().__init__(pipeline=pipeline, **kw)
+    def accept_and_publish(self, pkg, supplied, status_token, **kw):
+        if kw.get("accept_fn") is not None:
+            r = _CR("STARTED"); r.status = "HELD_STRICT_COMPOSITION_SUPPLIED_OUTCOME_NOT_ALLOWED"; return r.log("accept", "HELD", "a supplied outcome bypasses pipeline.run; the strict profile accepts only the guarded pipeline return")
+        return super().accept_and_publish(pkg, supplied, status_token, **kw)

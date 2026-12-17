@@ -21,7 +21,7 @@ ROLES = ("audit", "authority", "core", "derived", "ledger", "mlreceipt", "outcom
 PFX = "sim-mlfeed/plan/"; VERSION = "mlfeed-1"; FLAGS = ("recorded", "consumed", "received")
 TRANS = {("ledger", "sim-route/pin/"): R.pin_transition_ok, ("ledger", "sim-route/op/"): R.op_transition_ok, ("ledger", PFX): F.plan_transition_ok}
 SEAL_KEYS = {"recorded": {"derived", "audit"}, "consumed": {"finals", "op"}, "received": {"receipt"}}
-DEFAULT_CFG = {"op": "o-ml", "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R95", "P-R95"], "required": [], "extras": [], "row_id": "row-a", "strict_loss": False}
+DEFAULT_CFG = {"op": "o-ml", "p4": [1.0, 1.0, 5, "H4"], "save": [10, 10], "rights_through": 10, "approval_t": 10, "approval_ids": ["C-R95", "P-R95"], "required": [], "extras": [], "row_id": "row-a", "strict_loss": False, "profile": None}
 FW_KEYS = {"fw_ml", "ret", "issued", "learned"}
 def check_cfg(cfg):
     """independent configuration: unknown keys (every FW/issuance key included) are a typed hold; the shared value rules are the FW+ML Feed's own validator applied to the common keys"""

@@ -1,6 +1,6 @@
 """R107 DAILY SIM PACKAGE (SIM; CODER_AUTHORED; SYNTHETIC values only; `qualified` False; imports nothing from fw/ml/tests/gateway; NOT a frozen-contract change: six native intervals are a SEPARATE versioned simulation, Manager ruling). Six DIRECT native streams M15 H1 H4 D1 W1 MN1; NO aggregation, substitution, retired IC defaults or mixing of old exports. One exact eligible snapshot per stream (mature close, available STRICTLY before the cutoff, required contiguous history against a SUPPLIED expected-close calendar). A missing or malformed stream holds the PACKAGE; a feature whose own inputs are short holds only itself unless it is explicitly OPTIONAL with a permission id. Snapshot ids and times are preserved when no new close is due. FW and ML demand are recorded SEPARATELY and unknown (None) is not none (()).
 LIMITS (named): the calendars (DST, short sessions, holidays are expressed as supplied expected UTC close times), raw sources and permissions are supplied synthetic references; no real MT5 export, provider, rights or clock is used; ML training requires actual run evidence which this module does not produce."""
-import hashlib, json
+import hashlib, json, math
 from ..errors import Refusal
 INTERVALS = ("M15", "H1", "H4", "D1", "W1", "MN1")
 REFUSED_SOURCES = ("IC_DEFAULT", "OLD_EXPORT")
@@ -21,13 +21,19 @@ def _check_stream(name, s):
     if s.interval != name or s.label != name: _hold("STREAM_INTERVAL_REFERENCE_SWAPPED_HELD", name)
     if s.native is not True or s.derived_from is not None: _hold("STREAM_NOT_DIRECT_NATIVE_HELD", name)      # no aggregation, no substitution
     if s.source in REFUSED_SOURCES or s.source != "MT5_NATIVE": _hold("RETIRED_OR_UNKNOWN_SOURCE_HELD", name)
+    for b in s.bars:      # R108: exact typed inputs: integer close/availability instants (never bool), a finite real close (never bool, nan, inf)
+        if len(b) != 3 or any(type(b[i]) is not int for i in (0, 2)) or type(b[1]) not in (int, float) or not math.isfinite(b[1]): _hold("BAR_NOT_EXACT_FINITE_TYPED_HELD", name)
     ts = [b[0] for b in s.bars]
     if len(set(ts)) != len(ts): _hold("DUPLICATE_CLOSE_HELD", name)
     if ts != sorted(ts): _hold("BARS_NOT_ORDERED_HELD", name)
     if any(a < c for c, _x, a in s.bars): _hold("AVAILABLE_BEFORE_CLOSE_HELD", name)      # no forward knowledge
 def _eligible(name, s, cutoff):
     return [b for b in s.bars if b[0] <= cutoff and b[2] < cutoff]      # mature AND available STRICTLY before the cutoff (equal is not eligible)
-def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None):
+def _check_feature(f, seen):
+    if type(f.fid) is not str or not f.fid or type(f.version) is not str or not f.version or f.fid in seen: _hold("FEATURE_IDENTITY_MALFORMED_OR_DUPLICATE_HELD", str(f.fid))
+    if type(f.n) is not int or not 1 <= f.n <= 10**4: _hold("LOOKBACK_INVALID_HELD", f.fid)
+    seen.add(f.fid)
+def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None):
     if type(cutoff) is not int or isinstance(cutoff, bool): _hold("CUTOFF_MALFORMED_HELD")
     if previous is not None and cutoff <= previous["cutoff"]: _hold("CUTOFF_NOT_AFTER_THE_PREVIOUS_HELD")      # stale or equal cutoff
     missing = [n for n in INTERVALS if n not in streams]
@@ -42,8 +48,9 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if not due or last[0] != due[-1]: _hold("LATEST_EXPECTED_CLOSE_NOT_AVAILABLE_PACKAGE_HELD", n)
         if max_lag is not None and cutoff - last[0] > max_lag.get(n, 10**18): _hold("STREAM_STALE_PACKAGE_HELD", n)
         snaps[n] = {"interval": n, "close_utc": last[0], "available_utc": last[2], "close": last[1], "raw_ref": s.raw_ref, "snapshot_id": _h(n, last[0], last[1], s.raw_ref)}      # id/time depend ONLY on the latest close: preserved when no new close is due
-    out = []
+    out = []; seen = set()
     for f in features:
+        _check_feature(f, seen)
         if f.interval not in INTERVALS: _hold("INTERVAL_NOT_SUPPORTED_HELD", f.interval)
         if f.formula not in FORMULAS: _hold("FORMULA_UNKNOWN_HELD", f.fid)
         s = streams[f.interval]; el = _eligible(f.interval, s, cutoff); cal = [c for c in s.calendar if c <= cutoff][-f.n:]; have = [b for b in el if b[0] in set(cal)]
@@ -54,17 +61,47 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
             reason = "INPUT_CLOSES_MISSING:%d_OF_%d" % (len(have), f.n)
         rec = {"variable_definition_id": f.fid, "version": f.version, "units": f.units, "formula": f.formula, "input_interval": f.interval, "output_interval": f.interval, "lookback": f.n, "ordered_inputs": [b[0] for b in have] if reason is None else [], "raw_parent_ref": s.raw_ref, "cutoff": cutoff}
         if reason is None:
-            v = FORMULAS[f.formula]([b[1] for b in have]); rec.update(status="ISSUED", value=v, value_id=_h(f.fid, f.version, [b[0] for b in have], v), reasons=[])
+            v = FORMULAS[f.formula]([b[1] for b in have])
+            if type(v) not in (int, float) or not math.isfinite(v): _hold("RESULT_NOT_FINITE_HELD", f.fid)      # R108: an overflowing or non-finite result is never issued
+            rec.update(status="ISSUED", value=v, value_id=_h(f.fid, f.version, [b[0] for b in have], v), reasons=[])
         elif f.optional and type(f.permission) is str and f.permission: rec.update(status="EXCLUDED_OPTIONAL", value=None, value_id=None, reasons=[reason, "PERMISSION:" + f.permission])
         else: rec.update(status="HELD_FEATURE", value=None, value_id=None, reasons=[reason])
         out.append(rec)
     dm = demand or {}
     dem = {side: (None if dm.get(side, "unknown") == "unknown" else tuple(dm[side])) for side in ("FW", "ML")}      # None = UNKNOWN, () = explicitly none
-    used = {side: (None if dem[side] is None else tuple(r["variable_definition_id"] for r in out if r["variable_definition_id"] in dem[side] and r["status"] == "ISSUED")) for side in dem}
+    eligible = {side: (None if dem[side] is None else tuple(r["variable_definition_id"] for r in out if r["variable_definition_id"] in dem[side] and r["status"] == "ISSUED")) for side in dem}
     excl = {side: (None if dem[side] is None else tuple((r["variable_definition_id"], r["reasons"]) for r in out if r["variable_definition_id"] in dem[side] and r["status"] != "ISSUED")) for side in dem}
-    pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": used, "excluded": excl, "qualified": False}
+    ids = {r["variable_definition_id"] for r in out}
+    for side, v in dem.items():
+        if v is not None and (len(set(v)) != len(v) or any(type(i) is not str or i not in ids for i in v)): _hold("DEMAND_UNKNOWN_OR_DUPLICATE_VARIABLE_HELD", side)
+    for side, need in (required or {}).items():      # R108: a REQUIRED variable that is not issued holds the package for that side (not a silent smaller request)
+        if side not in ("FW", "ML") or dem.get(side) is None or any(i not in dem[side] for i in need): _hold("REQUIRED_NOT_IN_THE_DECLARED_DEMAND_HELD", side)
+        if any(r["status"] != "ISSUED" for r in out if r["variable_definition_id"] in need): _hold("REQUIRED_VARIABLE_NOT_ISSUED_PACKAGE_HELD", side)
+    pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": None, "eligible_for_request": eligible, "excluded": excl, "qualified": False}
     pkg["digest"] = _h(pkg["version"], {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out]); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
     return pkg
 def _coverage_complete(s, cutoff):
     """independent coverage: every expected close up to the cutoff has a bar in the RAW stream at all (available or not yet): the raw source is complete although some closes are not yet eligible"""
     have = set(b[0] for b in s.bars); return all(c in have for c in s.calendar if c <= cutoff)
+
+class ConsumerLedger:
+    """R108: SEPARATE immutable consumer evidence. The package says what could be requested; only explicit dispatch / acknowledgement / receipt / use evidence supplied by the consumer path moves a variable to those states. NEVER inferred from the demand or from an equal snapshot reference. Unknown evidence is None, not empty."""
+    def __init__(self, pkg): self.pkg = pkg; self._req = {}; self._ev = {}
+    def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None):
+        if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
+        ids = tuple(ids); known = {r["variable_definition_id"] for r in self.pkg["features"]}
+        if len(set(ids)) != len(ids) or any(i not in known for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
+        if type(effective_version) is not str or not effective_version or type(schedule) is not str or not schedule: _hold("CONSUMER_REQUEST_VERSION_OR_SCHEDULE_MISSING_HELD", request_id)
+        self._req[request_id] = {"side": side, "ids": ids, "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id}; return request_id
+    def evidence(self, request_id, kind, ids=None):
+        if request_id not in self._req or kind not in ("dispatched", "acknowledged", "received", "used"): _hold("CONSUMER_EVIDENCE_UNBOUND_HELD", str(request_id))
+        r = self._req[request_id]; ids = tuple(r["ids"] if ids is None else ids); issued = {x["variable_definition_id"] for x in self.pkg["features"] if x["status"] == "ISSUED"}
+        if any(i not in r["ids"] or i not in issued for i in ids): _hold("CONSUMER_EVIDENCE_OUTSIDE_THE_ISSUED_REQUEST_HELD", request_id)
+        order = ("dispatched", "acknowledged", "received", "used"); prev = order[order.index(kind) - 1] if kind != "dispatched" else None
+        if prev is not None and not set(ids) <= set(self._ev.get((request_id, prev), ())): _hold("CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD", request_id + ":" + kind)
+        self._ev[(request_id, kind)] = ids
+    def account(self, request_id):
+        r = self._req[request_id]; issued = tuple(i for i in r["ids"] if any(x["variable_definition_id"] == i and x["status"] == "ISSUED" for x in self.pkg["features"]))
+        excl = tuple((x["variable_definition_id"], tuple(x["reasons"])) for x in self.pkg["features"] if x["variable_definition_id"] in r["ids"] and x["status"] != "ISSUED")
+        g = lambda k: self._ev.get((request_id, k))
+        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"]}

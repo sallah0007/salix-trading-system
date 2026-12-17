@@ -3,6 +3,10 @@ from ..errors import Refusal
 PROFILE_ID = "SIM_STRICT_CONNECTED_V1"
 def enter(feed, *, steps, facts, expected_delivery):
     if getattr(feed, "connected", False) is not True or getattr(getattr(feed, "rec", None), "strict_loss", None) is not True: raise Refusal("feed", code="SIM_STRICT_PROFILE_NEEDS_A_CONNECTED_STRICT_FEED_HELD")
+    pl = feed.plan() if hasattr(feed, "plan") else None
+    if pl is not None and (pl.get("config") or {}).get("profile") != PROFILE_ID: raise Refusal("plan", code="SIM_STRICT_PROFILE_NOT_IN_THE_DURABLE_PLAN_HELD")      # R108: reopening a plan that does not record the profile (historical, or stripped) is never upgraded in place
+    if pl is None:
+        import types; feed.cfg = types.MappingProxyType(dict(feed.cfg, profile=PROFILE_ID))      # R108: a fresh strict feed records the profile in its plan at the first write
     if not callable(expected_delivery): raise Refusal("expected_delivery", code="SIM_STRICT_PROFILE_NEEDS_THE_FULL_EXPECTED_DELIVERY_HELD")
     feed.bind_source_contract(steps); feed.bind_source_facts(facts); feed.r.ports["expected_delivery"] = expected_delivery; feed.r.ports["require_expected_delivery"] = True; feed._profile = PROFILE_ID; return feed
 def reopen(cls, images, *, historical, witness_source, steps, facts, expected_delivery, **kw):

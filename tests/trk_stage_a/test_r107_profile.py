@@ -29,14 +29,14 @@ class Profile(unittest.TestCase):
                 f = strict(kind); undo(f); c = code(run, f, kind)
                 self.assertEqual(c, "SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD:" + what, (kind, what)); self.assertEqual(len(f.values), 0)
     def test_3_a_downgraded_or_foreign_profile_label_is_held(self):
-        f = strict("fw"); f._profile = "SIM_STRICT_CONNECTED_V0"; self.assertTrue((code(run, f, "fw") or "").startswith("SIM_STRICT_PROFILE_REQUIRED_PORT_MISSING_HELD"))
+        f = strict("fw"); f._profile = "SIM_STRICT_CONNECTED_V0"; self.assertTrue((code(run, f, "fw") or "").startswith("SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD"))      # R108 dated edit: the persisted plan now fences a changed label BEFORE the port check (still held, earlier)
     def test_4_enter_needs_a_connected_strict_feed_and_the_full_expectation(self):
         f = F.Feed.new(); self.assertEqual(code(SP.enter, f, steps=F.STEPS, facts=table(), expected_delivery=ed("fw")), "SIM_STRICT_PROFILE_NEEDS_A_CONNECTED_STRICT_FEED_HELD")
         f = make("fw"); self.assertEqual(code(SP.enter, f, steps=F.STEPS, facts=table(), expected_delivery=None), "SIM_STRICT_PROFILE_NEEDS_THE_FULL_EXPECTED_DELIVERY_HELD")
     def test_5_reopen_enters_atomically_and_holds_each_change_at_resume_with_the_clean_resume_completing(self):
         from .test_r107_source import REC
         for kind in ("fw", "ml"):
-            f, box = cut_at(kind, "planned"); cls = F.Feed if kind == "fw" else MF.MlFeed
+            from .test_r108_profile import cut_strict; f, box = cut_strict(kind, "planned"); cls = F.Feed if kind == "fw" else MF.MlFeed      # R108 dated edit: the profile is recorded in the plan, so the cut is taken on a strict-profile feed
             def open_(steps=F.STEPS, facts=None):
                 src = REC.WitnessSource().pin(box["w"]); return SP.reopen(cls, copy.deepcopy(box["img"]), historical=box["w"], witness_source=src, steps=steps, facts=facts or table(), expected_delivery=ed(kind))
             g = open_(); self.assertEqual(g._profile, SP.PROFILE_ID); self.assertIsNone(code(resume, g, kind), kind); self.assertEqual(g.read()["status"], "COMPLETE_VERIFIED")
