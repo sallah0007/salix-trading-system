@@ -1,7 +1,12 @@
 """R114 item 12 (package level; SIM synthetic; CODER_AUTHORED_EXECUTION; `qualified` False). NOT built (OPEN, named in the PR): an INDEPENDENT due schedule (holes / extras / in-progress / boundary / session changes / corrections); the calendar is still supplied WITH the stream, so FEATURE_LENGTH_ONLY is never relabelled as full coverage."""
 import unittest
 from stage_a.candidate_s3a import sim_daily_package as D
-from .test_r107_daily_package import six, stream, cutoff_of, FEATS, code
+from .test_r107_daily_package import six, stream, cutoff_of, FEATS
+from stage_a.errors import Refusal
+def code(fn, *a, **k):
+    try: fn(*a, **k)
+    except Refusal as e: return e.code
+    except Exception as e: return "CRASH:" + type(e).__name__      # an untyped crash is an ASSERTION failure here, never a pass
 P = "SIM_DAILY_"
 LONG = ("D1", "W1", "MN1")
 class Iterator(unittest.TestCase):

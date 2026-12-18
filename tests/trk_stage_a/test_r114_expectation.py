@@ -2,7 +2,12 @@
 import unittest
 from stage_a.candidate_s3a import sim_feed as F, sim_strict_profile as SP
 from .test_r107_profile import make, EXPS, table
-from .test_r107_source import run, code
+from .test_r107_source import run
+from stage_a.errors import Refusal
+def code(fn, *a, **k):
+    try: fn(*a, **k)
+    except Refusal as e: return e.code
+    except Exception as e: return "CRASH:" + type(e).__name__      # an untyped crash is an ASSERTION failure here, never a pass
 H = "SIM_DELIVERED_OBJECT_DIFFERS_FROM_EXPECTED_HELD:"
 def feed(kind, exp):
     f = make(kind); return SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=lambda k, d, step: exp(k, step))

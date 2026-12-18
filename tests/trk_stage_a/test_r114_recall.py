@@ -1,7 +1,12 @@
 """R114 item 16 (v149 actions 07/08; Tracker/Composer scope only; SIM synthetic; CODER_AUTHORED_EXECUTION; `qualified` False): scoped ties, partial query scope, unknown evidence, typed restore, provenance, late-ack scope. Every case runs for FW and ML, before and after restore, in BOTH insertion orders."""
 import unittest
 from . import test_r109_schedule as S
-N, P, code = S.N, S.P, S.code
+from stage_a.errors import Refusal
+N, P = S.N, S.P
+def code(fn, *a, **k):
+    try: fn(*a, **k)
+    except Refusal as e: return e.code
+    except Exception as e: return "CRASH:" + type(e).__name__      # an untyped crash is an ASSERTION failure here, never a pass
 KS = ("dispatched", "acknowledged", "received", "used")
 EMPTY = {k: set() for k in KS}
 UNK = "UNRESOLVED_CONFLICTING_RECALL_DECISIONS"
