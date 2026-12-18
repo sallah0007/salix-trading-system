@@ -6,9 +6,23 @@ INTERVALS = ("M15", "H1", "H4", "D1", "W1", "MN1")
 REFUSED_SOURCES = ("IC_DEFAULT", "OLD_EXPORT")
 VERSION = "SIM_DAILY_PACKAGE_V1"
 def _h(*a): return hashlib.sha256(json.dumps(a, sort_keys=True, default=repr).encode()).hexdigest()
+_PLAIN = (str, int, float, bool, bytes, type(None))
+def _plain(v, depth=0):
+    """R114 (14): a closure / default / constant value is part of the fingerprint ONLY as plain, address-free data; anything else cannot be fingerprinted and is refused (never repr'd with a memory address)"""
+    if type(v) in _PLAIN: return repr(v)
+    if type(v) in (tuple, list, frozenset, set) and depth < 4: return type(v).__name__ + "(" + ",".join(sorted(_plain(x, depth + 1) for x in v) if type(v) in (frozenset, set) else [_plain(x, depth + 1) for x in v]) + ")"
+    if type(v) is dict and depth < 4: return "dict(" + ",".join(sorted(_plain(k, depth + 1) + ":" + _plain(x, depth + 1) for k, x in v.items())) + ")"
+    if callable(v) and hasattr(v, "__code__") and depth < 4: return "fn:" + _fp(v)
+    raise Refusal("verifier", code="SIM_DAILY_VERIFIER_NOT_FINGERPRINTABLE_HELD")
+def _code_fp(c, depth=0):
+    if depth > 6: raise Refusal("verifier", code="SIM_DAILY_VERIFIER_NOT_FINGERPRINTABLE_HELD")
+    consts = tuple(("code:" + _code_fp(x, depth + 1)) if hasattr(x, "co_code") else _plain(x) for x in c.co_consts)      # nested code objects by CONTENT, never by their address
+    return hashlib.sha256(repr((c.co_code.hex(), consts, c.co_names, c.co_varnames, c.co_freevars, c.co_argcount, c.co_kwonlyargcount)).encode()).hexdigest()
 def _fp(fn):
+    """R114 (14): a CODE-ONLY identity, deterministic across interpreter restarts (no object addresses) and covering the captured closure VALUES, defaults and keyword defaults. It is NOT an authority: whether a verifier is approved is an independent policy (`verifier_authority`)."""
     if fn is None: return None
-    import hashlib; c = fn.__code__; return hashlib.sha256(repr((getattr(fn, "__module__", None), fn.__qualname__, c.co_code.hex(), repr(c.co_consts), c.co_names)).encode()).hexdigest()
+    c = fn.__code__; cells = tuple(_plain(x.cell_contents) for x in (fn.__closure__ or ()))
+    return hashlib.sha256(repr((getattr(fn, "__module__", None), fn.__qualname__, _code_fp(c), cells, _plain(fn.__defaults__ or ()), _plain(fn.__kwdefaults__ or {}))).encode()).hexdigest()
 def _hold(code, what=""): raise Refusal(what or code, code="SIM_DAILY_" + code)
 class Stream:
     """one DIRECT native stream: bars = ((close_utc, close, available_utc), ...); `calendar` = the independently supplied expected close times (UTC ints) of the session calendar (a holiday has none, a short session fewer); `raw_ref` the source parent ref."""
@@ -163,7 +177,7 @@ class ConsumerLedger:
         out = {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "verifier": self._vid, "verifier_fp": _fp(self._rv), "values": tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in self.pkg["features"])), "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
         out["seal"] = _h("SEAL", out["package_digest"], out["values"], out["log_digest"], out["verifier"], out["verifier_fp"], out["cutoff"], out["downstream_ref"], out["strict"]); return out      # R112: ONE seal over the package, values, log AND the verifier id: an edited export (verifier set to None, a value or the log changed) no longer matches its own seal
     @classmethod
-    def replay(cls, pkg, log, *, strict=False, receipt_verify=None, verifier_id=None):
+    def replay(cls, pkg, log, *, strict=False, receipt_verify=None, verifier_id=None, verifier_authority=None):
         if strict:
             b = log
             if type(b) is not dict or b.get("format") != "CONSUMER_LEDGER_BOUND_V1" or b.get("strict") is not True: _hold("CONSUMER_REPLAY_UNBOUND_HELD")      # a bare / non-strict log is never replayed as strict evidence
@@ -173,6 +187,10 @@ class ConsumerLedger:
             if b.get("seal") != _h("SEAL", b.get("package_digest"), b.get("values"), b.get("log_digest"), b.get("verifier"), b.get("verifier_fp"), b.get("cutoff"), b.get("downstream_ref"), b.get("strict")): _hold("CONSUMER_REPLAY_SEAL_DIFFERS_HELD")      # R112
             if b.get("verifier") != verifier_id: _hold("CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD")
             if b.get("verifier_fp") != _fp(receipt_verify): _hold("CONSUMER_REPLAY_VERIFIER_CODE_DIFFERS_HELD")      # R112: the verifier CALLABLE replayed must have the code identity recorded at export (a substitute accepting function labelled V1 is held). LIMIT (OPEN): closure values are not part of the fingerprint; an independent authority record for the verifier is still needed
+            if verifier_authority is not None:      # R114 (14): an INDEPENDENT approval of the verifier version/policy, never code alone; changed, missing or revoked approval is held
+                if not callable(verifier_authority): _hold("CONSUMER_REPLAY_VERIFIER_AUTHORITY_MALFORMED_HELD")
+                a = verifier_authority(verifier_id)
+                if type(a) is not dict or a.get("status") != "APPROVED" or a.get("verifier") != verifier_id or a.get("fp") != b.get("verifier_fp"): _hold("CONSUMER_REPLAY_VERIFIER_NOT_APPROVED_HELD", str((a or {}).get("status") if type(a) is dict else None))
             if b.get("values") != tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in probe.pkg["features"])): _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
             log = b["log"]
         l = cls(pkg, strict=strict, receipt_verify=receipt_verify, verifier_id=verifier_id)
