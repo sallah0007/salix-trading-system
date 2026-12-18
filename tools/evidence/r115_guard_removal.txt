@@ -41,7 +41,7 @@ R115 declared: durable parents structurally validated at preflight	TARGET_NOT_FO
 R115 authority: reuse under another authority is reviewed	ASSERTION_BROKEN		restored=True
 R115 authority: use-time association must carry the order authority	ASSERTION_BROKEN		restored=True
 R115 ledger: delivery verifier requires strict	ASSERTION_BROKEN		restored=True
-R115 ledger: replay may not add or substitute a delivery verifier	ASSERTION_BROKEN		restored=True
+R115 ledger: replay may not add or substitute a delivery verifier	TARGET_NOT_FOUND	
 R115 ledger: dispatch id canonical	ASSERTION_BROKEN		restored=True
 R115 ledger: dispatch id unique	ASSERTION_BROKEN		restored=True
 R115 ledger: grant canonical string	ASSERTION_BROKEN		restored=True
@@ -80,9 +80,9 @@ R116 item 12: replayed entry carries the delivery digest	ASSERTION_BROKEN		resto
 R116 item 12: replay entry shape	ASSERTION_BROKEN		restored=True
 R116 item 12: digest present exactly when a delivery verifier proved it	ASSERTION_BROKEN		restored=True
 R116 item 12: approval at the original use (construction)	ASSERTION_BROKEN		restored=True
-R116 item 12: verifier code fixed at construction	ASSERTION_BROKEN		restored=True
+R116 item 12: verifier code fixed at construction	TARGET_NOT_FOUND	
 R116 item 12: approval re-checked before each verification	ASSERTION_BROKEN		restored=True
-R116 item 12: export equals the live state	ASSERTION_BROKEN		restored=True
+R116 item 12: export equals the live state	TARGET_NOT_FOUND	
 R116 item 12: claimed vs verified counted separately	ASSERTION_BROKEN		restored=True
 R116 item 10: typed attribute expectation	ASSERTION_BROKEN		restored=True
 R116 item 10: typed bindings expectation	ASSERTION_BROKEN		restored=True
@@ -91,3 +91,15 @@ R116 item 13: due schedule mandatory on the six	ASSERTION_BROKEN		restored=True
 R116 item 13: coverage window mandatory on the six	ASSERTION_BROKEN		restored=True
 R116 item 13: the default three accepts only its three	ASSERTION_BROKEN		restored=True
 R116 item 13: unknown profile held	ASSERTION_BROKEN		restored=True
+R117 item 4: the guard registry is trusted, not the attribute	ASSERTION_BROKEN		restored=True
+R117 item 4: calls over one pipeline are serialised	ASSERTION_BROKEN		restored=True
+R117 item 8: mapping key SET, not key order	ASSERTION_BROKEN		restored=True
+R117 item 9: export audits the log against the live state	ASSERTION_BROKEN		restored=True
+R117 item 9: replay audits the rebuilt log	STILL_PASSES		restored=True
+R117 item 7: cold final check at preflight	ASSERTION_BROKEN		restored=True
+R117 item 7: delivered value compared with the stored final	ASSERTION_BROKEN		restored=True
+R117 item 7: outcome-bind pair compared with the stored final	ASSERTION_BROKEN		restored=True
+R117 item 7: sub-request map compared with the stored final	STILL_PASSES		restored=True
+R117 item 7 (re-anchor of 39): structural validation at preflight on the population test	ASSERTION_BROKEN		restored=True
+R117 item 7 (re-anchor of 2/3): the recorded-plan declaration check on the population test	ASSERTION_BROKEN		restored=True
+R117 item 6: the durable witness is the one the child opens	ASSERTION_BROKEN		restored=True
