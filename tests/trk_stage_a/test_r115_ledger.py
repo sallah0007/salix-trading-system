@@ -81,7 +81,7 @@ class Binding(Base):
     def test_6_the_delivery_verifier_sees_the_whole_delivery_and_a_changed_grant_or_a_space_is_held(self):
         s = six(); p = D.build(s, FEATS, cutoff_of(s), demand={"FW": ["H1_LAST"]}); BINDS.clear(); seen = BINDS; dv = rec_dv
         L = ledger(p, ["H1_LAST", "MN1_MEAN12"], dv=dv, extra={"MN1_MEAN12": "AUTH-1"}); b = L.export_bound(); bd = seen[0]
-        self.assertEqual(bd["authorised_extra"], (("MN1_MEAN12", "AUTH-1"),)); self.assertEqual((bd["side"], bd["dispatch_id"], bd["schedule"], bd["cutoff"], bd["effective_version"]), ("FW", "D1", "15m", p["cutoff"], "v1")); self.assertEqual((bd["delivery_verifier"], bd["delivery_verifier_version"]), ("DV", "dv-1"))
+        self.assertEqual(bd.get("authorised_extra"), (("MN1_MEAN12", "AUTH-1"),)); self.assertEqual((bd["side"], bd["dispatch_id"], bd["schedule"], bd["cutoff"], bd["effective_version"]), ("FW", "D1", "15m", p["cutoff"], "v1")); self.assertEqual((bd["delivery_verifier"], bd["delivery_verifier_version"]), ("DV", "dv-1"))
         rows = {x[0]: x for x in bd["values"]}; self.assertEqual(sorted(rows), ["H1_LAST", "MN1_MEAN12"]); f = {x["variable_definition_id"]: x for x in p["features"]}
         for i, r in rows.items(): self.assertEqual((r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[10]), (f[i]["value_id"], f[i]["parents_digest"], f[i]["version"], f[i]["units"], f[i]["input_interval"], f[i]["output_interval"], f[i]["lookback"], f[i]["formula"], f[i]["cutoff"]))
         self.assertEqual(rows["H1_LAST"][9], repr(f["H1_LAST"]["value"]), "the value (the price) is in the binding"); self.assertTrue(bd["snapshots"] and bd["package_digest"] == L.package_digest())
