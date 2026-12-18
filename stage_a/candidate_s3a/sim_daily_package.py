@@ -216,7 +216,7 @@ class ConsumerLedger:
     def export_bound(self):
         """R110: the log BOUND to the exact package (digest), its value ids, the strict flag and the verifier presence; `replay(strict=True)` accepts ONLY this form."""
         import copy; self._authorise_dv()
-        for e in self._log:      # R116: the log being sealed must be exactly what the live ledger state says (requests, ids, receipt refs, delivery digests)
+        for e in self._log:      # R116: the log being sealed must be exactly what the live ledger state says (request rows, ids, receipt refs, delivery digests)
             if e[0] == "request":
                 r = self._req.get(e[2])
                 if r is None or e[1] != r["side"] or tuple(e[3]) != tuple(r["ids"]) or e[6] != r["dispatch_id"]: _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", str(e[2]))
