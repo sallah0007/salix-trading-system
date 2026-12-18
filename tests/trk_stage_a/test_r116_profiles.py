@@ -4,6 +4,9 @@ from stage_a.candidate_s3a import sim_daily_package as D
 from .test_r107_daily_package import stream, code, STEP, T0
 from .test_r115_schedule import variants, N, LONG, due
 P = "SIM_DAILY_"
+def cr(f, *a, **k):
+    try: f(*a, **k); return None
+    except Exception as e: return getattr(e, "code", "CRASH:" + type(e).__name__)      # a crash is an ASSERTION failure here, never a pass
 SIX = "OPT_IN_SIX_V1"; THREE = "DEFAULT_THREE_V1"
 def due_of(n, count): return lambda cutoff: tuple(c for c in (T0 + STEP[n] * i for i in range(1, count + 1)) if c <= cutoff)
 def counts(n): return N if n in LONG else 12
@@ -47,14 +50,14 @@ class Six(unittest.TestCase):
         for bad in ("M20", "H12"): self.assertEqual(code(D.build, dict(sx, **{bad: stream("H1")}), F, cut(sx), profile=SIX, coverage_window=WIN6, due_schedule=DUE6), P + "INTERVAL_NOT_SUPPORTED_HELD", bad)
 class Three(unittest.TestCase):
     def test_6_the_default_three_builds_with_exactly_m15_h1_h4_and_nothing_else(self):
-        t = {n: stream(n) for n in ("M15", "H1", "H4")}; f = [D.Feature("H1_LAST", "1", "H1", 1, "last")]; p = D.build(t, f, cut(t), profile=THREE); self.assertEqual(p["profile"], THREE); self.assertEqual(sorted(p["snapshots"]), ["H1", "H4", "M15"])
-        self.assertEqual(code(D.build, dict(t, D1=stream("D1")), f, cut(t), profile=THREE), P + "INTERVAL_NOT_SUPPORTED_HELD", "a direct D1 stream is not part of the default three")
-        self.assertEqual(code(D.build, {"M15": t["M15"], "H1": t["H1"]}, f, cut(t), profile=THREE), P + "STREAM_MISSING_PACKAGE_HELD")
-        self.assertEqual(code(D.build, t, [D.Feature("D1_LAST", "1", "D1", 1, "last")], cut(t), profile=THREE), P + "INTERVAL_NOT_SUPPORTED_HELD", "no feature may read an interval outside the profile")
+        t = {n: stream(n) for n in ("M15", "H1", "H4")}; f = [D.Feature("H1_LAST", "1", "H1", 1, "last")]; self.assertIsNone(cr(D.build, t, f, cut(t), profile=THREE)); p = D.build(t, f, cut(t), profile=THREE); self.assertEqual(p["profile"], THREE); self.assertEqual(sorted(p["snapshots"]), ["H1", "H4", "M15"])
+        self.assertEqual(cr(D.build, dict(t, D1=stream("D1")), f, cut(t), profile=THREE), P + "INTERVAL_NOT_SUPPORTED_HELD", "a direct D1 stream is not part of the default three")
+        self.assertEqual(cr(D.build, {"M15": t["M15"], "H1": t["H1"]}, f, cut(t), profile=THREE), P + "STREAM_MISSING_PACKAGE_HELD")
+        self.assertEqual(cr(D.build, t, [D.Feature("D1_LAST", "1", "D1", 1, "last")], cut(t), profile=THREE), P + "INTERVAL_NOT_SUPPORTED_HELD", "no feature may read an interval outside the profile")
     def test_7_the_two_profiles_never_share_a_package_identity_and_an_unknown_profile_is_held(self):
         t = {n: stream(n) for n in ("M15", "H1", "H4")}; f = [D.Feature("H1_LAST", "1", "H1", 1, "last")]; sx = six_streams(); a = build6(sx); b = D.build(sx, F, cut(sx), coverage_window=WIN6, due_schedule=DUE6); self.assertNotEqual(a["digest"], b["digest"], "a profile-labelled package is a different identity from the legacy unlabelled one"); self.assertNotIn("profile", b)
         for bad in ("M20", "DEFAULT_THREE", "", int):
-            self.assertEqual(code(D.build, t, f, cut(t), profile=bad), P + "PROFILE_UNKNOWN_HELD", str(bad))
+            self.assertEqual(cr(D.build, t, f, cut(t), profile=bad), P + "PROFILE_UNKNOWN_HELD", str(bad))
 class Deliveries(unittest.TestCase):
     def test_8_fw_h1_last_and_ml_h1_last_plus_mn1_mean12_are_two_deliveries_on_the_15m_schedule(self):
         sx = six_streams(); p = build6(sx, demand={"FW": ["H1_LAST"], "ML": ["H1_LAST", "MN1_MEAN12"]})

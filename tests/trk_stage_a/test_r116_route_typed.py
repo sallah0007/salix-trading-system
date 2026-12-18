@@ -37,6 +37,12 @@ class Typed(unittest.TestCase):
             if k == "ML": x["absence_applied"] = ()
             return x
         c, _ = run(m2, strict=True); self.assertIsNone(c, "the same typed value in the strict edge completes")
+    def test_3b_a_loosely_equal_non_encoded_attribute_expectation_is_held(self):
+        for kind, val in (("FW", 60.0), ("FW", True), ("ML", 60.0)):
+            def m(x, k, kind=kind, val=val):
+                if k == kind: x["fence"] = val      # the delivered Binding's `fence` is the int 60 (non-strict edge: any attribute may be expected)
+                return x
+            c, r = run(m); self.assertEqual(c, HELD + ("fence" if kind == "FW" else "fence"), (kind, val)); self.assertNotEqual(r.ledger.get(S.KEY)["state"], "DECIDED", (kind, val))
     def test_4_the_encoded_expectation_is_compared_recursively_with_no_loose_numeric_equality_left(self):
         from stage_a.candidate_s3a import sim_route as R
         for a, b in ((1, True), (0, False), (21, 21.0), ([1], (1,)), ({"a": 1}, {"a": True}), ({"f": {"x": (1, 2)}}, {"f": {"x": (1, 2.0)}})): self.assertFalse(R._typed_same(a, b), (a, b)); self.assertFalse(R._typed_same(b, a), (b, a))
