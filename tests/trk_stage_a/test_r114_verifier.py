@@ -20,15 +20,8 @@ class Fingerprint(unittest.TestCase):
         box = Box(); bad = lambda *a: box
         self.assertEqual(code(D._fp, bad), P + "VERIFIER_NOT_FINGERPRINTABLE_HELD")
     def test_3_the_identity_is_the_same_in_fresh_interpreters_on_every_available_python(self):
-        src = "import sys;sys.path.insert(0,%r);from tests.trk_stage_a.test_r114_verifier import mkn;from stage_a.candidate_s3a import sim_daily_package as D;print(D._fp(mkn('RC-')))" % ROOT
-        env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}; env["PYTHONPATH"] = ROOT; per = {}
-        for py in [x for x in ("python3.12", "python3.13") if shutil.which(x)] + [sys.executable]:      # an interpreter that is not installed (a hosted runner has only one) is simply not part of the comparison; the current interpreter always is
-            runs = [subprocess.run([py, "-B", "-c", src], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120) for _ in (1, 2)]
-            if all(r.returncode == 0 for r in runs): per[py] = {r.stdout.strip() for r in runs}
-        self.assertTrue(per, "at least one interpreter ran")
-        for py, vals in per.items(): self.assertEqual((len(vals), len(next(iter(vals)))), (1, 64), (py, vals))      # two FRESH processes of the SAME interpreter agree (the old fingerprint embedded a nested code object address and differed)
-        versions = {py: next(iter(v)) for py, v in per.items() if py != sys.executable}
-        if len(versions) == 2: self.assertNotEqual(versions["python3.12"], versions["python3.13"], "KNOWN LIMIT: bytecode differs across interpreter versions, so a code fingerprint is version-bound; cross-version replay needs the independent approval policy, never the code alone")
+        from . import r115_interp as I      # R115 (item 6): EVERY launched child is judged (exit code, version, digest, same-version stability, cross-version control); an interpreter that is present and fails is a FAILURE, never silently dropped
+        runs = I.collect(); self.assertEqual(I.judge(runs), [], runs); self.assertGreaterEqual(len(runs), 2)
 class Authority(unittest.TestCase):
     def setup(self):
         rv = mk("RC-"); p = pk(); L, _ = full(p, rv); return rv, p, L.export_bound()
