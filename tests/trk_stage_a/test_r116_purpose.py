@@ -17,12 +17,12 @@ class EveryBoundField(unittest.TestCase):
             self.assertEqual(p.request_record, orig, f); self.assertIsNone(hold, f); self.assertEqual(rig.claims.order_provenance(oid), [], f)
             c = rig.claims.claim("CLAIM:" + p.request_id); self.assertEqual(c["state"], "CONSUMED") if o.accepted_ok else self.assertIsNone(c, f)
     def test_2_negative_control_without_the_guard_the_same_mutation_reaches_the_live_package(self):
+        # R117 dated edit: the marker attribute is no longer trusted (it used to switch the guard off); the unguarded control is the pipeline called DIRECTLY (no StrictReturn)
         reached = []
         for f in self._fields():
             def cb(pkg, adm, f=f): pkg.request_record[f] = "MUTATED-%s" % f if type(pkg.request_record[f]) is str else 987654; return None
-            cb._strict_return_guard = True      # marks the callback as already guarded: StrictReturn installs no copy
             rig, oid, r, s = strict_world(); rig.pipe._duty_source = cb; p = pk(oid, r); orig = copy.deepcopy(p.request_record)
-            try: s.run(p)
+            try: rig.pipe.run(p)
             except Refusal: pass
             if p.request_record != orig: reached.append(f)
         self.assertIn("PURPOSE_STATEMENT", reached, "the control can fail: unguarded, the purpose mutation reaches the package"); self.assertGreaterEqual(len(reached), 5, reached)

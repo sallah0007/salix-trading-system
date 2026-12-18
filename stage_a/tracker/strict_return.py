@@ -2,12 +2,20 @@
 PRE-EFFECT (before `pipeline.run`, so nothing downstream happens on a refusal): the package names exact request/attempt/order strings; the pipeline is on the strict pin policy (`SIM_STRICT_PINS_V1`); the order is ACTIVE now (anchored, unrevoked, unexpired) with its association view; the request's claim row is absent (fresh) or BOUND to THIS order and request or CONSUMED by exactly this request's own acceptance. A RELEASED / ABANDONED / foreign / other-order claim, or a CONSUMED claim whose acceptance belongs to another attempt, is refused: a historical retry is no grant.
 POST-RESULT (before the status is returned): the outcome is a real `Outcome` of the exact type; an accepted outcome must carry a CANONICAL_ACCEPTED record whose body names THIS attempt and the feature key, a claim that is now CONSUMED for that same feature with the very witness the acceptance cites, and an order that is STILL active at return (a revocation between the run and the return makes the status a hold, never a success); a non-accepted outcome must not have consumed the claim. Any divergence raises a typed `Refusal`; the durable effects the pipeline already wrote are NOT undone here (named limit: the boundary refuses the RETURN, it is not a transaction around the pipeline).
 Limits (named): no appointed requester identity or order authority exists; the check reads the claims journal this process can see; an internal edit of `pipeline.py` would be needed for an atomic pre-claim check (isolated proposal in the R107 closeout)."""
-import copy
+import copy, threading, weakref
 from ..errors import Refusal
 from ..storage.byte_primitives import canonical_bytes, domain_hash
 from .pipeline import Outcome
 STRICT = "SIM_STRICT_PINS_V1"
 def _s(x): return type(x) is str and bool(x)
+_OWN = weakref.WeakSet()      # R117 (item 4): the guards THIS module created; a `_strict_return_guard` ATTRIBUTE on a caller's callback is never trusted (it used to switch the copy guard off: 30/30 mutations reached the live package and the claim was consumed before the late hold)
+_LOCKS = weakref.WeakKeyDictionary(); _LOCKS_GUARD = threading.Lock()
+def _lock_of(pipeline):
+    """R117: the duty-callback swap is shared state of the pipeline; calls over one pipeline are serialised so overlapping runs never restore or observe each other's temporary callback"""
+    with _LOCKS_GUARD:
+        lk = _LOCKS.get(pipeline)
+        if lk is None: lk = _LOCKS[pipeline] = threading.RLock()
+        return lk
 class StrictReturn:
     def __init__(self, pipeline, claims, *, pin_policy=STRICT):
         if not (hasattr(pipeline, "run") and hasattr(claims, "claim") and hasattr(claims, "verified_order") and hasattr(claims, "consumed_record")): raise Refusal("ports", code="SIM_STRICT_RETURN_PORTS_INCOMPLETE_HELD")
@@ -54,10 +62,12 @@ class StrictReturn:
             before = self._digest(pkg); ev = orig(copy.deepcopy(pkg), copy.deepcopy(adm))
             if self._digest(pkg) != before: raise Refusal("package", code="SIM_STRICT_RETURN_PACKAGE_CHANGED_BY_CALLBACK_HELD")
             return ev
-        guarded._strict_return_guard = orig; return guarded
+        guarded._strict_return_guard = orig; _OWN.add(guarded); return guarded
     def run(self, pkg):
+        with _lock_of(self._p): return self._run(pkg)
+    def _run(self, pkg):
         pre = self._pre(pkg); orig = getattr(self._p, "_duty_source", None); installed = None
-        if orig is not None and not hasattr(orig, "_strict_return_guard"): installed = self._guard_duty(orig); self._p._duty_source = installed
+        if orig is not None and orig not in _OWN: installed = self._guard_duty(orig); self._p._duty_source = installed
         try:
             snap = self._digest(pkg); out = self._p.run(pkg)
             if getattr(self._p, "_duty_source", None) is not (installed if installed is not None else orig): self._hold("DUTY_CALLBACK_REPLACED_DURING_RUN_HELD")
