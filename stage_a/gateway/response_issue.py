@@ -459,7 +459,7 @@ class ResponseIssuer:
         if got is None or got[0] != data: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_NOT_THE_ISSUED_ONE")            # unknown outcome / foreign winner: read back and compare
     def recover(self, request_id):
         with self._guard(): return self._recover(request_id)
-    def _recover(self, request_id):
+    def _recover(self, request_id, effects=True, partial=False):
         """Rebuild one issued record from the durable store WITHOUT any retained in-process object: manifest re-registered, package re-checked, every pinned outcome re-read from THIS route's Gateway and compared to the recorded delivered hash / omission reason / formula identity."""
         if self._dur is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
         got = self._dur.get("issue/package/" + request_id)
@@ -471,16 +471,19 @@ class ResponseIssuer:
             m = _manifest_dec(rec["manifest"]); pkg = CR.ResponsePackage(**{k: _t(v) for k, v in rec["package"].items()})
             subs = _record_map(rec["sub_ids"])
             dhs = _record_map(rec["delivered"])
+            if self.bind_outcomes: self._bind_population(rec, subs, request_id)
             if set(dhs) != {f[:2] for f in pkg.features}:
                 raise ValueError("delivery population")
         except Refusal: raise
         except Exception: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
         self._need_full(m, request_id); m.validate(label_access_classes=self._la, missingness_behaviors=self._mb, require_full=self._full(m), raw_semantic_kinds=self._fs.raw_semantic_kinds if self._full(m) else None)
         self._check_ownership(request_id, subs.values(), recovering=True)      # R60: a recovered record whose ids are ALSO owned by another parent (a pre-existing conflict in the durable history) is refused before any registry/issued effect
-        pins = {}
+        pins = {}; unresolved = False
         for k, sub in subs.items():
             o = self._outcome(sub, m.consumer)
-            if o is None: raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_NOT_RESOLVED")
+            if o is None:
+                if partial: unresolved = True; continue      # R116: a pre-effect validation compares every outcome that CAN already be read; the rest is compared when it is re-admitted
+                raise Refusal(repr(k), code="RESPONSE_ISSUE_OUTCOME_NOT_RESOLVED")
             if isinstance(o, G.Binding):
                 if _hex(o.delivered_feature_hash) != dhs.get(k): raise Refusal(repr(k), code="CONSUMER_RESPONSE_DELIVERED_HASH_CHANGED")
                 if self._formula(o.entry) != next((e[2] for e in pkg.features if e[:2] == k), None): raise Refusal(repr(k), code="CONSUMER_RESPONSE_FORMULA_IDENTITY_CHANGED")
@@ -493,14 +496,26 @@ class ResponseIssuer:
                 if self._h({"k": _canon(k), "o": _canon(o)}) not in [x[1] for x in ob if x[0] == repr(k)]: raise Refusal(repr(k), code="CONSUMER_RESPONSE_OUTCOME_IDENTITY_CHANGED_SINCE_ISSUE")
             pins[k] = o
         if set(subs) != {e[:2] for e in m.features}: raise Refusal(request_id, code="DURABLE_ISSUE_RECORD_CORRUPT")
+        if partial and unresolved: return pkg
         self._check_purpose(m, pins); mv = self._check_recorded(m, pins, rec.get("mixed_view"))      # G4: a recovered MIXED package keeps its recorded declaration; one issued without it is not readable as authorized
         _ed = self._recovered_disclosure(rec, pins)      # STAGED with the other validations: a missing/malformed recorded disclosure is refused BEFORE the manifest is registered or anything is issued (Manager 8 Dec)
         sel = selected_policy(list(pins.values()), pkg.resolver_policy)      # the recovered outcomes must still carry exactly the policy the package named (mixed / disagreeing / conflicting refuse)
         stat = self._classify(rec.get("governed_resolver_policy"), sel)
         CR.check_response(m, pkg, **self._kw(m, sel if stat == GOVERNED_EXACT else None))      # STAGE and validate everything BEFORE any registry/issued effect: a rejected record must leave both untouched
+        if not effects: return pkg
         self._r._register_roles(request_id, m, subs.values())
         if _ed is not None: self._era_disc[request_id] = _copy.deepcopy(_ed)
         self._mixed[request_id] = mv; self._issued[request_id] = (pkg, m, pins, subs, dhs); self._pstat[request_id] = stat; return pkg
+    @staticmethod
+    def _bind_population(rec, subs, request_id):
+        """R116 (item 9): the recorded outcome-bind is EXACTLY one well-formed [repr(key), 64-hex] pair per sub-request key: no foreign key, no duplicate, no missing key (the former check only asked whether a matching hash was somewhere among the entries of that key)"""
+        ob = rec.get("outcome_bind")
+        if ob is None: return
+        ok = type(ob) is list and all(type(x) is list and len(x) == 2 and type(x[0]) is str and type(x[1]) is str and len(x[1]) == 64 and all(c in "0123456789abcdef" for c in x[1]) for x in ob)
+        if not ok or sorted(x[0] for x in ob) != sorted(repr(k) for k in subs): raise Refusal(request_id, code="CONSUMER_RESPONSE_OUTCOME_BIND_POPULATION_DIFFERS_HELD")
+    def validate_stored(self, request_id):
+        """R116 (item 9): the FULL recovery validation of a durable issued parent (record self-check, delivered / formula / outcome identity re-read from THIS route's Gateway, exact outcome-bind population, policy, check_response) with ZERO effects: nothing is registered, issued or written. Returns the package."""
+        with self._guard(): return self._recover(request_id, effects=False, partial=True)
     def retrieve_committed(self, request_id):
         """TECHNICAL cold retrieval of the ORIGINAL committed package from the durable record, with ZERO re-evaluations: no full-source port, no watermark/currentness lookup, no Gateway outcome read, no registry write and no store write (the bytes are untouched). Kept checks: the record's own self-check (supplied hasher), request id == key, the record decodes to this issuer's manifest/package types, the package's own hash, package<->manifest identity (policy, instrument, timeframes, feature population) and sub-request population, an already-registered manifest for this id equals the record's, and a current-format marker names the policy the package names. The result is a `CommittedRetrieval` (verified=False), never a package a consumer will accept: FW/ML use and historical checks still go through `recover`/`readback` and stay HELD while their evidence is missing or changed."""
         if self._dur is None: raise Refusal(request_id, code="CONSUMER_RESPONSE_NOT_ISSUED")
@@ -512,6 +527,7 @@ class ResponseIssuer:
             if check != self._h(rec) or rec["request_id"] != request_id: raise ValueError
             m = _manifest_dec(rec["manifest"]); pkg = CR.ResponsePackage(**{k: _t(v) for k, v in rec["package"].items()})
             subs = _record_map(rec["sub_ids"])
+            self._bind_population(rec, subs, request_id)
             if set(_record_map(rec["delivered"])) != {f[:2] for f in pkg.features}:
                 raise ValueError("delivery population")
             keys = {tuple(e[:2]) for e in m.features}

@@ -25,6 +25,13 @@ class Source(unittest.TestCase):
         self.assertEqual(cr(mk, ATM.MemBackend(), w), "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD", "the state is gone but the witness remembers: a LOSS, never a creation")
         self.assertEqual(cr(mk, b, InMemoryObjectStore()), "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD", "the witness is gone but the state remains")
         self.assertEqual(cr(mk, b, InMemoryObjectStore(), recover=True), "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+    def test_1b_creation_after_a_lost_state_is_held_even_before_any_mint_and_a_replaced_witness_binding_is_held(self):
+        b, w = ATM.MemBackend(), InMemoryObjectStore(); mk(b, w); del b._d[ATM.DurableAttemptTime.KEY]      # created, NOTHING minted yet, then the state is lost
+        self.assertEqual(cr(mk, b, w), "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD", "no minted witness exists to mask it: the creation marker alone proves a loss"); self.assertIsNone(b._d.get(ATM.DurableAttemptTime.KEY), "a held creation writes nothing")
+        b, w = ATM.MemBackend(), InMemoryObjectStore(); t = mk(b, w); t.mint(); w2 = InMemoryObjectStore(); w2.put_if_absent(ATM.DurableAttemptTime.CREATED, json.dumps({"name": "SIM_ATTEMPT_TIME_V2", "domain": "SIM_FENCE_TIME_DOMAIN", "start": 20, "fence": 61}, sort_keys=True).encode())
+        for k in w._d:
+            if "/minted/" in k: w2.put_if_absent(k, b"1")
+        self.assertEqual(cr(mk, b, w2, recover=True), "ATTEMPT_TIME_SOURCE_BINDING_DIFFERS_HELD", "the state is intact; only the witness marker names another binding")
     def test_2_a_damaged_state_is_a_named_hold_in_every_form(self):
         for name, dmg, want in (("deleted", None, "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD"), ("emptied", {}, "ATTEMPT_TIME_SOURCE_MALFORMED_HELD"), ("old-format key", "OLD", "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD"),
                                 ("reset to start", "RESET", "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD"), ("true", "TRUE", "ATTEMPT_TIME_SOURCE_MALFORMED_HELD"), ("string", "STR", "ATTEMPT_TIME_SOURCE_MALFORMED_HELD"),

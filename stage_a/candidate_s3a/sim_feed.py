@@ -599,7 +599,7 @@ class Feed:
         self._require_recovery(); self._check_source_contract(); self._require_time_source(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
         w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0)
         if plan is None: raise Refusal(self.op, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
-        if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored", None) is not None: self._gate_port.__self__.preflight_stored()      # R114 (item 9): every settlement prerequisite is checked BEFORE the first sibling effect (use / row / issue / receipt)
+        if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored", None) is not None: self._gate_port.__self__.preflight_stored(plan_recorded=True)      # R114 (item 9): every settlement prerequisite is checked BEFORE the first sibling effect (use / row / issue / receipt)
         pre = self.read()
         if pre["status"] in ("CORRUPT", "INCONSISTENT"): raise Refusal(self.op, code="SIM_FEED_STORES_INCONSISTENT_HELD:" + ",".join(pre["problems"])[:200])      # R88: checked BEFORE the first effect
         op = r.ledger.op_get(self.op)

@@ -32,8 +32,19 @@ class SettledParent:
         self._chk(); g = self._g()
         if g is None: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_GATEWAY_NOT_AVAILABLE_HELD")
         self._check_declared(g); self._record_declared(g)
-    def _check_declared(self, g):
+    def _check_membership_map(self, g, sd):
+        """R116 (item 9): the stored parent's sub-request mapping (key -> sub id) must be EXACTLY the declared one, in the declared order of keys, read from the record with zero effects (a swap of two sub ids keeps the set but changes who is who)"""
+        from ..gateway import response_issue as RI
+        got = getattr(self._iss(g), "_dur").get("issue/package/" + sd["parent"])
+        if got is None: return
+        rec = RI._dec(got[0], sd["parent"]); recmap = {tuple(e[:-1]): e[-1] for e in rec.get("sub_ids", ())}
+        if recmap != {tuple(k): sub for k, sub in zip(sd["keys"], sd["subs"])} or len(rec.get("sub_ids", ())) != len(sd["subs"]): raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD")
+        reg = getattr(getattr(self._iss(g), "_r", None), "_parent", {})
+        for key, sub in recmap.items():
+            if sub in reg and reg[sub] != sd["parent"]: raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD")
+    def _check_declared(self, g, plan_recorded=False):
         dur = getattr(self._iss(g), "_dur", None); got = None if dur is None else dur.get(self.DECLARED)
+        if dur is not None and got is None and plan_recorded: raise Refusal("declared", code="SIM_SETTLED_PARENT_DECLARED_RECORD_MISSING_AFTER_EFFECTS_HELD")      # R116 (item 9): a resume has a RECORDED PLAN, which is created after the declaration, so an ABSENT declaration is a LOSS, never a first run: it is never recreated under the current registry
         if got is not None and got[0] != self._declared(g): raise Refusal("declared", code="SIM_SETTLED_PARENT_REGISTERED_REQUEST_DIFFERS_FROM_THE_RECORDED_ONE_HELD")
     def _bound(self, g, side):
         """R113 (1): the declared request membership and context are checked against the INDEPENDENT registry the issuer holds (the issued parent's manifest and its bound sub-calls), not against the declaration alone"""
@@ -104,12 +115,15 @@ class SettledParent:
         if out is None: raise Refusal(side, code="SIM_SETTLED_PARENT_NO_STORED_PRINCIPAL_FINAL_HELD")
         j.readback(sd["subs"][2], side, pkg, dict(sd["context"]), g.outcome(sd["subs"][2], side) or out)
         self.issued[side] = pkg.package_hash; self.log.append(("RECOVERED", side))
-    def preflight_stored(self):
+    def preflight_stored(self, plan_recorded=False):
         """R114 (item 9): called by Feed.resume BEFORE any sibling effect. Every side whose principal final is ALREADY stored must have a DURABLE issued-parent record; otherwise the whole resume is held with the specific code and NO use, row, issue or receipt is written for ANY side. Only EXISTENCE is checked here: a cold-opened Gateway has not yet adopted its finals, so recovery and readback (which need the adopted outcomes) stay where they were, after adoption. Writes nothing."""
-        g = self._g(); self._chk(); dur = getattr(self._iss(g), "_dur", None); self._check_declared(g)      # R115 (item 2): the full recorded request of EVERY leg is compared with the registry BEFORE any effect
+        g = self._g(); self._chk(); dur = getattr(self._iss(g), "_dur", None)
+        for side, sd in self._own.items():      # the older, more specific hold stays first: a stored principal final with NO durable issued parent
+            if g.final_store.outcome_for(sd["principal"]) is not None and (dur is None or dur.get("issue/package/" + sd["parent"]) is None): raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")
+        self._check_declared(g, plan_recorded)      # R115 (item 2); R116: a resume has a RECORDED PLAN, which is created after the declaration, so a missing declaration is a loss: the full recorded request of EVERY leg is compared with the registry BEFORE any effect
         for side, sd in self._own.items():
             if dur is not None and dur.get("issue/package/" + sd["parent"]) is not None:      # R115: a durable issued parent is structurally validated (self-check, decode, population, manifest = the registered one) with ZERO writes before any sibling effect, so a corrupt record is held before the core changes
-                self._bound(g, side); self._iss(g).retrieve_committed(sd["parent"])
+                self._bound(g, side); self._check_membership_map(g, sd); self._iss(g).validate_stored(sd["parent"])      # R116: the FULL recovery validation, zero effects
             if g.final_store.outcome_for(sd["principal"]) is None: continue
             self._bound(g, side)
             if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")
