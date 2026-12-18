@@ -103,6 +103,16 @@ class Binding(Base):
         self.assertEqual(cr(replay, p, t, delivery_verify=make_dv(), delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(make_dv())), P + "CONSUMER_REPLAY_LOG_DIGEST_DIFFERS_HELD")
         t2 = reseal(b, lambda e: e[:6] + ("0" * 64,) if (e[0] == "evidence" and e[2] != "dispatched") else e); self.assertEqual(cr(replay, p, t2, delivery_verify=make_dv(), delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(make_dv())), P + "CONSUMER_REPLAY_DELIVERY_BINDING_DIFFERS_HELD")
 
+class Grants(Base):
+    def test_10_a_grant_is_a_canonical_string_at_the_request_and_is_part_of_the_delivery_identity(self):
+        s = six(); p = D.build(s, FEATS, cutoff_of(s), demand={"FW": ["H1_LAST"]})
+        for g in (" AUTH-1", "AUTH-1 ", "AUTH-1\n", "AU\tTH", "x" * 129, "", None, 7):
+            self.assertEqual(cr(ledger, p, ["H1_LAST", "MN1_MEAN12"], extra={"MN1_MEAN12": g}) if g else "skip", "skip" if not g else P + "CONSUMER_REQUEST_EXTRA_AUTHORITY_MALFORMED_HELD", repr(g))
+            if not g: self.assertTrue(cr(lambda: D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1").request("FW", "r", ["H1_LAST", "MN1_MEAN12"], effective_version="v1", schedule="15m", dispatch_id="D1", authorised_extra={"MN1_MEAN12": g})), repr(g))
+        a = ledger(p, ["H1_LAST", "MN1_MEAN12"], extra={"MN1_MEAN12": "AUTH-1"}); b = ledger(p, ["H1_LAST", "MN1_MEAN12"], extra={"MN1_MEAN12": "AUTH-2"})
+        self.assertNotEqual(a._delivery_id("r"), b._delivery_id("r"), "the exact grants are part of the delivery identity")
+        p2 = D.build(s, FEATS, cutoff_of(s), demand={"FW": ["H1_LAST", "MN1_MEAN12"]}); c = ledger(p2, ["H1_LAST"]); d = ledger(p2, ["H1_LAST", "MN1_MEAN12"])
+        self.assertNotEqual(c._delivery_id("r"), d._delivery_id("r"), "the requested ids alone (same demand, no grants) are part of the delivery identity")
 class Mutation(Base):
     def test_9_a_caller_list_or_dict_changed_after_use_cannot_move_the_verified_delivery(self):
         p = pk(); dv = make_dv(); ids = ["H1_LAST"]; ex = {"MN1_MEAN12": "AUTH-1"}; ids2 = ["H1_LAST", "MN1_MEAN12"]

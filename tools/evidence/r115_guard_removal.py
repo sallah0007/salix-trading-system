@@ -19,7 +19,7 @@ CASES = [
  ("verifier fp: closure values", SD, 'cells = tuple(_plain(x.cell_contents) for x in (fn.__closure__ or ()))', 'cells = ()', T("verifier"), 1),
  ("verifier fp: nested code by content (not address)", SD, '("code:" + _code_fp(x, depth + 1)) if hasattr(x, "co_code") else _plain(x)', 'repr(x)', T("verifier"), 1),
  ("verifier: independent approval", SD, 'if type(a) is not dict or a.get("status") != "APPROVED" or a.get("verifier") != verifier_id or a.get("fp") != b.get("verifier_fp"): _hold(', 'if False: _hold(', T("verifier"), 1),
- ("delivery: requested ids in the identity", SD, 'r["dispatch_id"], tuple(r["ids"]))      # R114 (15)', 'r["dispatch_id"])      # R114 (15)', T("delivery"), 1),
+ ("delivery: requested ids in the identity", SD, 'r["dispatch_id"], tuple(r["ids"]), tuple(sorted(r["extra"].items())))      # R114 (15)', 'r["dispatch_id"], tuple(sorted(r["extra"].items())))      # R114 (15)', T5("ledger"), 1),
  ("delivery: bound receipt port is enforced", SD, 'if self._dv(request_id, kind, receipt_ref, dbind, ids) is not True: _hold(', 'if False: _hold(', T("delivery"), 1),
  ("delivery: V1 shown as unbound", SD, 'if dbind is not None: self._ver.add(key)\n        elif verified: self._ver1.add(key)', 'if verified: self._ver.add(key)', T("delivery"), 1),
  ("expectation: complete key set", SRT, 'if need - set(want): return "EXPECTATION_INCOMPLETE:"', 'if False: return "EXPECTATION_INCOMPLETE:"', T("expectation"), 1),
@@ -63,7 +63,7 @@ CASES = [
  ("R115 verifier: every exit code judged", INTERP, 'if r["rc"] != 0: bad.append(', 'if False: bad.append(', T5("verifier"), 1),
  ("R115 verifier: same-version stability judged", INTERP, 'if len(set(ds)) != 1: bad.append(', 'if False: bad.append(', T5("verifier"), 1),
  ("R115 verifier: cross-version control judged", INTERP, 'if len(by) >= 2 and len({ds[0] for ds in by.values()}) != len(by): bad.append(', 'if False: bad.append(', T5("verifier"), 1),
- ("R115 rows: broken pointer detected", ROWS, 'if miss_c or miss_t: disp = "BROKEN_POINTER"', 'if False: disp = "BROKEN_POINTER"', T5("rows"), 1),
+ ("R115 rows: broken pointer detected", ROWS, 'if miss_c or miss_t: disp = "BROKEN_POINTER"', 'if False: disp = "BROKEN_POINTER"', T5("rows") + "::Pure", 1),
 ]
 H.CASES = CASES
 if __name__ == "__main__": H.main(sys.argv[1] if len(sys.argv) > 1 else None)
