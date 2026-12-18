@@ -38,6 +38,8 @@ def _check_feature(f, seen):
     seen.add(f.fid)
 def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None):
     if type(cutoff) is not int or isinstance(cutoff, bool): _hold("CUTOFF_MALFORMED_HELD")
+    if isinstance(features, (str, bytes, dict)) or not hasattr(features, "__iter__"): _hold("FEATURES_MALFORMED_HELD")
+    features = tuple(features)      # R114 (12): ONE-SHOT iterators are materialised exactly once, BEFORE any validation consumes them (a drained iterator used to issue an empty package)
     if previous is not None and cutoff <= previous["cutoff"]: _hold("CUTOFF_NOT_AFTER_THE_PREVIOUS_HELD")      # stale or equal cutoff
     missing = [n for n in INTERVALS if n not in streams]
     extra = [n for n in streams if n not in INTERVALS]
@@ -54,7 +56,9 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
     if coverage_window is not None:      # R113 (2): the REQUIRED coverage window is validated per stream INDEPENDENTLY of any feature length (a missing fifth bar of twelve is never hidden behind a lookback-one LAST)
         if type(coverage_window) is not dict or set(coverage_window) - set(INTERVALS) or any(type(v) is not int or isinstance(v, bool) or not 1 <= v <= 10**4 for v in coverage_window.values()): _hold("COVERAGE_WINDOW_MALFORMED_HELD")
         for n, w in coverage_window.items():
-            s = streams[n]; cal = [c for c in s.calendar if c <= cutoff][-w:]; have = {b[0] for b in _eligible(n, s, cutoff)}
+            s = streams[n]; full = [c for c in s.calendar if c <= cutoff]
+            if any(b <= a for a, b in zip(full, full[1:])): _hold("COVERAGE_WINDOW_CALENDAR_NOT_STRICTLY_ORDERED_HELD", n)      # R114 (12): a duplicated or out-of-order due close can never count as two distinct bars
+            cal = full[-w:]; have = {b[0] for b in _eligible(n, s, cutoff)}
             if len(cal) < w: _hold("COVERAGE_WINDOW_CALENDAR_TOO_SHORT_HELD", n)
             if any(c not in have for c in cal): _hold("COVERAGE_WINDOW_INCOMPLETE_HELD", n)
     scope = {n: (coverage_window or {}).get(n, "FEATURE_LENGTH_ONLY") for n in INTERVALS}      # marks the NARROWER supported scope explicitly when no window was required
