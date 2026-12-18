@@ -3,6 +3,7 @@ LIMITS (named): the calendars (DST, short sessions, holidays are expressed as su
 import hashlib, json, math, struct
 from ..errors import Refusal
 INTERVALS = ("M15", "H1", "H4", "D1", "W1", "MN1")
+PROFILES = {"DEFAULT_THREE_V1": ("M15", "H1", "H4"), "OPT_IN_SIX_V1": INTERVALS}      # R116 (item 13)
 REFUSED_SOURCES = ("IC_DEFAULT", "OLD_EXPORT")
 VERSION = "SIM_DAILY_PACKAGE_V1"
 def _h(*a): return hashlib.sha256(json.dumps(a, sort_keys=True, default=repr).encode()).hexdigest()
@@ -57,17 +58,19 @@ def _check_feature(f, seen):
     if type(f.fid) is not str or not f.fid or type(f.version) is not str or not f.version or f.fid in seen: _hold("FEATURE_IDENTITY_MALFORMED_OR_DUPLICATE_HELD", str(f.fid))
     if type(f.n) is not int or not 1 <= f.n <= 10**4: _hold("LOOKBACK_INVALID_HELD", f.fid)
     seen.add(f.fid)
-def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None, due_schedule=None):
+def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None, due_schedule=None, profile=None):
+    if profile is not None and profile not in PROFILES: _hold("PROFILE_UNKNOWN_HELD", str(profile))      # R116 (item 13): the Owner's default is the ORIGINAL three native exports; the six-interval package is a SEPARATE, explicitly versioned opt-in profile; no profile = the legacy unlabelled six (named, not a pass)
+    ivs = INTERVALS if profile is None else PROFILES[profile]
     if type(cutoff) is not int or isinstance(cutoff, bool): _hold("CUTOFF_MALFORMED_HELD")
     if isinstance(features, (str, bytes, dict)) or not hasattr(features, "__iter__"): _hold("FEATURES_MALFORMED_HELD")
     features = tuple(features)      # R114 (12): ONE-SHOT iterators are materialised exactly once, BEFORE any validation consumes them (a drained iterator used to issue an empty package)
     if previous is not None and cutoff <= previous["cutoff"]: _hold("CUTOFF_NOT_AFTER_THE_PREVIOUS_HELD")      # stale or equal cutoff
-    missing = [n for n in INTERVALS if n not in streams]
-    extra = [n for n in streams if n not in INTERVALS]
+    missing = [n for n in ivs if n not in streams]
+    extra = [n for n in streams if n not in ivs]
     if extra: _hold("INTERVAL_NOT_SUPPORTED_HELD", ",".join(sorted(map(str, extra))))
     if missing: _hold("STREAM_MISSING_PACKAGE_HELD", ",".join(missing))
     snaps = {}
-    for n in INTERVALS:
+    for n in ivs:
         s = streams[n]; _check_stream(n, s); el = _eligible(n, s, cutoff)
         if not el: _hold("NO_ELIGIBLE_SNAPSHOT_PACKAGE_HELD", n)
         last = el[-1]; due = [c for c in s.calendar if c <= cutoff]
@@ -75,10 +78,13 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if max_lag is not None and cutoff - last[0] > max_lag.get(n, 10**18): _hold("STREAM_STALE_PACKAGE_HELD", n)
         snaps[n] = {"interval": n, "close_utc": last[0], "available_utc": last[2], "close": last[1], "raw_ref": s.raw_ref, "snapshot_id": _h(n, last[0], last[1], s.raw_ref)}      # id/time depend ONLY on the latest close: preserved when no new close is due
     if due_schedule is not None and coverage_window is None: _hold("DUE_SCHEDULE_WITHOUT_A_COVERAGE_WINDOW_HELD")
-    if due_schedule is not None and (type(due_schedule) is not dict or set(due_schedule) - set(INTERVALS) or any(not callable(v) for v in due_schedule.values())): _hold("DUE_SCHEDULE_MALFORMED_HELD")
+    if due_schedule is not None and (type(due_schedule) is not dict or set(due_schedule) - set(ivs) or any(not callable(v) for v in due_schedule.values())): _hold("DUE_SCHEDULE_MALFORMED_HELD")
+    if profile == "OPT_IN_SIX_V1":      # R116 (item 13): on the strict native six the independent due history is MANDATORY for every stream, never optional
+        if coverage_window is None or set(coverage_window) != set(ivs): _hold("PROFILE_COVERAGE_WINDOW_REQUIRED_HELD", profile)
+        if due_schedule is None or set(due_schedule) != set(ivs): _hold("PROFILE_DUE_SCHEDULE_REQUIRED_HELD", profile)
     cov = {}; basis = {}
     if coverage_window is not None:      # R113 (2): the REQUIRED coverage window is validated per stream INDEPENDENTLY of any feature length (a missing fifth bar of twelve is never hidden behind a lookback-one LAST)
-        if type(coverage_window) is not dict or set(coverage_window) - set(INTERVALS) or any(type(v) is not int or isinstance(v, bool) or not 1 <= v <= 10**4 for v in coverage_window.values()): _hold("COVERAGE_WINDOW_MALFORMED_HELD")
+        if type(coverage_window) is not dict or set(coverage_window) - set(ivs) or any(type(v) is not int or isinstance(v, bool) or not 1 <= v <= 10**4 for v in coverage_window.values()): _hold("COVERAGE_WINDOW_MALFORMED_HELD")
         for n, w in coverage_window.items():
             s = streams[n]; full = [c for c in s.calendar if c <= cutoff]
             if any(b <= a for a, b in zip(full, full[1:])): _hold("COVERAGE_WINDOW_CALENDAR_NOT_STRICTLY_ORDERED_HELD", n)      # R114 (12): a duplicated or out-of-order due close can never count as two distinct bars
@@ -94,7 +100,7 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
                 if tuple(full[-w:]) != want[-w:]: _hold("COVERAGE_WINDOW_DUE_SCHEDULE_DIFFERS_HELD", n)
                 basis[n] = "INDEPENDENT_DUE_SCHEDULE"
             cov[n] = _h("COV", n, w, tuple(full[-w:]), tuple(b for b in s.bars if b[0] in set(full[-w:])), s.raw_ref)      # R115: the window CONTENT (closes and bars) is part of the package identity
-    scope = {n: (coverage_window or {}).get(n, "FEATURE_LENGTH_ONLY") for n in INTERVALS}      # marks the NARROWER supported scope explicitly when no window was required
+    scope = {n: (coverage_window or {}).get(n, "FEATURE_LENGTH_ONLY") for n in ivs}      # marks the NARROWER supported scope explicitly when no window was required
     if definitions is not None:      # R113 (2): a feature id is bound to ONE approved definition (version, interval, lookback, formula); any other binding is an unapproved rebinding
         if type(definitions) is not dict: _hold("DEFINITIONS_MALFORMED_HELD")
         for f in features:
@@ -102,7 +108,7 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
     out = []; seen = set()
     for f in features:
         _check_feature(f, seen)
-        if f.interval not in INTERVALS: _hold("INTERVAL_NOT_SUPPORTED_HELD", f.interval)
+        if f.interval not in ivs: _hold("INTERVAL_NOT_SUPPORTED_HELD", f.interval)
         if f.formula not in FORMULAS: _hold("FORMULA_UNKNOWN_HELD", f.fid)
         s = streams[f.interval]; el = _eligible(f.interval, s, cutoff); cal = [c for c in s.calendar if c <= cutoff][-f.n:]; have = [b for b in el if b[0] in set(cal)]
         reason = None
@@ -136,8 +142,9 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if side not in ("FW", "ML") or dem.get(side) is None or any(i not in dem[side] for i in need): _hold("REQUIRED_NOT_IN_THE_DECLARED_DEMAND_HELD", side)
         if any(r["status"] != "ISSUED" for r in out if r["variable_definition_id"] in need): _hold("REQUIRED_VARIABLE_NOT_ISSUED_PACKAGE_HELD", side)
     pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "coverage_scope": scope, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": None, "eligible_for_request": eligible, "excluded": excl, "qualified": False}
+    if profile is not None: pkg["profile"] = profile
     if cov: pkg["coverage_digests"] = dict(cov); pkg["coverage_basis"] = dict(basis)      # R115: only a package built under a coverage window carries (and is identified by) the window content
-    pkg["digest"] = _h(pkg["version"], {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out] + ([("COVERAGE", tuple(sorted(cov.items())))] if cov else [])); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
+    pkg["digest"] = _h(*(((pkg["profile"],) if profile is not None else ()) + (pkg["version"],)), {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out] + ([("COVERAGE", tuple(sorted(cov.items())))] if cov else [])); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
     return pkg
 def _coverage_complete(s, cutoff):
     """independent coverage: every expected close up to the cutoff has a bar in the RAW stream at all (available or not yet): the raw source is complete although some closes are not yet eligible"""
