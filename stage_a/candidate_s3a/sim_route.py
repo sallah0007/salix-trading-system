@@ -20,6 +20,13 @@ def _h(x): return hashlib.sha256(x).hexdigest()
 def _k(d): return "%s|%s|%d|%d" % (d.selected.instrument, d.selected.timeframe, d.query_asof, d.fence)
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode("ascii")
 
+def _typed_same(a, b):
+    """R116 (item 10): TYPED recursive equality for an independent delivery expectation (`step_index=True` for 1 or `available_asof=22.0` for 22 used to pass because Python compares them equal)."""
+    if type(a) is not type(b): return False
+    if type(a) is dict: return set(a) == set(b) and all(_typed_same(a[k], b[k]) for k in a)
+    if type(a) in (list, tuple): return len(a) == len(b) and all(_typed_same(x, y) for x, y in zip(a, b))
+    if type(a) in (set, frozenset): return a == b and all(type(x) in (str, int) for x in a) and sorted(map(repr, a)) == sorted(map(repr, b))
+    return a == b
 class PinLedger:
     """persisted DECIDED-VIEW pins in a supplied simulation object store (put_if_absent / put_if_match / get / list_prefix): `pin/<sha(key)>` first-writer-wins {key, binding_hash, pin(text id of the sealed members), state PENDING|DECIDED}; `auth/<sha(key)>/<audit_id>` explicit, separate, auditable authorization of a NEW view {key, from, to, reason}. A pin survives a fresh service and a restore (it is a store record; include the store in the witnessed cut)."""
     def __init__(self, store): self._s = store
@@ -244,8 +251,8 @@ class SimStrictRoute:
             if type(want["bindings_encoded"]) is not tuple or not want["bindings_encoded"]: return "EXPECTATION_BINDINGS_MALFORMED"
         for f, v in want.items():
             if f == "bindings_encoded":
-                if tuple(DF.encode(b) for b in bs) != tuple(v): return "bindings"
-            elif getattr(o, f, _MISSING) != v: return f
+                if not _typed_same(tuple([DF.encode(b) for b in bs]), tuple(v)): return "bindings"      # R116 (item 10): typed, recursive: 1 is not True, 22 is not 22.0, a list is not a tuple, on BOTH sides
+            elif not _typed_same(getattr(o, f, _MISSING), v): return f
         return None
     @staticmethod
     def _bindings(k, o):
