@@ -22,7 +22,7 @@ class Order(Base):
         for side in ("FW", "ML"):
             p = pk(side); ds = set()
             for order in itertools.permutations(KEYS):
-                SEEN.clear(); L = build(p, side, order); ds.add(L.export_bound()["log_digest"]); self.assertEqual(L.account("r")["counts"]["INDEPENDENTLY_VERIFIED"], 3, (side, order))
+                SEEN.clear(); self.assertEqual(cr(build, p, side, order), None, (side, order, "a correct binding in ANY key order is accepted, never refused")); SEEN.clear(); L = build(p, side, order); ds.add(L.export_bound()["log_digest"]); self.assertEqual(L.account("r")["counts"]["INDEPENDENTLY_VERIFIED"], 3, (side, order))
             digs[side] = ds; self.assertEqual(len(ds), 1, "the stored binding is canonical: key order never reaches the export (" + side + ")")
     def test_2_a_wrong_side_or_a_float_cutoff_is_held_in_every_order_and_the_export_is_unchanged(self):
         n = 0

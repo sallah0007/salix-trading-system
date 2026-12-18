@@ -109,5 +109,20 @@ CASES += [
  ("R116 item 13: the default three accepts only its three", SD, 'ivs = INTERVALS if profile is None else PROFILES[profile]', 'ivs = INTERVALS', T13, 1),
  ("R116 item 13: unknown profile held", SD, 'if profile is not None and profile not in PROFILES: _hold(', 'if False: _hold(', T13, 1),
 ]
+CASES += [
+ # R117 (items 4, 7, 8, 9): guards added or re-anchored; every case names the test that must break
+ ("R117 item 4: the guard registry is trusted, not the attribute", "stage_a/tracker/strict_return.py", 'if orig is not None and orig not in _OWN:', 'if orig is not None and not hasattr(orig, "_strict_return_guard"):', "tests/trk_stage_a/test_r117_purpose.py", 1),
+ ("R117 item 4: calls over one pipeline are serialised", "stage_a/tracker/strict_return.py", 'with _lock_of(self._p): return self._run(pkg)', 'return self._run(pkg)', "tests/trk_stage_a/test_r117_purpose.py", 1),
+ ("R117 item 8: mapping key SET, not key order", SD, 'return set(a) == set(b) and all(_exact(a[k], b[k]) for k in a)', 'return list(a) == list(b) and all(_exact(a[k], b[k]) for k in a)', "tests/trk_stage_a/test_r117_ledger.py", 1),
+ ("R117 item 9: export audits the log against the live state", SD, 'import copy; self._authorise_dv(); self._audit()', 'import copy; self._authorise_dv()', "tests/trk_stage_a/test_r117_ledger.py", 1),
+ ("R117 item 9: replay audits the rebuilt log", SD, '        l._audit()\n', '        pass\n', "tests/trk_stage_a/test_r117_ledger.py", 1),
+ ("R117 item 7: cold final check at preflight", SP, 'self._cold_final_check(g, side, sd)      # R117', 'pass      # R117', "tests/trk_stage_a/test_r117_cold_final.py", 1),
+ ("R117 item 7: delivered value compared with the stored final", SP, 'if have != [[*key, out.delivered_feature_hash.hex()]]: raise', 'if False: raise', "tests/trk_stage_a/test_r117_cold_final.py", 1),
+ ("R117 item 7: outcome-bind pair compared with the stored final", SP, 'if ob is not None and [repr(key), it._h({"k": RI._canon(key), "o": RI._canon(out)})] not in ob: raise', 'if False: raise', "tests/trk_stage_a/test_r117_cold_final.py", 1),
+ ("R117 item 7: sub-request map compared with the stored final", SP, 'if [*key, sub] not in sub_ids: raise', 'if False: raise', "tests/trk_stage_a/test_r117_cold_final.py", 1),
+ ("R117 item 7 (re-anchor of 39): structural validation at preflight on the population test", SP, 'self._iss(g).validate_stored(sd["parent"])      # R116', 'pass      # R116', "tests/trk_stage_a/test_r116_population.py", 1),
+ ("R117 item 7 (re-anchor of 2/3): the recorded-plan declaration check on the population test", SP, 'if dur is not None and got is None and plan_recorded: raise', 'if False: raise', "tests/trk_stage_a/test_r116_population.py", 1),
+ ("R117 item 6: the durable witness is the one the child opens", "tests/trk_stage_a/r115_restart_child.py", 'time_witness=ATM.FileWitness(os.path.join(d, "witness"))', 'time_witness=type("W", (), {"_d": {}, "put_if_absent": lambda s, k, v: s._d.setdefault(k, v) is v, "get": lambda s, k: (s._d[k], 1) if k in s._d else None, "list_prefix": lambda s, p: sorted(x for x in s._d if x.startswith(p))})()', "tests/trk_stage_a/test_r117_time_witness.py", 1),
+]
 H.CASES = CASES
 if __name__ == "__main__": H.main(sys.argv[1] if len(sys.argv) > 1 else None)

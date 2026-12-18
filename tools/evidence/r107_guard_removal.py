@@ -17,7 +17,7 @@ CASES = [
  ("owned snapshot in issue_order", OA, "rec = _copy.deepcopy(rec); lookups = _copy.deepcopy(lookups); canonical_bytes", "canonical_bytes", T7("intake"), 1),
  ("observer is not a winner (journal status)", "stage_a/coordination/object_store_journal.py", "return rec, \"OBSERVED\"", "return rec, \"WON\"", T7("intake"), 1),
  ("strict acknowledgement never invents a winner", OA, "if wrote is not None and strict_ack and au != \"WON\":", "if False:", T7("intake"), 1),
- ("guarded duty callback", "stage_a/tracker/strict_return.py", "if orig is not None and not hasattr(orig, \"_strict_return_guard\"):", "if False:", T7("status_return") + "::DutyCallback::test_12_a_callback_mutating_the_request_cannot_reach_reserve_or_consume", 1),
+ ("guarded duty callback", "stage_a/tracker/strict_return.py", "if orig is not None and orig not in _OWN:", "if False:", T7("status_return") + "::DutyCallback::test_12_a_callback_mutating_the_request_cannot_reach_reserve_or_consume", 1),
  ("order active at return", "stage_a/tracker/strict_return.py", "except Exception as e: self._hold(\"ORDER_NOT_ACTIVE_AT_RETURN_HELD\"", "except ZeroDivisionError as e: self._hold(\"ORDER_NOT_ACTIVE_AT_RETURN_HELD\"", T7("status_return"), 1),
  ("single payload reader (verify admitted bytes)", SF, "or raw != (\"x=%r;y=%r;%s\" % (float(x), float(y), tag)).encode(): raise", ": raise", T7("source"), 1),
  ("adopted prefix verified", SF, "r.adopt_published_prefix(i, prow[i][0]): self._verify_admitted(bar, x, y, av); continue", "r.adopt_published_prefix(i, prow[i][0]): continue", T7("source"), 1),
