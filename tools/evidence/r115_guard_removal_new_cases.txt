@@ -1,0 +1,11 @@
+R115 time: fence is strict	ASSERTION_BROKEN		restored=True
+R115 time: an existing durable value is never reset	ASSERTION_BROKEN		restored=True
+R115 time: malformed start/fence held	ASSERTION_BROKEN		restored=True
+R115 time: file backend exclusive lock	ASSERTION_BROKEN		restored=True
+R115 cold compose FW: durable source hook	ASSERTION_BROKEN		restored=True
+R115 cold compose ML: durable source hook	ASSERTION_BROKEN		restored=True
+R115 oracle: stored hash must equal the independent recomputation	ASSERTION_BROKEN		restored=True
+R115 oracle: exactly one winning record	ASSERTION_BROKEN		restored=True
+R115 protocol: lost ack is resolved by reread (find_attempt)	STILL_PASSES		restored=True
+R115 protocol: stale writer refused before any mint	ASSERTION_BROKEN		restored=True
+R115 protocol: stale writer refused before the append	STILL_PASSES		restored=True

@@ -294,7 +294,8 @@ class ClaimService:
         """R106: a DETACHED view of the verified order whose `constraints` also carry `ORDER_ASSOCIATIONS` (the declared intent of every attached provenance entry). Nothing is stored under that key; internal verification paths do not use this view."""
         import dataclasses
         if order.constraints is None: return order
-        ints = [copy.deepcopy(p["intent"]) for p in self._p.order_prov.get(order.order_id, []) if type(p.get("intent")) is dict]
+        auth = {"issued_by": order.issued_by, "source_binding_hash": order.source_binding_hash, "valid_until_seq": order.valid_until_seq}
+        ints = [copy.deepcopy(p["intent"]) for p in self._p.order_prov.get(order.order_id, []) if type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"])]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
         return dataclasses.replace(order, constraints=dict(order.constraints, ORDER_ASSOCIATIONS=ints))
 
     @_recorded("REVOKE_ORDER")
