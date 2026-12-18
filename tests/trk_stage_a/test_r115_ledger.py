@@ -15,7 +15,7 @@ BINDS = []
 def rec_dv(rid, kind, ref, bind, ids): BINDS.append(bind); return True
 def approve(dv, version="dv-1"): return lambda vid: {"status": "APPROVED", "verifier": vid, "fp": D._fp(dv), "version": version}
 def ledger(p, ids, *, side="FW", dv=None, rid="r", dispatch="D1", extra=None, schedule="15m", dvid="DV", dvver="dv-1"):
-    L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id=dvid, delivery_verifier_version=dvver)))
+    L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id=dvid, delivery_verifier_version=dvver, delivery_verifier_authority=approve(dv, dvver))))
     L.request(side, rid, list(ids), effective_version="v1", schedule=schedule, dispatch_id=dispatch, **({"authorised_extra": dict(extra)} if extra else {}))
     want = {"dispatch_id": dispatch, "effective_version": "v1", "side": side, "cutoff": p["cutoff"]}
     for i, k in enumerate(L.ORDER): L.evidence(rid, k, list(ids), binding=dict(want), receipt_ref="RC-%d" % i)
@@ -116,7 +116,7 @@ class Grants(Base):
 class Mutation(Base):
     def test_9_a_caller_list_or_dict_changed_after_use_cannot_move_the_verified_delivery(self):
         p = pk(); dv = make_dv(); ids = ["H1_LAST"]; ex = {"MN1_MEAN12": "AUTH-1"}; ids2 = ["H1_LAST", "MN1_MEAN12"]
-        L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dv, delivery_verifier_id="DV", delivery_verifier_version="dv-1"); L.request("FW", "r", ids2, effective_version="v1", schedule="15m", dispatch_id="D1", authorised_extra=ex)
+        L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dv, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(dv)); L.request("FW", "r", ids2, effective_version="v1", schedule="15m", dispatch_id="D1", authorised_extra=ex)
         want = {"dispatch_id": "D1", "effective_version": "v1", "side": "FW", "cutoff": p["cutoff"]}
         for i, k in enumerate(L.ORDER): L.evidence("r", k, ids2, binding=want, receipt_ref="RC-%d" % i)
         a0 = L.account("r"); e0 = L.export_bound(); ids2[:] = ["H1_LAST"]; ex["MN1_MEAN12"] = "AUTH-2"; ex["H1_LAST"] = "AUTH-3"; want["dispatch_id"] = "D2"; ids[:] = ["MN1_MEAN12"]

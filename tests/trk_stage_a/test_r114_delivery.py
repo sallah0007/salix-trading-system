@@ -6,11 +6,16 @@ from .test_r107_daily_package import six, cutoff_of, FEATS, code
 P = "SIM_DAILY_"
 def v1(rid, kind, ref, want, ids): return ref.startswith("RC-") and set(want) == {"dispatch_id", "effective_version", "side", "cutoff"}
 def ledger(p, ids, *, side="FW", schedule="15m", dv=None, rv=v1, rid="r", dispatch="D1", version="v1", extra=()):
-    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id="V1", delivery_verifier_version="dv-1")))
+    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id="V1", delivery_verifier_version="dv-1", delivery_verifier_authority=(lambda vid, dv=dv: {"status": "APPROVED", "verifier": vid, "fp": D._fp(dv), "version": "dv-1"}))))
     L.request(side, rid, list(ids), effective_version=version, schedule=schedule, dispatch_id=dispatch, **({"authorised_extra": {i: "A" for i in extra}} if extra else {}))
     want = {"dispatch_id": dispatch, "effective_version": version, "side": side, "cutoff": p["cutoff"]}
     for i, k in enumerate(L.ORDER): L.evidence(rid, k, list(ids), binding=dict(want), receipt_ref="RC-%d" % i)
     return L
+CALLS = []; GOOD = set(); ISSUED = {}
+def dv4(rid, kind, ref, bind, ids): CALLS.append((kind, bind["delivery_id"], bind["package_digest"], bind["schedule"], bind["requested"], bind["value_ids"])); return ref in GOOD
+def dv5(rid, kind, ref, bind, ids):
+    if ref not in ISSUED: ISSUED[ref] = (bind["delivery_id"], bind["schedule"]); return True
+    return ISSUED[ref] == (bind["delivery_id"], bind["schedule"])
 class Identity(unittest.TestCase):
     def test_1_the_requested_ids_are_part_of_the_delivery_identity(self):
         p = pk(); a = ledger(p, ["H1_LAST"]).account("r"); b = ledger(p, ["H1_LAST", "MN1_MEAN12"], extra=["MN1_MEAN12"]).account("r"); c = ledger(p, ["H1_LAST"]).account("r")
@@ -27,18 +32,14 @@ class Verifier(unittest.TestCase):
                 s = six(); p = D.build(s, FEATS, cutoff_of(s) + cut, demand={"FW": ["H1_LAST"]}); a = ledger(p, ["H1_LAST"], schedule=sched).account("r"); seen.append(set(a["basis"].values()) - {"CLAIMED_ONLY"})
         self.assertEqual(seen, [{"V1_VERIFIED_UNBOUND_TO_THE_DELIVERY:V1"}] * 6, "identical refs verify under V1 for 6 different package/schedule pairs; none is shown as an independently verified delivery")
     def test_4_the_delivery_bound_port_sees_the_whole_delivery_and_refuses_a_foreign_one(self):
-        p = pk(); calls = []
-        def dv(rid, kind, ref, bind, ids): calls.append((kind, bind["delivery_id"], bind["package_digest"], bind["schedule"], bind["requested"], bind["value_ids"])); return ref in good
-        good = {"RC-1", "RC-2", "RC-3"}; L = ledger(p, ["H1_LAST"], dv=dv); a = L.account("r")
+        p = pk(); calls = CALLS; calls.clear(); good = GOOD; good.clear(); good.update({"RC-1", "RC-2", "RC-3"}); dv = dv4      # R116: the verifier keeps its state at module scope, never in a mutating closure (a closure that changes after approval is a changed verifier)
+        L = ledger(p, ["H1_LAST"], dv=dv); a = L.account("r")
         self.assertEqual({v for k, v in a["basis"].items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:V1"}); self.assertEqual({c[1] for c in calls}, {a["delivery_id"]}); self.assertEqual({c[3] for c in calls}, {"15m"}); self.assertEqual(len(calls), 3)
         good.clear()
         with self.assertRaises(Exception) as cm: ledger(p, ["H1_LAST"], dv=dv)
         self.assertEqual(cm.exception.code, P + "CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD")
     def test_5_a_receipt_issued_for_one_delivery_is_refused_for_another_by_the_bound_port(self):
-        p = pk(); issued = {}
-        def dv(rid, kind, ref, bind, ids):
-            if ref not in issued: issued[ref] = (bind["delivery_id"], bind["schedule"]); return True
-            return issued[ref] == (bind["delivery_id"], bind["schedule"])
+        p = pk(); ISSUED.clear(); dv = dv5
         ledger(p, ["H1_LAST"], schedule="15m", dv=dv)
         self.assertEqual(code(ledger, p, ["H1_LAST"], schedule="60m", dv=dv), P + "CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", "the same refs against a changed schedule: refused")
     def test_6_the_v1_argument_shape_is_unchanged(self):
