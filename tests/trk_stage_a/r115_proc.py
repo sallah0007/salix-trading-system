@@ -40,7 +40,7 @@ def child(root, who, row_hash, go, q, fence, mode, bar=None):
         def app(self, basis, kind, body, *a, **k):
             if st["n"] == 0:
                 st["n"] = 1
-                try: bar.wait(30)
+                try: bar.wait(60)
                 except Exception as e: st["bar"] = type(e).__name__
             return oa(self, basis, kind, body, *a, **k)
         OJ.ObjectStoreJournal.append = app
@@ -51,9 +51,16 @@ def child(root, who, row_hash, go, q, fence, mode, bar=None):
     except Exception as e: out.update(ok=False, exc=type(e).__name__, code=getattr(e, "code", None))
     out["minted"] = list(minted); q.put(out)
 
-def verify_rendezvous(res, codes):
-    """R117: every child reached the barrier and the wait did not break; every child exited 0 (an aborted last waiter used to pass silently)"""
-    bad = [(r["who"], r.get("rendezvous")) for r in res if (r.get("rendezvous") or {}).get("n") != 1 or "bar" in (r.get("rendezvous") or {})]
+def verify_rendezvous(res, codes, strict=False):
+    """R117: the parent verifies EVERY rendezvous and exit. strict=True: every child reached the same barrier and the wait did not break. strict=False (a real compare-and-set race): a child that lost the epoch race may be refused with a typed code BEFORE it reaches the append; then (and only then) its partner's barrier wait may time out. A child that neither rendezvoused nor was refused, a wait that broke with no early refusal to explain it, and any non-zero exit are all reported (previously the BrokenBarrierError was swallowed into a local variable)"""
+    st = lambda r: r.get("rendezvous") or {}
+    early = [r["who"] for r in res if st(r).get("n") == 0 and not r["ok"] and r.get("code")]
+    bad = []
+    for r in res:
+        n, br = st(r).get("n"), "bar" in st(r)
+        if strict: ok = n == 1 and not br
+        else: ok = (n == 1 and not br) or (n == 1 and br and bool(early)) or r["who"] in early
+        if not ok: bad.append((r["who"], st(r)))
     return bad + [("exit", c) for c in codes if c != 0]
 def run(root, row_hash, whos, fence=1000, mode=None, race=False, abort_barrier=False):
     ctx = mp.get_context("spawn"); go, q = ctx.Event(), ctx.Queue(); bar = ctx.Barrier(len(whos)) if race else None

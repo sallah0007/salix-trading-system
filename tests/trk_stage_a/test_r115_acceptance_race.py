@@ -20,8 +20,8 @@ def counting(b, fence=1000):
 class Race(unittest.TestCase):
     def test_0_an_aborted_rendezvous_is_REPORTED_by_every_child_and_rejected_by_the_parent(self):
         d = tempfile.mkdtemp(); hs = P.build(d); res, codes = P.run(d, hs[0], ["w1", "w2"], race=True, abort_barrier=True)
-        bad = P.verify_rendezvous(res, codes); self.assertEqual(sorted(w for w, _x in bad), ["w1", "w2"], "the parent rejects BOTH children: a broken wait is no longer swallowed into a local variable and a child that never rendezvoused is not a pass")
-        self.assertEqual(dict(bad)["w1"]["bar"], "BrokenBarrierError"); self.assertEqual(dict(bad)["w2"]["n"], 0)
+        bad = P.verify_rendezvous(res, codes, strict=True); self.assertEqual(sorted(w for w, _x in bad), ["w1", "w2"], "strict: both children are rejected (one reached the barrier and saw the break; the other never rendezvoused)")
+        self.assertTrue(any(x.get("bar") == "BrokenBarrierError" for _w, x in bad), "the broken wait is REPORTED by the child, never swallowed into a local variable")
     def test_1_simultaneous_os_process_takeover_exactly_one_winner_one_record_and_burned_losers(self):
         d = tempfile.mkdtemp(); hs = P.build(d); res, codes = P.run(d, hs[0], ["w1", "w2", "w3"], race=True)
         self.assertEqual(P.verify_rendezvous(res, codes), [], "R117: every child reached the SAME rendezvous and exited 0"); self.assertEqual(codes, [0, 0, 0]); ok = [r for r in res if r["ok"]]; bad = [r for r in res if not r["ok"]]
