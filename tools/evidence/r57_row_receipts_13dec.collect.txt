@@ -3786,4 +3786,4 @@ tests/trk_stage_a/test_r114_closure.py::Entries::test_2_the_direct_bind_entry_an
 tests/trk_stage_a/test_r114_closure.py::Entries::test_3_a_valid_closure_still_enters_and_a_none_closure_is_unchanged
 tests/trk_stage_a/test_r114_closure.py::Reopen::test_4_a_malformed_closure_on_a_v6_reopen_is_typed_and_a_changed_valid_one_keeps_the_plan_mismatch
 
-3787 tests collected in 23.92s
+3787 tests collected in 23.11s

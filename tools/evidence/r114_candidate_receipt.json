@@ -2181,7 +2181,7 @@
   "tests/trk_stage_a/test_r114_recall.py": "ac7a6249761dff5bb2e157be91732666cf820675b6492466179d6f9581042455",
   "tests/trk_stage_a/test_r114_restart.py": "9da9126cab9c63ec00faa9631825d57958170d04c362856b927a94a7200dfbf4",
   "tests/trk_stage_a/test_r114_validity.py": "619c096dd270e064a0bd14ff8ba1d58b5f76dea147c912e3858053ce4238dcf9",
-  "tests/trk_stage_a/test_r114_verifier.py": "3f75695a968c56caab4a07347ec6855ed3ae33cee7649c7a5c8072aebbcdb882",
+  "tests/trk_stage_a/test_r114_verifier.py": "5f8c34a580278e388e2b4a0277f28a9a1474aa81b888446f54606a490207a506",
   "tests/trk_stage_a/test_r56_typed_certification.py": "5023639b580d6e182ea2ed8cd8604df745e0a3fba342cc3f65602b97c1eb1eb1",
   "tests/trk_stage_a/test_r56_typed_program_runtime.py": "2cda4ae4280434e4c2ff176504943756c06325f2d844ee8fc7d102ac153893bd",
   "tests/trk_stage_a/test_r70_candidate_adapter.py": "1c1b7567975fa45579781a6c3f2ba5f555f9e0433f568d36a9d1eeacf837c227",
@@ -2310,14 +2310,14 @@
   "tools/r107_intake_worker.py": "73fa291b2db7a6254021a40af550cf3dda924888faead50ce8beab635667b00e",
   "tracker_component/claims.py": "769f5425bed8bc6d425e1a6998dc7d17b2e9f9d174e983921a903804053dca14"
  },
- "head": "7e0453754551f409581d9f67764d97f7622633ad",
+ "head": "dd64574dbda315ad3bb7e0312fb31cefaf233ed4",
  "junit_counts": {
   "errors": 0,
   "failures": 0,
   "skipped": 0,
   "tests": 1773
  },
- "junit_sha256": "99a322a6783485233f4ceb608dde038b6e2d1224d17d219dd8589aa1e4620a8a",
+ "junit_sha256": "20303dd4101f5c6e00635caa59ffd2994e3467ccaf4cca6abd2c73e0ee3850be",
  "kind": "R70_CANDIDATE_RECEIPT",
  "test_files": [
   "tests/trk_stage_a/test_r100_c1_model.py",
