@@ -9,6 +9,7 @@ from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G, v038 as V
 from tests.trk_stage_a.test_boundaries import _entry, _health, I
 from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, cc, F, S, LAG, T, CONS, _ow
+from ._strict_default import strict_governed_default  # noqa: F401
 
 def _strip_to_v6(w):
     """Rewrite the stored identity record into the EXACT 3a1391d8 layout: the encoded outcome without `due_point` and `outage_reported_at`."""

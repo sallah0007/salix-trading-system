@@ -1,0 +1,24 @@
+000	CALL	sim_composite:_preflight			window_depth=0
+001	CALL	sim_composite:journal_problems			window_depth=0
+002	CALL	sim_composite:_recorded_check			window_depth=0
+003	WINDOW_OPEN	sim_ancestry			window_depth=1
+004	CALL	sim_ml_composition:_effect_guard			window_depth=1
+005	CALL	sim_composite:_binding_check			window_depth=1
+006	CALL	sim_ml_composition:_feed_prerequisite			window_depth=1
+007	CALL	sim_health_watch:recheck			window_depth=1
+008	PUT	augmented	SIMULATION/fwml/desk	263255f2a50d	window_depth=1
+009	PUT	augmented	SIMULATION/fwml/effect/H/prepared	25790c9ab56e	window_depth=1
+010	WINDOW_CLOSE	sim_ancestry			window_depth=1
+011	WINDOW_OPEN	sim_ancestry			window_depth=1
+012	CALL	sim_ml_composition:_effect_guard			window_depth=1
+013	CALL	sim_composite:_binding_check			window_depth=1
+014	CALL	sim_ml_composition:_feed_prerequisite			window_depth=1
+015	CALL	sim_health_watch:recheck			window_depth=1
+016	PUT	augmented	SIMULATION/fwml/effect/H/commit	c78f5eab90a3	window_depth=1
+017	WINDOW_CLOSE	sim_ancestry			window_depth=1
+018	CALL	sim_composite:seal			window_depth=0
+019	CALL	sim_composite:journal_problems			window_depth=0
+020	PUT	evidence	SIMULATION/composite/H	len=12330	window_depth=0
+EFFECT_PUTS_GUARDED_BEFORE	True	puts=3
+EFFECT_PUTS_INSIDE_A_PUBLICATION_WINDOW	True
+FW_MODULES_LOADED	5

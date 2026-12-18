@@ -1,5 +1,5 @@
 """R49 composition point: builds the Health impact supplier over the governed FW/ML ConsumerManifest registry with the fw.lanes closure probes (Tracker layer may import both; Health may not)."""
-from ..fw import lanes as LN
+from ..shared import consumer_lanes as LN
 from ..health.impact_supplier import HealthImpactSupplier
 
 

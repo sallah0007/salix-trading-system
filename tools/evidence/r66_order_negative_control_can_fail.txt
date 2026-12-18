@@ -1,0 +1,4 @@
+tests/trk_stage_a/test_r66_tmp_mut_order.py:36: AssertionError
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r66_tmp_mut_order.py::Order::test_without_the_module_fixture_only_the_interleaved_order_fails_and_exactly_there
+1 failed, 1 deselected in 4.79s

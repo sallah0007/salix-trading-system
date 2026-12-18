@@ -21,6 +21,7 @@ from tests.trk_stage_a.test_r56_step1_governed_completion_refs_and_policy_retent
 from tests.trk_stage_a.test_r56_step1_adopted_policy_and_creation_time import POL
 from tests.trk_stage_a.test_r56_step1_health_pair_and_provider_outage import Src, core
 from tests.trk_stage_a.test_r56_response_issue import registry, manifest
+from ._strict_default import strict_governed_default  # noqa: F401
 
 F, S, LAG = 20, 10, 5; T = F + S                         # FIXTURE values: the window fence, a settlement delay and the lag it is "certified" to cover (none of them is a measured or certified value)
 CONS = ("FW", "ML")

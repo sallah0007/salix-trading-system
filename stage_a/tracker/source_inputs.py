@@ -30,13 +30,23 @@ def _as_found_full(journal, store, feature_key):
     return tuple(p["inputs"]), raw, p, "", body
 
 def snap_bindings(b):
-    """ONE detached copy of a binding map {name: {"ref","hash"}} (None when it is not a dict of dicts). Every later read, hash callback argument, fetch ref and record uses this copy, never the caller's mutable map (R57 amendment 5 item 1)."""
+    """ONE detached PLAIN copy of a binding map {name: {"ref","hash"}} (None when it is not an exact dict with exact-str names; a malformed per-input value is kept as None). R64: only an exact `str` survives as a ref/hash value; a str subclass, alias or other object is replaced by None so `_shape_ok` reports it MISSING - an overridden __eq__/__hash__ can never reach a comparison. Every later read, callback argument, fetch ref and record uses this copy, never the caller's mutable map (R57 amendment 5 item 1)."""
     if type(b) is not dict: return None
     out = {}
     for n, v in b.items():
-        if type(v) is not dict: return None
-        out[n] = dict(v)
+        if type(n) is not str: return None
+        if type(v) is not dict or not all(type(k) is str for k in v): out[n] = None; continue          # a malformed per-input value is kept as None: `_shape_ok` reports it MISSING (the per-input status contract), and every strict caller refuses it
+        out[n] = {k: (x if type(x) is str else None) for k, x in v.items()}
     return out
+def hash_equal(got, want):
+    """R64: the ONLY way a callback result may equal a bound hash: BOTH exact plain 64-hex `str` and equal. A mock.ANY, a str subclass with a lying __eq__, bytes, None or any other object is never equal (the comparison never runs on a foreign __eq__)."""
+    return type(got) is str and type(want) is str and _H.match(got) is not None and _H.match(want) is not None and str.__eq__(got, want) is True
+_BITS16 = re.compile(r"[0-9a-f]{16}\Z")
+def snap_expected(e):
+    """(ok, detached list or None): None = no expected output. Otherwise an exact list of None / exact 16-hex-digit str, copied BEFORE any callback."""
+    if e is None: return True, None
+    if type(e) is not list or not e or not all(x is None or (type(x) is str and _BITS16.match(x) is not None) for x in e): return False, None
+    return True, list(e)
 def detach_series(v):
     """(list_of_float, None) or (None, status): the series is copied ONCE from whatever fetch returned (a reused/shared buffer included); validation, hashing and evaluation all use THAT copy."""
     if v is None: return None, "UNRESOLVED"
@@ -45,10 +55,11 @@ def detach_series(v):
     if not d or not all(type(x) is float for x in d): return None, "SERIES_MALFORMED"
     if not all(_bits_finite(x) for x in d): return None, "SERIES_NONFINITE"
     return d, None
-def _shape_ok(b): return isinstance(b, dict) and set(b) == {"ref", "hash"} and isinstance(b["ref"], str) and b["ref"] and isinstance(b["hash"], str) and bool(_H.match(b["hash"]))
+def _shape_ok(b): return type(b) is dict and set(b) == {"ref", "hash"} and type(b["ref"]) is str and bool(b["ref"]) and type(b["hash"]) is str and bool(_H.match(b["hash"]))
 
 def verify_accepted_source_inputs(*, journal, store, feature_key, bindings, resolver=None) -> dict:
-    if not isinstance(bindings, dict) or (resolver is not None and not callable(resolver)): raise Refusal("bindings", code="SOURCE_INPUT_BINDINGS_INVALID")
+    bindings = snap_bindings(bindings)          # R64: ONE detached plain copy BEFORE any resolver call; a resolver can no longer rewrite a hash or remove an extra binding mid-verification
+    if bindings is None or (resolver is not None and not callable(resolver)): raise Refusal("bindings", code="SOURCE_INPUT_BINDINGS_INVALID")
     names, _, _, why = _as_found(journal, store, feature_key)
     if names is None: return {"overall": "FAIL", "reason": why, "inputs": {}, "extra": (), "stream_verified": False}
     out = {}
@@ -56,7 +67,9 @@ def verify_accepted_source_inputs(*, journal, store, feature_key, bindings, reso
         b = bindings.get(n)
         if not _shape_ok(b): out[n] = "MISSING"; continue
         if resolver is None: out[n] = "BOUND_UNVERIFIED"; continue
-        r = resolver(b["ref"]); out[n] = "UNRESOLVED" if r is None else ("BOUND_VERIFIED" if r == b["hash"] else "MISMATCH")
+        try: r = resolver(b["ref"])
+        except Exception: out[n] = "UNRESOLVED"; continue          # R64: a raising resolver is unavailable evidence, never an escaping exception
+        out[n] = "UNRESOLVED" if r is None or type(r) is not str else ("BOUND_VERIFIED" if hash_equal(r, b["hash"]) else "MISMATCH")
     extra = tuple(sorted(set(bindings) - set(names)))
     if extra or any(v in ("MISSING", "MISMATCH", "UNRESOLVED") for v in out.values()): overall = "FAIL"
     elif all(v == "BOUND_VERIFIED" for v in out.values()): overall = "VERIFIED"
@@ -74,9 +87,8 @@ def verify_source_values(*, journal, store, feature_key, bindings, fetch, series
     supplied series by the verifier's OWN reference evaluator (not the materializer); the bit-exact output is returned and, if `expected_output` (list of bit patterns) is supplied, compared to it.
     Overall: VERIFIED_RECOMPUTED only if every input hash verified, no extras, the evaluation did not refuse, and any expected output matched. `stream_verified` is ALWAYS False and `provider_vintage_clock_proof` is HELD:
     a value series equal to its binding is not proof that a provider delivered it, of its vintage or of its as-of clock."""
-    if not isinstance(bindings, dict) or not callable(fetch) or not callable(series_hash): raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
-    bindings = snap_bindings(bindings)
-    if bindings is None: raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
+    bindings = snap_bindings(bindings); ok, expected_output = snap_expected(expected_output)          # R64: bindings (extras included) and the expected output are detached plain data BEFORE the as-found read and every fetch/hash callback
+    if bindings is None or not ok or not callable(fetch) or not callable(series_hash): raise Refusal("inputs", code="SOURCE_VALUE_INPUTS_INVALID")
     return _verify_values(_as_found(journal, store, feature_key), bindings, fetch, series_hash, expected_output)          # the PUBLIC verification is always AS FOUND: it takes its own snapshot and accepts no caller-supplied one (R57 amendment 7 item 5)
 def _verify_values(found, bindings, fetch, series_hash, expected_output=None) -> dict:
     """One-read INTERNAL form: the caller already holds ONE as-found snapshot `found` = (names, accepted_artifact, program, why) taken by `_as_found` / `_as_found_full` in the same evaluation. Not a public entry point; the public `verify_source_values` is authoritative."""
@@ -92,7 +104,8 @@ def _verify_values(found, bindings, fetch, series_hash, expected_output=None) ->
         if bad is not None: out[n] = bad; continue          # non-finite is checked BEFORE hash comparison and evaluation: a matching hash does not make NaN/Inf admissible
         try: hh = series_hash(list(d))
         except Exception: out[n] = "UNRESOLVED"; continue
-        out[n] = "BOUND_VERIFIED" if hh == b["hash"] else "MISMATCH"; series[n] = d          # the hash callback gets its OWN copy; nothing is re-read from the source
+        if type(hh) is not str: out[n] = "UNRESOLVED"; continue          # R64: a malformed callback result (ANY, subclass, bytes, None) is unusable evidence, never equality
+        out[n] = "BOUND_VERIFIED" if hash_equal(hh, b["hash"]) else "MISMATCH"; series[n] = d          # the hash callback gets its OWN copy; nothing is re-read from the source
     extra = tuple(sorted(set(bindings) - set(names)))
     if extra or any(v != "BOUND_VERIFIED" for v in out.values()): return dict(base, overall="FAIL", reason="INPUTS_NOT_VERIFIED", inputs=out, extra=extra)
     if len({len(v) for v in series.values()}) > 1: return dict(base, overall="FAIL", reason="SERIES_LENGTH_DIFFERS", inputs=out, extra=extra)

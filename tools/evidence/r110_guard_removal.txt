@@ -1,0 +1,15 @@
+route: pre_effect port before every leg	ASSERTION_BROKEN		restored=True
+route: pre_effect port before every receipt	ASSERTION_BROKEN		restored=True
+feed: post-use progress gate (run)	ASSERTION_BROKEN		restored=True
+feed: closure must contain the entry (V4)	ASSERTION_BROKEN		restored=True
+issue: bind downgrade refused	ASSERTION_BROKEN		restored=True
+issue: bind version required	ASSERTION_BROKEN		restored=True
+issue: swapped omission refused	ASSERTION_BROKEN		restored=True
+issue: typed canonical encoding refuses the unknown	ASSERTION_BROKEN		restored=True
+ledger: strict replay bound to the package	ASSERTION_BROKEN		restored=True
+ledger: ledger owns its binding copy	ASSERTION_BROKEN		restored=True
+ledger: independent receipt verifier	ASSERTION_BROKEN		restored=True
+snapshot: same-stream prior	ASSERTION_BROKEN		restored=True
+snapshot: typed prior	CRASH_NOT_AN_ASSERTION	failing test raised TypeError	restored=True
+recall: decided_at <= known_at	ASSERTION_BROKEN		restored=True
+recall: returned events are copies	ASSERTION_BROKEN		restored=True

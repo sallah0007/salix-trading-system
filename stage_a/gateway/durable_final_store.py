@@ -4,7 +4,7 @@ maps from `list_prefix`, so a restarted process returns the SAME stored outcome 
 ENCODING STATUS: key names and the tagged-JSON outcome codec below are CANDIDATE, UNADMITTED internal encodings (FINAL_RESOLUTION_HASH / PACKAGE_HASH canonical bytes are open item D13). The codec only (de)serialises the closed set of Gateway outcome dataclasses
 it names; an unknown tag, a field-set mismatch or a type outside the set refuses (fail closed). Single process only (D10): this does not provide cross-process atomicity.
 Crash windows: outcome record is written BEFORE the request binding; a crash between them leaves an identity with no binding, which recover() accepts (a later request id simply binds); a binding whose identity record is absent is an IntegrityFailure on recover."""
-import copy, dataclasses, hashlib, json, os
+import contextlib, copy, dataclasses, hashlib, json, os
 from ..errors import Refusal, IntegrityFailure
 from ..schema.encoding import Ref
 from ..schema import objects as O
@@ -84,6 +84,12 @@ def _done_key(identity, aid): return _done_prefix(identity) + aid      # an atte
 def _bas_key(identity): return "final-resolution/admbasis/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _pin_key(identity): return "final-resolution/pin/" + hashlib.sha256(_dump(encode(identity))).hexdigest()
 def _req_key(consumer_id, request_id): return "final-resolution/req/" + hashlib.sha256(_dump([consumer_id, request_id])).hexdigest()
+
+@contextlib.contextmanager
+def _malformed(kind):
+    """R83 (item 7): a malformed PERSISTED record (unparseable bytes, wrong shape or type, missing field) is a scoped IntegrityFailure with the cause kept. Narrow: only the parse/shape error classes; a Refusal or IntegrityFailure raised inside passes through unchanged."""
+    try: yield
+    except (ValueError, KeyError, TypeError) as e: raise IntegrityFailure("malformed persisted %s record" % kind) from e
 
 class FinalResolutionWriteNotCommitted(Exception):
     """Internal: the durable write failed and a read-back PROVED the record is absent. The caller's original exception is chained."""
@@ -173,8 +179,8 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
         try: got = self._o.get(_adm_key(identity))
         except Exception: return False      # only an optimisation: an unreadable store simply proceeds to the atomic put_if_absent path below (which holds if the outcome cannot be established)
         if got is None: return False
-        d = json.loads(got[0])
-        if _dump(d["identity"]) != _dump(encode(identity)) or type(d["admitted_at"]) is not int or not 0 <= d["admitted_at"] <= 2**63 - 1: raise IntegrityFailure("admission record differs from its key")
+        with _malformed("admission"): d = json.loads(got[0]); same = _dump(d["identity"]) == _dump(encode(identity)); at = d.get("admitted_at")
+        if not same or type(at) is not int or not 0 <= d["admitted_at"] <= 2**63 - 1: raise IntegrityFailure("admission record differs from its key")
         wb = d.get("basis"); wb = None if wb is None else self.check_basis(tuple(wb)); wf = d.get("fence"); wf = None if wf is None else self._check_fence(wf)
         self._adm[identity] = d["admitted_at"]; self._adm_attempt[identity] = d.get("attempt_id") if type(d.get("attempt_id")) is str else None
         if wb is not None: self._adm_basis[identity] = wb
@@ -235,7 +241,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 self._held.add(identity); raise
             self._adm_basis[identity] = winner[0] if winner else basis
             return self._adm_basis[identity]
-    def resolve(self, request_id, identity, evaluate, replay_check=None):
+    def resolve(self, request_id, identity, evaluate, replay_check=None, commit_gate=None):
         if type(request_id) is not str or type(identity) is not V.FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: before any held-set / expected-commit lookup
         with self._lock:
             self._check_held(identity)
@@ -245,7 +251,7 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                 if type(exp) is not bool: raise Refusal(request_id, code="FINAL_RESOLUTION_EXPECTED_COMMIT_HELD")
                 if exp: raise Refusal(request_id, code="FINAL_RESOLUTION_COMMITTED_RECORD_MISSING")        # an issued package already depends on this final resolution: re-evaluating would silently re-decide
             had_id = identity in self._by_identity; had_rq = (identity.consumer_id, request_id) in self._req_ids
-            out = super().resolve(request_id, identity, evaluate, replay_check)
+            out = super().resolve(request_id, identity, evaluate, replay_check)      # (the in-memory store is provisional here: the DURABLE identity put below is the commit, and the optional gate wraps it)
             def undo():
                 if not had_id: self._by_identity.pop(identity, None)
                 if not had_rq: self._req_ids.pop((identity.consumer_id, request_id), None)
@@ -266,10 +272,15 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
                     if type(w) is C.NonDeliveryResolution and w.created_ts is not None and (type(w.created_ts) is not int or not 0 <= w.created_ts <= 2**63 - 1): return False      # a stored reading that is not a valid time is never adopted
                     winner.append(w); return True
                 except Exception: return False
-            try: self._put(k, rec, same_final)
-            except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
-            except Refusal: undo(); self._held.add(identity); raise
-            except BaseException: undo(); raise
+            gated = commit_gate is not None and not had_id      # R86 CONDITIONAL EFFECT (opt-in): a NEW durable final is entered under the supplied coordinator; a replay of an already-held identity writes nothing new and needs none
+            with contextlib.ExitStack() as _x:
+                if gated:
+                    try: _x.enter_context(commit_gate())      # the live fence is re-checked INSIDE the coordinator; a refusal here is a clean pre-commit refusal: nothing was written, the identity is NOT held
+                    except BaseException: undo(); raise
+                try: self._put(k, rec, same_final)
+                except FinalResolutionWriteNotCommitted as e: undo(); raise (e.__cause__ or e)
+                except Refusal: undo(); self._held.add(identity); raise
+                except BaseException: undo(); raise
             if winner: out = winner[0]; self._by_identity[identity] = copy.deepcopy(out)      # the WINNING write is the one record: its creation reading and policy reference are the ones retained and returned
             rb = _dump({"consumer_id": identity.consumer_id, "request_id": request_id, "identity_key": k}); rk = _req_key(identity.consumer_id, request_id)
             try: self._put(rk, rb)
@@ -286,20 +297,21 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             for k in self._o.list_prefix("final-resolution/id/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed identity record unreadable")
-                d = json.loads(got[0]); ident = decode(d["identity"])
+                with _malformed("identity"): d = json.loads(got[0]); ident = decode(d["identity"])
                 if _ident_key(ident) != k: raise IntegrityFailure("identity record key does not match its content")
-                by[ident] = decode(d["outcome"]); ids[k] = ident
+                with _malformed("identity outcome"): by[ident] = decode(d["outcome"])
+                ids[k] = ident
             for k in self._o.list_prefix("final-resolution/pin/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed pin record unreadable")
-                d = json.loads(got[0]); ident = decode(d["identity"])
+                with _malformed("pin"): d = json.loads(got[0]); ident = decode(d["identity"])
                 if _pin_key(ident) != k: raise IntegrityFailure("pin record key does not match its content")
-                pins[ident] = d["pin"]; facts[ident] = d.get("facts")
+                with _malformed("pin"): pins[ident] = d["pin"]; facts[ident] = d.get("facts")
             for k in self._o.list_prefix("final-resolution/adm/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed admission record unreadable")
-                d = json.loads(got[0]); ident = decode(d["identity"])
-                if _adm_key(ident) != k or type(d["admitted_at"]) is not int or not 0 <= d["admitted_at"] <= 2**63 - 1: raise IntegrityFailure("admission record key/content invalid")
+                with _malformed("admission"): d = json.loads(got[0]); ident = decode(d["identity"])
+                if _adm_key(ident) != k or type(d.get("admitted_at")) is not int or not 0 <= d["admitted_at"] <= 2**63 - 1: raise IntegrityFailure("admission record key/content invalid")
                 adms[ident] = d["admitted_at"]
                 if type(d.get("attempt_id")) is str: attempts[ident] = d["attempt_id"]
                 if d.get("fence") is not None:
@@ -311,26 +323,26 @@ class DurableFinalResolutionStore(V.FinalResolutionStore):
             for k in self._o.list_prefix("final-resolution/unk/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed attempt marker unreadable")
-                d = json.loads(got[0]); ident = decode(d["identity"])
+                with _malformed("attempt marker"): d = json.loads(got[0]); ident = decode(d["identity"])
                 if type(d.get("attempt_id")) is not str or _unk_key(ident, d["attempt_id"]) != k: raise IntegrityFailure("attempt marker key does not match its content")
             for k in self._o.list_prefix("final-resolution/done/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed retired attempt unreadable")
-                d = json.loads(got[0]); ident = decode(d["identity"])
+                with _malformed("retired attempt"): d = json.loads(got[0]); ident = decode(d["identity"])
                 if type(d.get("attempt_id")) is not str or _done_key(ident, d["attempt_id"]) != k or type(d.get("reading")) is not int or not 0 <= d["reading"] <= 2**63 - 1: raise IntegrityFailure("retired attempt record invalid")
             for k in self._o.list_prefix("final-resolution/admbasis/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed basis record unreadable")
-                d = json.loads(got[0]); ident = decode(d["identity"])
+                with _malformed("basis"): d = json.loads(got[0]); ident = decode(d["identity"])
                 if _bas_key(ident) != k or ident not in adms: raise IntegrityFailure("basis record key/content invalid or without an admission")
                 try: stored = self.check_basis(tuple(d["basis"]))
-                except (Refusal, TypeError, ValueError): raise IntegrityFailure("admission basis record invalid")
+                except (Refusal, TypeError, ValueError, KeyError): raise IntegrityFailure("admission basis record invalid")
                 if bases.setdefault(ident, stored) != stored: raise IntegrityFailure("admission has two different original bases")
             for k in self._o.list_prefix("final-resolution/req/"):
                 got = self._o.get(k)
                 if got is None: raise IntegrityFailure("listed request binding unreadable")
-                d = json.loads(got[0]); ident = ids.get(d["identity_key"])
-                if ident is None or _req_key(d["consumer_id"], d["request_id"]) != k or ident.consumer_id != d["consumer_id"]: raise IntegrityFailure("request binding without a matching identity record")
+                with _malformed("request binding"): d = json.loads(got[0]); ident = ids.get(d["identity_key"]); okreq = _req_key(d["consumer_id"], d["request_id"]) == k and ident is not None and ident.consumer_id == d["consumer_id"]
+                if not okreq: raise IntegrityFailure("request binding without a matching identity record")
                 reqs[(d["consumer_id"], d["request_id"])] = ident
             for ident, out in by.items():
                 rid = getattr(out, "request_id", None)

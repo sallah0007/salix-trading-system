@@ -179,7 +179,7 @@ class FinalResolutionStore:
         self._unreceipted = set()      # BATCH 104: identities for which a FIRST attempt was seen but its receipt time could not be read (no certified clock): a later reading is then NOT proof that the arrival was the first
         self._pins: Dict[FinalResolutionIdentity, object] = {}      # R35: evaluation parameters pinned to an identity by the caller (opaque, JSON-friendly); first writer wins
         self.evaluations = 0
-    def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate, replay_check=None):
+    def resolve(self, request_id: str, identity: FinalResolutionIdentity, evaluate, replay_check=None, commit_gate=None):
         if type(request_id) is not str or type(identity) is not FinalResolutionIdentity: raise Refusal("resolve inputs", code="FINAL_RESOLUTION_INPUT_NOT_EXACT")          # Root273 sweep: exact request id and identity types before any lookup/reservation
         with self._lock:
             if replay_check is not None and identity in self._by_identity: replay_check(self.pin_of(identity))      # R59: the caller's own pinned parameters are compared to the STORED pin INSIDE the serialized replay, BEFORE the request id is attached, the stored outcome is returned or any registry effect follows (a check made earlier, outside this lock, can be overtaken by a genuine commit)
@@ -201,7 +201,9 @@ class FinalResolutionStore:
                 if out is None:
                     raise Refusal(identity, code="EVALUATOR_RETURNED_NO_OUTCOME")
                 out = self._stamp_creation(out)                       # Option A: ONE reading of the governed time port for THIS finalization attempt (a retry of a committed outcome never gets here)
-                self._by_identity[identity] = copy.deepcopy(out)      # R35: the evaluator's object is NOT aliased into the immutable final store
+                if commit_gate is not None:      # R86: the opt-in conditional effect (in-memory store): the commit is entered under the supplied coordinator gate, which re-checks live validity inside it
+                    with commit_gate(): self._by_identity[identity] = copy.deepcopy(out)
+                else: self._by_identity[identity] = copy.deepcopy(out)      # R35: the evaluator's object is NOT aliased into the immutable final store
                 return copy.deepcopy(self._by_identity[identity])
             except BaseException:
                 if reserved_here:

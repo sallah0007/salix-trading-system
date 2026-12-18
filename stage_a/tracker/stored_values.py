@@ -18,7 +18,7 @@ def segment_id(bindings) -> str:
     return domain_hash("SALIX_STORED_VALUE_SEGMENT_CANDIDATE_V1", canonical_bytes({n: {"ref": bindings[n]["ref"], "hash": bindings[n]["hash"]} for n in sorted(bindings)}))
 def stored_values_key(materialization_hash, seg): return "%s%s/%s.json" % (STORED_PREFIX, materialization_hash, seg)
 def _check_bindings(b):
-    return isinstance(b, dict) and b and all(isinstance(n, str) and SI._shape_ok(v) for n, v in b.items())
+    return type(b) is dict and bool(b) and all(type(n) is str and SI._shape_ok(v) for n, v in b.items())
 def coherence_defect(journal, store, feature_key):
     """R57 amendment 13: the ACCEPTED journal must be the feature's OWN journal (its namespace) over the SAME keyspace as the store the stored segments live in. A clean journal of another store with identical content (same materialization hash) is not the owner's acceptance, and verifying the owner's segments against it would record for the owner. Returns a code or None. A reopened or alternate handle of the same backing store is the same keyspace and passes."""
     from .stored_scope import same_backing
@@ -49,7 +49,8 @@ def persist_stored_values(*, journal, store, feature_key, bindings, fetch, serie
         if bad is not None: raise Refusal(n, code="STORED_VALUES_SERIES_UNUSABLE")
         try: hh = series_hash(list(d))
         except Exception: raise Refusal(n, code="STORED_VALUES_SERIES_UNUSABLE")
-        if hh != bindings[n]["hash"]: raise Refusal(n, code="STORED_VALUES_SERIES_HASH_MISMATCH")
+        if type(hh) is not str: raise Refusal(n, code="STORED_VALUES_SERIES_UNUSABLE")          # R64: a malformed callback result (ANY, subclass, bytes, None) is unusable evidence
+        if not SI.hash_equal(hh, bindings[n]["hash"]): raise Refusal(n, code="STORED_VALUES_SERIES_HASH_MISMATCH")
         series[n] = d
     if len({len(v) for v in series.values()}) != 1: raise Refusal("length", code="STORED_VALUES_SERIES_LENGTH_DIFFERS")
     from ..composer.expression.manifest import Manifest
@@ -113,8 +114,9 @@ def verify_all_stored_segments(*, journal, store, feature_key, fetch, series_has
     """R38 'compare stored values AS FOUND': ONE enumeration of the REQUIRED scope = the segments the store LISTS UNION every segment ever known (`stored_scope`: persisted, listed, requested or observed; no provider completeness is assumed) UNION the `requested` segment (the caller's own bindings), each read ONCE and verified from the SAME bytes against its OWN recorded bindings (the requested segment against the SUPPLIED bindings). R57 amendment 7: the known scope is extended with everything observed here and, if that write is not durable (lost race, raising store, malformed ledger), the outcome can never be VERIFIED. `segments` keeps the file-name -> overall shape; detail is in `unverified_keys` and `by_key`."""
     base = dict(_BASE)
     if not (callable(fetch) and callable(series_hash)): raise Refusal("inputs", code="STORED_VALUES_INPUTS_INVALID")
-    requested = SI.snap_bindings(requested) if requested is not None else None
-    if requested is not None and not _check_bindings(requested): raise Refusal("bindings", code="STORED_VALUES_INPUTS_INVALID")
+    if requested is not None:          # R64: a malformed requested map is REFUSED, never read as "no requested segment" (the snapshot of a non-plain map is None)
+        requested = SI.snap_bindings(requested)
+        if requested is None or not _check_bindings(requested): raise Refusal("bindings", code="STORED_VALUES_INPUTS_INVALID")
     def non(overall, reason, l1="PASS", mh=None): return dict(base, overall=overall, reason=reason, l1=l1, l2=overall, health_effect="NOT_HEALTHY", segments={}, unverified_keys=[], materialization_hash=mh, by_key={})
     _require_coherent(journal, store, feature_key)          # R57 amendment 13
     found = SI._as_found_full(journal, store, feature_key)

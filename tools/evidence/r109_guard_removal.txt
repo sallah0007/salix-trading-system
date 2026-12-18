@@ -1,0 +1,12 @@
+late ambiguity: receipt re-resolved before use	ASSERTION_BROKEN		restored=True
+late ambiguity: receipt re-resolved before derive	ASSERTION_BROKEN		restored=True
+shared failed-subject gate before use (feed)	ASSERTION_BROKEN		restored=True
+shared failed-subject gate before publication (feed)	ASSERTION_BROKEN		restored=True
+ledger: write-once evidence	ASSERTION_BROKEN		restored=True
+ledger: extra variable needs its own authority	ASSERTION_BROKEN		restored=True
+ledger: owned frozen snapshot	ASSERTION_BROKEN		restored=True
+recovery: full outcome identity bound	ASSERTION_BROKEN		restored=True
+recall: new change needs a reason	ASSERTION_BROKEN		restored=True
+snapshot: strict available < cutoff	ASSERTION_BROKEN		restored=True
+JOINT removal: receipt recheck at use + derive + failed gate at use	ASSERTION_BROKEN		restored=True
+rc=0

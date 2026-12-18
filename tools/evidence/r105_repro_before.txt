@@ -1,0 +1,11 @@
+1 standalone Manager sequence current_eligible	True
+2 witness revoked: (result, effects, seals) per point	{'before_run': ('None', (1, 1), 1), 'after_consume': ('None', (1, 1), 1)}
+3a joint_expected mutable in place	True
+3b del connected then reset joint_strict/prereq	ALLOWED
+4a identity integer 1 on update	ACCEPTED
+4b identity True on update	ACCEPTED
+4c scope integer 1 on update	ACCEPTED
+5 blocked COMMIT: (first call, _tx/in_transaction after, next insert, withdrawal, k1/k2 after reopen)	('EXC:OperationalError', (True, True), True, None, False, False)
+6 EMPTY series, positive omitted	['VERIFIED']
+6b a caller gate returning None over an EMPTY series	['VERIFIED']
+6c require_positive	NO_REQUIREMENT_API

@@ -17,7 +17,7 @@ from ..replay import replay
 from ..schema.encoding import Ref
 from ..storage.authority_class import authority_class_of, SIMULATION
 from . import accepted_manifest as AM
-from .status_decoder import make_decoder
+from .status_decoder import _snapshot_spec, make_decoder
 from .status_projection import StatusProjection
 STATUS_KIND = "SIM_STATUS_FACT"           # R38: ONE side record carries the status fact AND the row (no two-append pseudo-commit)
 LIVE_STATES = ("CANONICAL_ACCEPTED", "PUBLISHABLE")      # states from which a (re)commit is lawful; WITHDRAWN is never rebuilt and no status is guessed from any state
@@ -35,8 +35,26 @@ class SimulationPublicationPath:
     def __init__(self, store, feature_journal, status_journal, status_spec):
         """status_spec: the `make_decoder` spec (its `record_kind` must be SIM_STATUS_FACT); status_journal: ObjectStoreJournal on a SIMULATION store, DISTINCT from feature_journal."""
         if type(status_journal) is not ObjectStoreJournal or authority_class_of(status_journal) != SIMULATION: raise Refusal("status journal", code="SIM_PUBLICATION_REQUIRES_SIMULATION_JOURNAL")
-        if status_journal is feature_journal or not isinstance(status_spec, dict) or status_spec.get("record_kind") != STATUS_KIND: raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")
-        self._st, self._fj, self._sj, self._spec = store, feature_journal, status_journal, status_spec; self._decode = make_decoder(status_spec)
+        if status_journal is feature_journal or type(status_spec) is not dict or status_spec.get("record_kind") != STATUS_KIND: raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")
+        # The writer and replay decoder must use the same detached mapping.
+        try: spec = _snapshot_spec(status_spec)
+        except Refusal as e:
+            if e.code == "STATUS_MAPPING_ROLE_ALIASED": raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")          # R64: an aliased layout is the same unwritable-layout refusal as the writer's own collision check
+            raise
+        mv = spec["mv"]
+        fields = mv + tuple(spec[k] for k in ("status_field", "sequence_field",
+                                             "available_asof_field", "correction_field"))
+        reserved = {"feature_key", "accepted_seq", "accepted_hash", "source_head_seq",
+                    "source_head_hash", "row", "origin"}
+        # commit writes three 16-byte IDs, two text versions and no designation.
+        # Reject overlapping or unreadable layouts before changing the side journal.
+        if (spec["record_kind"] != STATUS_KIND or len(set(fields)) != len(fields)
+                or reserved.intersection(fields) or spec.get("designation_field") is not None
+                or spec["bytes_fields"] != {mv[0]: 16, mv[2]: 16, mv[3]: 16}):
+            raise Refusal("spec", code="SIM_PUBLICATION_SPEC_INVALID")
+        self._st, self._fj, self._sj = store, feature_journal, status_journal
+        self._spec = spec
+        self._decode = make_decoder(spec)
     def set_publication_hook(self, fn):
         """R57 amendments 11/12/13: an OWNER registers a bound method callable(phase, feature_key), run immediately BEFORE and again immediately AFTER every real side-journal append for THIS status journal's namespace in this store's KEYSPACE, whichever path object or store handle commits (a second or reopened path, or another handle of the same backing store, included; several owners may register). Held weakly without a callback. Never fired for an exact replay or a refusal (nothing is appended)."""
         if not callable(fn) or not hasattr(fn, "__self__") or not hasattr(fn, "__func__"): raise Refusal("hook", code="SIM_PUBLICATION_HOOK_INVALID")
@@ -53,7 +71,7 @@ class SimulationPublicationPath:
                 except ValueError: pass
     def commit(self, feature_key, supplied: SuppliedRowInputs, status_token, *, sequence, correction=False, origin=None, expected_source_head=None, expected_side_head=None):
         """Also the lawful REBUILD after a source-head advance: re-commits against the CURRENT owning head, only while the version is live."""
-        if not isinstance(supplied, SuppliedRowInputs) or status_token not in self._spec["status_map"] or type(sequence) is not int or sequence < 1 or type(correction) is not bool: raise Refusal("inputs", code="SIM_PUBLICATION_INPUT_INVALID")
+        if not isinstance(supplied, SuppliedRowInputs) or type(status_token) is not str or status_token not in self._spec["status_map"] or type(sequence) is not int or sequence < 1 or type(correction) is not bool: raise Refusal("inputs", code="SIM_PUBLICATION_INPUT_INVALID")
         src = self._fj.head()                                                                    # read BEFORE the state: a race can only make the recorded head older than the state seen, which the guard fails closed on
         if expected_source_head is not None and src != expected_source_head: raise Refusal("owning head advanced", code="SIM_PUBLICATION_SOURCE_HEAD_ADVANCED")      # R51: an emitter that derived this status from the record at a pinned owning HEAD must not have a LATER head stamped onto it
         rb = AM.read_accepted_manifest(self._fj, self._st, feature_key)                         # the ACTUAL accepted receipt, manifest bytes re-hashed
@@ -115,6 +133,11 @@ class SimulationPublicationPath:
             out.append(PublishedRow(bytes.fromhex(w["feature_id"]), w["feature_version"], bytes.fromhex(w["quant_manifest_hash"]), bytes.fromhex(w["instrument_id"]), bytes.fromhex(w["timeframe_id"]), w["materialization_version"], w["step_index"], w["event_time"], w["logical_encoding_version"], w["published_projection_name"],
                                     bytes.fromhex(w["published_projection_bits"]), bytes.fromhex(w["published_projection_hash"]), _unref(w["fit_generation_ref"]), w["data_vintage_mode"], w["available_asof"], w["visible_at"], _unref(w["source_or_causal_policy_ref"]), _unref(w["canonical_transition_ref"]), w.get("era")))
         return out
+    def published_row_for(self, row_content_hash):
+        """R83 PUBLIC READ-ONLY: the decoded PublishedRow whose committed side-journal record names `row_content_hash` as its origin (the ACTUAL immutable published row), or None. Same integrity re-reads as `rows()` (accepted binding, owning head); exactly one record may name the row."""
+        recs = self._records(); rows = self.rows(); hit = [r for b, r in zip(recs, rows) if (b.get("origin") or {}).get("row_content_hash") == row_content_hash]
+        if len(hit) > 1: raise Refusal(row_content_hash, code="SIM_PUBLICATION_ROW_PUBLISHED_TWICE")
+        return hit[0] if hit else None
     def status_projection(self):
         p = StatusProjection(self._sj, self._decode, simulation=True, source_guard=self.source_current); p.refresh(); return p
     def feed(self, gateway):

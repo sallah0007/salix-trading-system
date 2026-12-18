@@ -11,6 +11,7 @@ from .test_boundaries import T as TABLES, I, _entry, R
 from .test_r37_sim_publication_path import supplied, F as FEAT
 from .test_r38_composition import comp, AP, code
 from .test_r43_ml_integration import NONE_
+from ._strict_default import strict_governed_default  # noqa: F401
 
 FENCE, S, LAG = 20, 10, 5; DUE = FENCE + S      # FIXTURE window fence (the event time passed to deliver), settlement delay and the lag it is "certified" to cover
 class Clock:

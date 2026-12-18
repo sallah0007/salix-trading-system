@@ -1,0 +1,14 @@
+>       with pytest.raises(Refusal) as e: f(*a, **k)
+             ^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE Refusal
+
+tests/trk_stage_a/test_r66_typed_manifest_snapshot.py:12: Failed
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_reproducer_tuple_subclass_second_read_writes_nothing_and_a_valid_retry_lands
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_nonplain_aliases_are_refused_before_any_write_at_every_level
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_reproducer_callback_mutating_the_callers_plain_list_cannot_corrupt_the_sidecar
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_keyed_ordering_is_preserved_by_the_snapshot
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_mismatching_hash_or_independent_hash_or_sidecar_blocks_every_write
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_wrong_key_and_nonexact_readback_are_refused
+FAILED tests/trk_stage_a/test_r66_typed_manifest_snapshot.py::test_real_binding_and_typed_profile_paths_use_the_snapshot_and_exact_hash_str
+7 failed, 4 passed in 0.21s

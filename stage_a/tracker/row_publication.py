@@ -66,6 +66,10 @@ class RowPublication:
                                 published_projection_hash, row.fit_generation_ref, data_vintage_mode, b["available_asof"], visible_at, source_or_causal_policy_ref, tref, era)
         return sup, {"row_accepted_seq": rec.seq, "row_accepted_hash": rec.record_hash, "row_content_hash": row_hash, "token_basis": b["currentness_state_at_acceptance"]}
 
+    def authoritative_inputs(self, feature_key, row_hash, *, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era=None):
+        """R83 PUBLIC READ-ONLY: the row inputs and origin as the publication path itself derives them (committed row re-verified, the ACCEPTED record, the typed transition hash recomputed, the canonical transition ref built from the accepted record). Nothing is written; a caller compares an actual published row or a delivered entry against this, never against a caller-supplied pair."""
+        return self._derive(feature_key, row_hash, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era)
+
     def publish(self, feature_key, row_hash, token, *, sequence, visible_at, published_projection_hash, data_vintage_mode, source_or_causal_policy_ref, era=None, attempts=4):
         """ONE SIM_STATUS_FACT append derived from the accepted row. The side HEAD is PINNED before the replay lookup and the sequence validation, and the single append is compare-and-append against that SAME basis
         (the StatusEmitter pattern): a concurrent publisher that lands first moves the HEAD, the append fails closed (HeadMismatch), and everything is re-read and re-validated - an exact replay of the same row+token then returns the

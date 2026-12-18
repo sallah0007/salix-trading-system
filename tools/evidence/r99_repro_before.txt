@@ -1,0 +1,46 @@
+# R99 reproductions on CLEAN R98 (head 8df4d82..., worktree of the pre-edit commit); CODER_AUTHORED_EXECUTION; synthetic
+## repro1.py
+8a exempt inconsistent grant -> (True, 'EXEMPT_COVERAGE_ONLY')
+8b anchor down before_promote RAISED LookupError anchor unavailable
+8c SEGMENTS kinds -> (False, 'OBLIGATION_NOT_BOUND_TO_KEY_AND_KINDS')
+9a sqrt None -> {'status': 'NUMERIC_VERIFIED_SIM_BOUNDED', 'prefix': 1, 'refusal_only': None, 'paths': {'batch': None, 'lazy': None, 'incremental': None, 'retry': None}, 'why': 'bounded SIM comparison against an independent reference; not a governed general or
+9b sqrt None,-1 -> {'status': 'NUMERIC_VERIFIED_SIM_BOUNDED', 'prefix': 1, 'refusal_only': (1, 'DOMAIN_FAILURE'), 'paths': {'batch': None, 'lazy': None, 'incremental': None, 'retry': None}, 'why': 'bounded SIM comparison against an independent reference; not a
+9c sqrt 0 -> {'status': 'NUMERIC_VERIFIED_SIM_BOUNDED', 'prefix': 1, 'refusal_only': None, 'paths': {'batch': None, 'lazy': None, 'incremental': None, 'retry': None}, 'why': 'bounded SIM comparison against an independent reference; not a governed general oracl
+9d sqrt -1 -> {'status': 'NO_POSITIVE_ORACLE_HELD', 'prefix': 0, 'refusal_only': (0, 'DOMAIN_FAILURE'), 'paths': {}, 'why': 'no successful prefix to compare'}
+9e inject EV [2.] -> {'status': 'NUMERIC_MISMATCH_HELD', 'prefix': 1, 'refusal_only': None, 'paths': {'batch': (0, 1.4142135623730954, 1.4142135623730951), 'lazy': (0, 1.4142135623730954, 1.4142135623730951), 'incremental': (0, 1.4142135623730954, 1.4142135623
+paths=() -> NUMERIC_VERIFIED_SIM_BOUNDED
+paths dup -> NUMERIC_VERIFIED_SIM_BOUNDED
+paths 3 -> NUMERIC_VERIFIED_SIM_BOUNDED
+mixed None,4 -> NUMERIC_VERIFIED_SIM_BOUNDED
+## repro2.py
+10a one byte altered pre-seal -> ((1, 1), "{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALI", "{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALI")
+10b delete stored value key -> ((1, 1), "{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALI", "{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALI")
+10c malformed RAISED Refusal SIM_COMPOSITE_NUMERIC_NOT_VERIFIED_HELD NUMERIC_SERIES_NOT_THE_BOUND_ONE
+12a current_use after pin digest corrupted -> {'provider': 'ELIGIBLE', 'ancestry': 'ELIGIBLE', 'authority': 'ELIGIBLE', 'eligible': True}
+12b old partial escalation -> ("{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALIFIED', 'tiers': {'fw", "{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALIFIED
+13a forged journal tail -> ("{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALI", "{'status': 'COMPLETE_VERIFIED', 'missing': [], 'problems': [], 'label': 'COMPOSITE_SYNTHETIC_UNQUALI")
+13c anchor { RAISED AttributeError 'str' object has no attribute 'to_json'
+13d evidence None RAISED AttributeError 'NoneType' object has no attribute '_d'
+## probe_new_effect2.py
+replay     no witness             -> ok:(993.0, 10)                                                         | changed {}
+replay     unbound source         -> ok:(993.0, 10)                                                         | changed {}
+replay     valid pin              -> ok:(993.0, 10)                                                         | changed {}
+replay     revoked                -> ok:(993.0, 10)                                                         | changed {}
+replay     repin after revoke     -> ok:(993.0, 10)                                                         | changed {}
+replay     stale pin              -> ok:(993.0, 10)                                                         | changed {}
+value      no witness             -> REFUSAL SIM_RECORDING_APPROVAL_ID_REUSED                               | changed {}
+value      unbound source         -> REFUSAL SIM_RECORDING_APPROVAL_ID_REUSED                               | changed {}
+value      valid pin              -> REFUSAL SIM_RECORDING_APPROVAL_ID_REUSED                               | changed {}
+value      revoked                -> REFUSAL SIM_RECORDING_APPROVAL_ID_REUSED                               | changed {}
+value      repin after revoke     -> REFUSAL SIM_RECORDING_APPROVAL_ID_REUSED                               | changed {}
+value      stale pin              -> REFUSAL SIM_RECORDING_APPROVAL_ID_REUSED                               | changed {}
+op         no witness             -> ok:(993.0, 10)                                                         | changed {'audit': ['dccea510ca7a3009', 'eade4e1a5f7bdbc6', 'dccea510ca7a3009']}
+op         unbound source         -> ok:(993.0, 10)                                                         | changed {'audit': ['dccea510ca7a3009', 'eade4e1a5f7bdbc6', 'dccea510ca7a3009']}
+op         valid pin              -> ok:(993.0, 10)                                                         | changed {'audit': ['dccea510ca7a3009', 'eade4e1a5f7bdbc6', 'dccea510ca7a3009']}
+op         revoked                -> ok:(993.0, 10)                                                         | changed {'audit': ['dccea510ca7a3009', 'eade4e1a5f7bdbc6', 'dccea510ca7a3009']}
+op         repin after revoke     -> ok:(993.0, 10)                                                         | changed {'audit': ['dccea510ca7a3009', 'eade4e1a5f7bdbc6', 'dccea510ca7a3009']}
+op         stale pin              -> ok:(993.0, 10)                                                         | changed {'audit': ['dccea510ca7a3009', 'eade4e1a5f7bdbc6', 'dccea510ca7a3009']}
+ADDED   af2fba1461a0cadccea510ca7a3009 b'7d47d75c53eae361ceabc0d0d6f2fd09a574c23210474bfecad90fc32899982a'
+ADDED   671d704431489beade4e1a5f7bdbc6 b'c775d23246110336b2a748ce43ea0b1877a4224d489ca8423ce8d9c7a6556039'
+ADDED   af2fba1461a0cadccea510ca7a3009 b'{"kind": "DERIVED", "op": "9084fdf21b8b9847651dad5249518bad1ed085e0a8c308aa55dd235ac9f65011", "st": "C", "use": "9501b1609102f5d5abb40dd8c84574a74519327e89b8fce'
+read after: INCONSISTENT ['SIM_FEED_CROSS_STORE_FOREIGN_AUDIT_RECORD:3']

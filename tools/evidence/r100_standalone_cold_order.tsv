@@ -1,0 +1,8 @@
+000	CALL	sim_ml_standalone:_gate			window_depth=0
+001	WINDOW_OPEN	sim_ancestry			window_depth=1
+002	CALL	sim_ml_standalone:_gate			window_depth=1
+003	PUT	standalone	SIMULATION/mlsa/effect/H	2ececb7fda69	window_depth=1
+004	WINDOW_CLOSE	sim_ancestry			window_depth=1
+EFFECT_PUTS_GUARDED_BEFORE	True	puts=1
+EFFECT_PUTS_INSIDE_A_PUBLICATION_WINDOW	True
+FW_MODULES_LOADED	0

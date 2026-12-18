@@ -13,7 +13,7 @@ from ..composer.expression.artifacts import build_artifact
 from ..composer.expression.canonical_encoding import encode_manifest
 from ..identifiers import Scope, FeatureKey
 from .materialization.stateful_materializer import StatefulMaterializer
-from .verification.stateful_verifier import verify_materialization, probe_for
+from .verification.stateful_verifier import verify_materialization, probe_for, record_shape_problems
 from .verification.verification_result import PASS, FAIL, INSUFFICIENT_EVIDENCE, COMPOSED_VERIFIER_ID, split_levels
 from ..storage.authority_class import authority_class_of, SIMULATION, QUALIFIED
 from ..core.tracker_core import COMPOSED_RECOMPUTATION
@@ -43,7 +43,46 @@ def _require_class(core, store):
 RECORDING_EVIDENCE_PREFIX = "candidate-recording-evidence/"      # CANDIDATE storage reference under 2A: NOT a new canonical authority kind, not an accepted-persistence claim
 def pinned_key(fk) -> str: return RECORDING_EVIDENCE_PREFIX + fk.key()
 
-def reverify_pinned(core, *, manifest, declared: dict, store, now: int, max_age: int, token: int = None, l2_resolver=None):
+_REQUIRED = {}      # R106: ROOT backend identity -> (root, gate) for THIS process. EMPTY by default. The binding is only the in-process half: the DURABLE half is a requirement record in the backend itself (below), so a new wrapper, a fresh process or a restart over the same backend still sees "required".
+REQ_KEY = "positive-requirement/v1"
+GATE_KIND = "SIM_REQUIRED_GATE_V1"
+def _root(store):
+    n = 0
+    while hasattr(store, "_i") and n < 8: store = store._i; n += 1
+    return store
+def _held_gate(why):
+    def gate(subject, mh, st, manifest): return why
+    return gate
+def require_positive(store, gate, *, core=None, subjects=()):
+    """R106: bind a REQUIRED independent positive-comparison gate to the BACKEND of `store` (every wrapper over the same backend). Two halves: (1) an in-process binding of the gate object, and (2) a DURABLE requirement record written into the backend (`positive-requirement/v1`, label SIM_POSITIVE_REQUIRED_V1). A later wrapper, process or restart that finds the record but no rebound gate HOLDS every path (`POSITIVE_REQUIREMENT_BOUND_BUT_GATE_NOT_REBOUND_HELD`); it never falls back to the legacy path. A callable that is not a required gate of kind SIM_REQUIRED_GATE_V1 (a lambda, a caller function) is refused: arbitrary callables are not evidence. A late requirement durably asks for reverification of `subjects` through `core`. A second binding with a DIFFERENT gate is refused."""
+    if getattr(gate, "KIND", None) != GATE_KIND or not callable(gate) or store is None: raise Refusal("required positive gate", code="SIM_POSITIVE_REQUIREMENT_MALFORMED_HELD")
+    root = _root(store); cur = _REQUIRED.get(id(root))
+    if cur is not None and cur[1] is not gate: raise Refusal("required gate already bound", code="SIM_POSITIVE_REQUIREMENT_REBIND_REFUSED_HELD")
+    try: store.put_if_absent(REQ_KEY, canonical_bytes({"label": "SIM_POSITIVE_REQUIRED_V1", "kind": GATE_KIND}))
+    except Exception as e: raise Refusal("requirement record", code="SIM_POSITIVE_REQUIREMENT_NOT_DURABLE_HELD") from e
+    _REQUIRED[id(root)] = (root, gate)
+    if core is not None:
+        for sub in subjects: core.request_reverification(sub, "SCHEDULED")
+def _effective(positive, store):
+    """The gate a path actually applies: the REQUIRED gate of the backend (if bound here) or a fail-closed hold (if the backend carries the durable record but no gate was rebound), AND the caller's gate (if any); neither can weaken the other."""
+    if store is None: return positive
+    root = _root(store); cur = _REQUIRED.get(id(root)); req = cur[1] if cur is not None and cur[0] is root else None
+    if req is None:
+        try: rec = store.get(REQ_KEY)
+        except Exception: rec = "UNREADABLE"
+        if rec is None: return positive
+        req = _held_gate("POSITIVE_REQUIREMENT_BOUND_BUT_GATE_NOT_REBOUND_HELD" if rec != "UNREADABLE" else "POSITIVE_REQUIREMENT_RECORD_UNREADABLE_HELD")
+    if positive is None: return req
+    def both(subject, mh, st, manifest):
+        a = _positive(req, subject, mh, st, manifest)
+        return a if a is not None else _positive(positive, subject, mh, st, manifest)
+    return both
+def _positive(positive, subject, mh, store, manifest):      # `mh` = the MANIFEST hash on the accepted path; the pinned/manifest paths hand the manifest object itself (mh is then the materialization hash and unused by the gate)
+    """R104: the OPT-IN independent positive-comparison gate (`positive(subject, manifest_hash, store, manifest) -> None | problem str`). A raise or a malformed answer is a problem (fail closed). Matched refusals or zero usable outputs are NOT a positive comparison; that decision belongs to the gate, which names the problem."""
+    try: why = positive(subject, mh, store, manifest)
+    except Exception as e: return "POSITIVE_GATE_FAILED_CLOSED:" + type(e).__name__
+    return None if why is None else (why if type(why) is str and why else "POSITIVE_GATE_RESULT_MALFORMED")
+def reverify_pinned(core, *, manifest, declared: dict, store, now: int, max_age: int, token: int = None, l2_resolver=None, positive=None):
     """Verifies the EXISTING pinned candidate recording evidence for this feature without rebuilding or overwriting it. If none is pinned yet the materializer builds it ONCE, it is pinned with put_if_absent
     (a race/second writer never replaces it) and the stored bytes are what gets verified. A corrupt/unparseable/altered pinned record is verified AS FOUND and fails (NOT_HEALTHY evidence); it is never repaired
     or re-derived here. Returns (result, 'PINNED_NEW' | 'PINNED_EXISTING')."""
@@ -58,15 +97,16 @@ def reverify_pinned(core, *, manifest, declared: dict, store, now: int, max_age:
     got = store.get(k); state = "PINNED_EXISTING"
     if got is None:
         rec = StatefulMaterializer(store).materialize(manifest, probe_for(encode_manifest(manifest)))
+        if record_shape_problems(rec): raise Refusal(k, code="PINNED_BUILD_RECORD_MALFORMED_HELD")      # R103: validated BEFORE it is pinned; a malformed producer record is never written as the pin
         store.put_if_absent(k, canonical_bytes(rec)); got = store.get(k); state = "PINNED_NEW"
         if got is None: raise Refusal(k, code="PINNED_EVIDENCE_NOT_READABLE")
     rec = strict_load(got[0]); rec = rec if isinstance(rec, dict) else {}          # R57 amendment 5: canonical writer bytes only; anything else is verified as found and fails
     res = verify_materialization(store_get=lambda key: (lambda g: None if g is None else g[0])(store.get(key)), record=rec, declared=declared, expect_scope_key=fk.key())
     l1, l2 = split_levels(res)
-    _record_prototype(core, res, fk.key(), manifest.feature_version, now, max_age, token, store, (rec or {}).get("materialization_hash"), l2_resolver)
+    _record_prototype(core, res, fk.key(), manifest.feature_version, now, max_age, token, store, (rec or {}).get("materialization_hash"), l2_resolver, positive=positive, manifest=manifest)
     return res, state
 
-def reverify_manifest(core, *, manifest, declared: dict, store, now: int, max_age: int, token: int = None, l2_resolver=None):
+def reverify_manifest(core, *, manifest, declared: dict, store, now: int, max_age: int, token: int = None, l2_resolver=None, positive=None):
     """Runs the real materializer and verifier for `manifest` and records the result on `core`. `declared` = {manifest_hash, graph_hash, program_hash} from the producer's request record (required, no default)."""
     if not isinstance(declared, dict) or set(declared) != {"manifest_hash", "graph_hash", "program_hash"} or any(not isinstance(v, str) or not v for v in declared.values()):
         raise Refusal("producer-declared hashes are required and must come from the request record", code="DECLARED_HASHES_REQUIRED")
@@ -78,8 +118,9 @@ def reverify_manifest(core, *, manifest, declared: dict, store, now: int, max_ag
     if token is None: token = core.request_reverification(fk.key(), "SCHEDULED")          # R57 amendment 7: the durable evaluation token precedes every read; only the LATEST evaluation may promote
     raw = encode_manifest(manifest)
     rec = StatefulMaterializer(store).materialize(manifest, probe_for(raw))
+    if record_shape_problems(rec): raise Refusal(fk.key(), code="MATERIALIZATION_RECORD_MALFORMED_HELD")      # R103
     res = verify_materialization(store_get=lambda k: (lambda g: None if g is None else g[0])(store.get(k)), record=rec, declared=declared, expect_scope_key=fk.key())
-    _record_prototype(core, res, fk.key(), manifest.feature_version, now, max_age, token, store, (rec or {}).get("materialization_hash"), l2_resolver)
+    _record_prototype(core, res, fk.key(), manifest.feature_version, now, max_age, token, store, (rec or {}).get("materialization_hash"), l2_resolver, positive=positive, manifest=manifest)
     return res
 def prototype_held(core, subject, store=None, mh=None) -> bool:
     """R57 amendment 8: True when a prototype PASS must NOT become Health for `subject`: ANY durably required coverage (stored segments, rows or a required/unresolved L2 scope), any stored-scope key the Core ever saw, or a stored scope that exists or cannot be read. Nothing is inferred from EMPTY storage: only a subject with no recorded requirement at all may use the prototype path."""
@@ -98,10 +139,12 @@ def exempt_renewal(core, subject, version, store, mh, l2_resolver, token, evalua
         if scope_known(store, mh) is not False: return None
     _state, _why, proof = adjudicate(l2_resolver, basis[0], basis[1], subject, version, token, evaluation)
     return proof
-def _record_prototype(core, res, subject, version, now, max_age, token, store=None, mh=None, l2_resolver=None):
+def _record_prototype(core, res, subject, version, now, max_age, token, store=None, mh=None, l2_resolver=None, positive=None, manifest=None):
     """The ONE Core record of a manifest/pinned prototype result. A promotable PASS under a required scope is HELD (not recorded: the earlier verdicts, including a stored FAIL, stand); every other result is recorded as before. Returns True when a Health record was committed."""
     l1, l2 = split_levels(res)
     ex = None
+    positive = _effective(positive, store)
+    if positive is not None and l2 == "PASS" and l1 != "FAIL" and _positive(positive, subject, mh, store, manifest) is not None: return False      # R104: a PASS whose independent positive comparison is not established (matched refusals, zero usable outputs, no series, unreadable manifest) is NOT recorded as Health: the earlier verdicts stand, exactly as for a held scope; a FAIL is still recorded; this gate sits BEFORE the renewal exemption, so a renewal needs it too
     if l2 == "PASS" and l1 != "FAIL" and prototype_held(core, subject, store, mh):
         ex = exempt_renewal(core, subject, version, store, mh, l2_resolver, token, res.result_hash)
         if ex is None: return False
@@ -128,7 +171,7 @@ def accepted_as_found(journal, store, feature_key):
         if isinstance(r, dict) and r.get("materialization_hash") == body["materialization_hash"] and r.get("feature_key") == feature_key.key() and r.get("feature_version") == feature_key.feature_version: rec, state = r, "ACCEPTED_RECORD_AS_FOUND"
     return body, rec, state, declared
 
-def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: int, record: bool = True, token: int = None, l2_resolver=None):
+def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: int, record: bool = True, token: int = None, l2_resolver=None, positive=None):
     """Verifies the ACCEPTED materialization AS FOUND (R34). The subject is the journal's CANONICAL_ACCEPTED record for `feature_key` (identifiers.FeatureKey) and the exact verified materialization record it names by `materialization_hash`;
     the three hashes the verifier compares against come from THAT accepted record, never from a caller manifest, so a different manifest under the same feature key/version cannot pass or be pinned. Nothing is rebuilt or overwritten: an absent,
     unparseable, unbound (record hash / feature key / version differ from the acceptance) or altered record, or altered manifest bytes, is verified as found and yields FAIL evidence (NOT_HEALTHY), never repaired. No accepted record -> refusal (nothing to
@@ -145,6 +188,8 @@ def reverify_accepted(core, *, journal, store, feature_key, now: int, max_age: i
     res = verify_materialization(store_get=lambda key: (lambda g: None if g is None else g[0])(store.get(key)), record=rec, declared=declared, expect_scope_key=feature_key.key())
     l1, l2 = split_levels(res)
     if record:
+        positive = _effective(positive, store)
+        if positive is not None and l2 == "PASS" and l1 != "FAIL" and _positive(positive, feature_key.key(), body["manifest_hash"], store, None) is not None: return res, state      # R104: the same independent positive-comparison gate on the ACCEPTED path (before the renewal exemption and before any Health record)
         if l2 == "PASS" and l1 != "FAIL" and prototype_held(core, feature_key.key(), store, body["materialization_hash"]):
             ex = exempt_renewal(core, feature_key.key(), feature_key.feature_version, store, body["materialization_hash"], l2_resolver, token, res.result_hash)          # R57 amendment 10: the ONLY renewal under a held scope is a RE-RESOLVED admitted not-required scope
             if ex is None: return res, state

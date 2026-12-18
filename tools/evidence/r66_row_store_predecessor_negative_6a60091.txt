@@ -1,0 +1,8 @@
+
+tests/trk_stage_a/test_r66_row_store_snapshot.py:18: Failed
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r66_row_store_snapshot.py::test_reproducer_drifting_tuple_subclass_writes_nothing_for_every_read_count
+FAILED tests/trk_stage_a/test_r66_row_store_snapshot.py::test_nonplain_leaves_and_containers_are_refused_before_any_write
+FAILED tests/trk_stage_a/test_r66_row_store_snapshot.py::test_plain_list_is_equivalent_and_a_callback_mutating_the_callers_list_cannot_change_what_is_stored
+FAILED tests/trk_stage_a/test_r66_row_store_snapshot.py::test_conflicts_forks_restart_and_exact_hash_str_are_unchanged
+4 failed, 1 passed in 0.17s

@@ -76,6 +76,9 @@ class ObjectStoreJournal:
 
     # -- write ----------------------------------------------------------------
     def append(self, expected_head: Head, kind: str, body: dict) -> JournalRecord:
+        return self.append_status(expected_head, kind, body)[0]
+    def append_status(self, expected_head: Head, kind: str, body: dict):
+        """R107 03: (record, 'WON'|'OBSERVED'), bound to THIS call (no thread-local, no shared mutable). OBSERVED = the identical content landed but this call's conditional write did not win (an observer or our own lost-acknowledgement attempt): authorship is NOT claimed."""
         if self._epoch is None:
             raise Refusal("acquire_epoch first", code="NO_EPOCH")
         doc, etag = self._read_head_doc()
@@ -92,10 +95,10 @@ class ObjectStoreJournal:
         self._s.put_if_absent(journal_key(self._ns, seq, rh), blob)   # False = identical content already there
         new_head = canonical_bytes({"seq": seq, "hash": rh, "epoch": self._epoch})
         if self._s.put_if_match(head_key(self._ns), new_head, etag):
-            return rec
+            return rec, "WON"
         cur, _ = self._read_head_doc()
         if cur is not None and cur["seq"] == seq and cur["hash"] == rh and cur["epoch"] == self._epoch:
-            return rec                                   # own earlier attempt already landed
+            return rec, "OBSERVED"                # R107: IDENTICAL content landed but THIS call's conditional write did not win: an observer or an earlier lost-ack attempt of ours; authorship is INDETERMINATE (`last_append_won()` is False), never reported as this call's effect
         if cur is None or cur["epoch"] != self._epoch:
             raise StaleFence("fenced out during append")
         raise HeadMismatch(expected_head, Head(cur["seq"], cur["hash"]))
@@ -110,7 +113,13 @@ class ObjectStoreJournal:
             got = self._s.get(journal_key(self._ns, s, h))
             if got is None:
                 raise IntegrityFailure("HEAD references missing record %s/%s" % (self._ns, s))
-            r = json.loads(got[0].decode("ascii"))
+            try:
+                r = json.loads(got[0].decode("ascii"))
+                if type(r) is not dict: raise TypeError("record is not an object")
+                f = (r["seq"], r["prev_hash"], r["kind"], r["body_json"], r["record_hash"], r["epoch"])          # R82/R83: the shape the verification below reads
+                if not (type(f[0]) is int and type(f[5]) is int and all(type(x) is str for x in f[1:5])): raise TypeError("record field types")          # R83: exact types (a bool or null epoch is malformed, not a raw TypeError later)
+            except (ValueError, UnicodeDecodeError, KeyError, TypeError) as e:                            # a malformed PERSISTED record is an integrity failure with the cause kept; valid bytes and every other path are unchanged
+                raise IntegrityFailure("malformed persisted record at %s/%s" % (self._ns, s)) from e
             if r["seq"] != s or r["record_hash"] != h or \
                record_hash(r["seq"], r["prev_hash"], r["kind"], r["body_json"]) != h:
                 raise IntegrityFailure("record hash mismatch at %s/%s" % (self._ns, s))

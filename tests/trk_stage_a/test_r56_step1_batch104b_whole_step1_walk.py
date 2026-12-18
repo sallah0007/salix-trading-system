@@ -6,6 +6,7 @@ import json, threading, unittest
 from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G, durable_final_store as D
 from .test_r56_step1_batch103_composition_admission_order import Rig103, FENCE, S, LAG, DUE, Clock
+from ._strict_default import strict_governed_default  # noqa: F401
 CALLS = (("fw", "FW"), ("ml", "ML"))
 SYN = dict(causal_policy_id="c", resolver_policy_id="p", temporal_contract_id="t")
 

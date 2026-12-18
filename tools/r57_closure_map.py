@@ -39,7 +39,7 @@ H = {
 "B21": ("SO", "Platform function; Spec function for the reference", "S3-4 (b5) and S3-5", "real provider and the Gateway response-package reference"),
 "B22": ("W", "Owner", "S3-1", "principal admission (D2)"),
 "B23": ("SOW", "ML function; Owner; Platform/Time function", "S3-1, S3-5, b9", "grants/principals, era and ledger instances, schedule, prediction-event-id derivation and fence source"),
-"B24": ("M", "Manager", "S3-6", "Manager confirms which detailed schema governs"),
+"B24": ("M", "Manager", "S3-6", "Manager confirmed LATER in Tracker Blueprint section 22. Detailed governing implementation schema still to be identified"),
 "D1": ("MW", "Manager (admission); Owner (principal set)", "S3-1", "principal and source admission; the install point is recorded and the production default still refuses"),
 "D2": ("W", "Owner", "S3-1", "appointment of the principal set"),
 "D3": ("S", "A02/Spec function", "S3-2", "numeric ENUM/REF_TYPE/opcode/capability-class codes and program grammar (formats are supplied)"),
@@ -85,7 +85,11 @@ SUBPARTS_OVERRIDE = {
 }
 EXTRA_PATHS = {"D11": ["stage_a/gateway/v038.py", "tests/trk_stage_a/test_r56_neutral_package_authority.py", "tests/trk_stage_a/test_r50_h1_augmented.py", "tests/trk_stage_a/test_r42_consumer_path.py"]}
 EXTRA_PATHS.update({
-"B14": ["stage_a/tracker/composition.py", "stage_a/tracker/stored_values.py", "stage_a/tracker/source_inputs.py", "stage_a/tracker/reverification.py", "stage_a/tracker/pipeline.py", "stage_a/tracker/row_maintenance.py", "stage_a/tracker/stored_scope.py", "stage_a/tracker/reverify_scheduler.py", "stage_a/core/tracker_core.py", "tests/trk_stage_a/test_r57_amend8_b14_writers.py", "tests/trk_stage_a/sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend8.py", "tests/trk_stage_a/test_r57_amend5_b14.py", "tests/trk_stage_a/test_r57_amend6_b14_health.py", "tests/trk_stage_a/test_r57_amend7_b14_commit.py", "tests/trk_stage_a/test_r53_row_l2_maintenance.py", "tests/trk_stage_a/test_r57_amend9_b14_population.py", "tests/trk_stage_a/mutation_sweep_r57_amend9.py", "tests/trk_stage_a/test_r57_amend10_b14_renewal.py", "tests/trk_stage_a/test_r57_amend10_sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend10.py", "stage_a/tracker/l2_scope.py", "stage_a/tracker/row_publication.py", "stage_a/tracker/sim_publication_path.py", "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py", "tests/trk_stage_a/test_r57_amend11_b14_renewal.py", "tests/trk_stage_a/test_r57_amend11_sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend11.py", "stage_a/tracker/stored_scope.py", "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py", "tests/trk_stage_a/test_r57_amend12_b14_provenance.py", "tests/trk_stage_a/mutation_sweep_r57_amend12.py", "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py", "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py", "tests/trk_stage_a/mutation_sweep_r57_amend13.py"],
+"TR-09": ["stage_a/tracker/verification/independent_typed_receipt.py", "stage_a/tracker/typed_certification.py", "stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r56_typed_certification.py", "tests/trk_stage_a/test_r56_typed_program_runtime.py"],
+"B11": ["stage_a/tracker/status_decoder.py", "stage_a/tracker/sim_publication_path.py",
+        "tests/trk_stage_a/test_r36_status_decoder.py", "tests/trk_stage_a/test_r37_sim_publication_path.py",
+        "tests/trk_stage_a/mutation_sweep_r62_exact_widths.py", "tests/trk_stage_a/mutation_sweep_r64_hash_equality.py"],
+"B14": ["tests/trk_stage_a/test_r64_hash_equality.py", "tests/trk_stage_a/test_r65_recovery_callbacks.py", "tests/trk_stage_a/mutation_sweep_r64_hash_equality.py", "stage_a/tracker/composition.py", "stage_a/tracker/stored_values.py", "stage_a/tracker/source_inputs.py", "stage_a/tracker/reverification.py", "stage_a/tracker/pipeline.py", "stage_a/tracker/row_maintenance.py", "stage_a/tracker/stored_scope.py", "stage_a/tracker/reverify_scheduler.py", "stage_a/core/tracker_core.py", "tests/trk_stage_a/test_r57_amend8_b14_writers.py", "tests/trk_stage_a/sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend8.py", "tests/trk_stage_a/test_r57_amend5_b14.py", "tests/trk_stage_a/test_r57_amend6_b14_health.py", "tests/trk_stage_a/test_r57_amend7_b14_commit.py", "tests/trk_stage_a/test_r53_row_l2_maintenance.py", "tests/trk_stage_a/test_r57_amend9_b14_population.py", "tests/trk_stage_a/mutation_sweep_r57_amend9.py", "tests/trk_stage_a/test_r57_amend10_b14_renewal.py", "tests/trk_stage_a/test_r57_amend10_sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend10.py", "stage_a/tracker/l2_scope.py", "stage_a/tracker/row_publication.py", "stage_a/tracker/sim_publication_path.py", "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py", "tests/trk_stage_a/test_r57_amend11_b14_renewal.py", "tests/trk_stage_a/test_r57_amend11_sweep_harness.py", "tests/trk_stage_a/mutation_sweep_r57_amend11.py", "stage_a/tracker/stored_scope.py", "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py", "tests/trk_stage_a/test_r57_amend12_b14_provenance.py", "tests/trk_stage_a/mutation_sweep_r57_amend12.py", "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py", "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py", "tests/trk_stage_a/mutation_sweep_r57_amend13.py"],
 "B05": ["stage_a/core/tracker_core.py", "stage_a/tracker/epoch_reresolution.py"],
 "B10": ["stage_a/tracker/composition.py"],
 "B22": ["stage_a/core/tracker_core.py"],
@@ -104,6 +108,99 @@ EXTRA_PATHS.update({
           "tests/trk_stage_a/test_r58_exact_content_pins.py", "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py", "tests/trk_stage_a/mutation_sweep_r58_exact_content.py"],
 "A07-2": ["docs/a07/A07_R44_R06_V240_RECORD.md", "docs/a07/A07_R48_R06_DEPENDENCIES_SEMANTIC_READ.md", "tools/r57_r06_pa_edit.py", "tests/trk_stage_a/test_r57_r06_pa_edit.py"],
 })
+# Request ownership and restart checks span the issue path and FW window use.
+# The ML p337 comparison is adjacent evidence only, not a production binding.
+EXTRA_PATHS["B21"].extend([
+    "tests/trk_stage_a/test_r56_consumer_request.py",
+    "tests/trk_stage_a/test_r56_durable_issue.py",
+    "tests/trk_stage_a/test_r56_step1_package_policy.py",
+    "tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py",
+    "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py",
+    "tests/trk_stage_a/test_r59_manager_correlation.py",
+    "tests/trk_stage_a/test_r61_review_of_413.py",
+    "tests/trk_stage_a/mutation_sweep_r61_review_413.py", "tests/trk_stage_a/test_r62_remaining_by_owner.py",
+])
+EXTRA_PATHS["TR-13"].extend([
+    "stage_a/gateway/consumer_request.py",
+    "tests/trk_stage_a/test_r59_manager_correlation.py",
+])
+EXTRA_PATHS.setdefault("TR-14", []).extend([
+    "stage_a/ml/tracker_ml_contract.py",
+    "tests/trk_stage_a/test_r53_tracker_ml_contract.py",
+    "tests/trk_stage_a/test_r59_manager_correlation.py",
+])
+EXTRA_PATHS.setdefault("TR-04", []).extend(["stage_a/tracker/typed_manifest_store.py", "stage_a/tracker/materialization/row_store.py", "tests/trk_stage_a/test_r66_typed_manifest_snapshot.py", "tests/trk_stage_a/test_r66_row_store_snapshot.py", "tests/trk_stage_a/mutation_sweep_r66_snapshots.py"])
+EXTRA_PATHS.setdefault("TR-08", []).extend(["tests/trk_stage_a/test_r66_b0_profile_single_read.py", "tests/trk_stage_a/test_r56_b0_profile_seam.py"])
+EXTRA_PATHS.setdefault("TR-11", []).extend(["stage_a/ops/read_model.py", "stage_a/currentness.py", "tests/trk_stage_a/test_r67_read_model_exact_types.py", "tests/trk_stage_a/test_r67_currentness_exact_types.py", "tests/trk_stage_a/test_r56_read_model_basis.py"])      # R67: projection gate and as-of resolution exact-type repairs
+EXTRA_PATHS.setdefault("TR-04", []).extend(["tests/trk_stage_a/test_r74_runtime_repairs.py", "tests/trk_stage_a/test_r75_upgrade_compat.py"])       # R74: exact pending-row claim readback
+EXTRA_PATHS.setdefault("TR-11", []).append("tests/trk_stage_a/test_r74_runtime_repairs.py")       # R74: read-model detach and catch-up invalidation
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/tracker/row_acceptance.py", "stage_a/tracker/verification/row_step_verifier.py", "stage_a/tracker/typed_profile.py", "tests/trk_stage_a/test_r74_runtime_repairs.py", "tests/trk_stage_a/test_r75_upgrade_compat.py", "tests/trk_stage_a/test_r76_upgrade_timing.py", "tests/trk_stage_a/test_r78_c1_ordering_controls.py", "tests/trk_stage_a/test_r79_c1_interruption_controls.py"])      # R74/R75/R76 (timing): stored-row evidence binding and single typed expression
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r80_s0_observation_composition.py", "tests/trk_stage_a/test_r80_s3_rehearsal.py"])      # R80: S0 isolated synthetic composition and S3 raw-to-both-receipts rehearsal (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py")      # R80: C1 design-only strict-settlement controls
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r80_s2_section27_and_cadence.py")      # R80: S2 s27 classification and cadence examples (synthetic)
+EXTRA_PATHS.setdefault("TR-05", []).extend(["stage_a/composer/build_gate.py", "stage_a/tracker/quant_intake_adapter.py", "tests/trk_stage_a/test_r81_request_pin.py"])      # R81: pinned request schema version and BUILD_BOUND fields
+EXTRA_PATHS.setdefault("TR-09", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r81_typed_program_echo.py"])      # R81: exact echoed program identity, golden corpus evidence
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/tracker/sim_value_chain.py", "stage_a/candidate_s3a/sim_chain.py", "tests/trk_stage_a/test_r81_value_chain.py", "tests/trk_stage_a/test_r81_value_chain_controls.py", "tests/trk_stage_a/test_r81_joint_aba.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: executable SIM value chain
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r81_c1_reference_model.py", "tests/trk_stage_a/test_r81_saved_journal_reopen.py"])      # R81: C1 design-only reference model and saved-image reopen
+EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")      # R81: FW/ML matrix
+EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r81_fw_ml_matrix.py")
+# R82: sealed-member binding, rights/history, strict pins, joint authority, golden freeze, structure/intent, recording policy, C1 model, full reopen (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/tracker/sim_value_chain.py", "stage_a/candidate_s3a/sim_chain.py", "tests/trk_stage_a/test_r82_sealed_binding.py", "tests/trk_stage_a/test_r82_full_reopen.py"])
+EXTRA_PATHS.setdefault("B02", []).append("tests/trk_stage_a/test_r82_sealed_binding.py")
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r82_recording_policy.py")
+EXTRA_PATHS.setdefault("B04", []).extend(["stage_a/tracker/quant_intake_adapter.py", "stage_a/composer/build_gate.py", "tests/trk_stage_a/test_r82_request_integrity.py"])
+EXTRA_PATHS.setdefault("B11", []).append("tests/trk_stage_a/test_r82_joint_authority.py")
+EXTRA_PATHS.setdefault("B12", []).extend(["stage_a/candidate_s3a/structure.py", "tests/trk_stage_a/test_r82_structure_intent.py"])
+EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r82_golden_freeze.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/coordination/object_store_journal.py", "tests/trk_stage_a/test_r82_c1_model.py"])
+# R83: supplied-witness restore, typed persisted formats, strict route/pins, coherent basis, typed projections, subexpression structure, recording rehearsal, C1 pre-use proof, receipt verifier (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/candidate_s3a/sim_restore.py", "stage_a/gateway/durable_final_store.py", "tests/trk_stage_a/test_r83_restore.py", "tests/trk_stage_a/test_r83_persisted_format.py"])
+EXTRA_PATHS.setdefault("B15", []).append("tests/trk_stage_a/test_r83_restore.py")
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_route.py", "tests/trk_stage_a/test_r83_strict_route.py"])
+EXTRA_PATHS.setdefault("B02", []).append("tests/trk_stage_a/test_r83_pins_basis.py")
+EXTRA_PATHS.setdefault("B03", []).extend(["stage_a/candidate_s3a/sim_recording.py", "tests/trk_stage_a/test_r83_recording_policy.py"])
+EXTRA_PATHS.setdefault("B04", []).extend(["stage_a/tracker/typed_certification.py", "tests/trk_stage_a/test_r83_typed_projection.py"])
+EXTRA_PATHS.setdefault("B12", []).append("tests/trk_stage_a/test_r83_structure_subexpr.py")
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r83_c1_preuse.py")
+EXTRA_PATHS.setdefault("B18", []).extend(["tools/r70_candidate_receipt.py", "tests/trk_stage_a/test_r83_candidate_receipt_verifier.py", "tests/trk_stage_a/test_r83_independent_sample.py"])
+# R84: fresh-effect basis proof and exact legs, immutable minted restore + orchestration, FW->ML adapter, recording exactness, exact-container shapes + golden assurance, strict receipt verifier (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_fw_ml.py", "tests/trk_stage_a/test_r84_route_effects.py", "tests/trk_stage_a/test_r84_fw_ml_bridge.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/candidate_s3a/sim_open.py", "tests/trk_stage_a/test_r84_restore_open.py"])
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r84_recording_strict.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/candidate_s3a/sim_golden.py", "stage_a/composer/expression/sqe_opset.py", "stage_a/composer/expression/typed_shapes.py", "tests/trk_stage_a/test_r84_typed_assurance.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r84_c1_proof_fence.py")
+EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r84_receipt_strict.py")
+# R85: operation intent enforced inside the Gateway writer + durable receipts/replay, strict reopen + head verification, recording route identity/durable-first, freeze-once calculation assurance + 14-case VEC, FW->ML ownership (persisted issuance), SimRoot state root, C1 recompute model, strict receipt shapes (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_intent.py", "stage_a/candidate_s3a/sim_route.py", "tests/trk_stage_a/test_r85_route_intent.py", "tests/trk_stage_a/test_r85_receipts_replay.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["stage_a/candidate_s3a/sim_root.py", "stage_a/candidate_s3a/sim_restore.py", "tests/trk_stage_a/test_r85_strict_open.py", "tests/trk_stage_a/test_r85_root.py"])
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r85_recording_race.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r85_calc_evidence.py", "stage_a/tracker/typed_certification.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r85_c1_recompute.py")
+EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r85_receipt_shapes.py")
+# R86: ONE non-test opt-in SIM feed assembly (`sim_feed.py`, `sim_assembly.py`, vendored synthetic `sim_fixtures/`) over SEVEN store roles with a cold restart in a fresh process; the write interval serialized under the authority coordinator (conditional commit gate in the final stores); recording claims-first with digest-bound derived records; FW->ML refs derived from the actual FW binding; six literal VEC cases + setting-independent integer identity; C1 model run against a real Core (synthetic; not real-caller proof)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_feed.py", "stage_a/candidate_s3a/sim_assembly.py", "stage_a/gateway/durable_final_store.py", "stage_a/gateway/v038.py", "tests/trk_stage_a/test_r86_write_interval.py", "tests/trk_stage_a/test_r86_fw_ml_join.py"])
+EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r86_feed.py")
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r86_recording_integrity.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["stage_a/tracker/typed_program_runtime.py", "tests/trk_stage_a/test_r86_calc_controls.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r86_c1_real_core.py")
+# R87: durable authority + restore factory + journal chain + pure read/resume + connected FW->ML consume + C1 four-route controls (SIM, opt-in; no runtime adoption)
+EXTRA_PATHS.setdefault("B01", []).extend(["stage_a/candidate_s3a/sim_authority.py", "stage_a/candidate_s3a/sim_restore.py", "tests/trk_stage_a/test_r87_restore_factory.py", "tests/trk_stage_a/test_r87_journal_chain.py", "tests/trk_stage_a/test_r87_authority.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r87_feed_resume.py", "tests/trk_stage_a/test_r87_fw_ml_connected.py", "tests/trk_stage_a/test_r87_feed_matrix.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r87_c1_four_routes.py")
+# R88: effect-instant authority, chained CLI resume, cross-store seals, explicit SIM config + recording-time binding, calc corpus24, FW/ML types and causal timing, C1 obligation model (SIM, opt-in; no runtime adoption)
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r88_effect_authority.py", "tests/trk_stage_a/test_r88_cli_chain.py"])
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r88_calc_corpus24.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r88_fw_ml_types_causal.py", "tests/trk_stage_a/test_r88_cross_store.py", "tests/trk_stage_a/test_r88_feed_matrix.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r88_c1_obligation.py")
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r89_shared_authority.py", "tests/trk_stage_a/test_r89_approvals.py", "tests/trk_stage_a/test_r89_pre_seal.py", "tests/trk_stage_a/test_r89_cli_race.py"])
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r89_corpus_run_binding.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r89_fw_ml_forecast_time.py", "tests/trk_stage_a/test_r89_feed_matrix.py"])
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r90_cli_processes.py", "tests/trk_stage_a/test_r90_report_recovery.py", "tests/trk_stage_a/test_r90_matrix.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r90_ml_composition.py"])
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r91_cli_record.py", "tests/trk_stage_a/test_r91_approvals_authority.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r91_adoption.py", "tests/trk_stage_a/test_r91_effects.py", "tests/trk_stage_a/test_r91_learned.py"])
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r91_arithmetic.py", "stage_a/candidate_s3a/sim_incremental.py"])
 GLOBS = {  # rows whose queue pointer is a directory or name glob; expanded at HEAD
 "TR-01": ["stage_a/composer/expression/"], "TR-08": ["stage_a/health/"], "TR-11": ["stage_a/coordination/", "stage_a/storage/e05_", "stage_a/ops/separated_"],
 }
@@ -131,8 +228,8 @@ INSPECTED_13DEC = {
  "B08": ("ISOLATED_SYNTHETIC", "tracker/duplicate_advisory has no non-test caller; it is advisory (authoritative=False) and exact definition-hash grouping only. The mandatory pre-creation exact-identity query is separate and exists in TrackerPipeline._register_baseline (pipeline.py:373). Detector policy home held."),
  "D16": ("INJECTED_UNBOUND", "settlement_certification is reached only through SettlementPolicy.certified(), an opt-in classmethod with NO non-test caller (13 Dec grep of stage_a/tools for '.certified(' finds only a docstring), and SimulatedGateway is never constructed outside tests. A plain SettlementPolicy keeps accepted Step 1 behaviour. check_settlement has no production caller (R56/R54 reading). Certifier, delay and measured values held."),
  "D10": ("ISOLATED_SYNTHETIC", "QUEUE row D10 (ML shadow publication and lifecycle status; NOT decision D-10, the Registry lifecycle-edge list). ml/shadow_publication has no importer outside tests (13 Dec grep: ShadowPublisher is named only in its own module, tools and docs). The status owning emitter is reached only through the status_emitter= parameter of Composition.accept_and_publish (R54 reading) and lifecycle through the lifecycle= parameter: INJECTED_UNBOUND. Resolver home, schedule, event identity and provider held."),
- "TR-14": ("ISOLATED_SYNTHETIC", "ml/consumer_path, augmented_desk, shadow_ledger and shadow_publication have no non-test caller (R54 callsite reading, re-confirmed by the 13 Dec screen: no non-test reference). Shadow association, reverse-H1 mapping, schedule and prediction-event identity held."),
- "B23": ("ISOLATED_SYNTHETIC", "Same modules and evidence as TR-14 (R54 callsite analysis; 13 Dec screen). Grants, principals, ledger instances and schedule held."),
+ "TR-14": ("ISOLATED_SYNTHETIC", "14 Dec follow-up to the 13 Dec screen. With a supplied feature view, ml/consumer_path._view_blockers calls tracker_ml_contract.evaluate. No entry path to the consumer was found. Shadow publication imports shadow_ledger. Source and vintage readback, shadow association, reverse-H1 mapping, schedule and prediction-event identity held."),
+ "B23": ("ISOLATED_SYNTHETIC", "The 13 Dec screen found no governed caller for shadow publication. The shadow_ledger import does not establish one. Grants, principals, ledger instances and schedule held."),
  "B11": ("INJECTED_UNBOUND", "lifecycle_framework and the status emitter are reached only through the lifecycle= and status_emitter= PARAMETERS of Composition.accept_and_publish (R54 reading; 13 Dec screen: no non-test reference). The edge matrix is unadopted; decision D-10 (Registry function) is the edge list. Not queue row D10."),
  "D3": ("ISOLATED_SYNTHETIC", "candidate_code_tables has no production importer by design (R54/R56 reading; 13 Dec screen: referenced, not called, by tracker/candidate_status). Numeric tables and grammar held (D-3/D-7)."),
  "TR-12": ("ISOLATED_SYNTHETIC", "event_context_store has no owning caller; its ports are caller-supplied and held by D13 (R54 reading; 13 Dec screen: referenced, not called, by news_hub_v2)."),
@@ -349,6 +446,165 @@ def md_table(out):
         c = lambda t: t.replace("|", "/")
         L.append("| %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (o["row"], o["finish_trace_disposition"], o["implemented_candidate_subparts_present"], c(show(o["code_paths_at_head"])), c(show(o["test_files_at_head"])), h, c(o["missing_input_or_decision_summary"]), c(o["responsible_role"]), c(o["next_dependency"])))
     return "\n".join(L)
+
+EXTRA_PATHS.setdefault("B01", []).extend(["tests/trk_stage_a/test_r92_recording.py", "tests/trk_stage_a/test_r92_write_interval.py", "tests/trk_stage_a/test_r92_authority.py", "tests/trk_stage_a/test_r92_bootstrap.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r92_provider.py", "tests/trk_stage_a/test_r92_eight.py", "tests/trk_stage_a/test_r92_ancestry.py", "tests/trk_stage_a/test_r92_persistence_map.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r92_c1.py")
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r92_arithmetic.py")
+EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r93_recording_processes.py"])
+EXTRA_PATHS.setdefault("B01", []).append("tests/trk_stage_a/test_r93_authority.py")
+EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r93_standalone.py")
+EXTRA_PATHS.setdefault("B16", []).extend(["tests/trk_stage_a/test_r93_c1.py", "tests/trk_stage_a/test_r93_incremental.py"])
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r93_probe_discrimination.py")
+EXTRA_PATHS.setdefault("B01", []).append("tests/trk_stage_a/test_r94_authority.py")
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r94_provider.py")
+EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r94_recording.py", "tests/trk_stage_a/test_r94_feed_decision.py"])
+EXTRA_PATHS.setdefault("B14", []).append("tests/trk_stage_a/test_r94_standalone.py")
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r94_discrimination.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r95_isolation.py", "tests/trk_stage_a/test_r95_ancestry.py", "tests/trk_stage_a/test_r95_mlfeed.py"])
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r95_provider.py")
+EXTRA_PATHS.setdefault("B03", []).extend(["tests/trk_stage_a/test_r95_decision.py", "tests/trk_stage_a/test_r95_recording_processes.py"])
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r95_s1.py")
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r96_ancestry.py", "tests/trk_stage_a/test_r96_recovery.py"])      # R96: world-bound ancestry on both paths, symmetric recovery
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r96_publisher.py")      # R96: provider use fence / final read / strictness by type
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r96_decision.py")      # R96: witnessed historical decision read
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r96_arithmetic.py", "tests/trk_stage_a/test_r96_evidence.py"])      # R96: arithmetic controls and fingerprint / run-binding evidence
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r97_sqrt.py"])      # R97: independent binary64 sqrt reference, common-injection and scalar expected-byte controls
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r97_witness.py", "tests/trk_stage_a/test_r97_ancestry.py", "tests/trk_stage_a/test_r97_c1_model.py"])      # R97: pinned witness source, exact ancestry structure, C1 exact-kind model
+EXTRA_PATHS.setdefault("B23", []).append("tests/trk_stage_a/test_r97_publisher.py")      # R97: no append inside an active use, pre-commit effect-instant re-read
+EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r97_connected.py")
+EXTRA_PATHS.setdefault("B16", []).append("tests/trk_stage_a/test_r96_c1_controls.py")      # R96 C1 controls (added after the R96 receipts; included from R97)      # R97: one labelled connected synthetic path
+
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r98_numeric.py")      # R98: successful-value check on the same program (both paths, prefix, lazy, retry), fail-closed
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r98_ancestry.py", "tests/trk_stage_a/test_r98_witness.py"])      # R98: strict integrated ancestry on both paths, withdrawal/swap at every final read, witness re-pin characterisation
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r98_c1_model.py")      # R98: C1 model repaired (grant valid at issuance, obligation/generation/history binding, independent anchor, joint token)
+EXTRA_PATHS.setdefault("B03", []).append("tests/trk_stage_a/test_r98_matrix_evidence.py")      # R98: instrumented 12-call matrix evidence
+EXTRA_PATHS.setdefault("B21", []).extend(["tests/trk_stage_a/test_r98_integrated.py", "tests/trk_stage_a/test_r98_composite.py"])      # R98: opt-in strict integrated entry; world-bound anchored composite, per-key faults, exact traces
+
+EXTRA_PATHS.setdefault("B13", []).append("tests/trk_stage_a/test_r99_composite.py")      # R99: independent stored-value derivation, typed numeric (>=1 defined finite value, four distinct paths)
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r99_c1_model.py")      # R99: C1 use3 >= grant bug, typed unavailable final read, explicit applicability
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r99_effect_instant.py", "tests/trk_stage_a/test_r99_new_effect.py"])      # R99: one fenced effect instant; marker-less decision gate on new effects
+EXTRA_PATHS.setdefault("B21", []).append("tests/trk_stage_a/test_r99_trace.py")      # R99: regenerated connected/standalone traces asserted by exact edges
+
+# R100: C1 token over the required/applicable/exemption/proof content; specific NaN refusal; closed recording decision gate; independent bounded stored values; opt-in causal demonstration; publication exclusion; strict consumer/entry; journal/evidence anchor; regenerated strict traces; receipt dates
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r100_c1_model.py")
+EXTRA_PATHS.setdefault("B13", []).extend(["tests/trk_stage_a/test_r100_numeric.py", "tests/trk_stage_a/test_r100_stored_values.py", "tests/trk_stage_a/test_r100_journal.py"])
+EXTRA_PATHS.setdefault("B14", []).extend(["tests/trk_stage_a/test_r100_decision_gate.py", "tests/trk_stage_a/test_r100_strict.py"])
+EXTRA_PATHS.setdefault("B15", []).extend(["tests/trk_stage_a/test_r100_decision_gate.py", "tests/trk_stage_a/test_r100_publication.py"])
+EXTRA_PATHS.setdefault("B16", []).extend(["tests/trk_stage_a/test_r100_publication.py", "tests/trk_stage_a/test_r100_journal.py"])
+EXTRA_PATHS.setdefault("B21", []).extend(["tests/trk_stage_a/test_r100_causal.py", "tests/trk_stage_a/test_r100_strict.py", "tests/trk_stage_a/test_r100_trace.py", "tests/trk_stage_a/test_r100_stored_values.py"])
+EXTRA_PATHS.setdefault("B18", []).append("tests/trk_stage_a/test_r100_receipts.py")
+# R101 pointers (the partition P1/P3/P4/P5/P6 of the R101 brief; a row is pointed ONLY where the named R101 test file exercises that row's subject; B24 D3 D7 D12 D17 A07-3 A07-4 and the P2 / P7 rows without an R101 test stay UNPOINTED and are stated as gaps in the R101 closeout)
+for _b in ("B05", "B17", "B19", "B22", "D1", "D2", "TR-02"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_config.py")
+for _b in ("B04", "B06", "B07", "B08", "B09", "B10", "B20", "D6", "D8", "D9", "TR-01", "TR-04", "TR-05", "TR-06"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_causal.py")
+for _b in ("B11", "B12", "B13"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_numeric.py")
+for _b in ("B14", "B15", "B16", "D18", "TR-08", "TR-11"): EXTRA_PATHS.setdefault(_b, []).extend(["tests/trk_stage_a/test_r101_effect_boundary.py", "tests/trk_stage_a/test_r101_publication.py"])
+for _b in ("B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"): EXTRA_PATHS.setdefault(_b, []).extend(["tests/trk_stage_a/test_r101_recording.py", "tests/trk_stage_a/test_r101_journal.py", "tests/trk_stage_a/test_r101_trace.py"])
+for _b in ("B18", "TR-09"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_receipts.py")
+for _b in ("B14", "B16", "B20", "D18"): EXTRA_PATHS.setdefault(_b, []).append("tests/trk_stage_a/test_r101_c1_model.py")
+
+# R102 pointers (partition P1-P7 of the R102 brief; a row is pointed ONLY where the named R102 test file exercises that row's subject; B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED gaps: no R102 test covers their actual requirement, and the receipt / journal tests are evidence-only for A07-3 / A07-4)
+def _r102(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r102_%s.py" % f for f in files)
+_r102(("B14", "B15", "B16", "B20", "D18", "TR-08", "TR-11"), "c1_model")
+_r102(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "effect", "publication")
+_r102(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "TR-07", "TR-11", "TR-13", "TR-14", "TR-15"), "ledger")
+_r102(("B11", "B12", "B13", "B14"), "numeric")
+_r102(("B01", "B02", "B03", "D13", "D14", "TR-03", "TR-10", "TR-12"), "range")
+_r102(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recording", "crash", "trace")
+_r102(("B21", "B23"), "journal")
+_r102(("B18", "TR-09"), "receipts")
+# R103 pointers (partition P1-P7 of the R103 brief; a row is pointed ONLY where the named R103 test file exercises that row's subject). B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED explicit gaps: A07-4 is a Manager decision row (QC34 ALERT(HOLD)); test_r103_journal is journal-chain SUPPORTING evidence for B21/B23 only and is NOT pointed at a Manager decision.
+def _r103(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r103_%s.py" % f for f in files)
+_r103(("B14", "B15", "B16", "B20", "D18", "TR-08"), "c1_model")
+_r103(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "atomic", "joint")
+_r103(("B11", "B12", "B13", "B14", "B15", "B16", "B17", "B18", "D4", "TR-09", "TR-11"), "materialization")
+_r103(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "strict", "crash", "trace")
+_r103(("B11", "B12", "B13", "B14", "TR-09"), "numeric")
+_r103(("B21", "B23"), "journal")
+# R104 pointers (a row is pointed ONLY where the named R104 test file exercises that row's subject). B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED explicit gaps (R104 adds no test for them: no governed source is appointed).
+def _r104(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r104_%s.py" % f for f in files)
+_r104(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recovery")
+_r104(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "joint")
+_r104(("B11", "B12", "B13", "B14", "TR-09"), "positive")
+_r104(("B15", "B16", "B21", "B23"), "xproc")
+# R105 pointers (a row is pointed ONLY where the named R105 test file exercises that row's subject). B24 D3 D7 D12 D17 A07-3 A07-4 stay UNPOINTED explicit gaps.
+def _r105(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r105_%s.py" % f for f in files)
+_r105(("B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "B21", "B23"), "decision")
+_r105(("B03", "B11", "B12", "B13", "B14", "B15", "B16", "B21", "B23", "D10", "D11", "D15", "D16", "TR-07", "TR-13", "TR-14", "TR-15"), "recovery_effect")
+_r105(("B15", "B16", "B21", "B23"), "commit", "joined")
+_r105(("B11", "B12", "B13", "B14", "B17", "TR-09"), "positive")
+def _r106(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r106_%s.py" % f for f in files)
+_r106(("TR-02", "TR-05", "TR-07", "TR-11", "D1", "D6", "D8"), "intake")
+_r106(("B11", "B12", "B13", "B14", "B16", "B18", "D4", "D5", "D18", "TR-08", "TR-09", "TR-11"), "requirement")
+_r106(("B21", "B23", "TR-07", "TR-10", "TR-12", "TR-13", "TR-14", "TR-15"), "gateway", "receiver")
+_r106(("B01", "B02", "B03", "B04", "D13", "D14", "B11", "B12", "B13", "B14", "B15", "B16", "B18", "B19", "TR-08", "TR-11", "TR-15"), "source")
+_r106(("B15", "B16", "B21", "B23"), "joined")
+def _r107(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r107_%s.py" % f for f in files)
+_r107(("TR-02", "TR-05", "TR-07", "TR-11", "D1", "D6", "D8"), "intake", "status_return")
+_r107(("B01", "B02", "B03", "B04", "D13", "D14", "B11", "B12", "B13", "B14", "B15", "B16", "B18", "B19", "TR-08", "TR-11", "TR-15"), "source")
+_r107(("B01", "B02", "B03", "D7", "D13", "D14", "D17", "TR-03", "TR-10", "TR-12"), "facts", "profile")
+_r107(("B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15"), "row")
+_r107(("F01", "F02", "F03", "F04", "F06", "B01", "B02", "B03", "B04", "B11", "B12", "B13"), "daily_package")
+
+def _r108(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r108_%s.py" % f for f in files)
+_r108(("B01", "B02", "B03", "B04", "D13", "D14", "B11", "B12", "B13", "B14", "B15", "B16", "B18", "B19", "TR-08", "TR-11", "TR-15"), "adopted")
+_r108(("B01", "B02", "B03", "D7", "D13", "D14", "D17", "TR-03", "TR-10", "TR-12"), "profile", "receipts")
+_r108(("TR-02", "TR-05", "TR-07", "TR-11", "D1", "D6", "D8"), "composition")
+_r108(("F01", "F02", "F03", "F04", "F06", "B01", "B02", "B03", "B04", "B11", "B12", "B13"), "daily")
+def _r109(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r109_%s.py" % f for f in files)
+_r109(("B01", "B02", "B03", "D7", "D13", "D14", "D17", "TR-03", "TR-10", "TR-12"), "late")
+_r109(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "failed")
+_r109(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "schedule")
+_r109(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "recovery")
+def _r110(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r110_%s.py" % f for f in files)
+_r110(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "connected")
+_r110(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "issue")
+_r110(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger_schedule")
+def _r111(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r111_%s.py" % f for f in files)
+_r111(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "connected")
+_r111(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "gate")
+_r111(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "guards")
+def _r112(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r112_%s.py" % f for f in files)
+_r112(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "settlement", "recovery")
+_r112(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "settlement", "recovery", "recall")
+_r112(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "recall")
+def _r113(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r113_%s.py" % f for f in files)
+_r113(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "v6", "native")
+_r113(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "v6", "recall")
+_r113(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "recall", "native")
+def _r114(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r114_%s.py" % f for f in files)
+_r114(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "validity", "restart", "closure", "expectation")
+_r114(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "recall", "restart")
+_r114(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "package", "verifier", "delivery", "recall")
+def _r115(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r115_%s.py" % f for f in files)
+_r115(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "attempt_time", "acceptance_race", "restart", "declared", "authority")
+_r115(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "declared", "restart")
+_r115(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "schedule", "verifier")
+def _r116(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r116_%s.py" % f for f in files)
+_r116(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "time_source", "removals")
+_r116(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "population")
+_r116(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "profiles", "route_typed", "purpose")
+
+def _r117(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r117_%s.py" % f for f in files)
+_r117(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "time_witness")
+_r117(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "cold_final")
+_r117(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "purpose")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

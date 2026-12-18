@@ -1,0 +1,7 @@
+
+tests/trk_stage_a/test_r67_read_model_exact_types.py:16: AssertionError
+=========================== short test summary info ============================
+FAILED tests/trk_stage_a/test_r67_read_model_exact_types.py::test_stale_projection_is_not_caught_up_for_a_permissive_str
+FAILED tests/trk_stage_a/test_r67_read_model_exact_types.py::test_subclass_row_values_and_containers_are_refused
+FAILED tests/trk_stage_a/test_r67_read_model_exact_types.py::test_rebuild_with_a_non_str_head_marker_leaves_the_model_empty
+3 failed, 1 passed in 0.07s

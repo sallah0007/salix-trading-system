@@ -141,3 +141,169 @@ def test_unmapped_expression_manifest_is_held_while_an_unrelated_legacy_route_is
     legacy = Rig(); lp = package(); legacy.issue(lp); lo = legacy.pipe.run(lp)
     assert lo.accepted_ok and lo.typed_certification is None and lo.typed_certification_label == "NOT_SUPPLIED_LEGACY_SIM_ROUTE_NOT_TYPED_CERTIFIED" and "TYPED_CERTIFICATION" not in dict(lo.limits)
     with pytest.raises(Refusal): Rig(typed_certification="x")
+
+
+def test_one_iteration_of_resolved_classes_governs_both_checks():
+    class Answers:
+        calls = 0
+
+        def __iter__(self):
+            self.calls += 1
+            return iter(["C1"] if self.calls == 1 else ["C0"])
+
+    _, m, th = fx()
+    answers = Answers()
+    result = status(th, m, resolve_step_classes=lambda ref: answers, classifier_outputs=lambda ref: ["C1"])
+    assert result.status == FAIL
+    assert answers.calls == 1
+    assert status(th, m, resolve_step_classes=lambda ref: iter(["C0"])).status == PASS
+
+
+@pytest.mark.parametrize("mode", ["clear", "rewrite", "bytes_alias", "different_input"])
+def test_golden_evidence_is_fixed_before_either_evaluator_in_the_pipeline(mode):
+    from stage_a.storage.object_store import InMemoryObjectStore
+    st, holder = InMemoryObjectStore(), {}
+    rig = Rig(store=st, typed_certification=lambda ex: holder["port"](ex))
+    pkg = package()
+    rig.issue(pkg)
+    cases, called = vectors(), [[], []]
+
+    def first(x):
+        called[0].append(x["n"])
+        if x["n"] == 0:
+            if mode == "clear":
+                cases.clear()
+            elif mode == "rewrite":
+                cases[0]["expect"] = ("OK", b"changed")
+                return b"changed"
+            elif mode == "bytes_alias":
+                return bytearray(impl_a(x))
+            else:
+                cases[0]["inputs"]["n"] = 20
+        return impl_a(x)
+
+    def second(x):
+        called[1].append(x["n"])
+        if mode == "rewrite" and x["n"] == 0:
+            return b"changed"
+        if mode == "different_input" and x["n"] == 20:
+            return _va(0)
+        return impl_b(x)
+
+    holder["port"], th = _mapped(st, pkg, golden_vectors=lambda ref: cases, impl_a=first, impl_b=second)
+    first.manifest_hash = second.manifest_hash = th
+    result = rig.pipe.run(pkg)
+    assert called == [[0, 1, 2, 3, 9], [0, 1, 2, 3, 9]]
+    if mode in ("rewrite", "bytes_alias"):
+        assert (result.accepted_ok, result.stage, result.materialization) == (False, "CERTIFICATION", None)
+        assert result.typed_certification.status == FAIL
+    else:
+        assert result.accepted_ok and result.typed_certification.qualified is False
+
+
+def test_a_changed_expected_result_cannot_certify_a_row():
+    s = store()
+    row, _, th = _row(s)
+    cases = vectors()
+
+    def first(x):
+        if x["n"] == 0:
+            cases[0]["expect"] = ("OK", b"wrong")
+            return b"wrong"
+        return impl_a(x)
+
+    def second(x):
+        return b"wrong" if x["n"] == 0 else impl_b(x)
+
+    first.manifest_hash = second.manifest_hash = th
+    b = TM.TypedManifestBinding(s, {"ab" * 32: th}.get)
+    port = TC.typed_certification_port(b, ports(th, golden_vectors=lambda ref: cases, impl_a=first, impl_b=second))
+    assert _verify(row, th, s, port).status == VFAIL
+
+
+def test_exact_step_identifiers_and_manifest_binding_and_interrupted_resolution():
+    class Alias(str):
+        pass
+
+    _, m, th = fx()
+    assert status(th, m, transition_class_of=lambda n, r: Alias("C0")).status == FAIL
+    assert status(th, m, classifier_outputs=lambda r: [Alias("C0")]).status == FAIL
+    a = ports(th)["impl_a"]
+    a.manifest_hash = Alias(th)
+    assert status(th, m, impl_a=a).status == FAIL
+
+    def interrupted(ref):
+        yield "C0"
+        raise RuntimeError("incomplete answer")
+
+    assert status(th, m, resolve_step_classes=interrupted).status == HELD
+
+
+def test_mapped_certification_must_match_the_requested_expression_on_both_routes():
+    from stage_a.storage.object_store import InMemoryObjectStore
+
+    raw = InMemoryObjectStore()
+    s = TM.TypedManifestStore(raw, SA.T)
+    row, m, th = _row(s)
+    pkg = package()
+    other = "ee" * 32
+    mapping = {other: th, "ab" * 32: th, pkg.declared_manifest_hash: th}
+    binding = TM.TypedManifestBinding(s, mapping.get)
+    port = TC.typed_certification_port(binding, ports(th))
+    stale = port(other)
+    assert stale.status == PASS
+    rig = Rig(store=raw, typed_certification=lambda ex: stale)
+    rig.issue(pkg)
+    out = rig.pipe.run(pkg)
+    assert (out.accepted_ok, out.stage, out.materialization) == (False, "CERTIFICATION", None)
+    assert _verify(row, th, s, lambda ex: stale).status == VFAIL
+    assert _verify(row, th, s, port).status == VPASS
+    assert port(pkg.declared_manifest_hash).cert_hash != stale.cert_hash
+
+
+def test_unmapped_pass_and_status_only_cannot_authorize_intake():
+    from types import SimpleNamespace
+
+    _, m, th = fx()
+    for answer in (status(th, m), SimpleNamespace(status=PASS)):
+        rig = Rig(typed_certification=lambda ex: answer)
+        pkg = package()
+        rig.issue(pkg)
+        out = rig.pipe.run(pkg)
+        assert (out.accepted_ok, out.stage, out.materialization) == (False, "CERTIFICATION", None)
+
+
+@pytest.mark.parametrize("field", ["expression", "digest", "checks", "qualified", "status"])
+def test_a_modified_pass_cannot_materialize_or_verify_and_a_clean_retry_works(field):
+    from stage_a.storage.object_store import InMemoryObjectStore
+
+    raw = InMemoryObjectStore()
+    s = TM.TypedManifestStore(raw, SA.T)
+    row, m, th = _row(s)
+    pkg = package()
+    binding = TM.TypedManifestBinding(s, lambda ex: th)
+    port = TC.typed_certification_port(binding, ports(th))
+
+    def altered(ex):
+        real = port(ex)
+        if field == "expression":
+            return dataclasses.replace(port("ee" * 32), expression_manifest_hash=ex)
+        if field == "digest":
+            return dataclasses.replace(real, cert_hash="00" * 32)
+        if field == "checks":
+            return dataclasses.replace(real, checks=real.checks[:-1])
+        if field == "qualified":
+            return dataclasses.replace(real, qualified=True)
+        return dataclasses.replace(real, status=type("Alias", (str,), {})(PASS))
+
+    current = altered
+    rig = Rig(store=raw, typed_certification=lambda ex: current(ex))
+    rig.issue(pkg)
+    out = rig.pipe.run(pkg)
+    assert (out.accepted_ok, out.stage, out.materialization) == (False, "CERTIFICATION", None)
+    assert _verify(row, th, s, altered).status in (VFAIL, VHELD)
+    current = port
+    retry = package(request_id="R-next", attempt_id="A-next", order_id="O-next")
+    rig.issue(retry)
+    assert rig.pipe.run(retry).accepted_ok
+    assert _verify(row, th, s, port).status == VPASS

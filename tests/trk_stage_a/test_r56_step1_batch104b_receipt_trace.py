@@ -10,6 +10,7 @@ from stage_a.gateway import contracts as G
 from stage_a.storage.object_store import InMemoryObjectStore
 from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, Flaky, cc, F, S, LAG, T, CONS
 from tests.trk_stage_a.test_r56_step1_batch104_receipt_across_certification_gap import BadClock, _gw
+from ._strict_default import strict_governed_default  # noqa: F401
 
 LATE = G.LATE_ADMISSION_REASON
 class Spy(InMemoryObjectStore):

@@ -1,0 +1,3316 @@
+{
+ "argv": [
+  "python",
+  "-B",
+  "-m",
+  "pytest",
+  "tests/test_registration_atomicity.py",
+  "tests/trk_stage_a/test_dependency_direction.py",
+  "tests/trk_stage_a/test_expression.py",
+  "tests/trk_stage_a/test_foundations.py",
+  "tests/trk_stage_a/test_health_envelope.py",
+  "tests/trk_stage_a/test_pipeline.py",
+  "tests/trk_stage_a/test_r100_c1_model.py",
+  "tests/trk_stage_a/test_r100_causal.py",
+  "tests/trk_stage_a/test_r100_decision_gate.py",
+  "tests/trk_stage_a/test_r100_journal.py",
+  "tests/trk_stage_a/test_r100_numeric.py",
+  "tests/trk_stage_a/test_r100_publication.py",
+  "tests/trk_stage_a/test_r100_receipts.py",
+  "tests/trk_stage_a/test_r100_stored_values.py",
+  "tests/trk_stage_a/test_r100_strict.py",
+  "tests/trk_stage_a/test_r100_trace.py",
+  "tests/trk_stage_a/test_r101_c1_model.py",
+  "tests/trk_stage_a/test_r101_causal.py",
+  "tests/trk_stage_a/test_r101_config.py",
+  "tests/trk_stage_a/test_r101_effect_boundary.py",
+  "tests/trk_stage_a/test_r101_journal.py",
+  "tests/trk_stage_a/test_r101_numeric.py",
+  "tests/trk_stage_a/test_r101_publication.py",
+  "tests/trk_stage_a/test_r101_receipts.py",
+  "tests/trk_stage_a/test_r101_recording.py",
+  "tests/trk_stage_a/test_r101_trace.py",
+  "tests/trk_stage_a/test_r102_c1_model.py",
+  "tests/trk_stage_a/test_r102_crash.py",
+  "tests/trk_stage_a/test_r102_effect.py",
+  "tests/trk_stage_a/test_r102_journal.py",
+  "tests/trk_stage_a/test_r102_ledger.py",
+  "tests/trk_stage_a/test_r102_numeric.py",
+  "tests/trk_stage_a/test_r102_publication.py",
+  "tests/trk_stage_a/test_r102_range.py",
+  "tests/trk_stage_a/test_r102_receipts.py",
+  "tests/trk_stage_a/test_r102_recording.py",
+  "tests/trk_stage_a/test_r102_trace.py",
+  "tests/trk_stage_a/test_r103_atomic.py",
+  "tests/trk_stage_a/test_r103_c1_model.py",
+  "tests/trk_stage_a/test_r103_crash.py",
+  "tests/trk_stage_a/test_r103_joint.py",
+  "tests/trk_stage_a/test_r103_journal.py",
+  "tests/trk_stage_a/test_r103_materialization.py",
+  "tests/trk_stage_a/test_r103_numeric.py",
+  "tests/trk_stage_a/test_r103_strict.py",
+  "tests/trk_stage_a/test_r103_trace.py",
+  "tests/trk_stage_a/test_r104_joint.py",
+  "tests/trk_stage_a/test_r104_positive.py",
+  "tests/trk_stage_a/test_r104_recovery.py",
+  "tests/trk_stage_a/test_r104_xproc.py",
+  "tests/trk_stage_a/test_r105_commit.py",
+  "tests/trk_stage_a/test_r105_decision.py",
+  "tests/trk_stage_a/test_r105_joined.py",
+  "tests/trk_stage_a/test_r105_positive.py",
+  "tests/trk_stage_a/test_r105_recovery_effect.py",
+  "tests/trk_stage_a/test_r106_gateway.py",
+  "tests/trk_stage_a/test_r106_intake.py",
+  "tests/trk_stage_a/test_r106_joined.py",
+  "tests/trk_stage_a/test_r106_receiver.py",
+  "tests/trk_stage_a/test_r106_requirement.py",
+  "tests/trk_stage_a/test_r106_source.py",
+  "tests/trk_stage_a/test_r107_daily_package.py",
+  "tests/trk_stage_a/test_r107_facts.py",
+  "tests/trk_stage_a/test_r107_intake.py",
+  "tests/trk_stage_a/test_r107_profile.py",
+  "tests/trk_stage_a/test_r107_row.py",
+  "tests/trk_stage_a/test_r107_source.py",
+  "tests/trk_stage_a/test_r107_status_return.py",
+  "tests/trk_stage_a/test_r108_adopted.py",
+  "tests/trk_stage_a/test_r108_composition.py",
+  "tests/trk_stage_a/test_r108_daily.py",
+  "tests/trk_stage_a/test_r108_profile.py",
+  "tests/trk_stage_a/test_r108_receipts.py",
+  "tests/trk_stage_a/test_r109_failed.py",
+  "tests/trk_stage_a/test_r109_late.py",
+  "tests/trk_stage_a/test_r109_ledger.py",
+  "tests/trk_stage_a/test_r109_recovery.py",
+  "tests/trk_stage_a/test_r109_schedule.py",
+  "tests/trk_stage_a/test_r10_replica_roles.py",
+  "tests/trk_stage_a/test_r110_connected.py",
+  "tests/trk_stage_a/test_r110_issue.py",
+  "tests/trk_stage_a/test_r110_ledger_schedule.py",
+  "tests/trk_stage_a/test_r111_connected.py",
+  "tests/trk_stage_a/test_r111_gate.py",
+  "tests/trk_stage_a/test_r111_guards.py",
+  "tests/trk_stage_a/test_r12_blast_radius.py",
+  "tests/trk_stage_a/test_r13_build_output.py",
+  "tests/trk_stage_a/test_r14_event_causality.py",
+  "tests/trk_stage_a/test_r16_conformance_wiring.py",
+  "tests/trk_stage_a/test_r22_construction_binding.py",
+  "tests/trk_stage_a/test_r24_core.py",
+  "tests/trk_stage_a/test_r28_h3.py",
+  "tests/trk_stage_a/test_r29_intake_order.py",
+  "tests/trk_stage_a/test_r34_health_subjects.py",
+  "tests/trk_stage_a/test_r35_durable_final_store.py",
+  "tests/trk_stage_a/test_r36_outcome_desk.py",
+  "tests/trk_stage_a/test_r36_status_decoder.py",
+  "tests/trk_stage_a/test_r37_sim_publication_path.py",
+  "tests/trk_stage_a/test_r38_composition.py",
+  "tests/trk_stage_a/test_r38_lifecycle_framework.py",
+  "tests/trk_stage_a/test_r38_relationship_snapshot.py",
+  "tests/trk_stage_a/test_r38_stored_values_scope.py",
+  "tests/trk_stage_a/test_r38_tr_dod.py",
+  "tests/trk_stage_a/test_r40_health_expectation.py",
+  "tests/trk_stage_a/test_r40_registry_integrity.py",
+  "tests/trk_stage_a/test_r41_historical_eligibility.py",
+  "tests/trk_stage_a/test_r41_separated_caller.py",
+  "tests/trk_stage_a/test_r42_consumer_path.py",
+  "tests/trk_stage_a/test_r42_e05_owning_sources.py",
+  "tests/trk_stage_a/test_r42_lifecycle_eligibility.py",
+  "tests/trk_stage_a/test_r43_event_context_store.py",
+  "tests/trk_stage_a/test_r43_maintenance_recovery.py",
+  "tests/trk_stage_a/test_r43_ml_integration.py",
+  "tests/trk_stage_a/test_r44_d14_boundary.py",
+  "tests/trk_stage_a/test_r44_e05_rebuild_separated.py",
+  "tests/trk_stage_a/test_r44_snapshot_carrier.py",
+  "tests/trk_stage_a/test_r45_select_compare.py",
+  "tests/trk_stage_a/test_r45_shadow_ledger.py",
+  "tests/trk_stage_a/test_r46_event_context_correction.py",
+  "tests/trk_stage_a/test_r46_lazy_parity.py",
+  "tests/trk_stage_a/test_r46_ml_j2.py",
+  "tests/trk_stage_a/test_r46_typed_shapes.py",
+  "tests/trk_stage_a/test_r47_member_reconcile.py",
+  "tests/trk_stage_a/test_r47_select_incremental.py",
+  "tests/trk_stage_a/test_r48_replica_lifecycle.py",
+  "tests/trk_stage_a/test_r50_commit_races.py",
+  "tests/trk_stage_a/test_r50_composition_emitter.py",
+  "tests/trk_stage_a/test_r50_h1_augmented.py",
+  "tests/trk_stage_a/test_r50_shadow_publication.py",
+  "tests/trk_stage_a/test_r50_status_emitter.py",
+  "tests/trk_stage_a/test_r53_real_assembly_base.py",
+  "tests/trk_stage_a/test_r53_row_l2_maintenance.py",
+  "tests/trk_stage_a/test_r53_tracker_ml_contract.py",
+  "tests/trk_stage_a/test_r54_s27_s28.py",
+  "tests/trk_stage_a/test_r55_h1_binding_immutable.py",
+  "tests/trk_stage_a/test_r56_b0_profile_seam.py",
+  "tests/trk_stage_a/test_r56_consumer_request.py",
+  "tests/trk_stage_a/test_r56_durable_issue.py",
+  "tests/trk_stage_a/test_r56_neutral_package_authority.py",
+  "tests/trk_stage_a/test_r56_read_model_basis.py",
+  "tests/trk_stage_a/test_r56_response_issue.py",
+  "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py",
+  "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py",
+  "tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py",
+  "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py",
+  "tests/trk_stage_a/test_r56_step1_package_policy.py",
+  "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py",
+  "tests/trk_stage_a/test_r56_typed_certification.py",
+  "tests/trk_stage_a/test_r56_typed_program_runtime.py",
+  "tests/trk_stage_a/test_r57_amend10_b14_renewal.py",
+  "tests/trk_stage_a/test_r57_amend10_sweep_harness.py",
+  "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py",
+  "tests/trk_stage_a/test_r57_amend11_b14_renewal.py",
+  "tests/trk_stage_a/test_r57_amend11_sweep_harness.py",
+  "tests/trk_stage_a/test_r57_amend12_b14_provenance.py",
+  "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py",
+  "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py",
+  "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py",
+  "tests/trk_stage_a/test_r57_amend5_b14.py",
+  "tests/trk_stage_a/test_r57_amend6_b14_health.py",
+  "tests/trk_stage_a/test_r57_amend7_b14_commit.py",
+  "tests/trk_stage_a/test_r57_amend8_b14_writers.py",
+  "tests/trk_stage_a/test_r57_amend9_b14_population.py",
+  "tests/trk_stage_a/test_r57_b04_admission_battery.py",
+  "tests/trk_stage_a/test_r57_classification_source_port.py",
+  "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py",
+  "tests/trk_stage_a/test_r57_d16_b08.py",
+  "tests/trk_stage_a/test_r57_d16_gateway_certified.py",
+  "tests/trk_stage_a/test_r57_r06_pa_edit.py",
+  "tests/trk_stage_a/test_r57_shadow_binding_and_gate.py",
+  "tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py",
+  "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py",
+  "tests/trk_stage_a/test_r58_exact_content_pins.py",
+  "tests/trk_stage_a/test_r59_manager_correlation.py",
+  "tests/trk_stage_a/test_r59_replay_race.py",
+  "tests/trk_stage_a/test_r60_request_correlation.py",
+  "tests/trk_stage_a/test_r61_review_of_413.py",
+  "tests/trk_stage_a/test_r62_remaining_by_owner.py",
+  "tests/trk_stage_a/test_r64_hash_equality.py",
+  "tests/trk_stage_a/test_r65_recovery_callbacks.py",
+  "tests/trk_stage_a/test_r66_b0_profile_single_read.py",
+  "tests/trk_stage_a/test_r66_row_store_snapshot.py",
+  "tests/trk_stage_a/test_r66_typed_manifest_snapshot.py",
+  "tests/trk_stage_a/test_r67_currentness_exact_types.py",
+  "tests/trk_stage_a/test_r67_read_model_exact_types.py",
+  "tests/trk_stage_a/test_r74_runtime_repairs.py",
+  "tests/trk_stage_a/test_r75_upgrade_compat.py",
+  "tests/trk_stage_a/test_r76_upgrade_timing.py",
+  "tests/trk_stage_a/test_r78_c1_ordering_controls.py",
+  "tests/trk_stage_a/test_r79_c1_interruption_controls.py",
+  "tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py",
+  "tests/trk_stage_a/test_r80_s0_observation_composition.py",
+  "tests/trk_stage_a/test_r80_s2_section27_and_cadence.py",
+  "tests/trk_stage_a/test_r80_s3_rehearsal.py",
+  "tests/trk_stage_a/test_r81_c1_reference_model.py",
+  "tests/trk_stage_a/test_r81_fw_ml_matrix.py",
+  "tests/trk_stage_a/test_r81_joint_aba.py",
+  "tests/trk_stage_a/test_r81_request_pin.py",
+  "tests/trk_stage_a/test_r81_saved_journal_reopen.py",
+  "tests/trk_stage_a/test_r81_typed_program_echo.py",
+  "tests/trk_stage_a/test_r81_value_chain.py",
+  "tests/trk_stage_a/test_r81_value_chain_controls.py",
+  "tests/trk_stage_a/test_r82_c1_model.py",
+  "tests/trk_stage_a/test_r82_full_reopen.py",
+  "tests/trk_stage_a/test_r82_golden_freeze.py",
+  "tests/trk_stage_a/test_r82_joint_authority.py",
+  "tests/trk_stage_a/test_r82_recording_policy.py",
+  "tests/trk_stage_a/test_r82_request_integrity.py",
+  "tests/trk_stage_a/test_r82_sealed_binding.py",
+  "tests/trk_stage_a/test_r82_structure_intent.py",
+  "tests/trk_stage_a/test_r83_c1_preuse.py",
+  "tests/trk_stage_a/test_r83_candidate_receipt_verifier.py",
+  "tests/trk_stage_a/test_r83_independent_sample.py",
+  "tests/trk_stage_a/test_r83_persisted_format.py",
+  "tests/trk_stage_a/test_r83_pins_basis.py",
+  "tests/trk_stage_a/test_r83_recording_policy.py",
+  "tests/trk_stage_a/test_r83_restore.py",
+  "tests/trk_stage_a/test_r83_strict_route.py",
+  "tests/trk_stage_a/test_r83_structure_subexpr.py",
+  "tests/trk_stage_a/test_r83_typed_projection.py",
+  "tests/trk_stage_a/test_r84_c1_proof_fence.py",
+  "tests/trk_stage_a/test_r84_fw_ml_bridge.py",
+  "tests/trk_stage_a/test_r84_receipt_strict.py",
+  "tests/trk_stage_a/test_r84_recording_strict.py",
+  "tests/trk_stage_a/test_r84_restore_open.py",
+  "tests/trk_stage_a/test_r84_route_effects.py",
+  "tests/trk_stage_a/test_r84_typed_assurance.py",
+  "tests/trk_stage_a/test_r85_c1_recompute.py",
+  "tests/trk_stage_a/test_r85_calc_evidence.py",
+  "tests/trk_stage_a/test_r85_receipt_shapes.py",
+  "tests/trk_stage_a/test_r85_receipts_replay.py",
+  "tests/trk_stage_a/test_r85_recording_race.py",
+  "tests/trk_stage_a/test_r85_root.py",
+  "tests/trk_stage_a/test_r85_route_intent.py",
+  "tests/trk_stage_a/test_r85_strict_open.py",
+  "tests/trk_stage_a/test_r86_c1_real_core.py",
+  "tests/trk_stage_a/test_r86_calc_controls.py",
+  "tests/trk_stage_a/test_r86_feed.py",
+  "tests/trk_stage_a/test_r86_fw_ml_join.py",
+  "tests/trk_stage_a/test_r86_recording_integrity.py",
+  "tests/trk_stage_a/test_r86_write_interval.py",
+  "tests/trk_stage_a/test_r87_authority.py",
+  "tests/trk_stage_a/test_r87_c1_four_routes.py",
+  "tests/trk_stage_a/test_r87_feed_matrix.py",
+  "tests/trk_stage_a/test_r87_feed_resume.py",
+  "tests/trk_stage_a/test_r87_fw_ml_connected.py",
+  "tests/trk_stage_a/test_r87_journal_chain.py",
+  "tests/trk_stage_a/test_r87_restore_factory.py",
+  "tests/trk_stage_a/test_r88_c1_obligation.py",
+  "tests/trk_stage_a/test_r88_calc_corpus24.py",
+  "tests/trk_stage_a/test_r88_cli_chain.py",
+  "tests/trk_stage_a/test_r88_cross_store.py",
+  "tests/trk_stage_a/test_r88_effect_authority.py",
+  "tests/trk_stage_a/test_r88_feed_matrix.py",
+  "tests/trk_stage_a/test_r88_fw_ml_types_causal.py",
+  "tests/trk_stage_a/test_r89_approvals.py",
+  "tests/trk_stage_a/test_r89_cli_race.py",
+  "tests/trk_stage_a/test_r89_corpus_run_binding.py",
+  "tests/trk_stage_a/test_r89_feed_matrix.py",
+  "tests/trk_stage_a/test_r89_fw_ml_forecast_time.py",
+  "tests/trk_stage_a/test_r89_pre_seal.py",
+  "tests/trk_stage_a/test_r89_shared_authority.py",
+  "tests/trk_stage_a/test_r90_cli_processes.py",
+  "tests/trk_stage_a/test_r90_matrix.py",
+  "tests/trk_stage_a/test_r90_ml_composition.py",
+  "tests/trk_stage_a/test_r90_report_recovery.py",
+  "tests/trk_stage_a/test_r91_adoption.py",
+  "tests/trk_stage_a/test_r91_approvals_authority.py",
+  "tests/trk_stage_a/test_r91_arithmetic.py",
+  "tests/trk_stage_a/test_r91_cli_record.py",
+  "tests/trk_stage_a/test_r91_effects.py",
+  "tests/trk_stage_a/test_r91_learned.py",
+  "tests/trk_stage_a/test_r92_ancestry.py",
+  "tests/trk_stage_a/test_r92_arithmetic.py",
+  "tests/trk_stage_a/test_r92_authority.py",
+  "tests/trk_stage_a/test_r92_bootstrap.py",
+  "tests/trk_stage_a/test_r92_c1.py",
+  "tests/trk_stage_a/test_r92_eight.py",
+  "tests/trk_stage_a/test_r92_persistence_map.py",
+  "tests/trk_stage_a/test_r92_provider.py",
+  "tests/trk_stage_a/test_r92_recording.py",
+  "tests/trk_stage_a/test_r92_write_interval.py",
+  "tests/trk_stage_a/test_r93_authority.py",
+  "tests/trk_stage_a/test_r93_c1.py",
+  "tests/trk_stage_a/test_r93_incremental.py",
+  "tests/trk_stage_a/test_r93_probe_discrimination.py",
+  "tests/trk_stage_a/test_r93_recording_processes.py",
+  "tests/trk_stage_a/test_r93_standalone.py",
+  "tests/trk_stage_a/test_r94_authority.py",
+  "tests/trk_stage_a/test_r94_discrimination.py",
+  "tests/trk_stage_a/test_r94_feed_decision.py",
+  "tests/trk_stage_a/test_r94_provider.py",
+  "tests/trk_stage_a/test_r94_recording.py",
+  "tests/trk_stage_a/test_r94_standalone.py",
+  "tests/trk_stage_a/test_r95_ancestry.py",
+  "tests/trk_stage_a/test_r95_decision.py",
+  "tests/trk_stage_a/test_r95_isolation.py",
+  "tests/trk_stage_a/test_r95_mlfeed.py",
+  "tests/trk_stage_a/test_r95_provider.py",
+  "tests/trk_stage_a/test_r95_recording_processes.py",
+  "tests/trk_stage_a/test_r95_s1.py",
+  "tests/trk_stage_a/test_r96_ancestry.py",
+  "tests/trk_stage_a/test_r96_arithmetic.py",
+  "tests/trk_stage_a/test_r96_c1_controls.py",
+  "tests/trk_stage_a/test_r96_decision.py",
+  "tests/trk_stage_a/test_r96_evidence.py",
+  "tests/trk_stage_a/test_r96_publisher.py",
+  "tests/trk_stage_a/test_r96_recovery.py",
+  "tests/trk_stage_a/test_r97_ancestry.py",
+  "tests/trk_stage_a/test_r97_c1_model.py",
+  "tests/trk_stage_a/test_r97_connected.py",
+  "tests/trk_stage_a/test_r97_publisher.py",
+  "tests/trk_stage_a/test_r97_sqrt.py",
+  "tests/trk_stage_a/test_r97_witness.py",
+  "tests/trk_stage_a/test_r98_ancestry.py",
+  "tests/trk_stage_a/test_r98_c1_model.py",
+  "tests/trk_stage_a/test_r98_composite.py",
+  "tests/trk_stage_a/test_r98_integrated.py",
+  "tests/trk_stage_a/test_r98_matrix_evidence.py",
+  "tests/trk_stage_a/test_r98_numeric.py",
+  "tests/trk_stage_a/test_r98_witness.py",
+  "tests/trk_stage_a/test_r99_c1_model.py",
+  "tests/trk_stage_a/test_r99_composite.py",
+  "tests/trk_stage_a/test_r99_effect_instant.py",
+  "tests/trk_stage_a/test_r99_new_effect.py",
+  "tests/trk_stage_a/test_r99_trace.py",
+  "tests/trk_stage_a/test_verifier_independence.py",
+  "-q",
+  "-p",
+  "no:cacheprovider",
+  "--junitxml=tools/evidence/r57_row_receipts_13dec.junit.xml"
+ ],
+ "code_digest": "9f47a29077c35b7c5d55d2bedff2e3106d0a41d06178ac42499a4bb419f8c78b",
+ "collect_argv": [
+  "python",
+  "-B",
+  "-m",
+  "pytest",
+  "tests/test_registration_atomicity.py",
+  "tests/trk_stage_a/test_dependency_direction.py",
+  "tests/trk_stage_a/test_expression.py",
+  "tests/trk_stage_a/test_foundations.py",
+  "tests/trk_stage_a/test_health_envelope.py",
+  "tests/trk_stage_a/test_pipeline.py",
+  "tests/trk_stage_a/test_r100_c1_model.py",
+  "tests/trk_stage_a/test_r100_causal.py",
+  "tests/trk_stage_a/test_r100_decision_gate.py",
+  "tests/trk_stage_a/test_r100_journal.py",
+  "tests/trk_stage_a/test_r100_numeric.py",
+  "tests/trk_stage_a/test_r100_publication.py",
+  "tests/trk_stage_a/test_r100_receipts.py",
+  "tests/trk_stage_a/test_r100_stored_values.py",
+  "tests/trk_stage_a/test_r100_strict.py",
+  "tests/trk_stage_a/test_r100_trace.py",
+  "tests/trk_stage_a/test_r101_c1_model.py",
+  "tests/trk_stage_a/test_r101_causal.py",
+  "tests/trk_stage_a/test_r101_config.py",
+  "tests/trk_stage_a/test_r101_effect_boundary.py",
+  "tests/trk_stage_a/test_r101_journal.py",
+  "tests/trk_stage_a/test_r101_numeric.py",
+  "tests/trk_stage_a/test_r101_publication.py",
+  "tests/trk_stage_a/test_r101_receipts.py",
+  "tests/trk_stage_a/test_r101_recording.py",
+  "tests/trk_stage_a/test_r101_trace.py",
+  "tests/trk_stage_a/test_r102_c1_model.py",
+  "tests/trk_stage_a/test_r102_crash.py",
+  "tests/trk_stage_a/test_r102_effect.py",
+  "tests/trk_stage_a/test_r102_journal.py",
+  "tests/trk_stage_a/test_r102_ledger.py",
+  "tests/trk_stage_a/test_r102_numeric.py",
+  "tests/trk_stage_a/test_r102_publication.py",
+  "tests/trk_stage_a/test_r102_range.py",
+  "tests/trk_stage_a/test_r102_receipts.py",
+  "tests/trk_stage_a/test_r102_recording.py",
+  "tests/trk_stage_a/test_r102_trace.py",
+  "tests/trk_stage_a/test_r103_atomic.py",
+  "tests/trk_stage_a/test_r103_c1_model.py",
+  "tests/trk_stage_a/test_r103_crash.py",
+  "tests/trk_stage_a/test_r103_joint.py",
+  "tests/trk_stage_a/test_r103_journal.py",
+  "tests/trk_stage_a/test_r103_materialization.py",
+  "tests/trk_stage_a/test_r103_numeric.py",
+  "tests/trk_stage_a/test_r103_strict.py",
+  "tests/trk_stage_a/test_r103_trace.py",
+  "tests/trk_stage_a/test_r104_joint.py",
+  "tests/trk_stage_a/test_r104_positive.py",
+  "tests/trk_stage_a/test_r104_recovery.py",
+  "tests/trk_stage_a/test_r104_xproc.py",
+  "tests/trk_stage_a/test_r105_commit.py",
+  "tests/trk_stage_a/test_r105_decision.py",
+  "tests/trk_stage_a/test_r105_joined.py",
+  "tests/trk_stage_a/test_r105_positive.py",
+  "tests/trk_stage_a/test_r105_recovery_effect.py",
+  "tests/trk_stage_a/test_r106_gateway.py",
+  "tests/trk_stage_a/test_r106_intake.py",
+  "tests/trk_stage_a/test_r106_joined.py",
+  "tests/trk_stage_a/test_r106_receiver.py",
+  "tests/trk_stage_a/test_r106_requirement.py",
+  "tests/trk_stage_a/test_r106_source.py",
+  "tests/trk_stage_a/test_r107_daily_package.py",
+  "tests/trk_stage_a/test_r107_facts.py",
+  "tests/trk_stage_a/test_r107_intake.py",
+  "tests/trk_stage_a/test_r107_profile.py",
+  "tests/trk_stage_a/test_r107_row.py",
+  "tests/trk_stage_a/test_r107_source.py",
+  "tests/trk_stage_a/test_r107_status_return.py",
+  "tests/trk_stage_a/test_r108_adopted.py",
+  "tests/trk_stage_a/test_r108_composition.py",
+  "tests/trk_stage_a/test_r108_daily.py",
+  "tests/trk_stage_a/test_r108_profile.py",
+  "tests/trk_stage_a/test_r108_receipts.py",
+  "tests/trk_stage_a/test_r109_failed.py",
+  "tests/trk_stage_a/test_r109_late.py",
+  "tests/trk_stage_a/test_r109_ledger.py",
+  "tests/trk_stage_a/test_r109_recovery.py",
+  "tests/trk_stage_a/test_r109_schedule.py",
+  "tests/trk_stage_a/test_r10_replica_roles.py",
+  "tests/trk_stage_a/test_r110_connected.py",
+  "tests/trk_stage_a/test_r110_issue.py",
+  "tests/trk_stage_a/test_r110_ledger_schedule.py",
+  "tests/trk_stage_a/test_r111_connected.py",
+  "tests/trk_stage_a/test_r111_gate.py",
+  "tests/trk_stage_a/test_r111_guards.py",
+  "tests/trk_stage_a/test_r12_blast_radius.py",
+  "tests/trk_stage_a/test_r13_build_output.py",
+  "tests/trk_stage_a/test_r14_event_causality.py",
+  "tests/trk_stage_a/test_r16_conformance_wiring.py",
+  "tests/trk_stage_a/test_r22_construction_binding.py",
+  "tests/trk_stage_a/test_r24_core.py",
+  "tests/trk_stage_a/test_r28_h3.py",
+  "tests/trk_stage_a/test_r29_intake_order.py",
+  "tests/trk_stage_a/test_r34_health_subjects.py",
+  "tests/trk_stage_a/test_r35_durable_final_store.py",
+  "tests/trk_stage_a/test_r36_outcome_desk.py",
+  "tests/trk_stage_a/test_r36_status_decoder.py",
+  "tests/trk_stage_a/test_r37_sim_publication_path.py",
+  "tests/trk_stage_a/test_r38_composition.py",
+  "tests/trk_stage_a/test_r38_lifecycle_framework.py",
+  "tests/trk_stage_a/test_r38_relationship_snapshot.py",
+  "tests/trk_stage_a/test_r38_stored_values_scope.py",
+  "tests/trk_stage_a/test_r38_tr_dod.py",
+  "tests/trk_stage_a/test_r40_health_expectation.py",
+  "tests/trk_stage_a/test_r40_registry_integrity.py",
+  "tests/trk_stage_a/test_r41_historical_eligibility.py",
+  "tests/trk_stage_a/test_r41_separated_caller.py",
+  "tests/trk_stage_a/test_r42_consumer_path.py",
+  "tests/trk_stage_a/test_r42_e05_owning_sources.py",
+  "tests/trk_stage_a/test_r42_lifecycle_eligibility.py",
+  "tests/trk_stage_a/test_r43_event_context_store.py",
+  "tests/trk_stage_a/test_r43_maintenance_recovery.py",
+  "tests/trk_stage_a/test_r43_ml_integration.py",
+  "tests/trk_stage_a/test_r44_d14_boundary.py",
+  "tests/trk_stage_a/test_r44_e05_rebuild_separated.py",
+  "tests/trk_stage_a/test_r44_snapshot_carrier.py",
+  "tests/trk_stage_a/test_r45_select_compare.py",
+  "tests/trk_stage_a/test_r45_shadow_ledger.py",
+  "tests/trk_stage_a/test_r46_event_context_correction.py",
+  "tests/trk_stage_a/test_r46_lazy_parity.py",
+  "tests/trk_stage_a/test_r46_ml_j2.py",
+  "tests/trk_stage_a/test_r46_typed_shapes.py",
+  "tests/trk_stage_a/test_r47_member_reconcile.py",
+  "tests/trk_stage_a/test_r47_select_incremental.py",
+  "tests/trk_stage_a/test_r48_replica_lifecycle.py",
+  "tests/trk_stage_a/test_r50_commit_races.py",
+  "tests/trk_stage_a/test_r50_composition_emitter.py",
+  "tests/trk_stage_a/test_r50_h1_augmented.py",
+  "tests/trk_stage_a/test_r50_shadow_publication.py",
+  "tests/trk_stage_a/test_r50_status_emitter.py",
+  "tests/trk_stage_a/test_r53_real_assembly_base.py",
+  "tests/trk_stage_a/test_r53_row_l2_maintenance.py",
+  "tests/trk_stage_a/test_r53_tracker_ml_contract.py",
+  "tests/trk_stage_a/test_r54_s27_s28.py",
+  "tests/trk_stage_a/test_r55_h1_binding_immutable.py",
+  "tests/trk_stage_a/test_r56_b0_profile_seam.py",
+  "tests/trk_stage_a/test_r56_consumer_request.py",
+  "tests/trk_stage_a/test_r56_durable_issue.py",
+  "tests/trk_stage_a/test_r56_neutral_package_authority.py",
+  "tests/trk_stage_a/test_r56_read_model_basis.py",
+  "tests/trk_stage_a/test_r56_response_issue.py",
+  "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py",
+  "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py",
+  "tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py",
+  "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py",
+  "tests/trk_stage_a/test_r56_step1_package_policy.py",
+  "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py",
+  "tests/trk_stage_a/test_r56_typed_certification.py",
+  "tests/trk_stage_a/test_r56_typed_program_runtime.py",
+  "tests/trk_stage_a/test_r57_amend10_b14_renewal.py",
+  "tests/trk_stage_a/test_r57_amend10_sweep_harness.py",
+  "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py",
+  "tests/trk_stage_a/test_r57_amend11_b14_renewal.py",
+  "tests/trk_stage_a/test_r57_amend11_sweep_harness.py",
+  "tests/trk_stage_a/test_r57_amend12_b14_provenance.py",
+  "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py",
+  "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py",
+  "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py",
+  "tests/trk_stage_a/test_r57_amend5_b14.py",
+  "tests/trk_stage_a/test_r57_amend6_b14_health.py",
+  "tests/trk_stage_a/test_r57_amend7_b14_commit.py",
+  "tests/trk_stage_a/test_r57_amend8_b14_writers.py",
+  "tests/trk_stage_a/test_r57_amend9_b14_population.py",
+  "tests/trk_stage_a/test_r57_b04_admission_battery.py",
+  "tests/trk_stage_a/test_r57_classification_source_port.py",
+  "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py",
+  "tests/trk_stage_a/test_r57_d16_b08.py",
+  "tests/trk_stage_a/test_r57_d16_gateway_certified.py",
+  "tests/trk_stage_a/test_r57_r06_pa_edit.py",
+  "tests/trk_stage_a/test_r57_shadow_binding_and_gate.py",
+  "tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py",
+  "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py",
+  "tests/trk_stage_a/test_r58_exact_content_pins.py",
+  "tests/trk_stage_a/test_r59_manager_correlation.py",
+  "tests/trk_stage_a/test_r59_replay_race.py",
+  "tests/trk_stage_a/test_r60_request_correlation.py",
+  "tests/trk_stage_a/test_r61_review_of_413.py",
+  "tests/trk_stage_a/test_r62_remaining_by_owner.py",
+  "tests/trk_stage_a/test_r64_hash_equality.py",
+  "tests/trk_stage_a/test_r65_recovery_callbacks.py",
+  "tests/trk_stage_a/test_r66_b0_profile_single_read.py",
+  "tests/trk_stage_a/test_r66_row_store_snapshot.py",
+  "tests/trk_stage_a/test_r66_typed_manifest_snapshot.py",
+  "tests/trk_stage_a/test_r67_currentness_exact_types.py",
+  "tests/trk_stage_a/test_r67_read_model_exact_types.py",
+  "tests/trk_stage_a/test_r74_runtime_repairs.py",
+  "tests/trk_stage_a/test_r75_upgrade_compat.py",
+  "tests/trk_stage_a/test_r76_upgrade_timing.py",
+  "tests/trk_stage_a/test_r78_c1_ordering_controls.py",
+  "tests/trk_stage_a/test_r79_c1_interruption_controls.py",
+  "tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py",
+  "tests/trk_stage_a/test_r80_s0_observation_composition.py",
+  "tests/trk_stage_a/test_r80_s2_section27_and_cadence.py",
+  "tests/trk_stage_a/test_r80_s3_rehearsal.py",
+  "tests/trk_stage_a/test_r81_c1_reference_model.py",
+  "tests/trk_stage_a/test_r81_fw_ml_matrix.py",
+  "tests/trk_stage_a/test_r81_joint_aba.py",
+  "tests/trk_stage_a/test_r81_request_pin.py",
+  "tests/trk_stage_a/test_r81_saved_journal_reopen.py",
+  "tests/trk_stage_a/test_r81_typed_program_echo.py",
+  "tests/trk_stage_a/test_r81_value_chain.py",
+  "tests/trk_stage_a/test_r81_value_chain_controls.py",
+  "tests/trk_stage_a/test_r82_c1_model.py",
+  "tests/trk_stage_a/test_r82_full_reopen.py",
+  "tests/trk_stage_a/test_r82_golden_freeze.py",
+  "tests/trk_stage_a/test_r82_joint_authority.py",
+  "tests/trk_stage_a/test_r82_recording_policy.py",
+  "tests/trk_stage_a/test_r82_request_integrity.py",
+  "tests/trk_stage_a/test_r82_sealed_binding.py",
+  "tests/trk_stage_a/test_r82_structure_intent.py",
+  "tests/trk_stage_a/test_r83_c1_preuse.py",
+  "tests/trk_stage_a/test_r83_candidate_receipt_verifier.py",
+  "tests/trk_stage_a/test_r83_independent_sample.py",
+  "tests/trk_stage_a/test_r83_persisted_format.py",
+  "tests/trk_stage_a/test_r83_pins_basis.py",
+  "tests/trk_stage_a/test_r83_recording_policy.py",
+  "tests/trk_stage_a/test_r83_restore.py",
+  "tests/trk_stage_a/test_r83_strict_route.py",
+  "tests/trk_stage_a/test_r83_structure_subexpr.py",
+  "tests/trk_stage_a/test_r83_typed_projection.py",
+  "tests/trk_stage_a/test_r84_c1_proof_fence.py",
+  "tests/trk_stage_a/test_r84_fw_ml_bridge.py",
+  "tests/trk_stage_a/test_r84_receipt_strict.py",
+  "tests/trk_stage_a/test_r84_recording_strict.py",
+  "tests/trk_stage_a/test_r84_restore_open.py",
+  "tests/trk_stage_a/test_r84_route_effects.py",
+  "tests/trk_stage_a/test_r84_typed_assurance.py",
+  "tests/trk_stage_a/test_r85_c1_recompute.py",
+  "tests/trk_stage_a/test_r85_calc_evidence.py",
+  "tests/trk_stage_a/test_r85_receipt_shapes.py",
+  "tests/trk_stage_a/test_r85_receipts_replay.py",
+  "tests/trk_stage_a/test_r85_recording_race.py",
+  "tests/trk_stage_a/test_r85_root.py",
+  "tests/trk_stage_a/test_r85_route_intent.py",
+  "tests/trk_stage_a/test_r85_strict_open.py",
+  "tests/trk_stage_a/test_r86_c1_real_core.py",
+  "tests/trk_stage_a/test_r86_calc_controls.py",
+  "tests/trk_stage_a/test_r86_feed.py",
+  "tests/trk_stage_a/test_r86_fw_ml_join.py",
+  "tests/trk_stage_a/test_r86_recording_integrity.py",
+  "tests/trk_stage_a/test_r86_write_interval.py",
+  "tests/trk_stage_a/test_r87_authority.py",
+  "tests/trk_stage_a/test_r87_c1_four_routes.py",
+  "tests/trk_stage_a/test_r87_feed_matrix.py",
+  "tests/trk_stage_a/test_r87_feed_resume.py",
+  "tests/trk_stage_a/test_r87_fw_ml_connected.py",
+  "tests/trk_stage_a/test_r87_journal_chain.py",
+  "tests/trk_stage_a/test_r87_restore_factory.py",
+  "tests/trk_stage_a/test_r88_c1_obligation.py",
+  "tests/trk_stage_a/test_r88_calc_corpus24.py",
+  "tests/trk_stage_a/test_r88_cli_chain.py",
+  "tests/trk_stage_a/test_r88_cross_store.py",
+  "tests/trk_stage_a/test_r88_effect_authority.py",
+  "tests/trk_stage_a/test_r88_feed_matrix.py",
+  "tests/trk_stage_a/test_r88_fw_ml_types_causal.py",
+  "tests/trk_stage_a/test_r89_approvals.py",
+  "tests/trk_stage_a/test_r89_cli_race.py",
+  "tests/trk_stage_a/test_r89_corpus_run_binding.py",
+  "tests/trk_stage_a/test_r89_feed_matrix.py",
+  "tests/trk_stage_a/test_r89_fw_ml_forecast_time.py",
+  "tests/trk_stage_a/test_r89_pre_seal.py",
+  "tests/trk_stage_a/test_r89_shared_authority.py",
+  "tests/trk_stage_a/test_r90_cli_processes.py",
+  "tests/trk_stage_a/test_r90_matrix.py",
+  "tests/trk_stage_a/test_r90_ml_composition.py",
+  "tests/trk_stage_a/test_r90_report_recovery.py",
+  "tests/trk_stage_a/test_r91_adoption.py",
+  "tests/trk_stage_a/test_r91_approvals_authority.py",
+  "tests/trk_stage_a/test_r91_arithmetic.py",
+  "tests/trk_stage_a/test_r91_cli_record.py",
+  "tests/trk_stage_a/test_r91_effects.py",
+  "tests/trk_stage_a/test_r91_learned.py",
+  "tests/trk_stage_a/test_r92_ancestry.py",
+  "tests/trk_stage_a/test_r92_arithmetic.py",
+  "tests/trk_stage_a/test_r92_authority.py",
+  "tests/trk_stage_a/test_r92_bootstrap.py",
+  "tests/trk_stage_a/test_r92_c1.py",
+  "tests/trk_stage_a/test_r92_eight.py",
+  "tests/trk_stage_a/test_r92_persistence_map.py",
+  "tests/trk_stage_a/test_r92_provider.py",
+  "tests/trk_stage_a/test_r92_recording.py",
+  "tests/trk_stage_a/test_r92_write_interval.py",
+  "tests/trk_stage_a/test_r93_authority.py",
+  "tests/trk_stage_a/test_r93_c1.py",
+  "tests/trk_stage_a/test_r93_incremental.py",
+  "tests/trk_stage_a/test_r93_probe_discrimination.py",
+  "tests/trk_stage_a/test_r93_recording_processes.py",
+  "tests/trk_stage_a/test_r93_standalone.py",
+  "tests/trk_stage_a/test_r94_authority.py",
+  "tests/trk_stage_a/test_r94_discrimination.py",
+  "tests/trk_stage_a/test_r94_feed_decision.py",
+  "tests/trk_stage_a/test_r94_provider.py",
+  "tests/trk_stage_a/test_r94_recording.py",
+  "tests/trk_stage_a/test_r94_standalone.py",
+  "tests/trk_stage_a/test_r95_ancestry.py",
+  "tests/trk_stage_a/test_r95_decision.py",
+  "tests/trk_stage_a/test_r95_isolation.py",
+  "tests/trk_stage_a/test_r95_mlfeed.py",
+  "tests/trk_stage_a/test_r95_provider.py",
+  "tests/trk_stage_a/test_r95_recording_processes.py",
+  "tests/trk_stage_a/test_r95_s1.py",
+  "tests/trk_stage_a/test_r96_ancestry.py",
+  "tests/trk_stage_a/test_r96_arithmetic.py",
+  "tests/trk_stage_a/test_r96_c1_controls.py",
+  "tests/trk_stage_a/test_r96_decision.py",
+  "tests/trk_stage_a/test_r96_evidence.py",
+  "tests/trk_stage_a/test_r96_publisher.py",
+  "tests/trk_stage_a/test_r96_recovery.py",
+  "tests/trk_stage_a/test_r97_ancestry.py",
+  "tests/trk_stage_a/test_r97_c1_model.py",
+  "tests/trk_stage_a/test_r97_connected.py",
+  "tests/trk_stage_a/test_r97_publisher.py",
+  "tests/trk_stage_a/test_r97_sqrt.py",
+  "tests/trk_stage_a/test_r97_witness.py",
+  "tests/trk_stage_a/test_r98_ancestry.py",
+  "tests/trk_stage_a/test_r98_c1_model.py",
+  "tests/trk_stage_a/test_r98_composite.py",
+  "tests/trk_stage_a/test_r98_integrated.py",
+  "tests/trk_stage_a/test_r98_matrix_evidence.py",
+  "tests/trk_stage_a/test_r98_numeric.py",
+  "tests/trk_stage_a/test_r98_witness.py",
+  "tests/trk_stage_a/test_r99_c1_model.py",
+  "tests/trk_stage_a/test_r99_composite.py",
+  "tests/trk_stage_a/test_r99_effect_instant.py",
+  "tests/trk_stage_a/test_r99_new_effect.py",
+  "tests/trk_stage_a/test_r99_trace.py",
+  "tests/trk_stage_a/test_verifier_independence.py",
+  "--collect-only",
+  "-q",
+  "-p",
+  "no:cacheprovider"
+ ],
+ "collect_sha256": "f99a3d366d01a6deff139fa13e96d44644bbb2b88ea25ee82b723b3f270e3a9c",
+ "collected": 3686,
+ "command": "python -B -m pytest tests/test_registration_atomicity.py tests/trk_stage_a/test_dependency_direction.py tests/trk_stage_a/test_expression.py tests/trk_stage_a/test_foundations.py tests/trk_stage_a/test_health_envelope.py tests/trk_stage_a/test_pipeline.py tests/trk_stage_a/test_r100_c1_model.py tests/trk_stage_a/test_r100_causal.py tests/trk_stage_a/test_r100_decision_gate.py tests/trk_stage_a/test_r100_journal.py tests/trk_stage_a/test_r100_numeric.py tests/trk_stage_a/test_r100_publication.py tests/trk_stage_a/test_r100_receipts.py tests/trk_stage_a/test_r100_stored_values.py tests/trk_stage_a/test_r100_strict.py tests/trk_stage_a/test_r100_trace.py tests/trk_stage_a/test_r101_c1_model.py tests/trk_stage_a/test_r101_causal.py tests/trk_stage_a/test_r101_config.py tests/trk_stage_a/test_r101_effect_boundary.py tests/trk_stage_a/test_r101_journal.py tests/trk_stage_a/test_r101_numeric.py tests/trk_stage_a/test_r101_publication.py tests/trk_stage_a/test_r101_receipts.py tests/trk_stage_a/test_r101_recording.py tests/trk_stage_a/test_r101_trace.py tests/trk_stage_a/test_r102_c1_model.py tests/trk_stage_a/test_r102_crash.py tests/trk_stage_a/test_r102_effect.py tests/trk_stage_a/test_r102_journal.py tests/trk_stage_a/test_r102_ledger.py tests/trk_stage_a/test_r102_numeric.py tests/trk_stage_a/test_r102_publication.py tests/trk_stage_a/test_r102_range.py tests/trk_stage_a/test_r102_receipts.py tests/trk_stage_a/test_r102_recording.py tests/trk_stage_a/test_r102_trace.py tests/trk_stage_a/test_r103_atomic.py tests/trk_stage_a/test_r103_c1_model.py tests/trk_stage_a/test_r103_crash.py tests/trk_stage_a/test_r103_joint.py tests/trk_stage_a/test_r103_journal.py tests/trk_stage_a/test_r103_materialization.py tests/trk_stage_a/test_r103_numeric.py tests/trk_stage_a/test_r103_strict.py tests/trk_stage_a/test_r103_trace.py tests/trk_stage_a/test_r104_joint.py tests/trk_stage_a/test_r104_positive.py tests/trk_stage_a/test_r104_recovery.py tests/trk_stage_a/test_r104_xproc.py tests/trk_stage_a/test_r105_commit.py tests/trk_stage_a/test_r105_decision.py tests/trk_stage_a/test_r105_joined.py tests/trk_stage_a/test_r105_positive.py tests/trk_stage_a/test_r105_recovery_effect.py tests/trk_stage_a/test_r106_gateway.py tests/trk_stage_a/test_r106_intake.py tests/trk_stage_a/test_r106_joined.py tests/trk_stage_a/test_r106_receiver.py tests/trk_stage_a/test_r106_requirement.py tests/trk_stage_a/test_r106_source.py tests/trk_stage_a/test_r107_daily_package.py tests/trk_stage_a/test_r107_facts.py tests/trk_stage_a/test_r107_intake.py tests/trk_stage_a/test_r107_profile.py tests/trk_stage_a/test_r107_row.py tests/trk_stage_a/test_r107_source.py tests/trk_stage_a/test_r107_status_return.py tests/trk_stage_a/test_r108_adopted.py tests/trk_stage_a/test_r108_composition.py tests/trk_stage_a/test_r108_daily.py tests/trk_stage_a/test_r108_profile.py tests/trk_stage_a/test_r108_receipts.py tests/trk_stage_a/test_r109_failed.py tests/trk_stage_a/test_r109_late.py tests/trk_stage_a/test_r109_ledger.py tests/trk_stage_a/test_r109_recovery.py tests/trk_stage_a/test_r109_schedule.py tests/trk_stage_a/test_r10_replica_roles.py tests/trk_stage_a/test_r110_connected.py tests/trk_stage_a/test_r110_issue.py tests/trk_stage_a/test_r110_ledger_schedule.py tests/trk_stage_a/test_r111_connected.py tests/trk_stage_a/test_r111_gate.py tests/trk_stage_a/test_r111_guards.py tests/trk_stage_a/test_r12_blast_radius.py tests/trk_stage_a/test_r13_build_output.py tests/trk_stage_a/test_r14_event_causality.py tests/trk_stage_a/test_r16_conformance_wiring.py tests/trk_stage_a/test_r22_construction_binding.py tests/trk_stage_a/test_r24_core.py tests/trk_stage_a/test_r28_h3.py tests/trk_stage_a/test_r29_intake_order.py tests/trk_stage_a/test_r34_health_subjects.py tests/trk_stage_a/test_r35_durable_final_store.py tests/trk_stage_a/test_r36_outcome_desk.py tests/trk_stage_a/test_r36_status_decoder.py tests/trk_stage_a/test_r37_sim_publication_path.py tests/trk_stage_a/test_r38_composition.py tests/trk_stage_a/test_r38_lifecycle_framework.py tests/trk_stage_a/test_r38_relationship_snapshot.py tests/trk_stage_a/test_r38_stored_values_scope.py tests/trk_stage_a/test_r38_tr_dod.py tests/trk_stage_a/test_r40_health_expectation.py tests/trk_stage_a/test_r40_registry_integrity.py tests/trk_stage_a/test_r41_historical_eligibility.py tests/trk_stage_a/test_r41_separated_caller.py tests/trk_stage_a/test_r42_consumer_path.py tests/trk_stage_a/test_r42_e05_owning_sources.py tests/trk_stage_a/test_r42_lifecycle_eligibility.py tests/trk_stage_a/test_r43_event_context_store.py tests/trk_stage_a/test_r43_maintenance_recovery.py tests/trk_stage_a/test_r43_ml_integration.py tests/trk_stage_a/test_r44_d14_boundary.py tests/trk_stage_a/test_r44_e05_rebuild_separated.py tests/trk_stage_a/test_r44_snapshot_carrier.py tests/trk_stage_a/test_r45_select_compare.py tests/trk_stage_a/test_r45_shadow_ledger.py tests/trk_stage_a/test_r46_event_context_correction.py tests/trk_stage_a/test_r46_lazy_parity.py tests/trk_stage_a/test_r46_ml_j2.py tests/trk_stage_a/test_r46_typed_shapes.py tests/trk_stage_a/test_r47_member_reconcile.py tests/trk_stage_a/test_r47_select_incremental.py tests/trk_stage_a/test_r48_replica_lifecycle.py tests/trk_stage_a/test_r50_commit_races.py tests/trk_stage_a/test_r50_composition_emitter.py tests/trk_stage_a/test_r50_h1_augmented.py tests/trk_stage_a/test_r50_shadow_publication.py tests/trk_stage_a/test_r50_status_emitter.py tests/trk_stage_a/test_r53_real_assembly_base.py tests/trk_stage_a/test_r53_row_l2_maintenance.py tests/trk_stage_a/test_r53_tracker_ml_contract.py tests/trk_stage_a/test_r54_s27_s28.py tests/trk_stage_a/test_r55_h1_binding_immutable.py tests/trk_stage_a/test_r56_b0_profile_seam.py tests/trk_stage_a/test_r56_consumer_request.py tests/trk_stage_a/test_r56_durable_issue.py tests/trk_stage_a/test_r56_neutral_package_authority.py tests/trk_stage_a/test_r56_read_model_basis.py tests/trk_stage_a/test_r56_response_issue.py tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py tests/trk_stage_a/test_r56_step1_package_policy.py tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py tests/trk_stage_a/test_r56_typed_certification.py tests/trk_stage_a/test_r56_typed_program_runtime.py tests/trk_stage_a/test_r57_amend10_b14_renewal.py tests/trk_stage_a/test_r57_amend10_sweep_harness.py tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py tests/trk_stage_a/test_r57_amend11_b14_renewal.py tests/trk_stage_a/test_r57_amend11_sweep_harness.py tests/trk_stage_a/test_r57_amend12_b14_provenance.py tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py tests/trk_stage_a/test_r57_amend5_b14.py tests/trk_stage_a/test_r57_amend6_b14_health.py tests/trk_stage_a/test_r57_amend7_b14_commit.py tests/trk_stage_a/test_r57_amend8_b14_writers.py tests/trk_stage_a/test_r57_amend9_b14_population.py tests/trk_stage_a/test_r57_b04_admission_battery.py tests/trk_stage_a/test_r57_classification_source_port.py tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py tests/trk_stage_a/test_r57_d16_b08.py tests/trk_stage_a/test_r57_d16_gateway_certified.py tests/trk_stage_a/test_r57_r06_pa_edit.py tests/trk_stage_a/test_r57_shadow_binding_and_gate.py tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py tests/trk_stage_a/test_r58_exact_content_pins.py tests/trk_stage_a/test_r59_manager_correlation.py tests/trk_stage_a/test_r59_replay_race.py tests/trk_stage_a/test_r60_request_correlation.py tests/trk_stage_a/test_r61_review_of_413.py tests/trk_stage_a/test_r62_remaining_by_owner.py tests/trk_stage_a/test_r64_hash_equality.py tests/trk_stage_a/test_r65_recovery_callbacks.py tests/trk_stage_a/test_r66_b0_profile_single_read.py tests/trk_stage_a/test_r66_row_store_snapshot.py tests/trk_stage_a/test_r66_typed_manifest_snapshot.py tests/trk_stage_a/test_r67_currentness_exact_types.py tests/trk_stage_a/test_r67_read_model_exact_types.py tests/trk_stage_a/test_r74_runtime_repairs.py tests/trk_stage_a/test_r75_upgrade_compat.py tests/trk_stage_a/test_r76_upgrade_timing.py tests/trk_stage_a/test_r78_c1_ordering_controls.py tests/trk_stage_a/test_r79_c1_interruption_controls.py tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py tests/trk_stage_a/test_r80_s0_observation_composition.py tests/trk_stage_a/test_r80_s2_section27_and_cadence.py tests/trk_stage_a/test_r80_s3_rehearsal.py tests/trk_stage_a/test_r81_c1_reference_model.py tests/trk_stage_a/test_r81_fw_ml_matrix.py tests/trk_stage_a/test_r81_joint_aba.py tests/trk_stage_a/test_r81_request_pin.py tests/trk_stage_a/test_r81_saved_journal_reopen.py tests/trk_stage_a/test_r81_typed_program_echo.py tests/trk_stage_a/test_r81_value_chain.py tests/trk_stage_a/test_r81_value_chain_controls.py tests/trk_stage_a/test_r82_c1_model.py tests/trk_stage_a/test_r82_full_reopen.py tests/trk_stage_a/test_r82_golden_freeze.py tests/trk_stage_a/test_r82_joint_authority.py tests/trk_stage_a/test_r82_recording_policy.py tests/trk_stage_a/test_r82_request_integrity.py tests/trk_stage_a/test_r82_sealed_binding.py tests/trk_stage_a/test_r82_structure_intent.py tests/trk_stage_a/test_r83_c1_preuse.py tests/trk_stage_a/test_r83_candidate_receipt_verifier.py tests/trk_stage_a/test_r83_independent_sample.py tests/trk_stage_a/test_r83_persisted_format.py tests/trk_stage_a/test_r83_pins_basis.py tests/trk_stage_a/test_r83_recording_policy.py tests/trk_stage_a/test_r83_restore.py tests/trk_stage_a/test_r83_strict_route.py tests/trk_stage_a/test_r83_structure_subexpr.py tests/trk_stage_a/test_r83_typed_projection.py tests/trk_stage_a/test_r84_c1_proof_fence.py tests/trk_stage_a/test_r84_fw_ml_bridge.py tests/trk_stage_a/test_r84_receipt_strict.py tests/trk_stage_a/test_r84_recording_strict.py tests/trk_stage_a/test_r84_restore_open.py tests/trk_stage_a/test_r84_route_effects.py tests/trk_stage_a/test_r84_typed_assurance.py tests/trk_stage_a/test_r85_c1_recompute.py tests/trk_stage_a/test_r85_calc_evidence.py tests/trk_stage_a/test_r85_receipt_shapes.py tests/trk_stage_a/test_r85_receipts_replay.py tests/trk_stage_a/test_r85_recording_race.py tests/trk_stage_a/test_r85_root.py tests/trk_stage_a/test_r85_route_intent.py tests/trk_stage_a/test_r85_strict_open.py tests/trk_stage_a/test_r86_c1_real_core.py tests/trk_stage_a/test_r86_calc_controls.py tests/trk_stage_a/test_r86_feed.py tests/trk_stage_a/test_r86_fw_ml_join.py tests/trk_stage_a/test_r86_recording_integrity.py tests/trk_stage_a/test_r86_write_interval.py tests/trk_stage_a/test_r87_authority.py tests/trk_stage_a/test_r87_c1_four_routes.py tests/trk_stage_a/test_r87_feed_matrix.py tests/trk_stage_a/test_r87_feed_resume.py tests/trk_stage_a/test_r87_fw_ml_connected.py tests/trk_stage_a/test_r87_journal_chain.py tests/trk_stage_a/test_r87_restore_factory.py tests/trk_stage_a/test_r88_c1_obligation.py tests/trk_stage_a/test_r88_calc_corpus24.py tests/trk_stage_a/test_r88_cli_chain.py tests/trk_stage_a/test_r88_cross_store.py tests/trk_stage_a/test_r88_effect_authority.py tests/trk_stage_a/test_r88_feed_matrix.py tests/trk_stage_a/test_r88_fw_ml_types_causal.py tests/trk_stage_a/test_r89_approvals.py tests/trk_stage_a/test_r89_cli_race.py tests/trk_stage_a/test_r89_corpus_run_binding.py tests/trk_stage_a/test_r89_feed_matrix.py tests/trk_stage_a/test_r89_fw_ml_forecast_time.py tests/trk_stage_a/test_r89_pre_seal.py tests/trk_stage_a/test_r89_shared_authority.py tests/trk_stage_a/test_r90_cli_processes.py tests/trk_stage_a/test_r90_matrix.py tests/trk_stage_a/test_r90_ml_composition.py tests/trk_stage_a/test_r90_report_recovery.py tests/trk_stage_a/test_r91_adoption.py tests/trk_stage_a/test_r91_approvals_authority.py tests/trk_stage_a/test_r91_arithmetic.py tests/trk_stage_a/test_r91_cli_record.py tests/trk_stage_a/test_r91_effects.py tests/trk_stage_a/test_r91_learned.py tests/trk_stage_a/test_r92_ancestry.py tests/trk_stage_a/test_r92_arithmetic.py tests/trk_stage_a/test_r92_authority.py tests/trk_stage_a/test_r92_bootstrap.py tests/trk_stage_a/test_r92_c1.py tests/trk_stage_a/test_r92_eight.py tests/trk_stage_a/test_r92_persistence_map.py tests/trk_stage_a/test_r92_provider.py tests/trk_stage_a/test_r92_recording.py tests/trk_stage_a/test_r92_write_interval.py tests/trk_stage_a/test_r93_authority.py tests/trk_stage_a/test_r93_c1.py tests/trk_stage_a/test_r93_incremental.py tests/trk_stage_a/test_r93_probe_discrimination.py tests/trk_stage_a/test_r93_recording_processes.py tests/trk_stage_a/test_r93_standalone.py tests/trk_stage_a/test_r94_authority.py tests/trk_stage_a/test_r94_discrimination.py tests/trk_stage_a/test_r94_feed_decision.py tests/trk_stage_a/test_r94_provider.py tests/trk_stage_a/test_r94_recording.py tests/trk_stage_a/test_r94_standalone.py tests/trk_stage_a/test_r95_ancestry.py tests/trk_stage_a/test_r95_decision.py tests/trk_stage_a/test_r95_isolation.py tests/trk_stage_a/test_r95_mlfeed.py tests/trk_stage_a/test_r95_provider.py tests/trk_stage_a/test_r95_recording_processes.py tests/trk_stage_a/test_r95_s1.py tests/trk_stage_a/test_r96_ancestry.py tests/trk_stage_a/test_r96_arithmetic.py tests/trk_stage_a/test_r96_c1_controls.py tests/trk_stage_a/test_r96_decision.py tests/trk_stage_a/test_r96_evidence.py tests/trk_stage_a/test_r96_publisher.py tests/trk_stage_a/test_r96_recovery.py tests/trk_stage_a/test_r97_ancestry.py tests/trk_stage_a/test_r97_c1_model.py tests/trk_stage_a/test_r97_connected.py tests/trk_stage_a/test_r97_publisher.py tests/trk_stage_a/test_r97_sqrt.py tests/trk_stage_a/test_r97_witness.py tests/trk_stage_a/test_r98_ancestry.py tests/trk_stage_a/test_r98_c1_model.py tests/trk_stage_a/test_r98_composite.py tests/trk_stage_a/test_r98_integrated.py tests/trk_stage_a/test_r98_matrix_evidence.py tests/trk_stage_a/test_r98_numeric.py tests/trk_stage_a/test_r98_witness.py tests/trk_stage_a/test_r99_c1_model.py tests/trk_stage_a/test_r99_composite.py tests/trk_stage_a/test_r99_effect_instant.py tests/trk_stage_a/test_r99_new_effect.py tests/trk_stage_a/test_r99_trace.py tests/trk_stage_a/test_verifier_independence.py -q -p no:cacheprovider --junitxml=tools/evidence/r57_row_receipts_13dec.junit.xml",
+ "date": "2026-12-18",
+ "files": {
+  "tests/test_registration_atomicity.py": {
+   "blob": "b680f54b4a6d94674cfc414758624bb8309c41f9",
+   "failed": 0,
+   "ids_sha256": "5e31159a677cbe13439c188a105f6b3296702ffcca24a5b63e53fc5961d205af",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_dependency_direction.py": {
+   "blob": "a5dfaaeb610412c38adec987b235c0e4f34837d5",
+   "failed": 0,
+   "ids_sha256": "a3d5fcab9fda950c53d234d6c528d10fea3dc2eb2bbedfdff46ecf134da77666",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_expression.py": {
+   "blob": "fa14ec402a8a8214063ab187ac42086a3df91213",
+   "failed": 0,
+   "ids_sha256": "a3f460e5fa7f5feb46072b8de0491e03c607e1e674ca81549fc7c5c0da9216b6",
+   "passed": 25,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_foundations.py": {
+   "blob": "842c855a0486cb268d2484e22b6b6e3144abef80",
+   "failed": 0,
+   "ids_sha256": "a4968cf7e45fff2eedc9c173bcf4ffd68528dc3e61a582fc924e4d71f07a1222",
+   "passed": 35,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_health_envelope.py": {
+   "blob": "b8e531a6822f8cd5eb52e8f00a77ef5a30159f87",
+   "failed": 0,
+   "ids_sha256": "a019d1fb4fdaf3b1ce27ba24ec5711470848f721fae996021b9666bc9c74e1aa",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_pipeline.py": {
+   "blob": "e7da69cfabea06c289fcbbdf8ea50ca0d5dd06d8",
+   "failed": 0,
+   "ids_sha256": "b3d004655a4349fbe45e0755c27ea7b4f423f02ae690be2cc67b1b16934c4644",
+   "passed": 44,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_c1_model.py": {
+   "blob": "ef5843e4f6463f3646efe1fa85192445c9aeafc7",
+   "failed": 0,
+   "ids_sha256": "060c6a385d8d78e58b19add6df562616a163842e8504f9436a3a5d9a4ad81464",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_causal.py": {
+   "blob": "03995b72a3ce834a5d43c4d7d6eeff51efc38ded",
+   "failed": 0,
+   "ids_sha256": "22190393bb4e3d0dde0112ab90af27d60c0b0bbd97f892b3593ba7adbf073678",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_decision_gate.py": {
+   "blob": "fa45a8a19d1da8ec83f2a41ac5ae52e5ab21fbbf",
+   "failed": 0,
+   "ids_sha256": "352c35af56ad83c8c844e1d97c1cddb23c2a1fb2f8d73949a1429f18dfa146eb",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_journal.py": {
+   "blob": "ac5a7857fb60be8b3aadecafebec8561fdb1264f",
+   "failed": 0,
+   "ids_sha256": "db3ff223b3fe45d21326188cc7324dc7fcdad567477da05ace770ad4704832b9",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_numeric.py": {
+   "blob": "4bd0b440fb4a2aeb3eac338f4f2140a7742bfc0d",
+   "failed": 0,
+   "ids_sha256": "7adfcdf1713352c4830b9011008e95d89b89f256780e52e919c997660882895f",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_publication.py": {
+   "blob": "70274be379f3f4949669e4b3e193e2d596eb47db",
+   "failed": 0,
+   "ids_sha256": "f11d4492d270a1ca036f6a62fce97dea2cc10256c1a49ba66f924835565e5714",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_receipts.py": {
+   "blob": "48ae3916fe0c746c35be18176d8e5d8c46b92957",
+   "failed": 0,
+   "ids_sha256": "80f39bcb0bfb492d4aea6f3e04d46b5f083c76f347d23ac4e845b54b9d20df6b",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_stored_values.py": {
+   "blob": "88908acd0fbe298eaa08c03a15822f47735a3b1f",
+   "failed": 0,
+   "ids_sha256": "bb8e1dff061dc5929cae004bc0d3998565409674a59464f712907ea33cff59ef",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_strict.py": {
+   "blob": "bd5cd3723d3274133cff132321ccb9567201c3b6",
+   "failed": 0,
+   "ids_sha256": "d4320a002019cc4f2d2900a1b53d645124fdd5efd9e54a9dc7f72c7b8c8521bd",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r100_trace.py": {
+   "blob": "dfb454cc6dd24e0f0dd444e51e8ba1473206cc7d",
+   "failed": 0,
+   "ids_sha256": "8451a80d1133a9891c49dc9626f992d78ae488a8b6eee64beeb347a6b3660fcc",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_c1_model.py": {
+   "blob": "023927d497d608a2072091237a200743e2e4bbc9",
+   "failed": 0,
+   "ids_sha256": "d025b78656c470c70e091b86b03b89f390a82ae41f8871e853f62caabd8fc392",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_causal.py": {
+   "blob": "b5c4283a09e0f86af585c5b3324e4e590839e581",
+   "failed": 0,
+   "ids_sha256": "b95eaa29deca7c62cd25104f5559fdb14f70578a32e6f7f0f74f71b480a54a38",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_config.py": {
+   "blob": "3ae00ce3279d1fb6e982595eb836d12568a0cd2e",
+   "failed": 0,
+   "ids_sha256": "af392e31a975c30037a59d9de31e9557572393a035b063093474f0fe66e6f148",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_effect_boundary.py": {
+   "blob": "bd1c4d006f5b6cac2dfb81f434f496ace9196f9d",
+   "failed": 0,
+   "ids_sha256": "f46b832017d7f6d378e1df0886514029f80296311bfcf70b1a17cb95a3ee8dd3",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_journal.py": {
+   "blob": "3c99aa342143b4fb5efb2a293e4d87d85330ee69",
+   "failed": 0,
+   "ids_sha256": "868ca09c20389949162fd755af9bc2daa12ddb7d7d8897c36b653f93d22a0fca",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_numeric.py": {
+   "blob": "f6711b4046de3bf225ba02a4cedf743d3971a9c5",
+   "failed": 0,
+   "ids_sha256": "6487d72dcb80bdc51c80bb665e64190a949d6f17eed942688356a644ee1d562d",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_publication.py": {
+   "blob": "abafc99fc1dda1a9bfc8be99bedc3fc51518aafe",
+   "failed": 0,
+   "ids_sha256": "a3ca8ac6bea6a29a3da4a65278ed5ca731ced11c6f26769508a336056260e653",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_receipts.py": {
+   "blob": "e1705e5eca69d3d53dcd81019971b1d24b6904e3",
+   "failed": 0,
+   "ids_sha256": "adaa32c98efe0dbc26d368ffa566949cb788d45bc673e72fb08e2d66939bf002",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_recording.py": {
+   "blob": "93dad06f36be26cf87187502c6617435ee9f2e95",
+   "failed": 0,
+   "ids_sha256": "fa1080b1d634b4bc938fbe839c5be47e7e0cdda6d0e189fe3e90278402045935",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r101_trace.py": {
+   "blob": "821b1a68051a5bb327991907a0cdc980ce5f99e8",
+   "failed": 0,
+   "ids_sha256": "03089e3c772759dd444e8c78686ba8284429a2a0c1534a1bd8d91644060dcd19",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_c1_model.py": {
+   "blob": "78fdedea61d14b1bc7c000a3db532d0696612ada",
+   "failed": 0,
+   "ids_sha256": "00f67c8b02cbd5275a3a1bbba5623891e805b3d1e6d7482b93ec296e657ce107",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_crash.py": {
+   "blob": "0008a29e71a3c50b98aed0483f15160215355d0f",
+   "failed": 0,
+   "ids_sha256": "8cf0aa7a60597d013cbdc4a97b0466e2466a44b0d721a6b7dab45a9bcacb551a",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_effect.py": {
+   "blob": "28c5f5da73adbecacaaf8520e9f4c52152e3f17a",
+   "failed": 0,
+   "ids_sha256": "7a6b65ac87c8f9725d30a041b9f56e1c4a23817023de4b447b6fe21c095fb353",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_journal.py": {
+   "blob": "ba8ba5960a158a9bd591d378fea5653fc7055df4",
+   "failed": 0,
+   "ids_sha256": "fc5c3a02ceb9e3e18aafc14f9706bde82451a7a038d7f3cfb508cdfe6d5b722e",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_ledger.py": {
+   "blob": "70f18a9ee01d0cc86895f690a446e4d507527643",
+   "failed": 0,
+   "ids_sha256": "f44e1f554679431c8dc580a06d985b631f12c806aff7bc3d992ad17a654961e5",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_numeric.py": {
+   "blob": "d6f55fde04473c740f0269033209c660160ee913",
+   "failed": 0,
+   "ids_sha256": "f98ae25e61cc9f53f01c20e456c8c801f03eb94e2dae665351fc36be4c97aac2",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_publication.py": {
+   "blob": "ac8f08a0a4048b089f55aa30100d02181841829d",
+   "failed": 0,
+   "ids_sha256": "8592302866bdab631da80dd2aa68fbaa4fdfc1c4f246cae3be5b23bcd9e05f0b",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_range.py": {
+   "blob": "08b39e7214e9bb543dbe6bb65345daf4c7d5a5ba",
+   "failed": 0,
+   "ids_sha256": "6758ef8e5bc239748f4fe6adfff44c6197d70abce923a59cc414d5ea5e70476c",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_receipts.py": {
+   "blob": "4f868c7b0c14867a4c0c6d55ab20ef8b144bc712",
+   "failed": 0,
+   "ids_sha256": "99bd2afd434e2b2472efb930c7ac4f6d1e83979b1e24235d808b5d8e5febebaa",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_recording.py": {
+   "blob": "76b318996fb8f78c0a97644324758e8cbc3c007d",
+   "failed": 0,
+   "ids_sha256": "6f2f3d8af2466a8f33816c856c4f968887702d393b26bc5a8d9de5056e51ebe7",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r102_trace.py": {
+   "blob": "02ebf8d636176683247747d90ea4a9aa180db458",
+   "failed": 0,
+   "ids_sha256": "ff605ece8d1d51cce08a759f0280449d5e8c61439abc08ea70fec4b820cf52eb",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_atomic.py": {
+   "blob": "64b6710e5dc5e7f0ab2aeefa5cd9228abb592ddd",
+   "failed": 0,
+   "ids_sha256": "96c5fca6bacf434359213db612eb4cce019c06576ca86ea812f7276464f1ad0f",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_c1_model.py": {
+   "blob": "69c5bbdfc9fba8b35cd59cde8d3934dc39cd646e",
+   "failed": 0,
+   "ids_sha256": "5c42e245683aa05256d53c06492251ab6939133eacf1903aac49ec82852cd3a7",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_crash.py": {
+   "blob": "e37e37567595f170b662a097ccdbd7c150bb8af3",
+   "failed": 0,
+   "ids_sha256": "7f34fccdb26025615a779f58ab4bf4e1a42f897f59444908ee4345951b79a300",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_joint.py": {
+   "blob": "ef16a3f90be9bb7844568b3c186aa5d507ce502d",
+   "failed": 0,
+   "ids_sha256": "8b0603131fac605f30687cc06d2cb673c90b01d7f821322b19d192a9a6047ed3",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_journal.py": {
+   "blob": "0408b33906a5939d574ee9ddd152ae8b1fad0ea0",
+   "failed": 0,
+   "ids_sha256": "bac9c3c65c27487dc2eed087f98c3977717b6a3a4831aa3eef583ae77b1c6a18",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_materialization.py": {
+   "blob": "944d401911187823fe3e85e906077ed75f32fb9e",
+   "failed": 0,
+   "ids_sha256": "5f05f1c8a10249f141333975795778a309149d412ce6595eec001d4f4f4a53e6",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_numeric.py": {
+   "blob": "d604ed11d03e2b5fb98f48a34ef8a3e44e105d46",
+   "failed": 0,
+   "ids_sha256": "1b7f6b1525ccadf6c599edf5d1ec06f6de58ae859193a2d6625906fcee70cbec",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_strict.py": {
+   "blob": "c9798e5ba74a8554185fc75db0320913a456f0fa",
+   "failed": 0,
+   "ids_sha256": "3f8ffa76180da914ab496fb8bb8b39a0f7bba0e611aec8441d779be1ec237813",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r103_trace.py": {
+   "blob": "9217055afa1e21bbcdb5fe160c49641d254a968e",
+   "failed": 0,
+   "ids_sha256": "578af427328df0739fb9b99b707d85e41cfd2824fb0fcd0880dfd16e4d91b447",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r104_joint.py": {
+   "blob": "bfe16736b820ec3ddf4805bd3554ca60e45b8aea",
+   "failed": 0,
+   "ids_sha256": "fed27a15c33862f6dcd00aa12423aaa71ff2a715d863a32ed2bc712ffd33d71b",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r104_positive.py": {
+   "blob": "c2399e4698fac965d0acf39b79e2a06ff1ef0b7b",
+   "failed": 0,
+   "ids_sha256": "84034b98b0f0364a20203083325ee0ad0c5980628141e8d1972ba0256d29c12d",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r104_recovery.py": {
+   "blob": "96b222872409941356d6b0d7eec365ddc9f4cd6f",
+   "failed": 0,
+   "ids_sha256": "2740a9ca9572c725e1136ac095fec114132fbc2c9cdf91202903d356da7e9e18",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r104_xproc.py": {
+   "blob": "22d319376d734c2037a5bda17a47010235c9b6d1",
+   "failed": 0,
+   "ids_sha256": "945755c74e195f88f6117c51e975742aee5f2a9c967402df860f7ed40aac3628",
+   "passed": 15,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r105_commit.py": {
+   "blob": "3df1df14f474d79ae52aeb278134fcf373db5e91",
+   "failed": 0,
+   "ids_sha256": "4ce31251e89209ed9f2eaf40d521a83b01b564b0d70917ab11347e9df4f3ab1a",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r105_decision.py": {
+   "blob": "19838df7417a422b6fd947ef597bcfc1d584c4e5",
+   "failed": 0,
+   "ids_sha256": "af44b6c61bdd127a03740c794954ff3e143733f50e8163fe50c0e3e2bce32629",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r105_joined.py": {
+   "blob": "966cde638b7946132c77ad065f5e9a717484487b",
+   "failed": 0,
+   "ids_sha256": "57d2c43df4ccb44a49c70cbcc5cc31a90c2c3f1a483e9899fb1cbbcfdab2d00f",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r105_positive.py": {
+   "blob": "95ad327778d356e68fabac45b53040404a25b579",
+   "failed": 0,
+   "ids_sha256": "db8bbf97ae3b034d18a9909ffccb773152d25b054c058568287693c4412a46fe",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r105_recovery_effect.py": {
+   "blob": "4c3d4c1e0408d0e80cf68516793446b985bacd9b",
+   "failed": 0,
+   "ids_sha256": "02f3e852c5b1f0574d28845359077235da17a4b02386ac2e5a784d166720762d",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r106_gateway.py": {
+   "blob": "cf9410d8a27b9ab943a3c2650a9d4e56f39b9093",
+   "failed": 0,
+   "ids_sha256": "3675c52f8ba8d0cc644dd7f2c3ac3bcff01d4880270b29c3031fc6eea5ce6307",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r106_intake.py": {
+   "blob": "b6b62733f98cb0bce7394f5b99c48ad2eb138204",
+   "failed": 0,
+   "ids_sha256": "dafc7937da0cb30473301db6f558004b637512097ad16ce993a36b362a299114",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r106_joined.py": {
+   "blob": "187eb8bc5ca5867739d234a39ba3af3f4e9057a7",
+   "failed": 0,
+   "ids_sha256": "1189cca8ea76b66b6323ac4ae2e25cefc7025cea629a146c6cf5f7ced8d3d66f",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r106_receiver.py": {
+   "blob": "3ec8459a0eeb81af2a78176d67c9c18cb09a68ae",
+   "failed": 0,
+   "ids_sha256": "137c9964a278557995209a230e740c7aa5264762060c333923132d7efe131601",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r106_requirement.py": {
+   "blob": "8da42e715cf44cffeab5e13cc3f933ad0d48c873",
+   "failed": 0,
+   "ids_sha256": "44c5ac6795ac31ad86f9965f48f3091abf7b3cab972258df651ba00ef6ae4d7f",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r106_source.py": {
+   "blob": "068bbd372d25a7125d8a320cfa3125d2edb00ae5",
+   "failed": 0,
+   "ids_sha256": "dd267b72fe0418792acb7af9f49a4dd9abbbdc08bca17081d7c583cf6a3dd344",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_daily_package.py": {
+   "blob": "4e1e22c9f76ecaa4fcba486ca47403353eae4ca1",
+   "failed": 0,
+   "ids_sha256": "96b817a3fd90969c1dfc7407f9dbdc0e2349bc5b655a9a228017a4382e539dcb",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_facts.py": {
+   "blob": "67595a341bd4311789f08b38403864e7d625aeae",
+   "failed": 0,
+   "ids_sha256": "f836083113ba119dcf665a591c3bd5e24583aa3faf1048d19700f32e94460228",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_intake.py": {
+   "blob": "dc539403d15d572e2c089b55203f4908ef6758ac",
+   "failed": 0,
+   "ids_sha256": "3a8f119cf0148b365aa4b5f0c64064bbbfa2906cfecc974d55bb377a826c3aae",
+   "passed": 16,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_profile.py": {
+   "blob": "8fe332785f89b30891b273ad9d122948f1954868",
+   "failed": 0,
+   "ids_sha256": "483278ef290ea61eb9f1b7d29d176a63f950eff385a6856d2e553ebe1fffcdb0",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_row.py": {
+   "blob": "e03a3077b412c6295d712aa4281f999264ba3252",
+   "failed": 0,
+   "ids_sha256": "2fad629838a9ab80ee3c12dbaadf69a9e3e69fc398936d780ff66a6740349c7a",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_source.py": {
+   "blob": "f0fd38f8d1164bcd4a6a26a49d4a2bc11990e6c0",
+   "failed": 0,
+   "ids_sha256": "11b8ff85ea0c336644e99db240a668d1b8beeb3ed1d519969c8883ef27e0c925",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r107_status_return.py": {
+   "blob": "67b0077792e14b6eb99a4028d754827f525b2f18",
+   "failed": 0,
+   "ids_sha256": "91a1d8425f82810a07a7b621e8d08cd709365244a00fce727b967fd06eca7c06",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r108_adopted.py": {
+   "blob": "752ac4d60adc5397bc83ad9038df3d42960a9c9b",
+   "failed": 0,
+   "ids_sha256": "e12e3260300480b6c20cc21d4577543fe8c1e463b3b35476ec309099d3992366",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r108_composition.py": {
+   "blob": "df354b7c5cc0e44efd79cf0cba101a8337c19ce9",
+   "failed": 0,
+   "ids_sha256": "b5759e6906df0f76ef42732ca07993816a011195813499d41e156f04fb435816",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r108_daily.py": {
+   "blob": "4c406b20140cee99343a402c40d96cc41a1484c2",
+   "failed": 0,
+   "ids_sha256": "df39c32d5d1740fa3934b617bdf7befe5cb77417a0be8474287555c41b9683f0",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r108_profile.py": {
+   "blob": "adaad09ee6ef07492b274aa5d3522f9545b647b0",
+   "failed": 0,
+   "ids_sha256": "c1de25641bfbe3ab99c95590e787f5b7f05cf65d612188ddcdd6b3052f772a45",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r108_receipts.py": {
+   "blob": "5568a432496e1fdb67fd86c4f6af264647909bea",
+   "failed": 0,
+   "ids_sha256": "edb63919e38dfa5eefd0b1f74f1cb39e0de80939f63880c80d6524093134835e",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r109_failed.py": {
+   "blob": "0fa8d8521535cc938089fb126669523efba0b591",
+   "failed": 0,
+   "ids_sha256": "eabb770bc96d99feda5c13070cfba36ef88681467f1612db828a4cac07cccaf1",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r109_late.py": {
+   "blob": "1fe8dac0284fb726ff8aa0ac5a202eb0e6bb3566",
+   "failed": 0,
+   "ids_sha256": "c9679fd15f9311e3fec4298bcfc3112ba812fdd59304277298a2a4c62605cb12",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r109_ledger.py": {
+   "blob": "78349943baf8169b60cc29529acabbfa3a470e35",
+   "failed": 0,
+   "ids_sha256": "f1582ff5793bda5e7ad7170134c42062ef4f9b3154ce9a2c5adea4b697a66b42",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r109_recovery.py": {
+   "blob": "17ed035856fc6b68843c83a5f21018db2d0800b5",
+   "failed": 0,
+   "ids_sha256": "be75d124298815cf064f946a99b9e5a900b4a2de0262d63db5e8db8ca544d705",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r109_schedule.py": {
+   "blob": "1f733c3ebcb4794ef88a7c65f7225f5349fab6f6",
+   "failed": 0,
+   "ids_sha256": "97418ee22aa96502584778519fdd1774eb843789fc2149e5dd394313fdab003e",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r10_replica_roles.py": {
+   "blob": "24adcd5b325916d7bec7106669ffa5e89fefc7b1",
+   "failed": 0,
+   "ids_sha256": "7558184378ae5fa889b9ab9a2e1f7ee4988decebe51c7bef1bda8ef563adace9",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r110_connected.py": {
+   "blob": "7ce15bd308f32a0168ba39eb68b84d32ddd1c5da",
+   "failed": 0,
+   "ids_sha256": "0f2a774e50bc6820480d7f5b310100ba53fa3ac3792837357b4d9df08d26e3d2",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r110_issue.py": {
+   "blob": "a0f7fd5973e4b700d2be3a28f2a8f294d459a5a8",
+   "failed": 0,
+   "ids_sha256": "563d8e2a686993de96902becf838a50dcf1140ca55c5c52b26cff0e3b85b1acb",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r110_ledger_schedule.py": {
+   "blob": "019289bb619efb7d95607a39c2883f2b2627894f",
+   "failed": 0,
+   "ids_sha256": "3307a7ed92812371c4c284a7f0c39a86cbb799653656791ec77e6a29d8d533ab",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r111_connected.py": {
+   "blob": "791454a7ee3f9e49bf16a01372eca5c6d3f61f3e",
+   "failed": 0,
+   "ids_sha256": "af74991980bab114b56c57681c85982111736eee69e61bf47a00d8bb47351208",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r111_gate.py": {
+   "blob": "f4433af7debd2c284004fec5f1f3e61df5da7495",
+   "failed": 0,
+   "ids_sha256": "ae690a9d9ddfdd36cce0d5ee26e790f9ca9e58b3af9cd30d405c35c4002d376e",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r111_guards.py": {
+   "blob": "b8b04eed5bc338a537b018b2b65e488c34a8c668",
+   "failed": 0,
+   "ids_sha256": "fa8484928976e118636c246ba4713fa41fcc74727c8a38f29f97651775b9888f",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r12_blast_radius.py": {
+   "blob": "2b424609f042f6375341c9874e98d6bdb419800d",
+   "failed": 0,
+   "ids_sha256": "e8a3c77ddb775a74a3cfd8c89da7653ec10f96c191a640ac7454535259c66504",
+   "passed": 29,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r13_build_output.py": {
+   "blob": "c93f83667afe3616320f6ed62d0c658c38568e75",
+   "failed": 0,
+   "ids_sha256": "afc8cb6e462f330a8d5de7bf3f0ae8a5ee3ac0526943f447175d4218c8e5200c",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r14_event_causality.py": {
+   "blob": "a83074346a1c9a38cd90c0b2247355c6d15e1d71",
+   "failed": 0,
+   "ids_sha256": "7f0deb2fc15f77cd13133daa3eaddcb4ce552e265f86ead9f24d59c73bc8720d",
+   "passed": 28,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r16_conformance_wiring.py": {
+   "blob": "9cfeacec39670cddbab2cce44e70a1a6d1d686ec",
+   "failed": 0,
+   "ids_sha256": "fa89a1a2b6a538f1ab52e3b41605ab48b3d094c05909c8504bb4978e4398202d",
+   "passed": 26,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r22_construction_binding.py": {
+   "blob": "edee520e099381c6021f1b1519c372fc5e965a54",
+   "failed": 0,
+   "ids_sha256": "66afe0c722aeccef5abe878b412b77b699fb329e89923a49002ec6b1c11684d5",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r24_core.py": {
+   "blob": "02d4cad2026b17d68365e2c5809feaae336929ce",
+   "failed": 0,
+   "ids_sha256": "5e12e4d156e5f3d173ffae37ba2f0b4a1fe69e8761981fe6fda2aab3edd5645a",
+   "passed": 68,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r28_h3.py": {
+   "blob": "c69871ce34976b9eae389330481dca149e50563b",
+   "failed": 0,
+   "ids_sha256": "9a6de13d3940deb587f6e214a7bc8846482e66cff52e4a0d1ec2ea87a00fa6fa",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r29_intake_order.py": {
+   "blob": "e955555b185e556017914bc3f4852e40662347ef",
+   "failed": 0,
+   "ids_sha256": "f7b2b22c01071b308c72b92cc4708255c140ea3e81361396cc02d37d8edf9762",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r34_health_subjects.py": {
+   "blob": "b36c7548a57d3ddf962cf4dd18d8afd25a371c6a",
+   "failed": 0,
+   "ids_sha256": "ccf32a2c550f0cca626369e5fc59aea4cbd5023f9ec5b9fb7e989b965381f1fe",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r35_durable_final_store.py": {
+   "blob": "8071a19d7bee62b12bc7bd1e56efa32113c9adcd",
+   "failed": 0,
+   "ids_sha256": "4047bdfe24eb0a92674d239fa15f11b03be5cda87110541f26702b832319fa35",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r36_outcome_desk.py": {
+   "blob": "feddf171602ad07607854450a9b403cc12ed7b50",
+   "failed": 0,
+   "ids_sha256": "a5ca6f31cb4215ea0278a854e17f78d152f35085b1f6be625c77df6cde7b094f",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r36_status_decoder.py": {
+   "blob": "9b4190c31a163f474d7acfc053a76d22205c0708",
+   "failed": 0,
+   "ids_sha256": "301fd231a28e4d590d15ecbe138dcdf642ae2a818d456c3b0634c824c78f7ede",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r37_sim_publication_path.py": {
+   "blob": "ac65cde356b579ce3c14e77069ec8e4e081a9977",
+   "failed": 0,
+   "ids_sha256": "d572da90d1d9c264fab4dce93d742b55fad4c5d1e165bfdb382f5f2cfcaa06bc",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r38_composition.py": {
+   "blob": "ce62f2bc9cad1022e8785dc97f8710d1a2d962fd",
+   "failed": 0,
+   "ids_sha256": "e37c15a8bfad365d870f8cf68e4f1a310f470460f495dc083e5167bf0a4f7a48",
+   "passed": 17,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r38_lifecycle_framework.py": {
+   "blob": "ae6ff389ee6f3aabdc4ac0e544d5c02fe96d1680",
+   "failed": 0,
+   "ids_sha256": "963b4d907e06692d0f003e999c46f888cec912d75c17c1c7ecb31085d1d704d5",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r38_relationship_snapshot.py": {
+   "blob": "cec325a274ee5024f92680ccedd3061bbdc0b77d",
+   "failed": 0,
+   "ids_sha256": "c8a08ba88ec2c6e03bb7767d3dc95d5ba726a7f7abae5cddcb92699d45b2f0da",
+   "passed": 15,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r38_stored_values_scope.py": {
+   "blob": "b25b546cd607f56c5bed1472251eabd863d4cf0e",
+   "failed": 0,
+   "ids_sha256": "77dfdc94f4d31d5cf163200ba4a61ac631211014b0cadc00e6828868f1f59eac",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r38_tr_dod.py": {
+   "blob": "21ebc2798bba99d0e3fa2c5908d40820d3d1249c",
+   "failed": 0,
+   "ids_sha256": "c31be6ff4358394f155c77896f2cd2d75d72d30e41bdecdb6f45424c6bd85577",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r40_health_expectation.py": {
+   "blob": "e5d7dd4569cf9665459c4bbd8d3c3f09c8112132",
+   "failed": 0,
+   "ids_sha256": "dda15e35ddc9b09eae966d10b2a2b6c154da91849608efbe794e6b3e100b6e30",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r40_registry_integrity.py": {
+   "blob": "d52cdbd8030b0c6408303d95992732f92d626bd6",
+   "failed": 0,
+   "ids_sha256": "b712db43fb630d584bf1e305e568fb590bc09534a94a15a677fe5103245bc899",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r41_historical_eligibility.py": {
+   "blob": "94f58a470b35f4d2f33b0826a24459e2b582cc74",
+   "failed": 0,
+   "ids_sha256": "06464f6f28c4663884fa576db23017cc75eeb35b53c1ed8328e3b21b89ba0168",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r41_separated_caller.py": {
+   "blob": "6ef78b6a9216250c9917f20e350bb5b2fe874001",
+   "failed": 0,
+   "ids_sha256": "e50191396d4df18050095b5e5aaa48814c98da80e2afd74d99819692a4d4015d",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r42_consumer_path.py": {
+   "blob": "40fa614306bde7b6da9cb3cc664e7217b26428ba",
+   "failed": 0,
+   "ids_sha256": "0a194fd1478ad57d6da54d0ec6c3d7d04ed9134269fde437f135abe5cf534ba0",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r42_e05_owning_sources.py": {
+   "blob": "59c45794e5b7c8c436877822ac01b3e409651e57",
+   "failed": 0,
+   "ids_sha256": "8b910f9067650666814de59c86b80b58049765263be474b40bd2aede5750bca8",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r42_lifecycle_eligibility.py": {
+   "blob": "c8bcb30d0208cfaa5d74b2bfca797cdd6aa65b8f",
+   "failed": 0,
+   "ids_sha256": "0f9938493dde67da9ff24fa31199e11d1a8f8c9f4c9d9e770d22ab7b7e9e9196",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r43_event_context_store.py": {
+   "blob": "4b99069adb89e1a1e6083d26952be47d25a64971",
+   "failed": 0,
+   "ids_sha256": "d87fc2c1f3bc27b768f98b2c7ebdd30027e870a1833fea92a114dbc6372612dd",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r43_maintenance_recovery.py": {
+   "blob": "c4e75c8eae910683956826be2af940fcf9f90e64",
+   "failed": 0,
+   "ids_sha256": "a429ec5fc4a110ff8c5d9191af20c20b875b361d99d5b9310604944b8900fd42",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r43_ml_integration.py": {
+   "blob": "da32d7c27bfd77be0021062185294460684030e3",
+   "failed": 0,
+   "ids_sha256": "4eacb8fac480d9bbf3ae77486bd0c965180719378065a0058f9ed4accf38d95a",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r44_d14_boundary.py": {
+   "blob": "b83c56499cee5d787d3c121f2bb0f28bcd94a4cd",
+   "failed": 0,
+   "ids_sha256": "1c92fba6c90a66cce5e72a86057296cc08d1630bbed1677041e41f28ca462b17",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r44_e05_rebuild_separated.py": {
+   "blob": "0c20c7fea096bcffadc544805162854f6ca51dd2",
+   "failed": 0,
+   "ids_sha256": "ef3e9d7ff435bd030903d1698915f19501c907aca2f1b8904ae1948682855076",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r44_snapshot_carrier.py": {
+   "blob": "39bd297aced03055a5fc4187342747487d1c3854",
+   "failed": 0,
+   "ids_sha256": "e5d4ad15fa57908ded2702ebc35ec4ce167d9be8dc795d26d29529293ea09e20",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r45_select_compare.py": {
+   "blob": "72d75c3e712c372bee1a78ca9de959a964cb60a7",
+   "failed": 0,
+   "ids_sha256": "c6d164337595cf482712d94d535d2c05a9248470189a773aa7453d49a736e4c8",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r45_shadow_ledger.py": {
+   "blob": "da2208a8f7140ccea9a961dc2b3c224aeb9407c7",
+   "failed": 0,
+   "ids_sha256": "9e824d469585b71c7cdcc1215d81dd0c4e2dc9a44e099d2d51f15399438f4c70",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r46_event_context_correction.py": {
+   "blob": "db9c747e555d15b5cfae0a82ef25ccff8e186114",
+   "failed": 0,
+   "ids_sha256": "fb5ac2ae167004476baf44d7290e803ac5d3524691ce77e0c00068a49cd8d7ff",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r46_lazy_parity.py": {
+   "blob": "7eb1030ef343156f376d4d3207acf5257c59aa15",
+   "failed": 0,
+   "ids_sha256": "a6145c6cf19af13cdc6a371ba6763419916bdc7d4f8bf9b366c9138eef22f327",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r46_ml_j2.py": {
+   "blob": "8d411861c4fb4b930367b2c7f36c0265b035ec6c",
+   "failed": 0,
+   "ids_sha256": "98e50c2291fa3cffee26de55f0467b6455f39c2d4529fb5b0060d372e32fadb8",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r46_typed_shapes.py": {
+   "blob": "8a1bc74ed52ce6c47fec4762457e2128a1171ad2",
+   "failed": 0,
+   "ids_sha256": "86cb6d1a4ca44ae9f0ecef798b71f5402d15a7c97533da45b4543c3dced20dd0",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r47_member_reconcile.py": {
+   "blob": "c34573c25a6bb1ab8b9cab77357212e2e8275383",
+   "failed": 0,
+   "ids_sha256": "b1f0c01473c9916bece685d37c63af970da37705c9eec92d9ea1bd4249134049",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r47_select_incremental.py": {
+   "blob": "a0a05d1c9267fe1818a5f74cb664f334b41172a6",
+   "failed": 0,
+   "ids_sha256": "5bb8df4de9e4a9354302ac894e4399c5d87fb6a0eaf45667805b409c1198e398",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r48_replica_lifecycle.py": {
+   "blob": "86342663c5d10cdf1d4c6bd19cbf1340bfbe491e",
+   "failed": 0,
+   "ids_sha256": "71372f6c1ea96b9aa0c2e2c64d6df9dc48388f8ea9d04b00194258e967876435",
+   "passed": 27,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r50_commit_races.py": {
+   "blob": "f591fdbe1f0e60f9cba1246ae216a328dddd6eff",
+   "failed": 0,
+   "ids_sha256": "17d11728e51ba9de3c94fcd3ba7a05db8ae0d9ebec161198e99780f073b52be8",
+   "passed": 19,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r50_composition_emitter.py": {
+   "blob": "909027415b5cad1eb5b7ddd5ae3525645df7aa93",
+   "failed": 0,
+   "ids_sha256": "c5b63966c7c93861fb91b40d9bf99b6687e2b623ba65708191dec214b7b29993",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r50_h1_augmented.py": {
+   "blob": "8c2e347bd93d6baefe351e6a87d82e42d574d0a7",
+   "failed": 0,
+   "ids_sha256": "14d2d384d7f1f9094feac254f5bafab4ff853824a8e6a4e5998ccadbab22b2a7",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r50_shadow_publication.py": {
+   "blob": "b7ca0255a73a35f5c64066fb439dfbbdd0ae8244",
+   "failed": 0,
+   "ids_sha256": "30cd9030d44b66131bd4af6dbf64b29c1540b6bf983fe260cead8cbca09a5f82",
+   "passed": 18,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r50_status_emitter.py": {
+   "blob": "3ff2e760d4bba4d9fc5957ae9c85d4c6a76c3441",
+   "failed": 0,
+   "ids_sha256": "5e3abdcafe0249a75b75ede1bcc3fc0bd33ad3debfac651a38709a929ce56eaf",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r53_real_assembly_base.py": {
+   "blob": "06bfc73dc2069a595eaf723f28034e9029b9e367",
+   "failed": 0,
+   "ids_sha256": "12508b20b3686a47d16a38a55106760c99021d4934785fe9687e3ff3cc3bd9d0",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r53_row_l2_maintenance.py": {
+   "blob": "965da7b616a2ca0d347c2149b16d0a23a1d2f958",
+   "failed": 0,
+   "ids_sha256": "e79ab6d2b844d79b1af9b65366baf41b9094034767fd3f8ab17f694a1594788e",
+   "passed": 16,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r53_tracker_ml_contract.py": {
+   "blob": "2628c375c4e828e2499ac087069886eb05279d95",
+   "failed": 0,
+   "ids_sha256": "38a47ca703248b486c89ff2eeb2b891d984d5e6e94e25da7b22de5d70c2643bf",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r54_s27_s28.py": {
+   "blob": "e9a38bf8e02caeaf6450b8aff52080ad170202e5",
+   "failed": 0,
+   "ids_sha256": "3bc0bb6636375c96ed2bc3a61e543ef8e8d1352d9937e4b838fadc30b94d95d1",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r55_h1_binding_immutable.py": {
+   "blob": "3d6015c9f59a013615543647219fc98a7612a5c3",
+   "failed": 0,
+   "ids_sha256": "61d8903c3ede8caa4b7ad97afd9c1d0d85d13ffb2ac9fa2eb84ef97917940600",
+   "passed": 20,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_b0_profile_seam.py": {
+   "blob": "24c57dd6c62f70961bd6af67db8e81ff75de8269",
+   "failed": 0,
+   "ids_sha256": "a7f2f42cf89ef19ecac147cd4d8e1e164029becc92f3015ea2d52af6c8f1ca8b",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_consumer_request.py": {
+   "blob": "101780bc9193cab11c3792a8058fc704e23c5d5b",
+   "failed": 0,
+   "ids_sha256": "1923489ce9eb689c01f8cb979772c88a721cc4a2d4a30508355486f92e65c7fd",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_durable_issue.py": {
+   "blob": "52bf2ba080adb6325d96ee9b6c3dfb1649fb1daa",
+   "failed": 0,
+   "ids_sha256": "79e4444112228f4d4ebcde8f6bc21608890e07fcf8c36c9f2544425f928bb55f",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_neutral_package_authority.py": {
+   "blob": "b558895ec64bb2cf8c497eb2eaa9314885a7ec8e",
+   "failed": 0,
+   "ids_sha256": "0e74ad985b5b90ad018f0fdff52c27ec8822ff49139025f29b751a5d270ebbf1",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_read_model_basis.py": {
+   "blob": "12d091cdec148f969335aab1231dd1361e6428a4",
+   "failed": 0,
+   "ids_sha256": "30d96cf36437486ec18a86baacd52d11ff35c3b627a11ad4b876f945e47e1688",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_response_issue.py": {
+   "blob": "a2ea3ee62e9b154e744ed931ab61701c8a11dfb2",
+   "failed": 0,
+   "ids_sha256": "fc48788a0e9b3777c870502572c4b44326112717878e0dc14bdc399040e5de8f",
+   "passed": 16,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_step1_batch103_admission_basis.py": {
+   "blob": "cc89bd9df0eb373750d9cd8a086bbfa4ea6f2cef",
+   "failed": 0,
+   "ids_sha256": "6df8fd2176c0df6b1d58a94de55dae34a5a47d283f732d43345ecadcd103b7fa",
+   "passed": 18,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_step1_batch104_old_layout_and_legacy_routes.py": {
+   "blob": "9c8bb99c7bdaffae3d6779a33f20f6219c5176e9",
+   "failed": 0,
+   "ids_sha256": "9aa62ca72758c537229fbeb52bb29aa9d63a2ef704658bc528a8192e57a11e53",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_step1_batch105_g1_g4_request_basis.py": {
+   "blob": "a13c85957f75e1dcbdc02d7d4cf8802abeb2b366",
+   "failed": 0,
+   "ids_sha256": "d8505c3988a361e18566b683e8b6775022509bb27a3809b883548e6d7f021a59",
+   "passed": 67,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_step1_batch106_g4_aggregate_issue.py": {
+   "blob": "12206a398ab03f4a31d82f4daef4c9e0d98f1a45",
+   "failed": 0,
+   "ids_sha256": "2c0e669eb0875f40ce5bd79ac047d72f3d8478d4eb482f8658110437c5c35388",
+   "passed": 21,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_step1_package_policy.py": {
+   "blob": "1fc22738f6de63878acadd986723c53322008578",
+   "failed": 0,
+   "ids_sha256": "ab3518fe9ec3c606432e02326f4d647d153d71d111f1295469d606318e810aa9",
+   "passed": 36,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_step1_rev1_five_decisions.py": {
+   "blob": "00f082a7168fa72116c6b4b8a3f4c8b8f910f843",
+   "failed": 0,
+   "ids_sha256": "d5564837324d733d912d96857594a6e895591bf587c65b955236f7a08ab30bc6",
+   "passed": 123,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_typed_certification.py": {
+   "blob": "efa345e2bea69974ffd60b789c168ee2174a8659",
+   "failed": 0,
+   "ids_sha256": "3eeb8857e2b8abc073ac9af154c1ebc1181a3d04dc0835f01d3806e87d512915",
+   "passed": 30,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r56_typed_program_runtime.py": {
+   "blob": "a2308cb52f53e45e4d74243ef5efd6c0adc07ecb",
+   "failed": 0,
+   "ids_sha256": "dc0c0c98b8164d5645a5079f0a0ef919973ef26daebcc792e459c64ebdedbec2",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend10_b14_renewal.py": {
+   "blob": "ec9750d6c391f7f0a86c922c8b75ebdfc17545ad",
+   "failed": 0,
+   "ids_sha256": "4f573ea093b96f05d3e0ce2f1d167960b7544e6004127be52f58031291dc1952",
+   "passed": 19,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend10_sweep_harness.py": {
+   "blob": "d613c140dee3fcfdbb0c86cde5c0ad1e8851d198",
+   "failed": 0,
+   "ids_sha256": "429f1458fff02c9678fc0bb34f891188786951d316099e859fc8a7fa6c12ee4c",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend11_b14_owner_publication.py": {
+   "blob": "35b288ead27e7cd8eee1f2c08c9fbea94934d6a9",
+   "failed": 0,
+   "ids_sha256": "efcd079db67164090d52e18e9289e5e2595307dccaea1ba160a734558acd7d65",
+   "passed": 23,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend11_b14_renewal.py": {
+   "blob": "cf21406367b7622939765e8ada7be723a188a287",
+   "failed": 0,
+   "ids_sha256": "f54f5d5d8bc83eb81712911a6e11d72281404329ad5a704bbbbb3c1fd338fc25",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend11_sweep_harness.py": {
+   "blob": "3f731722b63a7aba564333a21c8afc11c46bbd09",
+   "failed": 0,
+   "ids_sha256": "bfd0a66767a36e94e3d7900d8c12eec7a967ef3924f83b301ef67fb6190e28c5",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend12_b14_provenance.py": {
+   "blob": "b94d168947be6d0a55ce68ef542b5ca7a1a3902f",
+   "failed": 0,
+   "ids_sha256": "1ebed39c73ccb6c62c2d0bf7c41eda352e3956b2c5d58fe90b30c703d370fe70",
+   "passed": 28,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend12_b14_scope_growth.py": {
+   "blob": "2fbe4d5558a1e97710b38d213999af767705c5fc",
+   "failed": 0,
+   "ids_sha256": "8c5689b7515c2ffc45340b5747088632fbe9f23810cc4acc88ff837eff89a46e",
+   "passed": 30,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend13_b14_coherence_and_interleaving.py": {
+   "blob": "8658f19ba70a4896867de11347c95dab69c29a6f",
+   "failed": 0,
+   "ids_sha256": "abaa51dfc5740a2a64d0c1326245a62465b82dccde872eb9d9663180a0db87d3",
+   "passed": 21,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend13_b14_unprovable_acceptance.py": {
+   "blob": "781a7aeedfdf62a71248d2599ced778db0041921",
+   "failed": 0,
+   "ids_sha256": "889ebc44d1d4541d6ae6cd795682bd9c837840387ca83667726dc6512663e259",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend5_b14.py": {
+   "blob": "5a9fee9c6a31c2b66aa4b457b23eff69f0c31296",
+   "failed": 0,
+   "ids_sha256": "1dde081c4c3f86d6b0483110422cbf7ee5b534e9b718fd1278e7b832330ababf",
+   "passed": 18,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend6_b14_health.py": {
+   "blob": "16d32289034e144a1682a9885057748537a23a07",
+   "failed": 0,
+   "ids_sha256": "31f1b697d7e8aca5d33dcab84aafb0e696bfe7c360d60af5bc67354dbed5a562",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend7_b14_commit.py": {
+   "blob": "2fc304ce1119dfa22be4ae1aaf12d7bec4ba5bab",
+   "failed": 0,
+   "ids_sha256": "03dc561edbf846de013465ee050be2697f35caa37bfe32ed033c3d89c6bf4e83",
+   "passed": 30,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend8_b14_writers.py": {
+   "blob": "6239accde6fe4abf42aac2305ffd7f0d91092f9a",
+   "failed": 0,
+   "ids_sha256": "ffafd322b23ef6382693d53e4815bd99460afa699133afc42d59978d3703f1b5",
+   "passed": 26,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_amend9_b14_population.py": {
+   "blob": "5ded611b37068f71a544dabe4ded3aa3a12e801a",
+   "failed": 0,
+   "ids_sha256": "b65b6a0716dc01f8f1b57031bcd9877f081bb19a7dd121c489a730ba2ef4f93b",
+   "passed": 18,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_b04_admission_battery.py": {
+   "blob": "4561307b738b70c9fdcce286aeed61308929ac9b",
+   "failed": 0,
+   "ids_sha256": "167fcaf63283cafe8740c14a1c614b3387875fcc6e9b47b14a663de71f2aabef",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_classification_source_port.py": {
+   "blob": "a5981170a45d8a6cab439ecb7f7552397428faf4",
+   "failed": 0,
+   "ids_sha256": "a613a1c3b2c301c86b725394d250d0a810ebb55c5478689006fa8dcbfc06bd49",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_d10_shadow_cold_restart.py": {
+   "blob": "264de1bc23dc5133237c417785c73be1cd409a1b",
+   "failed": 0,
+   "ids_sha256": "58dc967397725688edb38034f178dcf06a69a19c30ca80c4c1b9a54d9d414e4d",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_d16_b08.py": {
+   "blob": "e87ae7065a0e75b1a230b462bf62cd683e1528fa",
+   "failed": 0,
+   "ids_sha256": "f8e27747f41e22ae8d20f183195b387aa322ca0ba68a7c9d3f633ff046994b1f",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_d16_gateway_certified.py": {
+   "blob": "c84b94e2ae34bfab9dd589a32c647219dfaa7eaa",
+   "failed": 0,
+   "ids_sha256": "d6e61cc44fb35112d2a57510f7023627e9e7b224b0768320d59c4c7415f6ab13",
+   "passed": 47,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_r06_pa_edit.py": {
+   "blob": "05535d3334db8664c897af855ab88d355fa60b81",
+   "failed": 0,
+   "ids_sha256": "b4793a2e9ff92deb340d8065e46128194e61d2abcfc82910554bebc0c65d3959",
+   "passed": 27,
+   "skipped": 1,
+   "skipped_ids": [
+    "tests/trk_stage_a/test_r57_r06_pa_edit.py::RealBytes::test_real_original_and_case_table"
+   ]
+  },
+  "tests/trk_stage_a/test_r57_shadow_binding_and_gate.py": {
+   "blob": "d8ec465761947787dbb8046519a8eb1aef8d74d0",
+   "failed": 0,
+   "ids_sha256": "b75d14729c0a53418b713c7c6071a355c7dc1ae5061f7ec24fadf5768ed8fa52",
+   "passed": 58,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r57_tr06_lineage_recheck_review.py": {
+   "blob": "e4104253ab5219a2f41b38a4e10ef213b7dc3237",
+   "failed": 0,
+   "ids_sha256": "d390829e9f6326301dbd99837298dbc75cf919124c8bab09a876ff5fc7376567",
+   "passed": 20,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r58_exact_content_adjacent_readbacks.py": {
+   "blob": "a7c608de8d6de9207fadf0e8744a8a6fb7497c4b",
+   "failed": 0,
+   "ids_sha256": "897798c13b389ffe9688c0e6c52670cb78df3d27ecca6a5c84d73c53b900433a",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r58_exact_content_pins.py": {
+   "blob": "0576d5ed182a1099360b40e57f542743bcc42741",
+   "failed": 0,
+   "ids_sha256": "93043200d20e559ddc3b1df5b4a33b158a1e82ac26649a9009ed8b6d079eb835",
+   "passed": 110,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r59_manager_correlation.py": {
+   "blob": "cbbd75a8ec495e54538a61e9a2b799b3b3500cd4",
+   "failed": 0,
+   "ids_sha256": "7f1b5f26967069d86c1edb8294a63c172c99270bb29582a45b9ed39f5f6bb10f",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r59_replay_race.py": {
+   "blob": "44abbd3d78abf47da87eadfc788b73d845b77d16",
+   "failed": 0,
+   "ids_sha256": "2569cf6d10883b4e4964c82646d32557e97ef5d18e6fdc75946e97258a700bd9",
+   "passed": 75,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r60_request_correlation.py": {
+   "blob": "ef5bff667c8c747771399a433ea3cf8e57d8862c",
+   "failed": 0,
+   "ids_sha256": "9688163ebc08d8f60e379128cdbd9535fd04e42afeecd11df89f19c9df689827",
+   "passed": 35,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r61_review_of_413.py": {
+   "blob": "17618c1dd4be0ffa03dc06c059fc66a63e7c6fe0",
+   "failed": 0,
+   "ids_sha256": "3a14cacc57fe88b2e9c5ab9d4136014ff14880495409e76ab34aa9877d3be49d",
+   "passed": 2,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r62_remaining_by_owner.py": {
+   "blob": "4364bba999f4e5a521fe851312a056b732d25d14",
+   "failed": 0,
+   "ids_sha256": "8595bc60a9d4e125e09701b1fee5368673ad6009977684b1cc6ec9bf8bf9f43e",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r64_hash_equality.py": {
+   "blob": "d0c356ccc2009f480f18e48735d6615d6ce60466",
+   "failed": 0,
+   "ids_sha256": "5c450219bb2d53adb59971c4e7076c49901b1c42984303018e0940837fd6a047",
+   "passed": 24,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r65_recovery_callbacks.py": {
+   "blob": "289acbb75d31ab8165d85c0eccb2aa1ba9a7152c",
+   "failed": 0,
+   "ids_sha256": "b201260d23865486ee2af21d34187adccaf385d2a87a7220062ccf5716135968",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r66_b0_profile_single_read.py": {
+   "blob": "135066933156bf2679b6d20e93ebe7ecfd703c39",
+   "failed": 0,
+   "ids_sha256": "0b1911b750aca3026b4bf4985e8bf83748218592c0c93f9c56a9b4cc88ce474c",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r66_row_store_snapshot.py": {
+   "blob": "b5c099a3df8cdbc26fdef24fc269f69c16a88366",
+   "failed": 0,
+   "ids_sha256": "87bb56ae43cdefaf82a1bb382a71197171540459f2e290174c6e9184af6a77ba",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r66_typed_manifest_snapshot.py": {
+   "blob": "0ba22a00011a80b7d4ebe2530796b4e7a3013be6",
+   "failed": 0,
+   "ids_sha256": "ed1977a03018b34a2ce281b67d93aa9f90be0718bec07bbdf76d73ff6bc1229c",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r67_currentness_exact_types.py": {
+   "blob": "9254e8f64f01f51f08ed9d4dddd4f8a6ae81db07",
+   "failed": 0,
+   "ids_sha256": "7f7e0934463d15d6c478a324caaa20211aba962f33ada5ee397e6830ed378b72",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r67_read_model_exact_types.py": {
+   "blob": "65fe67de2a82443d88c27de0cf41c9a4239ae940",
+   "failed": 0,
+   "ids_sha256": "f5330f8d65deaaa2fd9dfa0a267d8cda5075092df38a1129c92c2bce1c509b72",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r74_runtime_repairs.py": {
+   "blob": "c5aee7c853a33493fdd31854e7dda3a72a4aeb58",
+   "failed": 0,
+   "ids_sha256": "82630ab6259a9224ce1cf47f9bd07a4ed473824f22d76c70f6d77b03b6797d1f",
+   "passed": 15,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r75_upgrade_compat.py": {
+   "blob": "345356887f71a3c35468a02165990a4ec4e09349",
+   "failed": 0,
+   "ids_sha256": "01977fdfc44e1c2646c837e6a06523056d3223899f12a93b8facc06f6082e7ff",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r76_upgrade_timing.py": {
+   "blob": "0a651691148388a9033b167b9454874d0ad09aa7",
+   "failed": 0,
+   "ids_sha256": "3a05d0d84f67ef76fb7b4fd019fc04631836b58050760874774783591beedac9",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r78_c1_ordering_controls.py": {
+   "blob": "bceb33cd3019c7f816354f17790d24b1950f077e",
+   "failed": 0,
+   "ids_sha256": "788cbfacdd7463f5f04c98112589a19f408603c946a1906e5c8e183700996aff",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r79_c1_interruption_controls.py": {
+   "blob": "7afb1c9d4930936807190f4f9f2238114525f4bd",
+   "failed": 0,
+   "ids_sha256": "96dd9a9823e7af1eb2d69ab7b6a32c3b66039035983e8793d5deb38af57ead4e",
+   "passed": 24,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r80_c1_strict_settlement_controls.py": {
+   "blob": "1e9c8e30ed3e4a209319ba8c8facda68f6ecfe29",
+   "failed": 0,
+   "ids_sha256": "b5848d2f22e78a3e2e21500df28abc259e966b6caa5831b0a59a936973baf78b",
+   "passed": 40,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r80_s0_observation_composition.py": {
+   "blob": "ed1cfbe489a46df5afd04f122f39aa5f34d5897e",
+   "failed": 0,
+   "ids_sha256": "d654f1913a4f01cf7ffff678b90d68ec1e51972fe535f940aff79be7bd0b6c92",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r80_s2_section27_and_cadence.py": {
+   "blob": "d0fa27ef55578ead2f5504dd982526a2a0168bee",
+   "failed": 0,
+   "ids_sha256": "ec47a7a8ee88341fb43f4a8ed0ece409eaafba1ca9e180df1f1d84d0792a6d4a",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r80_s3_rehearsal.py": {
+   "blob": "e167fa61b057160a3ed9e763fe8e532d8364475f",
+   "failed": 0,
+   "ids_sha256": "457a35a04f1d4a65424579d876559f189a5f704a0db7b224463e7f2c8db9ad47",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_c1_reference_model.py": {
+   "blob": "1f004bd66271a55ae90d33df7a56e8839674fa01",
+   "failed": 0,
+   "ids_sha256": "df2cd28bc1fc42ab2d1b687edadcb86bd062263a4c928c323e39839a09de4d9f",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_fw_ml_matrix.py": {
+   "blob": "bdea6f4c72d1551c772bef01dae5e47d8e96edad",
+   "failed": 0,
+   "ids_sha256": "fcd99cb5bd62c6171c33ffbc7b22b6468d0cf0f1ef7d1a54250a741ec789751f",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_joint_aba.py": {
+   "blob": "4ac9422c4917b29932c441d121113be739c36ba2",
+   "failed": 0,
+   "ids_sha256": "250edc47a4cfd44df3465ca4897be41beb7296dc194e355c9d57a903c6509df6",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_request_pin.py": {
+   "blob": "ad0c2938794690cf12b0db8e9c72009198690f46",
+   "failed": 0,
+   "ids_sha256": "f4a79b0591d73ba25f8a48f69257d4a37d881260c54a56580f3789a91efc9d37",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_saved_journal_reopen.py": {
+   "blob": "f46114dd10cc0d6f8d4c627a5dd0f90cb764d709",
+   "failed": 0,
+   "ids_sha256": "14d67f6abdc40f033cff48f30ea687b42c1e28aec784b6ab7bf74f9a69aeb571",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_typed_program_echo.py": {
+   "blob": "889f2d86d8391afde755b44a1a320d6b7e077cbd",
+   "failed": 0,
+   "ids_sha256": "deb39680804abaefe1d41b35152d945e1abe723adbdf8c787a6e6fa8ad3fe0d9",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_value_chain.py": {
+   "blob": "964cc798bc0dc684e1044847ecf2b0d10a53d879",
+   "failed": 0,
+   "ids_sha256": "2e77b48577b833d2a6c59b3e8f3f9b2eead89da6f74708d28e8fdd204f27a027",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r81_value_chain_controls.py": {
+   "blob": "8a66757c9790af879e1db99b84298d20e8418dbf",
+   "failed": 0,
+   "ids_sha256": "bf3ea5df32ce57f4fb48c7b30246440b6c70304b770ea2434298b5e28eef33b0",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_c1_model.py": {
+   "blob": "a4f5aa4b59458110d180bfe32832fd75a737b0d5",
+   "failed": 0,
+   "ids_sha256": "99f7afdaf39341a783f867a6022428557cabe45e3642c6d3ea165b111c0c0338",
+   "passed": 24,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_full_reopen.py": {
+   "blob": "f405149692bb77bde73aff367afe35df3bcd7ae3",
+   "failed": 0,
+   "ids_sha256": "5914a10e9b0b807b2ab93e450e87c7ead82b382d3610a08023cbe7fb3d00f128",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_golden_freeze.py": {
+   "blob": "c5f7d38096defb242832c9f25bd4df687b4b150f",
+   "failed": 0,
+   "ids_sha256": "d74c1617af6f08f297b9fa57ee015a3e5e4dbc4db56925b9e14dc994eee8c99e",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_joint_authority.py": {
+   "blob": "9f77d8824bca5d83e59e6d413904f5d0c1a7b229",
+   "failed": 0,
+   "ids_sha256": "4f145b25422ec6629e558b1ab9c31029526338d084fc265c5e670c25f5e988f4",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_recording_policy.py": {
+   "blob": "b49add865d242682bc05ae2014eb770abb88a04d",
+   "failed": 0,
+   "ids_sha256": "0a627b9e998fcf1f4e50c780af175ab00b56f892117d728c3c32733409207e26",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_request_integrity.py": {
+   "blob": "865aa4ac1e2a6ec5765fb5890e497376834baf63",
+   "failed": 0,
+   "ids_sha256": "0e2ad9a985ed4f91154de27a30ac05fcb39a7e2c3c2e01dff172f048ac71db80",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_sealed_binding.py": {
+   "blob": "f9835f5205e5accc675cdc9640a31153525ce890",
+   "failed": 0,
+   "ids_sha256": "faeb9d649c3507c45b2722a6ef0a589b23158c7261cbbcc759961e1a8258b609",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r82_structure_intent.py": {
+   "blob": "d9d3c5ba1a364a44c02f443a913aed8df297c5c2",
+   "failed": 0,
+   "ids_sha256": "778fa7382aa7364983c27958719d63e369b7ff27f5e6c9bf482a10bb59ac5515",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_c1_preuse.py": {
+   "blob": "be8a80a0d7f9c6da58a325a5559b64947c101320",
+   "failed": 0,
+   "ids_sha256": "33c1c4e2ee83dfc7815302bb3348d819cdeb9ca98c19ce4163d03e0e9465d6f0",
+   "passed": 28,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_candidate_receipt_verifier.py": {
+   "blob": "2f338dd63ca655c452bf5e916eea8947a36dda34",
+   "failed": 0,
+   "ids_sha256": "2be8d4cb78d88e9a2688f6d53e4af3c5f8927e2c571458311662458d079a369d",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_independent_sample.py": {
+   "blob": "76e027c91e6f2c93dfb1cb56681501727e6f37ac",
+   "failed": 0,
+   "ids_sha256": "b125f58a598b9daeec3a1d1a0ec2a824385af02e124c40cc9bd990c1139b6c8d",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_persisted_format.py": {
+   "blob": "7fee81165e5734e0de7188c0fb74406ab7e3f815",
+   "failed": 0,
+   "ids_sha256": "4d3e2f8dc33cd64c5644f6c5db2a9e1489ac094187c9494d9e0d2f1111faa807",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_pins_basis.py": {
+   "blob": "f1bfee63c97102cf7ca2e8711aa0139f1786a047",
+   "failed": 0,
+   "ids_sha256": "55cac497441aa13e34a417e4a4e7374b1c5e49da986b741e19ea06fae22ac7f9",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_recording_policy.py": {
+   "blob": "a44c6e41226f1e97e4c42e33f818afbb6f279841",
+   "failed": 0,
+   "ids_sha256": "deec12e4f59ec22f250c8966a65d47c7842d1594f95aa28cc2cebe242329a6b9",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_restore.py": {
+   "blob": "664de707e077906d4c2fa1e28aafc2292776183a",
+   "failed": 0,
+   "ids_sha256": "fa6db48bab9fce14ab5f38ca81d06f1cad8caf657e29073e4ab0bcde251eb958",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_strict_route.py": {
+   "blob": "e1e81d361754bc84f87db7c8ee0f027d7d93f513",
+   "failed": 0,
+   "ids_sha256": "784bc927b8dd1ffdb150e4cab5abe54d971d51f380ab0f856d86a2f1e4d7f2bd",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_structure_subexpr.py": {
+   "blob": "d90253b61fe37f19d5f14271cbed6eeb24c0cf87",
+   "failed": 0,
+   "ids_sha256": "a5121b949889e4dde5903941557dea9a819d356d99555ae7702a2a7f86b6f369",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r83_typed_projection.py": {
+   "blob": "ac3c9ae961d34713a9613e30300263e7e41be4fa",
+   "failed": 0,
+   "ids_sha256": "d39957c5c2f79478e7be36fa845a6bbb6124ba68fe9a0659c953acea814bfb68",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_c1_proof_fence.py": {
+   "blob": "2dec30867f58885602fd9833cef77d02d603c543",
+   "failed": 0,
+   "ids_sha256": "b906d682ef59ea796b7ea4ace805a2438771491ba598b88f65d3b53753971be6",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_fw_ml_bridge.py": {
+   "blob": "d03acba9874a7e7583f2b0ab4ece45f517818a93",
+   "failed": 0,
+   "ids_sha256": "b56fd8a993e00d35779ab412ea7780ba9a67f45821fe34f6bec9c7d0efbc3421",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_receipt_strict.py": {
+   "blob": "efd693e4aff656d09e5ab38d9bb923fb64f6fe73",
+   "failed": 0,
+   "ids_sha256": "816aa027818c069c657295d3d379832b3545f78710d68f46a4aa9298e62d038f",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_recording_strict.py": {
+   "blob": "1f251c4b77f230f0c7de716552970d94527f7fa1",
+   "failed": 0,
+   "ids_sha256": "e7a777d8211e2f9b202b81518e920f59e02e6c78d3b5464d453cf48249930e19",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_restore_open.py": {
+   "blob": "0ef7b01b77090eca01808aa4c3585d385e621bae",
+   "failed": 0,
+   "ids_sha256": "5d010e736e0995a6b4a472952c3e7d7ccb0123c33fea3bfe50835f98d9d60ee2",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_route_effects.py": {
+   "blob": "2f7743e8aeac35757e41d021965d7decafc4e1d3",
+   "failed": 0,
+   "ids_sha256": "71cbe68dddae931d61435fcd14e601b56f1d24ea17516a8cb809f69c6725b815",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r84_typed_assurance.py": {
+   "blob": "9a29258788ba526655efb020f045d59aabdb5788",
+   "failed": 0,
+   "ids_sha256": "636d255e084d8eded307ebc572ddf92f0ce0fbd91bf906f84193c936e47699a7",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_c1_recompute.py": {
+   "blob": "da50ccfbc95dcaaddca767fd86033dcf5d92b07d",
+   "failed": 0,
+   "ids_sha256": "f12444113bfc4d4aca7532bb7b9c3982b7e1118008eb2392bfc15cadc6376973",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_calc_evidence.py": {
+   "blob": "e7ef3e21a956094edb0cb1632c40714be09e4d48",
+   "failed": 0,
+   "ids_sha256": "4543ee198df5bfa380a79717d4febfc1aeb6b43ac242cb52a165e1821598c8b8",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_receipt_shapes.py": {
+   "blob": "2374535215935c9c8ba1c55e8ba378d0eec1593c",
+   "failed": 0,
+   "ids_sha256": "97232e8232aacd5729261e4d30e8c964142e675272d45c8eb3f7caa350a1adb9",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_receipts_replay.py": {
+   "blob": "37dd31c4fdd6bac6ff055e4757f9630fd1cdd4ef",
+   "failed": 0,
+   "ids_sha256": "8d308a74d0e488ab11ea23b0fd9238e8076c9480a69c7ae29c7707dab050e830",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_recording_race.py": {
+   "blob": "c93c0b91b76ba05dd3eaf1cf5c4e642e35d500bc",
+   "failed": 0,
+   "ids_sha256": "646a019dc4b47e3441a7c78b3b88a0fa87f2aa7f39704cb253533a6bd9f9fb45",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_root.py": {
+   "blob": "a53ed115dab69c0d02ec38c1aabf3f1c581ea86c",
+   "failed": 0,
+   "ids_sha256": "6fc9d780ffa6a4dfb917453bafa4af41f2aff0206d9eb87cfb6ac3fa54078933",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_route_intent.py": {
+   "blob": "04f46d30924b737fb6dbf9149ae186535a4b7ee3",
+   "failed": 0,
+   "ids_sha256": "918f4f6450c8f363e54a7bf4abad096886fbc812acb95bfb2476f35c2f7df186",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r85_strict_open.py": {
+   "blob": "4ab52be6fd832b1610059d361047b2d3b9961e82",
+   "failed": 0,
+   "ids_sha256": "bad95380f091261554fb8439a57a295478b9729bd30f4b7df4ebaaa553606382",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r86_c1_real_core.py": {
+   "blob": "352916fd60e3e3a18380b642a527241ea8173351",
+   "failed": 0,
+   "ids_sha256": "ee237a823ec6c5db0b90224330d284bd7624f43c9bad4e3e14895d1688cc0836",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r86_calc_controls.py": {
+   "blob": "bc8d345087cdc7d01ab771aa100e7006c4c8831d",
+   "failed": 0,
+   "ids_sha256": "9b75043d62e3f23ff8914f9de3246441fb623a5fb846e4f082ebd2c44e097320",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r86_feed.py": {
+   "blob": "04990ce53413d4ee4ec64bcd9fb33e47b1232f14",
+   "failed": 0,
+   "ids_sha256": "2ae3d6c341a6908cc19cb5dcc84d90ee0596c8a9aaa6674391562c09a70334c1",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r86_fw_ml_join.py": {
+   "blob": "4ea241f0b7a1d9ed6946cbb7c35050ee2efacf75",
+   "failed": 0,
+   "ids_sha256": "5332cf7b0fc5e5c7c1a9144e01d574bff4152ceeac4d988c1bada8cadde2a1f5",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r86_recording_integrity.py": {
+   "blob": "300086277d48d22e5047edb8b4bd556d7696ab0e",
+   "failed": 0,
+   "ids_sha256": "2dcb8a69e3da74b758f2ef6d1f82be9f182eb4c3dc563c485ba4da9c27b1fbc0",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r86_write_interval.py": {
+   "blob": "0ea793d0851b74232144d57e7ae9e169f3c5751e",
+   "failed": 0,
+   "ids_sha256": "4a41f477cb70d376b12da2db3a79282adf466569c11ce403f630a0c402c52224",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_authority.py": {
+   "blob": "d66c6511b8acb3040ef806c832a6b70571583265",
+   "failed": 0,
+   "ids_sha256": "cfbb0855bcba46a0fd537d458426feac78b27c8ed2afcd9430c327d0a06e0e86",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_c1_four_routes.py": {
+   "blob": "02f1ff037dc72a8d1e8dc14efecab4710ea322e5",
+   "failed": 0,
+   "ids_sha256": "1bfd8602304a5a47b10da57d2a6e4cc0d738ef15afe3ac8e7797a80e9d42e6e4",
+   "passed": 26,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_feed_matrix.py": {
+   "blob": "01a9f3d637af85c3977779db682d34215708904c",
+   "failed": 0,
+   "ids_sha256": "e73d1b92c4a9c1e4e9e580cad7acbf75c9f2113ff4060aae3135f32fa67958e4",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_feed_resume.py": {
+   "blob": "3fe842383c4a6ed654b42687f87204116faee4e3",
+   "failed": 0,
+   "ids_sha256": "6c742243937881eb3b2e083a7eb594f8e8d7c99493bfcd429198e879b3be8e50",
+   "passed": 16,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_fw_ml_connected.py": {
+   "blob": "725b7c3434ab76d203df9d67cabd180c8b141dd5",
+   "failed": 0,
+   "ids_sha256": "13fc1bf7891c7092a50b865ec711f98c54ce53ec971a18826082a5d01256e69c",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_journal_chain.py": {
+   "blob": "ead19f0eed4d254104bf67139223a85a99acfe6e",
+   "failed": 0,
+   "ids_sha256": "fb6d44a5dabbe48ef85d933cace3f63b48770c99113c94c928da53a04615798e",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r87_restore_factory.py": {
+   "blob": "995b2f2a8288432d6bd58d527b9a55f27680b058",
+   "failed": 0,
+   "ids_sha256": "8cc2f243d16ba5877b09d84282b51192e78765fd7adae462c4f73a4530fbe174",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_c1_obligation.py": {
+   "blob": "60706a64c1c8479306e56cd7136a9f24ea835a00",
+   "failed": 0,
+   "ids_sha256": "67bc561257aeebb0b42f889fba9e50fceeef8c7c53f41e7ef28f37289b7e9bcf",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_calc_corpus24.py": {
+   "blob": "5852b39b149a70fc0996746d950a3a5089a6d985",
+   "failed": 0,
+   "ids_sha256": "c335b61c42c48aafb50f4c48fe8ae40c7e8698efa7266a857ac86132feb38237",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_cli_chain.py": {
+   "blob": "07710e8626fde4349fce0e29e2f596b5a900321f",
+   "failed": 0,
+   "ids_sha256": "3dedb9c594bc8768fbc63cd4e939665c007eb0d5673d16a5c75b8bf2929204d6",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_cross_store.py": {
+   "blob": "753659b00e4b680d5d9f84d3e7037c6e22f4aede",
+   "failed": 0,
+   "ids_sha256": "64ec356b106e60c5419d5511fef56779a9e1033e0eee4c596edc0fe14604dc21",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_effect_authority.py": {
+   "blob": "8a3245d4cee3e228c5a54c2fa2a01eb62bf42ccd",
+   "failed": 0,
+   "ids_sha256": "7295fb94df9da1ae2acf0200973434b256338244763bd0a3bae63d666e063514",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_feed_matrix.py": {
+   "blob": "be666fd6418b7cbb10c5a122ead40597824c7c51",
+   "failed": 0,
+   "ids_sha256": "7ec63735dcdb395a9ff5eb2f0c15a9a37ddf05bafe0b6ee6743b9306c6d22fab",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r88_fw_ml_types_causal.py": {
+   "blob": "173e4a2ab1348c9401c258b72f05116370b1f3a0",
+   "failed": 0,
+   "ids_sha256": "df80787275c3a15e0a26c41525be09c1b9b352c3535cca01f7619c67e1247cda",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_approvals.py": {
+   "blob": "5e3a4e5937745b320fe41c313982416209be9c9b",
+   "failed": 0,
+   "ids_sha256": "0367242805d57a410d79ca25f7a92eb66c8e87ca53652630bc1520cb65d58ca5",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_cli_race.py": {
+   "blob": "a63c69ed9e0ac596acf54b326996665d4828520f",
+   "failed": 0,
+   "ids_sha256": "fdb29b054719dfb3f9394801d88fa328a409708100f151d95127bfbf23e7806f",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_corpus_run_binding.py": {
+   "blob": "4e2751b19af5ded00819a7d4b0a29534ec6da0e5",
+   "failed": 0,
+   "ids_sha256": "46257014ae64d9e20f5be5166b68b5462ea641a1153f274eb6938ec4abe7b22f",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_feed_matrix.py": {
+   "blob": "1485dde07d3e8edffa97381e939dec1612280c11",
+   "failed": 0,
+   "ids_sha256": "6000e9fb3c37bb9758ac853b05ca79d3ac4300a0d4a56cfeb49ee69e5284f999",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_fw_ml_forecast_time.py": {
+   "blob": "c2587cd8f06cef82b3e6d2b265f44b51c1e54f5c",
+   "failed": 0,
+   "ids_sha256": "0eaf19c417d0a8c053ae3d2b5556dafa608d324529ec730c1293e85bae3be519",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_pre_seal.py": {
+   "blob": "b7bd681cf529f1b8a798ef080c34f4edb64b22a2",
+   "failed": 0,
+   "ids_sha256": "7deabd7c4dc023d72a7921eabb777206c26085aa7e2afdc50f345d855e074d23",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r89_shared_authority.py": {
+   "blob": "58ca46332b97c7ec913bacc75436da95392c992f",
+   "failed": 0,
+   "ids_sha256": "7f4579fb06e95ee76d3aa505812cccb36afe16f8b84bdde85fafc2f31099b956",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r90_cli_processes.py": {
+   "blob": "577a470bc722cee12033785fc84bd8e41881438e",
+   "failed": 0,
+   "ids_sha256": "c79d6c225b9e84649bced6ca65120f9c093c886f84e51f8f8616b9d5f86062ed",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r90_matrix.py": {
+   "blob": "24e1a31b974021ed036263902624e2d9cdbaf50f",
+   "failed": 0,
+   "ids_sha256": "312658c0dec7a2ecfc335d362c87bb29d53bc37529f5b6c28075645414200f24",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r90_ml_composition.py": {
+   "blob": "37782892d846cbf4b79808c063522892f53af380",
+   "failed": 0,
+   "ids_sha256": "1da3aac87cf9100bb6fe219070ec55ab8dc2cd2ba47f7915416a527ca621be6c",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r90_report_recovery.py": {
+   "blob": "9884c107313d6e364af0d3730e765c3d80d9e9eb",
+   "failed": 0,
+   "ids_sha256": "c3b55c7da38cb19c42136285a2784649b90a1de973914cbd97e7aedbee5d8296",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r91_adoption.py": {
+   "blob": "31fd133d05e47ffcaff49571dd748b1cec963307",
+   "failed": 0,
+   "ids_sha256": "5e65d8d7608b8eb79b3dca0887468eb547a7b1b9b074604cc809f5b9e3e6a922",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r91_approvals_authority.py": {
+   "blob": "da926c8d0d430799fae8e17e11c427d80199c2ae",
+   "failed": 0,
+   "ids_sha256": "b8add16aedc2eb715a46451c4bb8f7104dd7fc8a8a8e9922e3ca8645cae28d9e",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r91_arithmetic.py": {
+   "blob": "3fd9c53bc84ac0d3ae8222f8dbb9aa035b9d238b",
+   "failed": 0,
+   "ids_sha256": "e41d54c1246c36779a847f4738e6bfc1a0d161edfc25b6afab76a68be2d5dfc3",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r91_cli_record.py": {
+   "blob": "d661aaebcc50436af7472a8a41debb19926820b4",
+   "failed": 0,
+   "ids_sha256": "642b96635c8bea84e01b4fc8e5c02ec6881212737e4af0c812fa69c3700597b2",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r91_effects.py": {
+   "blob": "83e23e058511f979cbf54a2397c76d4be30b0f02",
+   "failed": 0,
+   "ids_sha256": "d6352ae3a1e6f1bc764552bea6bf29f1ec1e98107546d4120de4c6444a22bf1f",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r91_learned.py": {
+   "blob": "06e63c1c695e26cbf42f3b99fa5e0492679246f5",
+   "failed": 0,
+   "ids_sha256": "c4c5bc82a7d8d0406458cf2aaeb1b52a1649a07b43d73d421bd6c63f528ac46b",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_ancestry.py": {
+   "blob": "83dd5b8e3bb371e25d8425b173d21392b5329997",
+   "failed": 0,
+   "ids_sha256": "d796158ec57be857416c6127d7d0eba6bd932719b38e1be08ab4b8518cdd1546",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_arithmetic.py": {
+   "blob": "2eca20ced405d0901aeb19e4e2b264db12714cf1",
+   "failed": 0,
+   "ids_sha256": "d0e08cfe6ffd9280c1b1a98600d7c83fa105df29ad9a0941fdb305b2a4c7ebc8",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_authority.py": {
+   "blob": "cf1b5d22c17225563ed4c4bf19c5588b00b0e397",
+   "failed": 0,
+   "ids_sha256": "eb540e7823c73e0c95f81565550af2e2a9761f72a1d104538c6446169192d174",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_bootstrap.py": {
+   "blob": "d40f6b3f408bab0575a321532e2a1f81ac325153",
+   "failed": 0,
+   "ids_sha256": "3bfa6ece2b2a0321349e087df0daf81c646023ce80b85b3c6732019da6399251",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_c1.py": {
+   "blob": "96b9ff785037d9e61d67a2626b88dbff4bf2053f",
+   "failed": 0,
+   "ids_sha256": "8d5419f8d7658f359fa632fe82f8907e1abbf98f6ed2291ea4f89361e43658fe",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_eight.py": {
+   "blob": "25bf00f29764ae76a73d2f1cb1efee7158f947d8",
+   "failed": 0,
+   "ids_sha256": "d281fdf63a1d0cd2e8f14e7644802549ac2b900adc35a5e09fa3c2c9ffb10a32",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_persistence_map.py": {
+   "blob": "1ce656111a3fe8220fa54afcbc55a3c6620609e1",
+   "failed": 0,
+   "ids_sha256": "6ade602d3cdd5e5d9c98ea0811938445e2601e272bc4c2a67060c3117fc49dd5",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_provider.py": {
+   "blob": "13f678230a9592e56cef3fbc8dff76f4f9e8f33d",
+   "failed": 0,
+   "ids_sha256": "f0570f63b15f293651c2c1eceb56d419bfdb3739f708aee95ad8ebe91bfbc5f0",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_recording.py": {
+   "blob": "f9f3c1eda72e2d0e9a0d60b870132510b3421be1",
+   "failed": 0,
+   "ids_sha256": "d87288319fc2698c15b2af78fa0ae4934a7688df6dd45c2c5877d275a500b1b1",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r92_write_interval.py": {
+   "blob": "86526fbab8be61959d9fd31a552bb704df4f06fa",
+   "failed": 0,
+   "ids_sha256": "eaf6d46d4de8893f801fc97f33c5e73e6b94d191f05c8a6af6785112c0ca1d78",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r93_authority.py": {
+   "blob": "eb0c4f489b7b75e005cf06a679cc3da7f0bca5ac",
+   "failed": 0,
+   "ids_sha256": "e1da6dad07efe51973b44e5c38681d3abb4faa1f521d7769f7988744c2b1d221",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r93_c1.py": {
+   "blob": "46aa564972d994ed59cff96aa2c04ae8db23a212",
+   "failed": 0,
+   "ids_sha256": "d8ceb8951da94418c5f7908b5e3ee1f0692afa08b248c143b0f66ab5479bc8fc",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r93_incremental.py": {
+   "blob": "263e88d990060f1d9b87137b52c9ce891a1fe9eb",
+   "failed": 0,
+   "ids_sha256": "cfd692df6555063e9ff03fd0a30322b2764801434340470628a45bb4ca5ededb",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r93_probe_discrimination.py": {
+   "blob": "ce61b3568fbb7fcf9b6f309d9a2a58fbf7fce652",
+   "failed": 0,
+   "ids_sha256": "9e6ddaeb4b8e55087d0f051a77d0d45bb62165cf984dd608d851b57c9c4dc3d1",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r93_recording_processes.py": {
+   "blob": "03c898e4cefeb4e89cc7c20404a080fc13da4528",
+   "failed": 0,
+   "ids_sha256": "5c24210f49f5e89b3aefba8d0b2e24c11a544c411c6ef56fa9f128613daa6821",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r93_standalone.py": {
+   "blob": "8ecf048ae483e785d5cc4ffddf8cfa645ced5ec8",
+   "failed": 0,
+   "ids_sha256": "092b39310a3bb450f1c471cf6d19d9333c4f2430c93981e604544e57fd3ecb7b",
+   "passed": 13,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r94_authority.py": {
+   "blob": "f223c0cbe3be67ec78b2cdf465ee64d366c45371",
+   "failed": 0,
+   "ids_sha256": "1d2fcda013eaefacbd8ec02207ad07c18fbeac30f8d9da70da75108baccfcaf7",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r94_discrimination.py": {
+   "blob": "0386f8cf239a911345a46e7680c6be80ac31db19",
+   "failed": 0,
+   "ids_sha256": "4aae350113c7caf0b35d961f04676a8e4d514e6f80a1f5b38e8aa1c7582a98ee",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r94_feed_decision.py": {
+   "blob": "4f20e13f805a0ab92851b90078f8ab27f0917037",
+   "failed": 0,
+   "ids_sha256": "07e8188b81d6c1c5bd63740383217e368f550067c7062ea6ec034704f3b4edf7",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r94_provider.py": {
+   "blob": "081432f616650068971c8b6d3fc512443c9509dc",
+   "failed": 0,
+   "ids_sha256": "6b0c2291bbb383a650a06b97359fc2719b48bc81f4f9f7334c7628b1ae40bffa",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r94_recording.py": {
+   "blob": "a7fe3a6c015fcf764e5b5bea4737c16c39419be6",
+   "failed": 0,
+   "ids_sha256": "0e948142dc037705d91f4775a982fba5ea0a25b074a14af26e4a6129a03418da",
+   "passed": 12,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r94_standalone.py": {
+   "blob": "ec9889acaac4b9960af0093080e97f870526487c",
+   "failed": 0,
+   "ids_sha256": "fd896ed68b9efc03c97b9ce9643591adf667557ee66190e7b06d88dfba655b13",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_ancestry.py": {
+   "blob": "5d8d3ee11bc923aa76292aa1e56e9bd15edff986",
+   "failed": 0,
+   "ids_sha256": "fcb5ef31a9e7dd93ac9817dbac854f53f169422fac7e9ab7c32be5da5f11254d",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_decision.py": {
+   "blob": "a08576e3d315b66b4d8ce29c173289dfe8c981b3",
+   "failed": 0,
+   "ids_sha256": "3ea2c330d0954ab17b3b48c18d52f4c0226077200ca2091d534310412dcb5d93",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_isolation.py": {
+   "blob": "c68ca2b9e2bcacd41b1d293d9b445ae0fbb9b023",
+   "failed": 0,
+   "ids_sha256": "358509d77f57b94f752ccfb0e6fbcbe3b4b6bb3df70d83f40acb136d3b98faef",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_mlfeed.py": {
+   "blob": "d8b0561b2a46900e67db16bd4c0742d8ddcd4828",
+   "failed": 0,
+   "ids_sha256": "f8062148169f06965566247a214d30af9d6e6860cc528d3d79e4c11ac96af8fc",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_provider.py": {
+   "blob": "2b9853a6e65679878d76d9f37c8699aa4c446233",
+   "failed": 0,
+   "ids_sha256": "e83ff652165118e6c0d826db63409c9fee173d524ffa6dd0708e32dfd46cf0e5",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_recording_processes.py": {
+   "blob": "53711e957952f16df3333270aa121aae695e76e1",
+   "failed": 0,
+   "ids_sha256": "ace371eb5b0085af77424fa5dba1518d97e19448382cdd3d272fec24d5b62c91",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r95_s1.py": {
+   "blob": "943e04cdd3598618e6c546add7f2872704e0a526",
+   "failed": 0,
+   "ids_sha256": "d8e9896892d9b06db42660f50137b461e54892e9813622cf3a4045774435fcb8",
+   "passed": 3,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_ancestry.py": {
+   "blob": "9c0613d6876b628ac5e4049346b450a61c6fa744",
+   "failed": 0,
+   "ids_sha256": "013f84a900c98546e4da09d9380401bbed5a14eaa5f9dbe209ca36c1c593e0ea",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_arithmetic.py": {
+   "blob": "e911daae11446d3e88c1971f0404317d025ab20e",
+   "failed": 0,
+   "ids_sha256": "ce6422cfdae0c6b2bf22e098e2d2b129a2dac806fbddca6b2e1ac928b16d1a27",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_c1_controls.py": {
+   "blob": "fc5c0df3f2f7c86f32521577c19f1fa536013033",
+   "failed": 0,
+   "ids_sha256": "21e88a475dd7680da103e986b47964023ab9f3b9ea68881433fc32c17e5ac4fc",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_decision.py": {
+   "blob": "f3351be3261983bedc0ca413909c61951839abfb",
+   "failed": 0,
+   "ids_sha256": "a8585134a0b1d4a66eea6a929dff406a9f680e10e338a781b6b1bf0b1df9ca5d",
+   "passed": 8,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_evidence.py": {
+   "blob": "f76d8abd47102dd9a0a137de82770231b8306695",
+   "failed": 0,
+   "ids_sha256": "91925eda4f8673d31681096c98636555fe77aa96fa0be3978464b5b78611a464",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_publisher.py": {
+   "blob": "b9488ac0f76e8f4f52892c89086ddf40c349f11e",
+   "failed": 0,
+   "ids_sha256": "29825eed6a992ba2c2f34ba54856996173baea75faa19ac97da61652cdae36be",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r96_recovery.py": {
+   "blob": "13ba5a9a9c0e0d07feb08c3d4ab91bad4fa6cd80",
+   "failed": 0,
+   "ids_sha256": "ed108aa238b0f67edbbd29b54f43f900e4538569fe439d3671e892d68cdb76b8",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r97_ancestry.py": {
+   "blob": "a93d038209621473f2650f8365e0b42ba62def23",
+   "failed": 0,
+   "ids_sha256": "fc2dcb33810141e6a8e84837e56c0fcb3b6113b04a3ffeb73752f9f673e59132",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r97_c1_model.py": {
+   "blob": "5f61b1954e9f9d30e5c505a2b0010557a23376e8",
+   "failed": 0,
+   "ids_sha256": "6f2181640ef99b8913d445c9fa489183568821791f594621e86019485d3b6232",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r97_connected.py": {
+   "blob": "b8bcbbec0084b743c9cdda09cb4a097a0d4ce418",
+   "failed": 0,
+   "ids_sha256": "097a2ca4b5c596f271c1b350c51351b84f6b82b5583049a275cdfa659e1371ba",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r97_publisher.py": {
+   "blob": "ab710e3aeeb6bb584cac13e5834c84b927fc12f1",
+   "failed": 0,
+   "ids_sha256": "2e727f5fda6d2403089424821c8defef3bed104391185ee6426f86c92fa1e0fd",
+   "passed": 9,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r97_sqrt.py": {
+   "blob": "b14dd27e057b1ddcbaf69b21997fdd87d6a620ef",
+   "failed": 0,
+   "ids_sha256": "5b09b687cf04b561e0b5c789618af82336b6b9273896ec40e0511e989effc944",
+   "passed": 11,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r97_witness.py": {
+   "blob": "9c75153c1bace6736379211f304475b92adce171",
+   "failed": 0,
+   "ids_sha256": "bcc8c92ced9c94b5016272e79cb7dc423025e79966b391b51963012fbacc9404",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_ancestry.py": {
+   "blob": "0b098dc29b7e2693d3c79affee70a8d0507e6c75",
+   "failed": 0,
+   "ids_sha256": "6b5def44d2e2d0314414c56f26c310fed5a956d5f6cb71109839822b2b1dc0f0",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_c1_model.py": {
+   "blob": "97140e164c788fd37ad2019213124a132d93624e",
+   "failed": 0,
+   "ids_sha256": "0ad342c1d9c03b64676b5c2645790c61dc54c7d40e5e9eb021c1b05516c11da9",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_composite.py": {
+   "blob": "964d81a3fa4d09442ccd58fb6a9bac176aee7d85",
+   "failed": 0,
+   "ids_sha256": "9b3885fc78b93e20f3e1d3bc9edbc5ebb49e8ba062c6c12099f538486006ef13",
+   "passed": 21,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_integrated.py": {
+   "blob": "7b930d51e3a27d2e9e31ffeccbb52ee87b90f449",
+   "failed": 0,
+   "ids_sha256": "dbdf18634bf6db8a2942ca6fb76148ce22c40679132f57aab1fff55127bd5ede",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_matrix_evidence.py": {
+   "blob": "b3d596d4cdc8a9b2804c45de19ed9a7911b5e4c3",
+   "failed": 0,
+   "ids_sha256": "e69a53a937aeee8144bb6943bf999ce2ddb84f87fa0405e75b951464b70fb221",
+   "passed": 4,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_numeric.py": {
+   "blob": "e21762be5bb9ddbccf0313c4ed62e2cdb6662cf2",
+   "failed": 0,
+   "ids_sha256": "2a994b69fd53b62c39b12bc11a9c977de38030a1b08fcab916ab1596b9a55866",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r98_witness.py": {
+   "blob": "660bc276c2e8a345565a8a3a5bc7b7fa438096b8",
+   "failed": 0,
+   "ids_sha256": "e12fabae92b5361cead030eb9cc0f311e81e4dbfb582a5676e75bae26445c040",
+   "passed": 5,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r99_c1_model.py": {
+   "blob": "81dfa28b3b1cc409b7ab9d5e44d3050bc0e0c603",
+   "failed": 0,
+   "ids_sha256": "e6edeeda5139c8f7a771583a33e6a2fa726e6e76565c5fcef93ca032233d9e25",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r99_composite.py": {
+   "blob": "e08ab46ff92a374078d5fe5af9dc8290ca6a0713",
+   "failed": 0,
+   "ids_sha256": "ac6156aa3a51f0c1783fe803abd5b25886f641169b95f5b086645711984f6ce8",
+   "passed": 14,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r99_effect_instant.py": {
+   "blob": "50a9a699042487eae5a7bc86d134df9c06bfdcd0",
+   "failed": 0,
+   "ids_sha256": "125aef37cd0d0a38763b35c04a1d4d03a3ac29695048a6e4f7bf141899bb9969",
+   "passed": 10,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r99_new_effect.py": {
+   "blob": "a9966d7a33c98ad575775f28099153d18c54783e",
+   "failed": 0,
+   "ids_sha256": "59acf2efa5bda41f392668efd6d62ebc25183d17c1da97c6f903849f17943095",
+   "passed": 7,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_r99_trace.py": {
+   "blob": "8c737ada64562c555c40d24b51dbf287f3900193",
+   "failed": 0,
+   "ids_sha256": "5596f4138fe76dc8fc1f2839a24e99b7512f5135040f700da8b0f26b82e0ac7f",
+   "passed": 6,
+   "skipped": 0,
+   "skipped_ids": []
+  },
+  "tests/trk_stage_a/test_verifier_independence.py": {
+   "blob": "e01d5a0c2b61d2cd8fb1de91847b43bc6bc093c8",
+   "failed": 0,
+   "ids_sha256": "7c89e894ca64d0bed9577c0f68f153e749c720f05581e1cd60ed7863180153ef",
+   "passed": 17,
+   "skipped": 0,
+   "skipped_ids": []
+  }
+ },
+ "junit_path": "tools/evidence/r57_row_receipts_13dec.junit.xml",
+ "junit_schema": "pytest-junit-xml-v1",
+ "junit_sha256": "c6d76acaaf3292cc26346ccaeb379de17b390c6a091090700fa446f705e4840c",
+ "junit_timestamp": "2026-12-18T04:23:28.528334+11:00",
+ "platform": "Linux-6.18.44-fc-v2771-x86_64-with-glibc2.39",
+ "pytest": "9.1.1",
+ "python": "3.13.18",
+ "runtime_head": "72e693b097c0090df5b206dea54bddbffc1ee270",
+ "totals": {
+  "failed": 0,
+  "passed": 3685,
+  "skipped": 1
+ },
+ "unlisted_passed_subtests": 242,
+ "unlisted_passed_subtests_status": "REPORTED_BY_SUITE_TOTAL_NOT_ATTRIBUTABLE_TO_A_FILE_AND_NOT_COUNTED_IN_TOTALS"
+}

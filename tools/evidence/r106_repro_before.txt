@@ -1,0 +1,1 @@
+BEFORE (R105 c9bd5764, Manager repros, not re-run here; the R106 tests are the same cases and fail on that tree by construction of the guard-removal log): see closeout table, rows 1-6.

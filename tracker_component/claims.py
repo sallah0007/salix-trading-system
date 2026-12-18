@@ -185,7 +185,7 @@ class ClaimService:
         st, _ = self._order_state_at(order_id, head.seq)
         if st != "OPEN":
             raise Refusal("ORDER_NOT_OPEN", st)
-        return order
+        return self._with_associations(order)
 
     def _order_audit_only(self, order_id):
         return self._order_terminal(order_id) or self._order_final(order_id)
@@ -221,6 +221,16 @@ class ClaimService:
                 return head
         raise Refusal("FENCE_RACE_EXHAUSTED", "projection never matched HEAD")
 
+    @property
+    def _tl(self):
+        t = self.__dict__.get('_tl_obj')
+        if t is None:
+            import threading; t = self.__dict__.setdefault('_tl_obj', threading.local())
+        return t
+    @_serial
+    def commit_authorship(self):
+        """'WON' | 'OBSERVED' | 'INDETERMINATE' for the LAST commit made by THIS thread through this service (set fresh by every commit); None if this thread has committed nothing."""
+        return getattr(self._tl, 'authorship', None)
     def _commit(self, build):
         """build(head) verifies against self._p AT that exact head and returns (kind, body); retried on head race. Every builder re-checks its own state/idempotency on each retry."""
         for _ in range(self._max):
@@ -229,10 +239,13 @@ class ClaimService:
             if kind is None:
                 return None
             try:
-                rec = self._j.append(head, kind, body)
+                _ap = getattr(self._j, "append_status", None)
+                if callable(_ap): rec, st = _ap(head, kind, body)
+                else: rec, st = self._j.append(head, kind, body), "INDETERMINATE"      # R107: a journal that cannot say who won is INDETERMINATE, never assumed to be the winner
             except HeadMismatch:
                 continue
             self._p.apply(rec); self._writes += 1
+            self._tl.authorship = st      # R107: per-thread, re-set by EVERY commit, operation-bound (no mutable service attribute)
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")
 
@@ -253,7 +266,11 @@ class ClaimService:
         def build(head):
             if order_id not in self._p.orders:
                 raise Refusal("NO_ORDER", order_id)
-            return ORDER_PROVENANCE, dict(entry, order_id=order_id)
+            self._verify_order(order_id, None, head.seq)      # R106: the ACTIVE check happens inside the append decision at THIS head (revoked, expired or un-anchored: no new association); a revoke landing between the caller's read and this append is seen here, and on a head race the retry re-evaluates it
+            body = dict(entry, order_id=order_id)
+            for p in self._p.order_prov.get(order_id, []):
+                if {k: v for k, v in p.items() if k != "seq"} == body: return None, None      # R106: the EXACT retry decision is atomic with the append: an identical association already at this head is never written twice (two instances racing append one)
+            return ORDER_PROVENANCE, body
         return self._commit(build)
 
     @_serial
@@ -271,7 +288,15 @@ class ClaimService:
     @_serial
     def verified_order(self, order_id: str):
         """The order if it verifies NOW on the synced journal (anchored issuer, anchored source binding, not revoked, not expired); raises Refusal otherwise. Subject is not checked: the content subject is not yet known at build start."""
-        return self._verify_order(order_id, None, self._basis().seq)
+        return self._with_associations(self._verify_order(order_id, None, self._basis().seq))
+
+    def _with_associations(self, order):
+        """R106: a DETACHED view of the verified order whose `constraints` also carry `ORDER_ASSOCIATIONS` (the declared intent of every attached provenance entry). Nothing is stored under that key; internal verification paths do not use this view."""
+        import dataclasses
+        if order.constraints is None: return order
+        auth = {"issued_by": order.issued_by, "source_binding_hash": order.source_binding_hash, "valid_until_seq": order.valid_until_seq}
+        ints = [copy.deepcopy(p["intent"]) for p in self._p.order_prov.get(order.order_id, []) if type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"])]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
+        return dataclasses.replace(order, constraints=dict(order.constraints, ORDER_ASSOCIATIONS=ints))
 
     @_recorded("REVOKE_ORDER")
     def revoke_order(self, order_id: str, reason: str):

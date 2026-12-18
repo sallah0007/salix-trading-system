@@ -29,7 +29,8 @@ from ..composer.expression.canonical_encoding import encode_manifest
 from .quant_certification import certify
 from ..composer.expression.hashing import manifest_hash
 from .materialization.stateful_materializer import StatefulMaterializer
-from .verification.stateful_verifier import verify_materialization, probe_for
+from .verification.stateful_verifier import verify_materialization, probe_for, record_shape_problems
+import json
 from .verification.verification_result import SCOPE_MATERIALIZATION
 
 @dataclass
@@ -86,7 +87,7 @@ PERMANENT_ORDER_REFUSALS = frozenset(("ORDER_REVOKED", "ORDER_REVOKED_BY_GRANT",
 class TrackerPipeline:
     def __init__(self, *, store, claims, journals, clock, events, accepted_fit_generations=None, baseline=None, conformance_source=None, duty_source=None, simulation=False, producer_authority=None, ancestry_resolver=None, attempt_time_port=None, input_resolver=None, typed_certification=None, fitting_source=None, provenance_source=None, independence_source=None, permitted_contract_source=None, upstream_metadata_source=None, classification_source=None):
         self._store, self._claims, self._journals = store, claims, journals
-        self._clock, self._events = clock, events; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
+        self._clock, self._events = clock, events; self._rec_snap = {}; self.sink_failures = 0          # R37: telemetry is NON-authoritative; a failing sink is counted and never changes, masks or aborts a pipeline outcome
         self._fits = dict(accepted_fit_generations or {})
         self._baseline = baseline
         self._conformance_source = conformance_source
@@ -170,7 +171,7 @@ class TrackerPipeline:
     def _admission_of(self, pkg):
         """The ONE admission read used by `run` and by a caller that must judge a package WITHOUT running it (Composition's supplied-outcome path): the existing `admit` over this pipeline's own sources and the order-local readback. Reads only; returns (admission, order-contract reader)."""
         _rd = self._order_contract_reader(pkg)
-        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd)
+        adm = admit(pkg, accepted_fit_generations=self._fits, conformance=None if self._conformance_source is None else self._conformance_source(pkg), producer_authority=self._producer_authority, ancestry_resolver=getattr(self, "_ancestry_resolver", None), input_resolver=getattr(self, "_input_resolver", None), fitting_source=getattr(self, "_fitting_source", None), upstream_metadata_source=getattr(self, "_upstream_metadata_source", None), order_access_of=(None if (getattr(self, "_fitting_source", None) is None and getattr(self, "_permitted_source", None) is None) else self._order_access_of), permitted_contract_source=getattr(self, "_permitted_source", None), order_contract_of=_rd, order_pin_policy=getattr(self, "_order_pin_policy", None))
         return adm, _rd
     def admission_defect(self, pkg):
         """R57 amendment 3 item 1: a read-only verdict on whether THIS package, on its own, passes the existing admission rules `run` applies before any effect: a quant classification, no admission failure, the verified order present, and no unresolved mandatory verification (held cases stay held). Returns (None, admission) or (code, admission). Nothing is reserved, certified, materialized, accepted or written."""
@@ -194,7 +195,11 @@ class TrackerPipeline:
             ])
         return None
 
+    def use_order_pin_policy(self, label):
+        """R82: OPT-IN explicit versioned strict applicability for fields the order pinned (e.g. `SIM_STRICT_PINS_V1`). Default (never called) is the R81 contradiction-only behaviour; an unknown label is HELD at admission."""
+        self._order_pin_policy = label
     def run(self, pkg: BuildPackage) -> Outcome:
+        self._rec_snap.pop((pkg.request_id, pkg.attempt_id), None)      # R103: a snapshot never carries over from an earlier run with the same ids
         self._emit("INTAKE_STARTED", attempt=pkg.attempt_id, request=pkg.request_id)
         adm, _rd = self._admission_of(pkg)
         if adm.classification == NO_QUANT_FEATURE:
@@ -265,11 +270,26 @@ class TrackerPipeline:
             return o
         tc = None
         if self._typed_cert is not None:                       # s27 CERTIFICATION on the SAME exact typed manifest, BEFORE materialization; HELD or FAIL refuses here
-            try: tc = self._typed_cert(manifest_hash(manifest))
-            except Exception as e: tc = None; tcode = "TYPED_CERTIFICATION_PORT_RAISED:" + type(e).__name__
-            else: tcode = None
-            if tcode is not None or getattr(tc, "status", None) != "PASS":
-                o = self._reject(pkg, adm, "CERTIFICATION", claim_id, [("TYPED_CERTIFICATION", tcode)] if tcode else ([("TYPED_CERTIFICATION", r) for r in getattr(tc, "reasons", ())] or [("TYPED_CERTIFICATION", "RESULT_NOT_PASS")]))
+            from .typed_certification import TypedCertification
+            from .verification.independent_typed_receipt import matches_typed_pass
+            expression = manifest_hash(manifest)
+            try:
+                tc = self._typed_cert(expression)
+            except Exception:
+                tc = None
+                tcode = "TYPED_CERTIFICATION_PORT_RAISED"
+            else:
+                tcode = None
+                if type(tc) is not TypedCertification or type(tc.status) is not str:
+                    tc, tcode = None, "TYPED_CERTIFICATION_INVALID_RESULT"
+                elif tc.status == "PASS" and not matches_typed_pass(tc, expression, tc.typed_manifest_hash):
+                    tc, tcode = None, "TYPED_CERTIFICATION_RECEIPT_MISMATCH"
+            if tcode is not None or tc.status != "PASS":
+                try:
+                    reasons = [tcode] if tcode else tc.reasons or ["RESULT_NOT_PASS"]
+                except Exception:
+                    reasons = ["TYPED_CERTIFICATION_INVALID_RESULT"]
+                o = self._reject(pkg, adm, "CERTIFICATION", claim_id, [("TYPED_CERTIFICATION", r) for r in reasons])
                 o.certification, o.typed_certification = cert, tc
                 return o
 
@@ -278,6 +298,12 @@ class TrackerPipeline:
         except (Refusal, IntegrityFailure) as e:
             return self._reject(pkg, adm, "MATERIALIZATION", claim_id, [("MATERIALIZATION", e.code)])
 
+        _sp = record_shape_problems(rec)      # R103: validate BEFORE any formatting/hashing/lookup and own a DETACHED snapshot of the exact bytes the checks see; the producer's retained dict is never used again
+        if _sp:
+            return self._reject(pkg, adm, "MATERIALIZATION", claim_id, [("MATERIALIZATION", "MATERIALIZATION_RECORD_MALFORMED:" + _sp[0])])
+        try: _snap = canonical_bytes(rec); rec = json.loads(_snap.decode("utf-8"))
+        except Exception: return self._reject(pkg, adm, "MATERIALIZATION", claim_id, [("MATERIALIZATION", "MATERIALIZATION_RECORD_NOT_CANONICAL_HELD")])
+        self._rec_snap[(pkg.request_id, pkg.attempt_id)] = _snap
         ver = verify_materialization(
             store_get=lambda k: (lambda g: None if g is None else g[0])(self._store.get(k)), record=rec,
             declared={"manifest_hash": pkg.declared_manifest_hash, "graph_hash": pkg.declared_graph_hash,
@@ -403,6 +429,10 @@ class TrackerPipeline:
         j = self._journals.journal(ns)
         claim_id = "CLAIM:" + pkg.request_id
         seen_times = set()
+        _snap = self._rec_snap.get((pkg.request_id, pkg.attempt_id))      # R103: the verified bytes owned since run(); a handoff that no longer matches them is refused BEFORE any claim is spent, and after that point only the owned bytes are used
+        if _snap is None: _snap = canonical_bytes(rec)
+        elif canonical_bytes(rec) != _snap: raise IntegrityFailure("the materialization record handed to acceptance is not the verified snapshot; refused before any claim is spent")
+        rec = json.loads(_snap.decode("utf-8"))
         for _ in range(3):
             if not j.epoch_is_current():          # check the fence BEFORE exercising one-shot authority
                 raise StaleFence("fence lost before acceptance")

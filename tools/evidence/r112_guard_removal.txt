@@ -1,0 +1,15 @@
+gate: the parent is freshly recovered and identical (real removal)	ASSERTION_BROKEN		restored=True
+settle: readback against the actual outcome	ASSERTION_BROKEN		restored=True
+settle: FW Composition.deliver calls the settlement port	ASSERTION_BROKEN		restored=True
+settle: ML Composition.deliver_ml calls the settlement port	ASSERTION_BROKEN		restored=True
+exact union proof of the declared operation	ASSERTION_BROKEN		restored=True
+no silent re-issue of a stored final's parent	ASSERTION_BROKEN		restored=True
+paired feed adopts earlier finals before the gate	ASSERTION_BROKEN		restored=True
+solo feed adopts the earlier final before the gate	ASSERTION_BROKEN		restored=True
+plan records the declared principals (reopen compares)	ASSERTION_BROKEN		restored=True
+recall: same-instant disagreement is a conflict	ASSERTION_BROKEN		restored=True
+recall: a future cycle is withheld	ASSERTION_BROKEN		restored=True
+recall: supersession must be valid	ASSERTION_BROKEN		restored=True
+ledger: export seal covers package, log and verifier	ASSERTION_BROKEN		restored=True
+ledger: verifier code fingerprint replayed	ASSERTION_BROKEN		restored=True
+JOINT: union proof + readback + gate recover	ASSERTION_BROKEN		restored=True

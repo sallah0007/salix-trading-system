@@ -1,0 +1,10 @@
+R112 before/after: the four new R112 test files run in a worktree at the R111 head f38ea1f7 (before) with the R112 tests copied in, versus the R112 execution head 59f038d6d4892a8c1ab6e815d6016c05e03c1b01 (after, all passing in the candidate receipt). BEFORE: test_r112_settlement and test_r112_recovery fail at collection (the SettledParent port and V6 profile do not exist at f38ea1f7); recall 3 failed 3 passed; ledger 2 failed 1 passed (the third passes before and after: an unverified strict export still replays).
+ERROR tests/trk_stage_a/test_r112_recovery.py
+ERROR tests/trk_stage_a/test_r112_settlement.py
+FAILED tests/trk_stage_a/test_r112_recall.py::RecallTiming::test_a_future_cycle_is_withheld_even_when_evidence_is_supplied_both_sides
+FAILED tests/trk_stage_a/test_r112_recall.py::RecallConflict::test_d_a_same_instant_disagreement_is_an_explicit_conflict_in_both_orders
+FAILED tests/trk_stage_a/test_r112_recall.py::RecallConflict::test_e_a_valid_supersession_resolves_it_in_both_orders_and_an_invalid_one_is_held
+3 failed, 3 passed in 0.11s
+FAILED tests/trk_stage_a/test_r112_ledger.py::Seal::test_1_an_edited_export_with_the_verifier_removed_is_held_not_used
+FAILED tests/trk_stage_a/test_r112_ledger.py::Seal::test_2_a_substitute_verifier_that_accepts_everything_is_held_by_the_forged_probe
+2 failed, 1 passed in 0.12s
