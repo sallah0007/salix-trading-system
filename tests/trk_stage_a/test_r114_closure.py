@@ -3,11 +3,15 @@ import copy, unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_ml_feed as MF, sim_strict_profile as SP, sim_recording as REC
 from . import test_r112_recovery as R
-from .test_r107_source import code
+from .test_r107_source import code as _code
 from .test_r107_facts import table
 from .test_r107_profile import ed, make
 from .test_r108_receipts import receipts, CONTRACTS
 from .test_r109_failed import FID
+def code(fn, *a, **k):
+    try: fn(*a, **k)
+    except Refusal as e: return e.code
+    except Exception as e: return 'CRASH:' + type(e).__name__      # a non-typed crash is an ASSERTION failure here, never a pass
 HOLD = "SIM_FEED_FAILED_CLOSURE_MALFORMED_HELD"
 BAD = ({FID: ("other",)}, {FID: "x"}, {"k": (b"x",)}, {FID: (1,)}, {}, [FID], "closure", 5)
 def enter(f, closure, **kw): return SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed("fw"), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure=closure, **kw)

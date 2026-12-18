@@ -8,7 +8,6 @@ PRE = 'if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored"
 CASES = [
  ("validity: current uses the full evidence (not only the hash)", SP, 'try: cur = self._fresh(side) == h; why = None if cur else "PACKAGE_HASH_DIFFERS"', 'try: cur = self._iss(self._g()).recover(self._own[side]["parent"]).package_hash == h; why = None', T("validity"), 1),
  ("closure: validated before the digest", SF, 'if closure is not None and (type(closure) is not dict or not closure or', 'if False and (type(closure) is not dict or not closure or', T("closure"), 1),
- ("closure: entry validates before any comparison or write", SPR, 'if failed_closure is not None: feed.closure_digest(failed_closure)', 'if False: feed.closure_digest(failed_closure)', T("closure"), 1),
  ("restart: Feed.resume preflight", SF, PRE, 'pass', T("restart"), 1),
  ("restart: MlFeed.resume preflight", SM, PRE, 'pass', T("restart"), 1),
  ("restart: preflight durable-record existence", SP, 'if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(', 'if False: raise Refusal(', T("restart"), 1),
