@@ -6,7 +6,7 @@ from .test_r107_daily_package import six, cutoff_of, FEATS, code
 P = "SIM_DAILY_"
 def v1(rid, kind, ref, want, ids): return ref.startswith("RC-") and set(want) == {"dispatch_id", "effective_version", "side", "cutoff"}
 def ledger(p, ids, *, side="FW", schedule="15m", dv=None, rv=v1, rid="r", dispatch="D1", version="v1", extra=()):
-    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id="V1", delivery_verify=dv)
+    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id="V1", delivery_verifier_version="dv-1")))
     L.request(side, rid, list(ids), effective_version=version, schedule=schedule, dispatch_id=dispatch, **({"authorised_extra": {i: "A" for i in extra}} if extra else {}))
     want = {"dispatch_id": dispatch, "effective_version": version, "side": side, "cutoff": p["cutoff"]}
     for i, k in enumerate(L.ORDER): L.evidence(rid, k, list(ids), binding=dict(want), receipt_ref="RC-%d" % i)
