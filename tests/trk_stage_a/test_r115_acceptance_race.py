@@ -18,16 +18,20 @@ def counting(b, fence=1000):
     ts.mint = mint; return ts, log
 
 class Race(unittest.TestCase):
+    def test_0_an_aborted_rendezvous_is_REPORTED_by_every_child_and_rejected_by_the_parent(self):
+        d = tempfile.mkdtemp(); hs = P.build(d); res, codes = P.run(d, hs[0], ["w1", "w2"], race=True, abort_barrier=True)
+        bad = P.verify_rendezvous(res, codes); self.assertEqual(sorted(w for w, _x in bad), ["w1", "w2"], "the parent rejects BOTH children: a broken wait is no longer swallowed into a local variable and a child that never rendezvoused is not a pass")
+        self.assertEqual(dict(bad)["w1"]["bar"], "BrokenBarrierError"); self.assertEqual(dict(bad)["w2"]["n"], 0)
     def test_1_simultaneous_os_process_takeover_exactly_one_winner_one_record_and_burned_losers(self):
         d = tempfile.mkdtemp(); hs = P.build(d); res, codes = P.run(d, hs[0], ["w1", "w2", "w3"], race=True)
-        self.assertEqual(codes, [0, 0, 0]); ok = [r for r in res if r["ok"]]; bad = [r for r in res if not r["ok"]]
+        self.assertEqual(P.verify_rendezvous(res, codes), [], "R117: every child reached the SAME rendezvous and exited 0"); self.assertEqual(codes, [0, 0, 0]); ok = [r for r in res if r["ok"]]; bad = [r for r in res if not r["ok"]]
         self.assertEqual(len(ok), 1, res); w = ok[0]; self.assertTrue(all(r["code"] == "STALE_FENCE" for r in bad), res)      # the stale writers are refused by the fence, not swallowed
         every = sorted(x for r in res for x in r["minted"]); self.assertEqual(every, [101, 102, 103], "every attempt minted exactly ONE fresh, distinct time from the shared durable source")
         self.assertEqual(w["minted"], [w["time"]], "the recorded time is the WINNER's own mint, never a loser's")
         a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000, witness=ATM.FileWitness(d + "/witness"), recover=True)); rs = recs(js, rows, hs[0])
         self.assertEqual(len(rs), 1, "zero duplicate acceptance records"); b = json.loads(rs[0].body_json); self.assertEqual((rs[0].record_hash, b["canonical_accepted_at"], b["available_asof"], b["sifp_fencing_epoch"]), (w["record_hash"], w["time"], w["time"], w["epoch"]))
     def test_2_an_exact_replay_by_a_fresh_process_returns_the_same_record_with_no_new_mint_and_no_new_record(self):
-        d = tempfile.mkdtemp(); hs = P.build(d); res, _c = P.run(d, hs[0], ["w1", "w2"], race=True); w = [r for r in res if r["ok"]][0]
+        d = tempfile.mkdtemp(); hs = P.build(d); res, _c = P.run(d, hs[0], ["w1", "w2"], race=True); self.assertEqual(P.verify_rendezvous(res, _c), []); w = [r for r in res if r["ok"]][0]
         res2, codes = P.run(d, hs[0], ["w9"]); r = res2[0]
         self.assertEqual(codes, [0]); self.assertTrue(r["ok"], r); self.assertEqual((r["record_hash"], r["time"], r["minted"]), (w["record_hash"], w["time"], []), "replay: the SAME record, the SAME time, ZERO mints")
         a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000, witness=ATM.FileWitness(d + "/witness"), recover=True)); self.assertEqual(len(recs(js, rows, hs[0])), 1)

@@ -8,6 +8,10 @@ from stage_a.errors import Refusal
 def _fsync_write(path, obj):
     with open(path, "wb") as fh: fh.write(pickle.dumps(obj, protocol=4)); fh.flush(); os.fsync(fh.fileno())
 
+def wsnap(d):
+    """R117: the DURABLE witness directory as bytes (name -> content); the witness is never carried in the restart snapshot"""
+    w = os.path.join(d, "witness"); return {n: open(os.path.join(w, n), "rb").read() for n in sorted(os.listdir(w))} if os.path.isdir(w) else {}
+
 def records(w):
     out = []
     for step in (0, 1):
@@ -19,18 +23,25 @@ def records(w):
 def main(argv):
     phase, k, label, d = argv[:4]
     with R.legacy_off():
-        env = R.Env(k, time_backend=ATM.FileBackend(os.path.join(d, "time.json")))
+        env = R.Env(k, time_backend=ATM.FileBackend(os.path.join(d, "time.json")), time_witness=ATM.FileWitness(os.path.join(d, "witness")))      # R117: ONE durable witness, independent of the restart snapshot, for every real child open
         with env.active():
             if phase == "cut":
                 f, sp, box = R.cut(k, env, label)
-                _fsync_write(os.path.join(d, "box.pkl"), {"img": box["img"], "w": box["w"]}); _fsync_write(os.path.join(d, "store.pkl"), dict(env.store._d)); _fsync_write(os.path.join(d, "wit.pkl"), dict(env.time_witness._d))
+                _fsync_write(os.path.join(d, "box.pkl"), {"img": box["img"], "w": box["w"]}); _fsync_write(os.path.join(d, "store.pkl"), dict(env.store._d))
                 sys.stdout.write(json.dumps({"records": records(f.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"]}) + "\n"); sys.stdout.flush(); os._exit(0)
             box = pickle.load(open(os.path.join(d, "box.pkl"), "rb")); env.store._d.clear(); env.store._d.update(pickle.load(open(os.path.join(d, "store.pkl"), "rb")))
-            env.time_witness._d.clear(); env.time_witness._d.update(pickle.load(open(os.path.join(d, "wit.pkl"), "rb"))); st0, wt0 = dict(env.store._d), dict(env.time_witness._d)
+            st0, wt0 = dict(env.store._d), wsnap(d)
+            if phase == "crashmint":      # R117: wrap the REAL DurableAttemptTime.mint and die immediately after it returns 22, BEFORE the append can record it
+                om = ATM.DurableAttemptTime.mint
+                def dying(self):
+                    v = om(self)
+                    if v == int(os.environ.get("R117_DIE_AFTER", "22")): os._exit(73)
+                    return v
+                ATM.DurableAttemptTime.mint = dying
             try: g = R.reopen(k, env, box, env.sp())
             except Refusal as e:      # R116: a source that cannot be proven is held at the reopen, before any effect (the typed code is reported, never swallowed)
-                sys.stdout.write(json.dumps({"code": e.code, "status": None, "records": None, "mints": env.mints, "durable_last": None, "reopen_held": True, "store_same": dict(env.store._d) == st0, "witness_same": dict(env.time_witness._d) == wt0}) + "\n"); return
+                sys.stdout.write(json.dumps({"code": e.code, "status": None, "records": None, "mints": env.mints, "durable_last": None, "reopen_held": True, "store_same": dict(env.store._d) == st0, "witness_same": wsnap(d) == wt0}) + "\n"); return
             c = code(R.resume, g, k)
-            sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"], "reopen_held": False, "store_same": dict(env.store._d) == st0, "witness_same": dict(env.time_witness._d) == wt0}) + "\n")
+            sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"], "reopen_held": False, "store_same": dict(env.store._d) == st0, "witness_same": wsnap(d) == wt0, "witness_keys": sorted(wsnap(d))}) + "\n")
 
 if __name__ == "__main__": main(sys.argv[1:])

@@ -33,9 +33,10 @@ def child(root, who, row_hash, go, q, fence, mode, bar=None):
     minted = []; om = ts.mint
     def mint(): v = om(); minted.append(v); return v
     ts.mint = mint
+    st = {"n": 0}
     if bar is not None:      # every child has READ the same head and MINTED before ANY child appends: a real compare-and-set race (the barrier outcome is recorded, never swallowed)
         from stage_a.coordination import object_store_journal as OJ
-        oa = OJ.ObjectStoreJournal.append; st = {"n": 0}
+        oa = OJ.ObjectStoreJournal.append
         def app(self, basis, kind, body, *a, **k):
             if st["n"] == 0:
                 st["n"] = 1
@@ -44,14 +45,20 @@ def child(root, who, row_hash, go, q, fence, mode, bar=None):
             return oa(self, basis, kind, body, *a, **k)
         OJ.ObjectStoreJournal.append = app
     a, js, rows = _acceptor(root, who, ts); go.wait(30); out = {"who": who, "minted": minted}
+    if bar is not None: out["rendezvous"] = st      # R117: the child REPORTS its rendezvous (n = reached, bar = the exception name if the wait failed); the parent verifies it, nothing is swallowed
     try:
         r = W.acc(a, row_hash); out.update(ok=True, seq=r.seq, record_hash=r.record_hash, time=json.loads(r.body_json)["canonical_accepted_at"], epoch=json.loads(r.body_json)["sifp_fencing_epoch"])
     except Exception as e: out.update(ok=False, exc=type(e).__name__, code=getattr(e, "code", None))
     out["minted"] = list(minted); q.put(out)
 
-def run(root, row_hash, whos, fence=1000, mode=None, race=False):
+def verify_rendezvous(res, codes):
+    """R117: every child reached the barrier and the wait did not break; every child exited 0 (an aborted last waiter used to pass silently)"""
+    bad = [(r["who"], r.get("rendezvous")) for r in res if (r.get("rendezvous") or {}).get("n") != 1 or "bar" in (r.get("rendezvous") or {})]
+    return bad + [("exit", c) for c in codes if c != 0]
+def run(root, row_hash, whos, fence=1000, mode=None, race=False, abort_barrier=False):
     ctx = mp.get_context("spawn"); go, q = ctx.Event(), ctx.Queue(); bar = ctx.Barrier(len(whos)) if race else None
     ps = [ctx.Process(target=child, args=(root, w, row_hash, go, q, fence, mode, bar)) for w in whos]
+    if abort_barrier and bar is not None: bar.abort()
     for p in ps: p.start()
     go.set(); res = [q.get(timeout=120) for _ in ps]
     for p in ps: p.join(60)
