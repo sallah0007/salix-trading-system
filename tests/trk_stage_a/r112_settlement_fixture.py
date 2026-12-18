@@ -48,10 +48,12 @@ def v6(k, sp):
     from .test_r107_source import make
     from .test_r107_facts import table; from .test_r107_profile import ed; from .test_r108_receipts import receipts, CONTRACTS; from .test_r109_failed import FID
     return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp)
+from stage_a.candidate_s3a import sim_attempt_time as ATM
+from stage_a.schema import objects as O
 class Env:
     """one SIM environment (registry, policy-authority port, durable parent store) that outlives the feed: a cold reopen builds a NEW feed and a NEW SettledParent over the SAME durable store"""
     def __init__(self, k):
-        self.k = k; self.r = registry(); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}
+        self.k = k; self.r = registry(); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.time_backend = ATM.MemBackend()      # R115: the durable attempt-time counter outlives every feed built over this environment
     def _install(self):
         old = C.SimulatedGateway.set_settlement_authority; a = self.a
         def install(g, st):
@@ -60,10 +62,16 @@ class Env:
         return install
     def expect(self, kind, d, step):
         x = EXPS[self.k][kind, step]
-        return dict(x, bindings_encoded=tuple(DF.encode(replace(DF.decode(w), resolver_policy_ref=POLICY)) for w in x['bindings_encoded']))
+        return dict(x, bindings_encoded=tuple(DF.encode(self._from_chain(replace(DF.decode(w), resolver_policy_ref=POLICY), step)) for w in x['bindings_encoded']))
+    def _from_chain(self, b, step):
+        """R115 (item 10): the acceptance-derived fields of the expected binding (available_asof = the accepted time; canonical_transition_ref = the accepted record + the independently recomputed typed transition hash) are read from the AUTHORITATIVE acceptance chain of the world under test through the publication path's own PUBLIC READ-ONLY `authoritative_inputs`, never from the delivered object and never hardcoded; every other field still comes from the clean reference"""
+        from stage_a.tracker import row_publication as RPB
+        w = self.box['f'].w; fk, co = w.o['B'][0], w.o['B'][1]; e = b.entry
+        sup, _o = RPB.RowPublication(co._path, w.a.rig.journals, w.rows, SA.T, w.a.rig.store).authoritative_inputs(fk, w.chain['B'][step][1].row_hash, visible_at=e.available_asof, published_projection_hash=e.published_projection_hash, data_vintage_mode=e.data_vintage_mode, source_or_causal_policy_ref=e.source_or_causal_policy_ref)      # visible_at is not an input of the two fields taken from it
+        e2 = replace(e, available_asof=sup.available_asof, canonical_transition_ref=sup.canonical_transition_ref); return replace(b, entry=e2, delivered_feature_hash=O.delivered_hash(co.gateway.t, e2))
     @contextlib.contextmanager
     def active(self):
-        with patch.object(A, 'REQUEST_REGISTRY', lambda: self.r), patch.object(C.SimulatedGateway, 'set_settlement_authority', self._install()), patch.object(ResponseIssuer, 'bind_outcomes', True):
+        with patch.object(A, 'REQUEST_REGISTRY', lambda: self.r), patch.object(C.SimulatedGateway, 'set_settlement_authority', self._install()), patch.object(ResponseIssuer, 'bind_outcomes', True), patch.object(SA, 'ATTEMPT_TIME', lambda: ATM.DurableAttemptTime(self.time_backend, start=20, fence=60)):
             yield self
     def sp(self):
         g_of = lambda: self.box['f'].w.o['B'][1].gateway

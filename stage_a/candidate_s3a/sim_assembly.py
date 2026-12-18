@@ -108,11 +108,12 @@ def decoder(b, f):
     x, y, _tag = parse_payload(b); return {"x": x, "y": y}
 def rights_allowed(key, f, avail, asof): return V.RightsEvidence("ALLOWED", 0, "rights-syn-1")
 
+ATTEMPT_TIME = lambda: Time(20)      # R115 (item 10): the attempt-time source factory; the legacy SIM default is an in-memory counter, a durable process-safe source (`sim_attempt_time`) is installed by the tests that need restart / takeover semantics
 class Chain:
     """`setUp` builds the world WITHOUT pre-built rows (R86: the former test-world class, no TestCase base, no test import)"""
     def setUp(self):
         a = self.a = Assembly(); self.c, o = a.build(learned=getattr(self, "learned_spec", None)); self.o = o; rig = a.rig
-        self.rows = RS.PendingRowStore(rig.store, T); self.acc = RA.RowAcceptor(rig.journals, self.rows, T, Time(20), CP()); self.chain = {}; self.obs = TrackerCore(self.c._j, simulation=True, timeframes=REG())
+        self.rows = RS.PendingRowStore(rig.store, T); self.acc = RA.RowAcceptor(rig.journals, self.rows, T, ATTEMPT_TIME(), CP()); self.chain = {}; self.obs = TrackerCore(self.c._j, simulation=True, timeframes=REG())
         self.auth = SC.SimJointAuthority(); self.auth.put_program(B79.art()); self.auth.put_ceiling(B79.cart()); self.rights = rights_allowed; self.wm = {"H4": 9, "H1": 20}; self.deriv = {}; self.chains = {}
         self.step_log = []
     # ---- admitted world ----
