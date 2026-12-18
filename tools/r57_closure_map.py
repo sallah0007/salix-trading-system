@@ -600,6 +600,12 @@ _r116(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "T
 _r116(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "population")
 _r116(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "profiles", "route_typed", "purpose")
 
+def _r117(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r117_%s.py" % f for f in files)
+_r117(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "time_witness")
+_r117(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "cold_final")
+_r117(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger", "purpose")
+
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
 
