@@ -79,6 +79,13 @@ class SettledParent:
         if out is None: raise Refusal(side, code="SIM_SETTLED_PARENT_NO_STORED_PRINCIPAL_FINAL_HELD")
         j.readback(sd["subs"][2], side, pkg, dict(sd["context"]), g.outcome(sd["subs"][2], side) or out)
         self.issued[side] = pkg.package_hash; self.log.append(("RECOVERED", side))
+    def preflight_stored(self):
+        """R114 (item 9): called by Feed.resume BEFORE any sibling effect. Every side whose principal final is ALREADY stored must have a DURABLE issued-parent record; otherwise the whole resume is held with the specific code and NO use, row, issue or receipt is written for ANY side. Only EXISTENCE is checked here: a cold-opened Gateway has not yet adopted its finals, so recovery and readback (which need the adopted outcomes) stay where they were, after adoption. Writes nothing."""
+        g = self._g(); self._chk(); dur = getattr(self._iss(g), "_dur", None)
+        for side, sd in self._own.items():
+            if g.final_store.outcome_for(sd["principal"]) is None: continue
+            self._bound(g, side)
+            if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")
     def gate(self, kind, where):
         self._chk(); sd = self._own.get(kind)
         if sd is None: return False
