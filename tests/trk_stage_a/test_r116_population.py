@@ -35,11 +35,11 @@ class Population(unittest.TestCase):
     def test_3_swapped_sub_ids_hold_before_any_effect_at_every_cut(self):
         for k, lab in CUTS:
             c, st, same, tag = self._case(k, lab, swap_sub); self.assertEqual(c, "SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD", tag); self.assertTrue(same, (tag, "the hold comes BEFORE the core / ledger / store change"))
-    def test_3b_a_wrong_delivered_or_outcome_hash_is_held_but_only_AFTER_the_children_are_re_admitted(self):
+    def test_3b_a_wrong_delivered_or_outcome_hash_is_held_BEFORE_any_effect_R117(self):
         """KNOWN LIMIT (not closed): the child outcomes of a stored parent are not readable until the feed re-admits its children (an effect on the core), so a wrong delivered / outcome-bind VALUE cannot yet be compared pre-effect; it is held, never completed. Pre-effect value comparison needs an effect-free child re-resolution (named in the R116 return)."""
         for k, lab in CUTS:
             for name, fn in (("delivered_hash", zero_d), ("outcome_bind_hash", zero_o)):
-                c, st, same, tag = self._case(k, lab, fn); self.assertIn(c, HOLDS, (tag, name, c)); self.assertNotEqual(st, "COMPLETE_VERIFIED", (tag, name))
+                c, st, same, tag = self._case(k, lab, fn); self.assertEqual(c, "SIM_SETTLED_PARENT_COLD_FINAL_DIFFERS_FROM_THE_RECORD_HELD", (tag, name, c)); self.assertNotEqual(st, "COMPLETE_VERIFIED", (tag, name)); self.assertTrue(same, (tag, name, "R117: the hold is PRE-effect: images, store, ledger, mints and witness unchanged (R116 omitted this assertion)"))
 
 class Declaration(unittest.TestCase):
     def test_4_only_the_declaration_deleted_after_effects_holds_and_is_never_recreated_under_a_changed_registry(self):

@@ -42,6 +42,23 @@ class SettledParent:
         reg = getattr(getattr(self._iss(g), "_r", None), "_parent", {})
         for key, sub in recmap.items():
             if sub in reg and reg[sub] != sd["parent"]: raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD")
+    def _cold_final_check(self, g, side, sd):
+        """R117 (item 9; effect-free; SIM): every ALREADY STORED final of the declared legs (children a, b and the principal) is read from `g.final_store` and compared, from the inputs and not from the delivered object, with the durable issued parent: the declared identity must be the one the store holds for (side, sub); the record's sub-request map, its outcome-bind pair [repr(key), hash of the canonical key and outcome] and its delivered pair [*key, delivered hash] must equal the values derived from the stored final. A record whose own check digest was recomputed after an edit is therefore still refused. Nothing is written, issued or registered."""
+        from ..gateway import response_issue as RI
+        it = self._iss(g); rec = RI._dec(it._dur.get("issue/package/" + sd["parent"])[0], sd["parent"]); rec.pop("check", None)
+        idents = [c[1] for c in sd["children"]] + [sd["principal"]]; fs = g.final_store
+        sub_ids = rec.get("sub_ids"); ob = rec.get("outcome_bind"); dl = rec.get("delivered")
+        if type(sub_ids) is not list or type(dl) is not list or (ob is not None and type(ob) is not list): raise Refusal(side, code="SIM_SETTLED_PARENT_COLD_FINAL_DIFFERS_FROM_THE_RECORD_HELD")
+        for key, sub, ident in zip(sd["keys"], sd["subs"], idents, strict=True):
+            out = fs.outcome_for(ident)
+            if out is None: continue      # not yet stored: compared when it is re-admitted (a partial history is legitimate)
+            if fs.identity_of(side, sub) != ident: raise Refusal(side, code="SIM_SETTLED_PARENT_COLD_FINAL_IDENTITY_DIFFERS_HELD")
+            if [*key, sub] not in sub_ids: raise Refusal(side, code="SIM_SETTLED_PARENT_COLD_FINAL_DIFFERS_FROM_THE_RECORD_HELD")
+            if ob is not None and [repr(key), it._h({"k": RI._canon(key), "o": RI._canon(out)})] not in ob: raise Refusal(side, code="SIM_SETTLED_PARENT_COLD_FINAL_DIFFERS_FROM_THE_RECORD_HELD")
+            have = [x for x in dl if x[:-1] == list(key)]
+            if hasattr(out, "delivered_feature_hash"):
+                if have != [[*key, out.delivered_feature_hash.hex()]]: raise Refusal(side, code="SIM_SETTLED_PARENT_COLD_FINAL_DIFFERS_FROM_THE_RECORD_HELD")
+            elif have: raise Refusal(side, code="SIM_SETTLED_PARENT_COLD_FINAL_DIFFERS_FROM_THE_RECORD_HELD")
     def _check_declared(self, g, plan_recorded=False):
         dur = getattr(self._iss(g), "_dur", None); got = None if dur is None else dur.get(self.DECLARED)
         if dur is not None and got is None and plan_recorded: raise Refusal("declared", code="SIM_SETTLED_PARENT_DECLARED_RECORD_MISSING_AFTER_EFFECTS_HELD")      # R116 (item 9): a resume has a RECORDED PLAN, which is created after the declaration, so an ABSENT declaration is a LOSS, never a first run: it is never recreated under the current registry
@@ -124,6 +141,7 @@ class SettledParent:
         for side, sd in self._own.items():
             if dur is not None and dur.get("issue/package/" + sd["parent"]) is not None:      # R115: a durable issued parent is structurally validated (self-check, decode, population, manifest = the registered one) with ZERO writes before any sibling effect, so a corrupt record is held before the core changes
                 self._bound(g, side); self._check_membership_map(g, sd); self._iss(g).validate_stored(sd["parent"])      # R116: the FULL recovery validation, zero effects
+                self._cold_final_check(g, side, sd)      # R117 (item 9): the stored finals are read from the feed's OWN final store (a cold Gateway has not adopted them, so validate_stored cannot see them) and compared with the record, BEFORE any admission that writes
             if g.final_store.outcome_for(sd["principal"]) is None: continue
             self._bound(g, side)
             if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")
