@@ -7,6 +7,8 @@ P = "SIM_DAILY_"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def mk(prefix):
     return lambda rid, kind, ref, want, ids: ref.startswith(prefix)
+def mkn(prefix):
+    return lambda rid, kind, ref, want, ids: (lambda r: r.startswith(prefix))(ref)      # a NESTED code object: the old fingerprint embedded its memory address
 class Fingerprint(unittest.TestCase):
     def test_1_a_changed_closure_prefix_is_a_different_verifier(self):
         a, b = mk("RC-"), mk("R"); self.assertNotEqual(D._fp(a), D._fp(b)); self.assertEqual(D._fp(a), D._fp(mk("RC-")), "equal code and closure values give one identity")
@@ -18,7 +20,7 @@ class Fingerprint(unittest.TestCase):
         box = Box(); bad = lambda *a: box
         self.assertEqual(code(D._fp, bad), P + "VERIFIER_NOT_FINGERPRINTABLE_HELD")
     def test_3_the_identity_is_the_same_in_fresh_interpreters_on_every_available_python(self):
-        src = "import sys;sys.path.insert(0,%r);from tests.trk_stage_a.test_r114_verifier import mk;from stage_a.candidate_s3a import sim_daily_package as D;print(D._fp(mk('RC-')))" % ROOT
+        src = "import sys;sys.path.insert(0,%r);from tests.trk_stage_a.test_r114_verifier import mkn;from stage_a.candidate_s3a import sim_daily_package as D;print(D._fp(mkn('RC-')))" % ROOT
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}; env["PYTHONPATH"] = ROOT; per = {}
         for py in ("python3.12", "python3.13", sys.executable):
             runs = [subprocess.run([py, "-B", "-c", src], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120) for _ in (1, 2)]
