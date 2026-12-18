@@ -22,12 +22,12 @@ def legacy_off():
     old = C.SimulatedGateway.legacy_fixture_scope; C.SimulatedGateway.legacy_fixture_scope = None
     try: yield
     finally: C.SimulatedGateway.legacy_fixture_scope = old
-def registry():
+def registry(horizon='h', interval=(0, 65)):
     kinds = frozenset(['RAW'])
     r = ManifestRegistry(require=True, feature_key_of=lambda e: (e.feature_id.hex(), int(e.feature_version)), instrument_of=lambda i: 'XAUUSD', timeframe_of=lambda t: 'H1', label_access_classes=frozenset(['NONE']), missingness_behaviors=frozenset(['STOP']), raw_semantic_kinds=kinds, require_full=True, require_context=True, enforce_fence=True, run_of=lambda r: 'run', provider_of=lambda r: 'SIM_FIXTURE')
     features = tuple(key + ('REQUIRED' if n == 2 else 'OPTIONAL',) for n, key in enumerate(KEYS))
     for side in ('FW', 'ML'):
-        m = ConsumerRequestManifest(side, 'build', 'policy', 'AS_KNOWN_REPLAY', 'run', 'try', 'XAUUSD', ('H1',), 'h', (0, 65), features, (), (), ('SIM_FIXTURE',), 'STOP', True, 'NONE', tuple(key + ('RAW',) for key in KEYS))
+        m = ConsumerRequestManifest(side, 'build', 'policy', 'AS_KNOWN_REPLAY', 'run', 'try', 'XAUUSD', ('H1',), horizon, interval, features, (), (), ('SIM_FIXTURE',), 'STOP', True, 'NONE', tuple(key + ('RAW',) for key in KEYS))
         r.register('parent' + side, m)
         for s in ('a' + side, 'b' + side, side.lower() + '-a'): r.bind_sub(s, 'parent' + side)
     return r
@@ -52,8 +52,8 @@ from stage_a.candidate_s3a import sim_attempt_time as ATM
 from stage_a.schema import objects as O
 class Env:
     """one SIM environment (registry, policy-authority port, durable parent store) that outlives the feed: a cold reopen builds a NEW feed and a NEW SettledParent over the SAME durable store"""
-    def __init__(self, k, time_backend=None):
-        self.k = k; self.r = registry(); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.time_backend = time_backend or ATM.MemBackend(); self.mints = []      # R115: the durable attempt-time counter outlives every feed built over this environment
+    def __init__(self, k, time_backend=None, **reg):
+        self.k = k; self.r = registry(**reg); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.time_backend = time_backend or ATM.MemBackend(); self.mints = []      # R115: the durable attempt-time counter outlives every feed built over this environment
     def _install(self):
         old = C.SimulatedGateway.set_settlement_authority; a = self.a
         def install(g, st):

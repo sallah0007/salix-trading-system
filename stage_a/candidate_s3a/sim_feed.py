@@ -206,9 +206,12 @@ class Feed:
     def _approvals(self, d):
         fid, fver, sv = REC.SimRecorder.route_identity(self.r, d)
         return fid, (RP.ap("CALCULATE", self.cfg["approval_t"], self.cfg["approval_ids"][0], fid, source_view=sv, formula_version=fver), RP.ap("PERSIST_DERIVED", self.cfg["approval_t"], self.cfg["approval_ids"][1], fid, source_view=sv, formula_version=fver))
+    def _declare_request(self):
+        d = getattr(getattr(self._gate_port, "__self__", None), "declare", None)      # R115 (item 2): V6 only; the settlement port records the full declared request of every leg before the first effect
+        if d is not None: d()
     def run(self, stages=None):
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
-        self._check_source_contract(); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
+        self._check_source_contract(); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._declare_request(); self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("FW", "ML")) if self.failed_source is not None else None; r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))

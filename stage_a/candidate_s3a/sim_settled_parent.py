@@ -10,9 +10,34 @@ class SettledParent:
         self._own = copy.deepcopy(sides); self._seal = repr(self._own)      # R113 (1): the declaration is OWNED (deep copy) at construction; every operation uses the owned copy and refuses if the caller's dict was edited afterwards
     def _chk(self):
         if repr(self.sides) != self._seal: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_DECLARATION_CHANGED_HELD")
+    DECLARED = "settle/declared-request"
+    def _declared(self, g):
+        """R115 (item 2): the EXACT registered manifest of EVERY declared leg, as the issuer persists a manifest (horizon, as-of interval, features, policy ... all of it), canonically serialised"""
+        import json
+        from ..gateway import response_issue as RI
+        ms = getattr(getattr(self._iss(g), "_r", None), "_m", {}); out = {}
+        for side, sd in self._own.items():
+            m = ms.get(sd["parent"])
+            if m is None: raise Refusal(side, code="SIM_SETTLED_PARENT_REGISTRY_MANIFEST_NOT_AVAILABLE_HELD")
+            out[side] = RI._manifest_enc(m)
+        return json.dumps(out, sort_keys=True, default=repr, separators=(",", ":")).encode()
+    def _record_declared(self, g):
+        """the FIRST admission durably records the full declared request of ALL legs (write-once); every later call compares the registry to that record"""
+        dur = getattr(self._iss(g), "_dur", None)
+        if dur is None: return
+        data = self._declared(g); dur.put_if_absent(self.DECLARED, data); got = dur.get(self.DECLARED)
+        if got is None or got[0] != data: raise Refusal("declared", code="SIM_SETTLED_PARENT_REGISTERED_REQUEST_DIFFERS_FROM_THE_RECORDED_ONE_HELD")
+    def declare(self):
+        """R115 (item 2): called by the feed at the START of a run (before any row, use or issue effect): the full declared request of every leg is durably recorded once; a run or reopen under a changed registry then holds before any effect"""
+        self._chk(); g = self._g()
+        if g is None: raise Refusal("settled_parent", code="SIM_SETTLED_PARENT_GATEWAY_NOT_AVAILABLE_HELD")
+        self._check_declared(g); self._record_declared(g)
+    def _check_declared(self, g):
+        dur = getattr(self._iss(g), "_dur", None); got = None if dur is None else dur.get(self.DECLARED)
+        if got is not None and got[0] != self._declared(g): raise Refusal("declared", code="SIM_SETTLED_PARENT_REGISTERED_REQUEST_DIFFERS_FROM_THE_RECORDED_ONE_HELD")
     def _bound(self, g, side):
         """R113 (1): the declared request membership and context are checked against the INDEPENDENT registry the issuer holds (the issued parent's manifest and its bound sub-calls), not against the declaration alone"""
-        self._chk(); sd = self._own[side]; reg = getattr(self._iss(g), "_r", None); m = getattr(reg, "_m", {}).get(sd["parent"]); par = getattr(reg, "_parent", None)
+        self._chk(); self._check_declared(g); sd = self._own[side]; reg = getattr(self._iss(g), "_r", None); m = getattr(reg, "_m", {}).get(sd["parent"]); par = getattr(reg, "_parent", None)
         if m is None or par is None: raise Refusal(side, code="SIM_SETTLED_PARENT_REGISTRY_MANIFEST_NOT_AVAILABLE_HELD")
         if {k for k, v in par.items() if v == sd["parent"]} != set(sd["subs"]): raise Refusal(side, code="SIM_SETTLED_PARENT_MEMBERSHIP_DIFFERS_FROM_THE_REGISTRY_HELD")
         c = sd["context"]
@@ -53,7 +78,7 @@ class SettledParent:
                 out.append(None)
         return out
     def admit(self, request_id, identity, inst, tf, step, fence):
-        side, sd = self._side(request_id, identity); g = self._g(); self._bound(g, side); self._pre[side] = g.final_store.outcome_for(sd["principal"]) is not None      # was the principal final ALREADY stored before this call (a replay / adoption), or is this call about to decide it
+        side, sd = self._side(request_id, identity); g = self._g(); self._bound(g, side); self._record_declared(g); self._pre[side] = g.final_store.outcome_for(sd["principal"]) is not None      # was the principal final ALREADY stored before this call (a replay / adoption), or is this call about to decide it
         self._children(g, sd, inst, tf, step, fence); self.log.append(("ADMIT", side))
     def settle(self, request_id, identity, d, inst=None, tf=None, step=None, fence=None):
         side, sd = self._side(request_id, identity); g = self._g(); self._bound(g, side)
@@ -81,15 +106,17 @@ class SettledParent:
         self.issued[side] = pkg.package_hash; self.log.append(("RECOVERED", side))
     def preflight_stored(self):
         """R114 (item 9): called by Feed.resume BEFORE any sibling effect. Every side whose principal final is ALREADY stored must have a DURABLE issued-parent record; otherwise the whole resume is held with the specific code and NO use, row, issue or receipt is written for ANY side. Only EXISTENCE is checked here: a cold-opened Gateway has not yet adopted its finals, so recovery and readback (which need the adopted outcomes) stay where they were, after adoption. Writes nothing."""
-        g = self._g(); self._chk(); dur = getattr(self._iss(g), "_dur", None)
+        g = self._g(); self._chk(); dur = getattr(self._iss(g), "_dur", None); self._check_declared(g)      # R115 (item 2): the full recorded request of EVERY leg is compared with the registry BEFORE any effect
         for side, sd in self._own.items():
+            if dur is not None and dur.get("issue/package/" + sd["parent"]) is not None:      # R115: a durable issued parent is structurally validated (self-check, decode, population, manifest = the registered one) with ZERO writes before any sibling effect, so a corrupt record is held before the core changes
+                self._bound(g, side); self._iss(g).retrieve_committed(sd["parent"])
             if g.final_store.outcome_for(sd["principal"]) is None: continue
             self._bound(g, side)
             if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")
     def gate(self, kind, where):
         self._chk(); sd = self._own.get(kind)
         if sd is None: return False
-        self._bound(self._g(), kind)
+        self._bound(self._g(), kind); self._record_declared(self._g())      # R115: the FIRST pre-effect check of a run records the full declared request of every leg (write-once); later runs compare to it
         if str(where).startswith("LEG") or where == "EFFECT_RECORD": return True      # preflight of a leg, and the Tracker's OWN recording of the calculated value (an ML-only feed records BEFORE it consumes): neither is a consumer effect of the parent response; EVERY other effect needs the settled, freshly recovered parent
         h = self.issued.get(kind)
         if h is None and self._g().final_store.outcome_for(sd["principal"]) is None: return True      # this side has stored NO principal final in the feed's own Gateway: it has consumed nothing, so no consumer effect of its parent can exist yet (a mid-operation resume before the second leg); the moment a final is stored, the settled + fresh-recover proof below is required

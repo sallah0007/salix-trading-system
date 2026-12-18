@@ -125,7 +125,7 @@ class MlFeed(F.Feed):
     # ---- run ----
     def run(self, ancestry=None, stages=None):
         """admit -> derive -> evaluate -> commit -> accept -> publish -> recover -> RECORD (approved) -> Gateway ML final (`use(kinds=("ML",))`) -> consumer path receipt. `stages(label)` is called at every durable boundary"""
-        ancestry = _freeze(ancestry); self._check_source_contract(); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
+        ancestry = _freeze(ancestry); self._check_source_contract(); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._declare_request(); self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("ML",)) if self.failed_source is not None else None; r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
