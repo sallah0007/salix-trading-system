@@ -68,7 +68,7 @@ Retrieved full file versions and reviewed the status/navigation and approval pas
 
 ## 6. Current-head status and reconciled proposals
 
-> **Dated pointer (18 December 2026):** this section is the 13 December record and is history. The current work is draft #413; read the newest `### 7.NN` entry above instead (R112 = 7.67 when written).
+> **Dated pointer (18 December 2026):** this section is the 13 December record and is history. The current work is draft #413; read the newest `### 7.NN` entry above instead (R113 = 7.68 when written).
 
 Recorded 13 December 2026, Sydney, at the combined delivery that follows Manager review of Amendment 13. A document cannot contain its own commit id: the final pushed head, full-suite result and hosted raw-log receipts of that delivery are recorded in the PR409 description and the Coder return, and a later push needs a fresh entry. Statements marked MANAGER_STATED come from the Manager's brief and were not re-derived by the Coder.
 
@@ -318,6 +318,12 @@ See [R80](TRK-STAGE-A-R80-FULL-TRACKER-ENGINEERING-S0-S3.md). **S0:** isolated s
 See [R81](TRK-STAGE-A-R81-SIM-VALUE-CHAIN-REPAIRS-MATRIX-C1.md). An executable opt-in SIM chain (Core observation -> snapshot -> exact payload -> supplied decoder and rights port -> joint-bound evaluation -> committed row -> FW and ML) derives x+y = 113.0 and 993.0 from different admitted data; request pins (F03/F04) and the echoed program identity (F05) are enforced; the FW/ML matrix, the C1-B reference model and saved-image reopen are exercised; mutation controls were run for each protection. Reported gaps and held decisions are in the R81 document sections 3 to 5. No Drive source was opened in R81 (read limit stated there).
 - **7.36 evidence currentness.** Row receipt regenerated (2,062 collected, 2,061 passed, 1 R06 skip, 242 subtests) and a new candidate receipt `tools/evidence/r81_candidate_receipt.json` (111 tests, 17 files) added; [R68 Manager records](TRK-STAGE-A-R68-MANAGER-RECORDS.md) section 4.1 is the R81 snapshot at evidence head `c477e5f6` and keeps R80 whole as 4.1-R80. The hosted result is reported separately on the final head.
 - **Map counts after the R81 pointers (history above preserved):** graph_reach_13dec: PARTIAL 18, REACHED 18, NOT_REACHED 15, NO_GRAPH_MODULE 11. caller_class_13dec: RUNTIME_ENTRY_CALL_SITE_PARTIAL 14, RUNTIME_ENTRY_CALL_SITE 13, NO_EVIDENCE 9, ISOLATED_SYNTHETIC 7, INJECTED_UNBOUND 7, CALLED_ONLY_FROM_UNREACHED_MODULES 6, NAMED_SYMBOLS_NO_NON_TEST_CALLER 4, OUT_OF_GRAPH_ONLY 1, DOCUMENTARY_PLUS_CANDIDATE_TOOL 1.
+### 7.68 R113 Tracker Step 2 SIM: V6 requires the settlement port (owned, registry-bound declaration), daily-package type/coverage/identity contract, claimed vs verified basis, recall authority and scope (18 December 2026; Coder finding, decides nothing; SIMULATION and candidate/design material only; no migration, no gate, production or policy change)
+
+Details, per-item status, receipts and limits: `docs/closeout/TRK-STAGE-A-R113-STRICT-SIM-V6-PORT-REQUIRED-OWNED-DECLARATION-PACKAGE-CONTRACT-RECALL-AUTHORITY.md`, the skeleton `docs/closeout/TRK-STAGE-A-R113-skeleton.md` and the R68 sub-section 4.1-R113.
+
+- **7.68 residuals (stated once).** Strict-path only; `pipeline.py` untouched; OPEN: the six-native runtime path, real process restart / takeover / stale writer, 02a/02b, 12, 14, 30-33, 04/13 durable incident, publication/recovery, Health. Explicit evidence gaps: B24, D3, D7, D12, D17, A07-3, A07-4, D4 / Parent, independent TR-09.
+
 ### 7.67 R112 Tracker Step 2 SIM: same-Gateway settlement of a, b before c (SettledParent), declared operation principals (profile V6), cold-reopen recovery, recall timing and conflict, sealed ledger export (18 December 2026; Coder finding, decides nothing; SIMULATION and candidate/design material only; no migration, no gate, production or policy change)
 
 Details, per-item status, receipts and limits: `docs/closeout/TRK-STAGE-A-R112-STRICT-SIM-SAME-GATEWAY-SETTLEMENT-PRINCIPALS-RECOVERY-RECALL-LEDGER.md`, the skeleton `docs/closeout/TRK-STAGE-A-R112-skeleton.md` and the R68 sub-section 4.1-R112.
