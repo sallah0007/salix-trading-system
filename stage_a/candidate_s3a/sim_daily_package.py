@@ -27,9 +27,14 @@ def _fp(fn):
 def _exact(a, b):
     """R116 (item 12): TYPED, recursive equality. `1 == True`, `22 == 22.0` and a list equal to a tuple are NOT equal here: a binding the verifier sees (and the one recorded) must be the exact value, never a loosely-equal one."""
     if type(a) is not type(b): return False
-    if type(a) is dict: return list(a) == list(b) and all(_exact(a[k], b[k]) for k in a) if set(a) == set(b) else False
+    if type(a) is dict: return set(a) == set(b) and all(_exact(a[k], b[k]) for k in a)      # R117: the exact typed key SET and typed values; mapping INSERTION ORDER is not part of the value (R116 held a correct binding whose keys were built in another order)
     if type(a) in (list, tuple): return len(a) == len(b) and all(_exact(x, y) for x, y in zip(a, b))
     return a == b
+def _dv_identity(fn):
+    """R117 (item 9): a delivery verifier's authority identity = its CODE fingerprint AND the digest of its DECLARED immutable settings (`fn.settings()` -> plain data, e.g. the allow set it consults). Settings the verifier consults but does not declare cannot be bound (named limit); a verifier that declares none is held (never code-only authority)."""
+    st = getattr(fn, "settings", None)
+    if not callable(st): raise Refusal("verifier", code="SIM_DAILY_CONSUMER_DELIVERY_VERIFIER_SETTINGS_NOT_DECLARED_HELD")
+    return hashlib.sha256(repr((_fp(fn), _plain(st()))).encode()).hexdigest()
 def _plain_id(v): return type(v) is str and bool(v) and v == v.strip() and v.isprintable() and len(v) <= 128      # R115: an identifier / grant is a canonical printable string (no leading or trailing space, no control character)
 def _hold(code, what=""): raise Refusal(what or code, code="SIM_DAILY_" + code)
 class Stream:
@@ -161,11 +166,11 @@ class ConsumerLedger:
         if (delivery_verify is None) != (delivery_verifier_id is None) or (delivery_verify is None) != (delivery_verifier_version is None) or any(x is not None and not _plain_id(x) for x in (delivery_verifier_id, delivery_verifier_version)): _hold("CONSUMER_DELIVERY_VERIFIER_ID_AND_VERSION_REQUIRED_HELD")      # R115 (item 4): a delivery verifier is a NAMED, VERSIONED policy identity; an anonymous one would read as INDEPENDENTLY_VERIFIED:None
         if delivery_verify is not None and not strict: _hold("CONSUMER_DELIVERY_VERIFIER_REQUIRES_STRICT_HELD")
         if delivery_verify is not None and not callable(delivery_verifier_authority): _hold("CONSUMER_DELIVERY_VERIFIER_AUTHORITY_REQUIRED_HELD")      # R116 (item 12): a delivery verifier is 'verified' only under an INDEPENDENT approval of its exact id / version / code, required at the ORIGINAL use, not only at replay
-        self._dva = delivery_verifier_authority; self._dvfp = None if delivery_verify is None else _fp(delivery_verify)
+        self._dva = delivery_verifier_authority; self._dvfp = None if delivery_verify is None else _dv_identity(delivery_verify)
         self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._dvid = delivery_verifier_id; self._dvver = delivery_verifier_version; self._dids = {}; self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._ver = set(); self._ver1 = set(); self._dv = delivery_verify; self._rv = receipt_verify; self._vid = verifier_id; self._authorise_dv()      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
     def _authorise_dv(self):
         if self._dv is None: return
-        if _fp(self._dv) != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_CHANGED_AFTER_CONSTRUCTION_HELD")      # the captured code / closure values are what was approved at construction
+        if _dv_identity(self._dv) != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_CHANGED_AFTER_CONSTRUCTION_HELD")      # the captured code / closure values are what was approved at construction
         a = self._dva(self._dvid)
         if type(a) is not dict or a.get("status") != "APPROVED" or a.get("verifier") != self._dvid or a.get("version") != self._dvver or a.get("fp") != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD", str(a.get("status") if type(a) is dict else None))
     def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
@@ -217,20 +222,29 @@ class ConsumerLedger:
         if dbind is not None: self._ver.add(key)
         elif verified: self._ver1.add(key)      # R114 (15): V1 only: counted, but never as a verified DELIVERY
         self._ev[key] = ids; self._ev[("ref",) + key] = receipt_ref; self._log.append(("evidence", request_id, kind, ids, binding, receipt_ref, ddig))
+    def _audit(self):
+        """R117 (item 9): the log is in COMPLETE TYPED BIJECTION with the live state: every request and every evidence key appears exactly once, with exactly the live fields (typed), and nothing else. Used before export and after replay (a legitimate partial history is a bijection with a smaller state)."""
+        reqs = set(); evs = set()
+        for e in self._log:
+            if type(e) is not tuple or not e: _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", "shape")
+            if e[0] == "request":
+                r = self._req.get(e[2])
+                if r is None or e[2] in reqs or len(e) != 8 or not _exact(e[1:], (r["side"], e[2], tuple(r["ids"]), r["effective_version"], r["schedule"], r["dispatch_id"], dict(r["extra"]))): _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", "request:" + str(e[2:3]))
+                reqs.add(e[2])
+            else:
+                k = (e[1], e[2]) if len(e) == 7 else None; r = self._req.get(e[1]) if k else None
+                if r is None or k in evs or k not in self._ev or e[1] not in reqs: _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", "evidence:" + str(e[1:3]))
+                want = {"dispatch_id": r["dispatch_id"], "effective_version": r["effective_version"], "side": r["side"], "cutoff": self.pkg["cutoff"]}
+                ddig = _h("DBIND", self._dbind(e[1], want)) if self.strict and self._dv is not None and e[2] != "dispatched" else None
+                if not _exact(e[3], tuple(self._ev[k])) or not _exact(e[5], self._ev.get(("ref",) + k)) or not _exact(e[6], ddig) or (self.strict and not _exact(e[4], want)): _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", "evidence:" + str(e[1:3]))
+                evs.add(k)
+        if reqs != set(self._req) or evs != {k for k in self._ev if len(k) == 2}: _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", "population")
     def export(self):
         import copy; return copy.deepcopy(tuple(self._log))      # R110: an immutable-by-copy view
     def package_digest(self): return _h("PKG", self.pkg)
     def export_bound(self):
         """R110: the log BOUND to the exact package (digest), its value ids, the strict flag and the verifier presence; `replay(strict=True)` accepts ONLY this form."""
-        import copy; self._authorise_dv()
-        for e in self._log:      # R116: the log being sealed must be exactly what the live ledger state says (request rows, ids, receipt refs, delivery digests)
-            if e[0] == "request":
-                r = self._req.get(e[2])
-                if r is None or e[1] != r["side"] or tuple(e[3]) != tuple(r["ids"]) or e[6] != r["dispatch_id"]: _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", str(e[2]))
-            else:
-                k = (e[1], e[2]); r = self._req.get(e[1])
-                if r is None or self._ev.get(k) != tuple(e[3]) or self._ev.get(("ref",) + k) != e[5]: _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", str(e[1]) + ":" + str(e[2]))
-                if self.strict and self._dv is not None and e[2] != "dispatched" and e[6] != _h("DBIND", self._dbind(e[1], {"dispatch_id": r["dispatch_id"], "effective_version": r["effective_version"], "side": r["side"], "cutoff": self.pkg["cutoff"]})): _hold("CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", str(e[1]) + ":" + str(e[2]) + ":DELIVERY")
+        import copy; self._authorise_dv(); self._audit()
         out = {"format": "CONSUMER_LEDGER_BOUND_V1", "package_digest": self.package_digest(), "value_ids": tuple(sorted(r["variable_definition_id"] for r in self.pkg["features"])), "cutoff": self.pkg["cutoff"], "downstream_ref": self.pkg["downstream_ref"], "strict": self.strict, "verifier": self._vid, "verifier_fp": _fp(self._rv), "delivery_verifier": self._dvid, "delivery_verifier_fp": self._dvfp, "delivery_verifier_version": self._dvver, "values": tuple(sorted((r["variable_definition_id"], r.get("value_id"), r.get("parents_digest")) for r in self.pkg["features"])), "log": copy.deepcopy(tuple(self._log)), "log_digest": _h("LOG", tuple(self._log))}
         out["seal"] = _h("SEAL", out["package_digest"], out["values"], out["log_digest"], out["verifier"], out["verifier_fp"], out["delivery_verifier"], out["delivery_verifier_fp"], out["delivery_verifier_version"], out["cutoff"], out["downstream_ref"], out["strict"]); return out      # R112: ONE seal over the package, values, log AND the verifier id: an edited export (verifier set to None, a value or the log changed) no longer matches its own seal
     @classmethod
@@ -244,7 +258,7 @@ class ConsumerLedger:
             if b.get("seal") != _h("SEAL", b.get("package_digest"), b.get("values"), b.get("log_digest"), b.get("verifier"), b.get("verifier_fp"), b.get("delivery_verifier"), b.get("delivery_verifier_fp"), b.get("delivery_verifier_version"), b.get("cutoff"), b.get("downstream_ref"), b.get("strict")): _hold("CONSUMER_REPLAY_SEAL_DIFFERS_HELD")      # R112
             if b.get("verifier") != verifier_id: _hold("CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD")
             if b.get("verifier_fp") != _fp(receipt_verify): _hold("CONSUMER_REPLAY_VERIFIER_CODE_DIFFERS_HELD")      # R112: the verifier CALLABLE replayed must have the code identity recorded at export (a substitute accepting function labelled V1 is held). LIMIT (OPEN): closure values are not part of the fingerprint; an independent authority record for the verifier is still needed
-            if b.get("delivery_verifier") != delivery_verifier_id or b.get("delivery_verifier_version") != delivery_verifier_version or b.get("delivery_verifier_fp") != (None if delivery_verify is None else _fp(delivery_verify)): _hold("CONSUMER_REPLAY_DELIVERY_VERIFIER_DIFFERS_OR_NOT_IN_THE_EXPORT_HELD")      # R115 (item 4): the export records whether a delivery verifier proved it and WHICH (id, version, code); a replay may neither add one to an export that had none (that would upgrade V1-only evidence) nor substitute another (always-True) one
+            if b.get("delivery_verifier") != delivery_verifier_id or b.get("delivery_verifier_version") != delivery_verifier_version or b.get("delivery_verifier_fp") != (None if delivery_verify is None else _dv_identity(delivery_verify)): _hold("CONSUMER_REPLAY_DELIVERY_VERIFIER_DIFFERS_OR_NOT_IN_THE_EXPORT_HELD")      # R115 (item 4): the export records whether a delivery verifier proved it and WHICH (id, version, code); a replay may neither add one to an export that had none (that would upgrade V1-only evidence) nor substitute another (always-True) one
             if delivery_verifier_authority is not None or delivery_verify is not None:
                 if not callable(delivery_verifier_authority): _hold("CONSUMER_REPLAY_DELIVERY_VERIFIER_AUTHORITY_REQUIRED_HELD")      # R115: a replay that re-runs a delivery verifier needs its INDEPENDENT versioned approval
                 a = delivery_verifier_authority(delivery_verifier_id)
@@ -265,6 +279,8 @@ class ConsumerLedger:
                 if len(e) not in ((7,) if strict else (6, 7)) or (len(e) == 7 and e[6] is not None and not (type(e[6]) is str and len(e[6]) == 64)): _hold("CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD", "evidence")
                 l.evidence(e[1], e[2], e[3], binding=e[4], receipt_ref=e[5], recorded_delivery=(e[6] if len(e) == 7 else None), _replaying=bool(strict))
                 if strict and (e[6] is None) != (delivery_verify is None or e[2] == "dispatched"): _hold("CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD", str(e[1]) + ":" + str(e[2]))      # R116: delivery digest present on every non-dispatch entry exactly when a delivery verifier proved the export
+        l._audit()
+        if strict and not _exact(tuple(l._log), tuple(b["log"])): _hold("CONSUMER_REPLAY_LOG_NOT_THE_REPLAYED_STATE_HELD")      # R117: replay re-exports exactly what was imported
         return l
     def _dbind(self, request_id, want):
         """R115 (item 4): what the independent delivery verifier is shown and what the export records: the package, the REQUESTED value ids with their real value ids, parents, version, units / price, intervals, cutoff (time), the dispatch / recipient / schedule (cadence), the EXACT extra grants and the verifier's own identity and version"""

@@ -6,7 +6,7 @@ from .test_r107_daily_package import six, cutoff_of, FEATS, code
 P = "SIM_DAILY_"
 def v1(rid, kind, ref, want, ids): return ref.startswith("RC-") and set(want) == {"dispatch_id", "effective_version", "side", "cutoff"}
 def ledger(p, ids, *, side="FW", schedule="15m", dv=None, rv=v1, rid="r", dispatch="D1", version="v1", extra=()):
-    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id="V1", delivery_verifier_version="dv-1", delivery_verifier_authority=(lambda vid, dv=dv: {"status": "APPROVED", "verifier": vid, "fp": D._fp(dv), "version": "dv-1"}))))
+    L = D.ConsumerLedger(p, strict=True, receipt_verify=rv, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id="V1", delivery_verifier_version="dv-1", delivery_verifier_authority=(lambda vid, dv=dv: {"status": "APPROVED", "verifier": vid, "fp": D._dv_identity(dv), "version": "dv-1"}))))
     L.request(side, rid, list(ids), effective_version=version, schedule=schedule, dispatch_id=dispatch, **({"authorised_extra": {i: "A" for i in extra}} if extra else {}))
     want = {"dispatch_id": dispatch, "effective_version": version, "side": side, "cutoff": p["cutoff"]}
     for i, k in enumerate(L.ORDER): L.evidence(rid, k, list(ids), binding=dict(want), receipt_ref="RC-%d" % i)
@@ -16,6 +16,7 @@ def dv4(rid, kind, ref, bind, ids): CALLS.append((kind, bind["delivery_id"], bin
 def dv5(rid, kind, ref, bind, ids):
     if ref not in ISSUED: ISSUED[ref] = (bind["delivery_id"], bind["schedule"]); return True
     return ISSUED[ref] == (bind["delivery_id"], bind["schedule"])
+dv4.settings = lambda: {'p': 4}; dv5.settings = lambda: {'p': 5}
 class Identity(unittest.TestCase):
     def test_1_the_requested_ids_are_part_of_the_delivery_identity(self):
         p = pk(); a = ledger(p, ["H1_LAST"]).account("r"); b = ledger(p, ["H1_LAST", "MN1_MEAN12"], extra=["MN1_MEAN12"]).account("r"); c = ledger(p, ["H1_LAST"]).account("r")

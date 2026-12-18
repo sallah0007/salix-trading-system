@@ -20,6 +20,7 @@ class Shape(Base):
             self.assertEqual(cr(replay, p, reseal(b, mut), **KW(), verifier_authority=va), P + "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD", name)
 CALLS = []
 def counting_dv(rid, kind, ref, bind, ids): CALLS.append((kind, ref)); return ref.startswith("RC-")
+counting_dv.settings = lambda: {'p': 'count'}
 class Order(Base):
     def test_1b_a_replayed_entry_without_the_recorded_digest_is_held_BEFORE_the_verifier_runs(self):
         p = pk(); CALLS.clear(); b = ledger(p, ["H1_LAST"], dv=counting_dv).export_bound(); CALLS.clear()
@@ -29,11 +30,11 @@ class Authority(Base):
     def test_3_a_delivery_verifier_needs_an_approval_at_the_original_use(self):
         p = pk()
         self.assertEqual(cr(D.ConsumerLedger, p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=ALWAYS, delivery_verifier_id="DV", delivery_verifier_version="dv-1"), P + "CONSUMER_DELIVERY_VERIFIER_AUTHORITY_REQUIRED_HELD")
-        for name, a, want in (("revoked", lambda v: {"status": "REVOKED", "verifier": v, "fp": D._fp(ALWAYS), "version": "dv-1"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("other_fp", lambda v: {"status": "APPROVED", "verifier": v, "fp": "0" * 64, "version": "dv-1"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("other_version", lambda v: {"status": "APPROVED", "verifier": v, "fp": D._fp(ALWAYS), "version": "dv-2"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("other_id", lambda v: {"status": "APPROVED", "verifier": "OTHER", "fp": D._fp(ALWAYS), "version": "dv-1"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("none", lambda v: None, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD")):
+        for name, a, want in (("revoked", lambda v: {"status": "REVOKED", "verifier": v, "fp": D._dv_identity(ALWAYS), "version": "dv-1"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("other_fp", lambda v: {"status": "APPROVED", "verifier": v, "fp": "0" * 64, "version": "dv-1"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("other_version", lambda v: {"status": "APPROVED", "verifier": v, "fp": D._dv_identity(ALWAYS), "version": "dv-2"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("other_id", lambda v: {"status": "APPROVED", "verifier": "OTHER", "fp": D._dv_identity(ALWAYS), "version": "dv-1"}, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD"), ("none", lambda v: None, "CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD")):
             self.assertEqual(cr(D.ConsumerLedger, p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=ALWAYS, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=a), P + want, name)
     def test_4_an_approval_withdrawn_between_the_use_and_the_export_holds_the_export(self):
         p = pk(); state = {"ok": True}
-        auth = lambda v: {"status": "APPROVED" if state["ok"] else "REVOKED", "verifier": v, "fp": D._fp(real_dv), "version": "dv-1"}
+        auth = lambda v: {"status": "APPROVED" if state["ok"] else "REVOKED", "verifier": v, "fp": D._dv_identity(real_dv), "version": "dv-1"}
         L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=real_dv, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=auth)
         L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); want = {"dispatch_id": "D1", "effective_version": "v1", "side": "FW", "cutoff": p["cutoff"]}
         L.evidence("r", "dispatched", binding=dict(want)); L.evidence("r", "acknowledged", binding=dict(want), receipt_ref="RC-1"); self.assertEqual(L.export_bound()["format"], "CONSUMER_LEDGER_BOUND_V1")
@@ -42,8 +43,9 @@ class Authority(Base):
         p = pk()
         def make(prefix):
             def dv(rid, kind, ref, bind, ids): return ref.startswith(prefix)
+            dv.settings = lambda: {'p': 'make'}
             return dv
-        dv = make("RC-"); L = ledger(p, ["H1_LAST"], dv=dv); self.assertEqual(L.export_bound()["delivery_verifier_fp"], D._fp(dv))
+        dv = make("RC-"); L = ledger(p, ["H1_LAST"], dv=dv); self.assertEqual(L.export_bound()["delivery_verifier_fp"], D._dv_identity(dv))
         dv.__closure__[0].cell_contents = "R"
         self.assertEqual(cr(L.export_bound), P + "CONSUMER_DELIVERY_VERIFIER_CHANGED_AFTER_CONSTRUCTION_HELD", "the fingerprint recorded at construction, not recomputed at export")
         self.assertEqual(cr(L.export_bound), P + "CONSUMER_DELIVERY_VERIFIER_CHANGED_AFTER_CONSTRUCTION_HELD", "a second export of the same log is no different")

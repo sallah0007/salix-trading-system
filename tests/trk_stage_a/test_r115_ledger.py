@@ -10,10 +10,12 @@ def real_dv(rid, kind, ref, bind, ids):      # a stateless-in-closure verifier (
     d = D._h("B", bind)
     if ref not in SEEN: SEEN[ref] = d; return ref.startswith("RC-")
     return SEEN[ref] == d
+real_dv.settings = lambda: {'policy': 'SIM-DV-1'}      # R117: declared immutable settings (bound into the verifier identity)
 def make_dv(): return real_dv
 BINDS = []
 def rec_dv(rid, kind, ref, bind, ids): BINDS.append(bind); return True
-def approve(dv, version="dv-1"): return lambda vid: {"status": "APPROVED", "verifier": vid, "fp": D._fp(dv), "version": version}
+rec_dv.settings = lambda: {'policy': 'SIM-REC'}
+def approve(dv, version="dv-1"): return lambda vid: {"status": "APPROVED", "verifier": vid, "fp": D._dv_identity(dv), "version": version}
 def ledger(p, ids, *, side="FW", dv=None, rid="r", dispatch="D1", extra=None, schedule="15m", dvid="DV", dvver="dv-1"):
     L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dv, **({} if dv is None else dict(delivery_verifier_id=dvid, delivery_verifier_version=dvver, delivery_verifier_authority=approve(dv, dvver))))
     L.request(side, rid, list(ids), effective_version="v1", schedule=schedule, dispatch_id=dispatch, **({"authorised_extra": dict(extra)} if extra else {}))
@@ -30,6 +32,7 @@ def cr(f, *a, **k):
     try: f(*a, **k); return None
     except Exception as e: return getattr(e, "code", "CRASH:" + type(e).__name__)
 def ALWAYS(*a): return True
+ALWAYS.settings = lambda: {'policy': 'ALWAYS'}
 
 
 class Base(unittest.TestCase):
@@ -50,7 +53,7 @@ class Upgrade(Base):
         self.assertEqual(cr(D.ConsumerLedger, p, strict=True, delivery_verifier_id="DV", delivery_verifier_version="v"), P + "CONSUMER_DELIVERY_VERIFIER_ID_AND_VERSION_REQUIRED_HELD", "an id without a verifier")
         a = ledger(p, ["H1_LAST"], dv=dv).account("r"); self.assertEqual({v for k, v in a["basis"].items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:DV"}); self.assertNotIn("None", "".join(a["basis"].values()))
     def test_3_the_real_export_replays_only_with_the_same_approved_verifier_version_and_code(self):
-        p = pk(); dv = make_dv(); b = ledger(p, ["H1_LAST"], dv=dv).export_bound(); self.assertEqual((b["delivery_verifier"], b["delivery_verifier_version"], b["delivery_verifier_fp"]), ("DV", "dv-1", D._fp(dv)))
+        p = pk(); dv = make_dv(); b = ledger(p, ["H1_LAST"], dv=dv).export_bound(); self.assertEqual((b["delivery_verifier"], b["delivery_verifier_version"], b["delivery_verifier_fp"]), ("DV", "dv-1", D._dv_identity(dv)))
         dv2 = make_dv(); ok = replay(p, b, delivery_verify=dv2, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(dv2)); self.assertEqual({v for k, v in ok.account("r")["basis"].items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:DV"})
         D_ = P + "CONSUMER_REPLAY_DELIVERY_VERIFIER_DIFFERS_OR_NOT_IN_THE_EXPORT_HELD"
         self.assertEqual(cr(replay, p, b, delivery_verify=ALWAYS, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(ALWAYS)), D_, "another code under the same id")
@@ -59,7 +62,7 @@ class Upgrade(Base):
         self.assertEqual(cr(replay, p, b), D_, "an export proven by a delivery verifier is never replayed without it (it would silently downgrade)")
         self.assertEqual(cr(replay, p, b, delivery_verify=dv2, delivery_verifier_id="DV", delivery_verifier_version="dv-1"), P + "CONSUMER_REPLAY_DELIVERY_VERIFIER_AUTHORITY_REQUIRED_HELD", "no independent approval")
         for a in ({"status": "REVOKED"}, {"status": "APPROVED", "version": "dv-0"}, {"status": "APPROVED", "fp": "x"}, None, {"status": "APPROVED", "verifier": "OTHER"}):
-            auth = (lambda vid, a=a: None if a is None else dict({"status": "APPROVED", "verifier": vid, "fp": D._fp(dv2), "version": "dv-1"}, **a))
+            auth = (lambda vid, a=a: None if a is None else dict({"status": "APPROVED", "verifier": vid, "fp": D._dv_identity(dv2), "version": "dv-1"}, **a))
             self.assertEqual(cr(replay, p, b, delivery_verify=dv2, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=auth), P + "CONSUMER_REPLAY_DELIVERY_VERIFIER_NOT_APPROVED_HELD", a)
 
 class Dispatch(Base):
