@@ -31,7 +31,7 @@ class Basis(unittest.TestCase):
         self.assertEqual(D.ConsumerLedger.replay(p, L.export_bound(), strict=True).account("r")["basis"], a["basis"])
     def test_6_a_verified_ledger_shows_every_receipt_kind_as_verified_by_id_and_the_dispatch_stays_claimed(self):
         p = pk(); L, _ = full(p, lambda rid, kind, ref, want, ids: ref.startswith("RC-")); b = L.account("r")["basis"]
-        self.assertEqual(b["dispatched"], "CLAIMED_ONLY"); self.assertEqual({v for k, v in b.items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:V1"})
+        self.assertEqual(b["dispatched"], "CLAIMED_ONLY"); self.assertEqual({v for k, v in b.items() if k != "dispatched"}, {"V1_VERIFIED_UNBOUND_TO_THE_DELIVERY:V1"})      # R114 (15) dated deliberate change: a V1 verifier sees only (rid, kind, ref, want, ids) and so can no longer be shown as an INDEPENDENTLY verified delivery
         R = D.ConsumerLedger.replay(p, L.export_bound(), strict=True, receipt_verify=lambda rid, kind, ref, want, ids: ref.startswith("RC-"), verifier_id="V1"); self.assertEqual(R.account("r")["basis"], b)
     def test_7_the_claimed_and_the_verified_accounts_differ_even_though_the_used_ids_are_equal(self):
         p = pk(); U, _ = full(p); V, _ = full(p, lambda *a: True); au, av = U.account("r"), V.account("r")
