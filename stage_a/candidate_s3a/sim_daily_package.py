@@ -51,7 +51,7 @@ def _check_feature(f, seen):
     if type(f.fid) is not str or not f.fid or type(f.version) is not str or not f.version or f.fid in seen: _hold("FEATURE_IDENTITY_MALFORMED_OR_DUPLICATE_HELD", str(f.fid))
     if type(f.n) is not int or not 1 <= f.n <= 10**4: _hold("LOOKBACK_INVALID_HELD", f.fid)
     seen.add(f.fid)
-def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None):
+def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None, due_schedule=None):
     if type(cutoff) is not int or isinstance(cutoff, bool): _hold("CUTOFF_MALFORMED_HELD")
     if isinstance(features, (str, bytes, dict)) or not hasattr(features, "__iter__"): _hold("FEATURES_MALFORMED_HELD")
     features = tuple(features)      # R114 (12): ONE-SHOT iterators are materialised exactly once, BEFORE any validation consumes them (a drained iterator used to issue an empty package)
@@ -68,6 +68,9 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if not due or last[0] != due[-1]: _hold("LATEST_EXPECTED_CLOSE_NOT_AVAILABLE_PACKAGE_HELD", n)
         if max_lag is not None and cutoff - last[0] > max_lag.get(n, 10**18): _hold("STREAM_STALE_PACKAGE_HELD", n)
         snaps[n] = {"interval": n, "close_utc": last[0], "available_utc": last[2], "close": last[1], "raw_ref": s.raw_ref, "snapshot_id": _h(n, last[0], last[1], s.raw_ref)}      # id/time depend ONLY on the latest close: preserved when no new close is due
+    if due_schedule is not None and coverage_window is None: _hold("DUE_SCHEDULE_WITHOUT_A_COVERAGE_WINDOW_HELD")
+    if due_schedule is not None and (type(due_schedule) is not dict or set(due_schedule) - set(INTERVALS) or any(not callable(v) for v in due_schedule.values())): _hold("DUE_SCHEDULE_MALFORMED_HELD")
+    cov = {}; basis = {}
     if coverage_window is not None:      # R113 (2): the REQUIRED coverage window is validated per stream INDEPENDENTLY of any feature length (a missing fifth bar of twelve is never hidden behind a lookback-one LAST)
         if type(coverage_window) is not dict or set(coverage_window) - set(INTERVALS) or any(type(v) is not int or isinstance(v, bool) or not 1 <= v <= 10**4 for v in coverage_window.values()): _hold("COVERAGE_WINDOW_MALFORMED_HELD")
         for n, w in coverage_window.items():
@@ -76,6 +79,15 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
             cal = full[-w:]; have = {b[0] for b in _eligible(n, s, cutoff)}
             if len(cal) < w: _hold("COVERAGE_WINDOW_CALENDAR_TOO_SHORT_HELD", n)
             if any(c not in have for c in cal): _hold("COVERAGE_WINDOW_INCOMPLETE_HELD", n)
+            basis[n] = "STREAM_SUPPLIED_CALENDAR"
+            if due_schedule is not None and n in due_schedule:      # R115 (item 5): the expected closes are read from an INDEPENDENT due schedule (a source that is not the stream), so deleting or shifting a bar AND its matching calendar entry in the stream cannot make a shorter or moved history look complete
+                try: want = tuple(due_schedule[n](cutoff))
+                except Exception: _hold("DUE_SCHEDULE_RAISED_HELD", n)
+                if any(type(c) is not int or isinstance(c, bool) for c in want) or any(b <= a for a, b in zip(want, want[1:])) or any(c > cutoff for c in want): _hold("DUE_SCHEDULE_MALFORMED_HELD", n)
+                if len(want) < w: _hold("COVERAGE_WINDOW_DUE_SCHEDULE_TOO_SHORT_HELD", n)
+                if tuple(full[-w:]) != want[-w:]: _hold("COVERAGE_WINDOW_DUE_SCHEDULE_DIFFERS_HELD", n)
+                basis[n] = "INDEPENDENT_DUE_SCHEDULE"
+            cov[n] = _h("COV", n, w, tuple(full[-w:]), tuple(b for b in s.bars if b[0] in set(full[-w:])), s.raw_ref)      # R115: the window CONTENT (closes and bars) is part of the package identity
     scope = {n: (coverage_window or {}).get(n, "FEATURE_LENGTH_ONLY") for n in INTERVALS}      # marks the NARROWER supported scope explicitly when no window was required
     if definitions is not None:      # R113 (2): a feature id is bound to ONE approved definition (version, interval, lookback, formula); any other binding is an unapproved rebinding
         if type(definitions) is not dict: _hold("DEFINITIONS_MALFORMED_HELD")
@@ -118,7 +130,8 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if side not in ("FW", "ML") or dem.get(side) is None or any(i not in dem[side] for i in need): _hold("REQUIRED_NOT_IN_THE_DECLARED_DEMAND_HELD", side)
         if any(r["status"] != "ISSUED" for r in out if r["variable_definition_id"] in need): _hold("REQUIRED_VARIABLE_NOT_ISSUED_PACKAGE_HELD", side)
     pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "coverage_scope": scope, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": None, "eligible_for_request": eligible, "excluded": excl, "qualified": False}
-    pkg["digest"] = _h(pkg["version"], {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out]); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
+    if cov: pkg["coverage_digests"] = dict(cov); pkg["coverage_basis"] = dict(basis)      # R115: only a package built under a coverage window carries (and is identified by) the window content
+    pkg["digest"] = _h(pkg["version"], {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out] + ([("COVERAGE", tuple(sorted(cov.items())))] if cov else [])); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
     return pkg
 def _coverage_complete(s, cutoff):
     """independent coverage: every expected close up to the cutoff has a bar in the RAW stream at all (available or not yet): the raw source is complete although some closes are not yet eligible"""
