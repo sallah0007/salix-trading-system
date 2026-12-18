@@ -240,9 +240,10 @@ class MlFeed(F.Feed):
         co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
         n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=A.FB); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
-        n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.ATTEMPT_TIME(), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(F._mk(images["authority"]), A.B79.art(), A.B79.cart())
+        n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.attempt_time(True, required=F._plan_profile(images) == "SIM_STRICT_CONNECTED_V6"), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(F._mk(images["authority"]), A.B79.art(), A.B79.cart())
         n.rights = n.auth.rights_port; n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}
+        n.acc.check_time_continuity(hs)      # R116 (item 10): the reopened chain's accepted high-water is an independent floor, held BEFORE any effect
         n.wire("B"); n.o["B"][1].gateway.final_store.recover()
         f.ledger_store, f.audit_store, f.derived_store, f.receipt_store = (F._mk(images[x]) for x in ("ledger", "audit", "derived", "mlreceipt")); f.authority_store = n.auth._st
         keys = sorted(k for k in f.ledger_store._d if k.startswith(PFX))
@@ -257,7 +258,7 @@ class MlFeed(F.Feed):
     # ---- resume ----
     def resume(self, current_authority, ancestry=None):
         """RECOVERY (separate from the pure read): completes ONLY what is not durable, by exact durable identity, after FRESH authority evidence AND the same ancestry the plan recorded. Missing/conflicting evidence makes no new effect."""
-        self._require_recovery(); self._check_source_contract(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority; ancestry = _freeze(ancestry)      # R104: a connected world resumes only on a current strict basis
+        self._require_recovery(); self._check_source_contract(); self._require_time_source(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority; ancestry = _freeze(ancestry)      # R104: a connected world resumes only on a current strict basis
         plan = self.plan(); calls = {"use": 0, "record": 0, "receive": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0); r = self.r
         if plan is None: raise Refusal(self.op, code="SIM_MLFEED_NO_PLAN_TO_RESUME_HELD")
         if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored", None) is not None: self._gate_port.__self__.preflight_stored()      # R114 (item 9): settlement prerequisites before ANY effect

@@ -52,8 +52,8 @@ from stage_a.candidate_s3a import sim_attempt_time as ATM
 from stage_a.schema import objects as O
 class Env:
     """one SIM environment (registry, policy-authority port, durable parent store) that outlives the feed: a cold reopen builds a NEW feed and a NEW SettledParent over the SAME durable store"""
-    def __init__(self, k, time_backend=None, **reg):
-        self.k = k; self.r = registry(**reg); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.time_backend = time_backend or ATM.MemBackend(); self.mints = []      # R115: the durable attempt-time counter outlives every feed built over this environment
+    def __init__(self, k, time_backend=None, time_witness=None, **reg):
+        self.k = k; self.r = registry(**reg); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.time_backend = time_backend or ATM.MemBackend(); self.time_witness = time_witness if time_witness is not None else InMemoryObjectStore(); self.mints = []      # R115: the durable attempt-time counter outlives every feed built over this environment
     def _install(self):
         old = C.SimulatedGateway.set_settlement_authority; a = self.a
         def install(g, st):
@@ -69,8 +69,8 @@ class Env:
         w = self.box['f'].w; co = w.o['B'][1]; e = b.entry
         t, tref, _r, _n = IC.facts(w.a.rig.journals, w.rows, SA.T, w.chain['B'][step][1].row_hash)      # independent raw-record oracle (NOT RowPublication._derive)
         e2 = replace(e, available_asof=t, canonical_transition_ref=tref); return replace(b, entry=e2, delivered_feature_hash=O.delivered_hash(co.gateway.t, e2))
-    def _time_source(self):
-        env = self; ts = ATM.DurableAttemptTime(self.time_backend, start=20, fence=60); om = ts.mint
+    def _time_source(self, recover=False):
+        env = self; ts = ATM.DurableAttemptTime(self.time_backend, start=20, fence=60, witness=self.time_witness, recover=recover); om = ts.mint      # R116: a typed, bound state + an independent witness; create only when both are empty, recover needs both
         def mint(): v = om(); env.mints.append(v); return v      # every durable mint of every time-source instance built in this environment, in order
         ts.mint = mint; return ts
     @contextlib.contextmanager

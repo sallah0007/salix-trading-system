@@ -111,6 +111,13 @@ def _mk(img):
     return R.restore_store(dict(img))
 def _entry_bits(b): return (b.entry if hasattr(b, "entry") else b.bindings[0].entry)
 
+def _plan_profile(images):
+    """R116 (item 10): the profile recorded in the (single) stored plan, read BEFORE any effect; None when there is no readable single plan"""
+    pk = sorted(k for k in images["ledger"] if k.startswith(("sim-feed/plan/", "sim-mlfeed/plan/")))
+    if len(pk) != 1: return None
+    try: c = json.loads(images["ledger"][pk[0]]).get("config")
+    except (ValueError, AttributeError, TypeError): return None
+    return c.get("profile") if type(c) is dict else None
 def _fixtures(learned=None):
     """EXTERNAL fixtures only (pure functions of the synthetic package definition and constants; no durable state): feature key, health binding, entry"""
     oid = OA.order_id_for("cand-2"); pkg = A.package(A.momentum_manifest(feature_id="base7", window=5), order_id=oid, request_id="REQ-2", attempt_id="ATT-2", package_id="PKG-REQ-2")
@@ -206,7 +213,11 @@ class Feed:
     def _approvals(self, d):
         fid, fver, sv = REC.SimRecorder.route_identity(self.r, d)
         return fid, (RP.ap("CALCULATE", self.cfg["approval_t"], self.cfg["approval_ids"][0], fid, source_view=sv, formula_version=fver), RP.ap("PERSIST_DERIVED", self.cfg["approval_t"], self.cfg["approval_ids"][1], fid, source_view=sv, formula_version=fver))
+    def _require_time_source(self):
+        """R116 (item 10): a strict V6 world accepts rows only through an EXPLICIT durable, process-safe SIM attempt-time source; the in-memory legacy counter is isolated to the old profiles and is held here before any effect"""
+        if getattr(self, "_profile", None) == "SIM_STRICT_CONNECTED_V6" and getattr(type(getattr(self.w.acc, "_time", None)), "SIM_DURABLE", False) is not True: raise Refusal("attempt-time source", code="ATTEMPT_TIME_SOURCE_NOT_PROVIDED_HELD")
     def _declare_request(self):
+        self._require_time_source()
         d = getattr(getattr(self._gate_port, "__self__", None), "declare", None)      # R115 (item 2): V6 only; the settlement port records the full declared request of every leg before the first effect
         if d is not None: d()
     def run(self, stages=None):
@@ -556,9 +567,10 @@ class Feed:
         co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
         n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=(LN.WIRE if learned is not None else A.FB)); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
-        n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.ATTEMPT_TIME(), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(_mk(images["authority"]), A.B79.art(), A.B79.cart())      # R87: rebuilt ONLY from the authority ROLE of the image (never re-minted as allowed)
+        n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.attempt_time(True, required=_plan_profile(images) == "SIM_STRICT_CONNECTED_V6"), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(_mk(images["authority"]), A.B79.art(), A.B79.cart())      # R87: rebuilt ONLY from the authority ROLE of the image (never re-minted as allowed)
         n.rights = n.auth.rights_port; n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}      # the committed rows are READ from the rows role by their durable keys
+        n.acc.check_time_continuity(hs)      # R116 (item 10): the reopened chain's accepted high-water is an independent floor for the time source, held BEFORE any effect
         n.wire("B"); n.o["B"][1].gateway.final_store.recover()
         f.ledger_store, f.audit_store, f.derived_store, f.issuer_store, f.authority_store = (_mk(images[x]) for x in ("ledger", "audit", "derived", "issuer", "authority")); f.authority_store = n.auth._st
         if issuer_store is not None: f.issuer_store = issuer_store      # R105 item 5: the SHARED durable issuer role (the reopened plan is rebuilt from the images; the role itself is the shared store)
@@ -584,7 +596,7 @@ class Feed:
         if self.images()["outcomes"] != b: raise Refusal(self.op, code="SIM_FEED_FINAL_ADOPTION_CHANGED_THE_STORE_HELD")
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""
-        self._require_recovery(); self._check_source_contract(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
+        self._require_recovery(); self._check_source_contract(); self._require_time_source(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority
         w, r = self.w, self.r; plan = self.plan(); calls = {"use": 0, "record": 0, "issue": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0)
         if plan is None: raise Refusal(self.op, code="SIM_FEED_NO_PLAN_TO_RESUME_HELD")
         if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored", None) is not None: self._gate_port.__self__.preflight_stored()      # R114 (item 9): every settlement prerequisite is checked BEFORE the first sibling effect (use / row / issue / receipt)

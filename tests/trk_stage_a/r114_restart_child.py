@@ -1,6 +1,7 @@
 """R114 item 9: child side of the REAL OS-process restart repro (SIM; CODER_AUTHORED_EXECUTION). `python -B -m tests.trk_stage_a.r114_restart_child cut|resume <k> <label|-> <dir> [clear]`.
 cut: builds the V6 feed, stops at the label, fsyncs the durable image / witness / parent store to <dir>, then os._exit(0) (no cleanup, no atexit).
 resume: a FRESH interpreter reloads those bytes, optionally clears ONLY the parent store, reopens and resumes, and prints one JSON line of observations (hold code, status, image/store/ledger fingerprints before and after)."""
+from stage_a.candidate_s3a import sim_attempt_time as ATM
 import copy, hashlib, json, os, pickle, sys
 from tests.trk_stage_a import test_r112_recovery as R
 from tests.trk_stage_a.test_r107_source import code
@@ -12,7 +13,7 @@ def _fp(o): return hashlib.sha256(pickle.dumps(o, protocol=4)).hexdigest()[:16]
 def main(argv):
     phase, k, label, d = argv[:4]; label = None if label == "-" else label; clear = "clear" in argv[4:]
     with R.legacy_off():
-        env = R.Env(k)
+        env = R.Env(k, time_backend=ATM.FileBackend(os.path.join(d, "time.json")), time_witness=ATM.FileWitness(os.path.join(d, "witness")))      # R116: the durable source (state file + witness directory) outlives the process; a strict recovery needs both
         with env.active():
             if phase == "cut":
                 f, sp, box = R.cut(k, env, label)

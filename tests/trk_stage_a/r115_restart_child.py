@@ -23,10 +23,14 @@ def main(argv):
         with env.active():
             if phase == "cut":
                 f, sp, box = R.cut(k, env, label)
-                _fsync_write(os.path.join(d, "box.pkl"), {"img": box["img"], "w": box["w"]}); _fsync_write(os.path.join(d, "store.pkl"), dict(env.store._d))
-                sys.stdout.write(json.dumps({"records": records(f.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)}) + "\n"); sys.stdout.flush(); os._exit(0)
+                _fsync_write(os.path.join(d, "box.pkl"), {"img": box["img"], "w": box["w"]}); _fsync_write(os.path.join(d, "store.pkl"), dict(env.store._d)); _fsync_write(os.path.join(d, "wit.pkl"), dict(env.time_witness._d))
+                sys.stdout.write(json.dumps({"records": records(f.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"]}) + "\n"); sys.stdout.flush(); os._exit(0)
             box = pickle.load(open(os.path.join(d, "box.pkl"), "rb")); env.store._d.clear(); env.store._d.update(pickle.load(open(os.path.join(d, "store.pkl"), "rb")))
-            g = R.reopen(k, env, box, env.sp()); c = code(R.resume, g, k)
-            sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)}) + "\n")
+            env.time_witness._d.clear(); env.time_witness._d.update(pickle.load(open(os.path.join(d, "wit.pkl"), "rb"))); st0, wt0 = dict(env.store._d), dict(env.time_witness._d)
+            try: g = R.reopen(k, env, box, env.sp())
+            except Refusal as e:      # R116: a source that cannot be proven is held at the reopen, before any effect (the typed code is reported, never swallowed)
+                sys.stdout.write(json.dumps({"code": e.code, "status": None, "records": None, "mints": env.mints, "durable_last": None, "reopen_held": True, "store_same": dict(env.store._d) == st0, "witness_same": dict(env.time_witness._d) == wt0}) + "\n"); return
+            c = code(R.resume, g, k)
+            sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"], "reopen_held": False, "store_same": dict(env.store._d) == st0, "witness_same": dict(env.time_witness._d) == wt0}) + "\n")
 
 if __name__ == "__main__": main(sys.argv[1:])

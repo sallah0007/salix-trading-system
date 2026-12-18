@@ -57,6 +57,19 @@ class RowAcceptor:
             b = json.loads(r.body_json); out[b["row_content_hash"]] = r
         return out
 
+    @staticmethod
+    def _journal_high_water(acc):
+        ts = [AT.accepted_time_of(r) for r in acc.values()]; ts = [t for t in ts if t is not None]
+        return max(ts) if ts else None
+    def check_time_continuity(self, row_hashes):
+        """R116 (item 10): at a reopen, the accepted high-water of the reopened chain is handed to the time source as an independent floor BEFORE any acceptance (a source that is behind the chain is held)"""
+        hw = None
+        for h in row_hashes:
+            j = self._j.journal(row_namespace(self._rows.load(h))); top = self._journal_high_water(self._accepted_rows(j.read_from(1)))
+            if top is not None and (hw is None or top > hw): hw = top
+        f = getattr(self._time, "assert_floor", None)
+        if f is not None: f(hw)
+        return hw
     def _bind_stored_row(self, row_hash, res, row):
         """R74: the verification result must describe the ACTUAL stored row, not merely carry its hash. The loaded row's content hash is recomputed here by the independent encoder, and the result subject's state tuple digest, predecessor hash, projection bits and step index must equal what the loaded row holds (exact types). A result produced for another row object (a different state under a hash a misconfigured recompute port echoed) is refused before any time mint or append."""
         try: ih = X.row_hash(independent_dict(self._t, row), self._t.enums).hex()
@@ -112,6 +125,8 @@ class RowAcceptor:
             cp = self._cp.derive(row_hash)
             if type(cp) is not bytes or len(cp) != 16: raise Refusal("commit-point id", code="COMMIT_POINT_ID_INVALID")
             t = AT.mint_fresh(self._time, seen)
+            hw = self._journal_high_water(acc)      # R116 (item 10): an independent proof from the AUTHORITATIVE chain: a minted time must lie strictly after every time already accepted in this row's journal
+            if hw is not None and t <= hw: raise Refusal("%r <= %r" % (t, hw), code="ATTEMPT_TIME_NOT_AFTER_THE_CHAIN_HIGH_WATER_HELD")
             c = O.CanonicalTransition(bytes.fromhex(row_hash), verification_evidence_ref, j.epoch, cp, t, t, gate_dependency_transition_ref, currentness_state, status_event)
             th = O.transition_hash(self._t, c)
             if X.transition_hash(transition_independent_dict(self._t, c), self._t.enums) != th: raise IntegrityFailure("independent transition hash disagrees with producer")

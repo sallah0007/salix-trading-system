@@ -12,7 +12,8 @@ def recs(js, rows, rh):
     row = rows.load(rh); j = js.journal(RA.row_namespace(row)); h = j.head()
     return [r for r in j.read_from(1) if r.seq <= h.seq and r.kind == RA.KIND and json.loads(r.body_json)["row_content_hash"] == rh]
 def counting(b, fence=1000):
-    ts = ATM.DurableAttemptTime(b, start=100, fence=fence); log = []; om = ts.mint
+    from stage_a.storage.object_store import InMemoryObjectStore
+    ts = ATM.DurableAttemptTime(b, start=100, fence=fence, witness=InMemoryObjectStore()); log = []; om = ts.mint
     def mint(): v = om(); log.append(v); return v
     ts.mint = mint; return ts, log
 
@@ -23,17 +24,17 @@ class Race(unittest.TestCase):
         self.assertEqual(len(ok), 1, res); w = ok[0]; self.assertTrue(all(r["code"] == "STALE_FENCE" for r in bad), res)      # the stale writers are refused by the fence, not swallowed
         every = sorted(x for r in res for x in r["minted"]); self.assertEqual(every, [101, 102, 103], "every attempt minted exactly ONE fresh, distinct time from the shared durable source")
         self.assertEqual(w["minted"], [w["time"]], "the recorded time is the WINNER's own mint, never a loser's")
-        a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000)); rs = recs(js, rows, hs[0])
+        a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000, witness=ATM.FileWitness(d + "/witness"), recover=True)); rs = recs(js, rows, hs[0])
         self.assertEqual(len(rs), 1, "zero duplicate acceptance records"); b = json.loads(rs[0].body_json); self.assertEqual((rs[0].record_hash, b["canonical_accepted_at"], b["available_asof"], b["sifp_fencing_epoch"]), (w["record_hash"], w["time"], w["time"], w["epoch"]))
     def test_2_an_exact_replay_by_a_fresh_process_returns_the_same_record_with_no_new_mint_and_no_new_record(self):
         d = tempfile.mkdtemp(); hs = P.build(d); res, _c = P.run(d, hs[0], ["w1", "w2"], race=True); w = [r for r in res if r["ok"]][0]
         res2, codes = P.run(d, hs[0], ["w9"]); r = res2[0]
         self.assertEqual(codes, [0]); self.assertTrue(r["ok"], r); self.assertEqual((r["record_hash"], r["time"], r["minted"]), (w["record_hash"], w["time"], []), "replay: the SAME record, the SAME time, ZERO mints")
-        a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000)); self.assertEqual(len(recs(js, rows, hs[0])), 1)
+        a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000, witness=ATM.FileWitness(d + "/witness"), recover=True)); self.assertEqual(len(recs(js, rows, hs[0])), 1)
     def test_3_a_time_not_before_the_fence_is_refused_in_every_process_and_nothing_is_written(self):
         d = tempfile.mkdtemp(); hs = P.build(d); res, _c = P.run(d, hs[0], ["w1", "w2"], fence=101)
         self.assertTrue(all((not r["ok"]) and r["code"] in ("ATTEMPT_TIME_NOT_BEFORE_FENCE_HELD",) for r in res), res)
-        a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=1000)); self.assertEqual(recs(js, rows, hs[0]), [])
+        a, js, rows = P._acceptor(d, "reader", ATM.DurableAttemptTime(ATM.FileBackend(d + "/time.json"), start=100, fence=101, witness=ATM.FileWitness(d + "/witness"), recover=True)); self.assertEqual(recs(js, rows, hs[0]), [])
     def test_4_a_stale_writer_is_refused_before_any_mint_or_write(self):
         s, js, rows, out, _a = W.rig(); rh = out[0][1].row_hash; ts, log = counting(ATM.MemBackend())
         a1 = RA.RowAcceptor(js, rows, W.T, ts, W.CP()); a1._j.journal(RA.row_namespace(rows.load(rh)))      # writer 1 holds epoch 1

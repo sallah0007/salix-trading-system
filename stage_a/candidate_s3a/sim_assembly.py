@@ -108,12 +108,22 @@ def decoder(b, f):
     x, y, _tag = parse_payload(b); return {"x": x, "y": y}
 def rights_allowed(key, f, avail, asof): return V.RightsEvidence("ALLOWED", 0, "rights-syn-1")
 
-ATTEMPT_TIME = lambda: Time(20)      # R115 (item 10): the attempt-time source factory; the legacy SIM default is an in-memory counter, a durable process-safe source (`sim_attempt_time`) is installed by the tests that need restart / takeover semantics
+def _no_attempt_time_source(recover=False): raise Refusal("attempt-time source", code="ATTEMPT_TIME_SOURCE_NOT_PROVIDED_HELD")
+ATTEMPT_TIME = _no_attempt_time_source      # R116 (item 10): the SHIPPED default is NO source. An explicit, durable, process-safe SIM source (`sim_attempt_time.DurableAttemptTime`, built with `recover=`) is installed by the caller; a recovery / strict (V6) path with none is held before any effect
+LEGACY_ATTEMPT_TIME = lambda: Time(20)      # the isolated OLD-profile default: an in-memory counter for a FRESH in-process world of a profile below V6; never used on a reopen / resume of a strict V6 world
+def attempt_time(recover=False, required=False):
+    f = ATTEMPT_TIME
+    if f is _no_attempt_time_source:
+        if required: _no_attempt_time_source(recover)
+        return LEGACY_ATTEMPT_TIME()
+    p = f(recover)
+    if required and getattr(type(p), "SIM_DURABLE", False) is not True: _no_attempt_time_source(recover)      # a strict V6 recovery accepts only the durable, witnessed SIM source (never an in-memory counter)
+    return p
 class Chain:
     """`setUp` builds the world WITHOUT pre-built rows (R86: the former test-world class, no TestCase base, no test import)"""
     def setUp(self):
         a = self.a = Assembly(); self.c, o = a.build(learned=getattr(self, "learned_spec", None)); self.o = o; rig = a.rig
-        self.rows = RS.PendingRowStore(rig.store, T); self.acc = RA.RowAcceptor(rig.journals, self.rows, T, ATTEMPT_TIME(), CP()); self.chain = {}; self.obs = TrackerCore(self.c._j, simulation=True, timeframes=REG())
+        self.rows = RS.PendingRowStore(rig.store, T); self.acc = RA.RowAcceptor(rig.journals, self.rows, T, attempt_time(False), CP()); self.chain = {}; self.obs = TrackerCore(self.c._j, simulation=True, timeframes=REG())
         self.auth = SC.SimJointAuthority(); self.auth.put_program(B79.art()); self.auth.put_ceiling(B79.cart()); self.rights = rights_allowed; self.wm = {"H4": 9, "H1": 20}; self.deriv = {}; self.chains = {}
         self.step_log = []
     # ---- admitted world ----

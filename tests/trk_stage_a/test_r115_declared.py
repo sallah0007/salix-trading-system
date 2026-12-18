@@ -23,7 +23,7 @@ class Declared(unittest.TestCase):
                 with R.legacy_off():
                     A = R.Env(k)
                     with A.active(): f, sp, box = R.cut(k, A, lab)
-                    B = R.Env(k, **ch); B.store._d.update(copy.deepcopy(A.store._d)); B.time_backend = A.time_backend
+                    B = R.Env(k, **ch); B.store._d.update(copy.deepcopy(A.store._d)); B.time_backend = A.time_backend; B.time_witness = A.time_witness
                     with B.active():
                         g = R.reopen(k, B, box, B.sp()); s0 = snap(g, B); self.assertEqual(code(R.resume, g, k), HELD, (k, lab, ch))
                         s1 = snap(g, B); self.assertEqual(s0[0], s1[0], (k, lab, ch, "no image change")); self.assertEqual(s0[1], s1[1], (k, lab, ch, "no store write: no parentFW / parentML issued, nothing else")); self.assertEqual(s0[2], s1[2], (k, lab, ch, "ledger unchanged"))

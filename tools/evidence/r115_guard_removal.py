@@ -65,5 +65,26 @@ CASES = [
  ("R115 verifier: cross-version control judged", INTERP, 'if len(by) >= 2 and len({ds[0] for ds in by.values()}) != len(by): bad.append(', 'if False: bad.append(', T5("verifier"), 1),
  ("R115 rows: broken pointer detected", ROWS, 'if miss_c or miss_t: disp = "BROKEN_POINTER"', 'if False: disp = "BROKEN_POINTER"', T5("rows") + "::Pure", 1),
 ]
+
+T6 = "tests/trk_stage_a/test_r116_time_source.py"; T8 = "tests/trk_stage_a/test_r116_removals.py"; ATT = "stage_a/candidate_s3a/sim_attempt_time.py"; SAS = "stage_a/candidate_s3a/sim_assembly.py"; RAC2 = "stage_a/tracker/row_acceptance.py"; SPR = "stage_a/candidate_s3a/sim_settled_parent.py"
+CASES += [
+ ("R116 time: witness required", ATT, 'if witness is None or not all(callable(getattr(witness, m, None)) for m in ("put_if_absent", "get", "list_prefix")): raise', 'if False: raise', T5("attempt_time"), 1),
+ ("R116 time: recovery needs the state and the witness", ATT, 'if have is None or cur is None: raise Refusal("the state or the witness is missing"', 'if False: raise Refusal("the state or the witness is missing"', T6, 1),
+ ("R116 time: creation refuses when the witness remembers", ATT, 'if not self._w.put_if_absent(self.CREATED, self._bj): raise Refusal("the witness exists but the state is gone", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")', 'self._w.put_if_absent(self.CREATED, self._bj)', T6, 1),
+ ("R116 time: binding compared with the witness", ATT, 'if have != self._bj: raise', 'if False: raise', T6, 1),
+ ("R116 time: typed state validation", ATT, 'or not all(_int(st[k]) for k in ("start", "fence", "last"))', 'or False', T6, 1),
+ ("R116 time: state behind the witness high-water", ATT, 'if hw is not None and last < hw: raise', 'if False: raise', T6, 1),
+ ("R116 time: independent chain floor", ATT, 'if fl is not None and (not _int(fl) or last < fl): raise', 'if False: raise', T6, 1),
+ ("R116 time: the shipped default is no source", SAS, 'ATTEMPT_TIME = _no_attempt_time_source ', 'ATTEMPT_TIME = (lambda recover=False: Time(20)) ', T6, 1),
+ ("R116 time: strict reopen needs the durable source", SAS, 'if required and getattr(type(p), "SIM_DURABLE", False) is not True: _no_attempt_time_source(recover)', 'if False: _no_attempt_time_source(recover)', T6, 1),
+ ("R116 time: strict run needs the durable source", "stage_a/candidate_s3a/sim_feed.py", 'getattr(type(getattr(self.w.acc, "_time", None)), "SIM_DURABLE", False) is not True: raise', 'False: raise', T6, 1),
+ ("R116 time: journal high-water at accept", RAC2, 'if hw is not None and t <= hw: raise', 'if False: raise', T6, 1),
+ ("R116 time: reopened chain floor FW", "stage_a/candidate_s3a/sim_feed.py", '        n.acc.check_time_continuity(hs)', '        pass', T6, 1),
+ ("R116 time: reopened chain floor ML", "stage_a/candidate_s3a/sim_ml_feed.py", '        n.acc.check_time_continuity(hs)', '        pass', T6, 1),
+ ("R116 removal: find_attempt resolves a lost ack", RAC2, 'r = AT.find_attempt(j, basis, KIND, canonical_json(body))', 'r = None', T8, 1),
+ ("R116 removal: first epoch guard", RAC2, 'if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance")', 'pass', T8, 1),
+ ("R116 removal: pre-append epoch guard", RAC2, 'if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance commit")', 'pass', T8, 1),
+ ("R116 removal: compare on write of the declaration", SPR, 'if got is None or got[0] != data: raise Refusal("declared"', 'if False: raise Refusal("declared"', T8, 1),
+]
 H.CASES = CASES
 if __name__ == "__main__": H.main(sys.argv[1] if len(sys.argv) > 1 else None)
