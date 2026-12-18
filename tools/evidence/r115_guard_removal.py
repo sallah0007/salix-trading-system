@@ -86,5 +86,28 @@ CASES += [
  ("R116 removal: pre-append epoch guard", RAC2, 'if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance commit")', 'pass', T8, 1),
  ("R116 removal: compare on write of the declaration", SPR, 'if got is None or got[0] != data: raise Refusal("declared"', 'if False: raise Refusal("declared"', T8, 1),
 ]
+T9 = "tests/trk_stage_a/test_r116_population.py"; T10 = "tests/trk_stage_a/test_r116_ledger.py"; T11 = "tests/trk_stage_a/test_r116_route_typed.py"; T12 = "tests/trk_stage_a/test_r116_purpose.py"; T13 = "tests/trk_stage_a/test_r116_profiles.py"; RI = "stage_a/gateway/response_issue.py"; SRN = "stage_a/candidate_s3a/sim_route.py"; STR = "stage_a/tracker/strict_return.py"
+CASES += [
+ ("R116 item 9: outcome-bind population exact", RI, 'if not ok or sorted(x[0] for x in ob) != sorted(repr(k) for k in subs): raise', 'if False: raise', T9, 1),
+ ("R116 item 9: stored membership map exact", SP, 'if recmap != {tuple(k): sub for k, sub in zip(sd["keys"], sd["subs"])} or len(rec.get("sub_ids", ())) != len(sd["subs"]): raise', 'if False: raise', T9, 1),
+ ("R116 item 9: a deleted declaration after a recorded plan", SP, 'if dur is not None and got is None and plan_recorded: raise', 'if False: raise', T9, 1),
+ ("R116 item 9: pre-effect validation runs before the effects", RI, 'with self._guard(): return self._recover(request_id, effects=False, partial=True)', 'return None', T9, 1),
+ ("R116 item 12: typed binding compare (strict)", SD, 'if not _exact(binding, want) or r["dispatch_id"] is None:', 'if binding != want or r["dispatch_id"] is None:', T10, 1),
+ ("R116 item 12: replayed entry carries the delivery digest", SD, 'if _replaying and type(recorded_delivery) is not str: _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: replay entry shape", SD, '_hold("CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD", "evidence")', 'pass', T10, 1),
+ ("R116 item 12: digest present exactly when a delivery verifier proved it", SD, 'if strict and (e[6] is None) != (delivery_verify is None or e[2] == "dispatched"): _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: approval at the original use (construction)", SD, 'if delivery_verify is not None and not callable(delivery_verifier_authority): _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: verifier code fixed at construction", SD, 'if _fp(self._dv) != self._dvfp: _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: approval re-checked before each verification", SD, 'dbind = self._dbind(request_id, want); self._authorise_dv()', 'dbind = self._dbind(request_id, want)', T10, 1),
+ ("R116 item 12: export equals the live state", SD, 'if r is None or self._ev.get(k) != tuple(e[3]) or self._ev.get(("ref",) + k) != e[5]: _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: claimed vs verified counted separately", SD, 'c["INDEPENDENTLY_VERIFIED" if (request_id, k) in self._ver else', 'c["INDEPENDENTLY_VERIFIED" if True else', T10, 1),
+ ("R116 item 10: typed attribute expectation", SRN, 'elif not _typed_same(getattr(o, f, _MISSING), v): return f', 'elif getattr(o, f, _MISSING) != v: return f', T11, 1),
+ ("R116 item 10: typed bindings expectation", SRN, 'if not _typed_same(tuple([DF.encode(b) for b in bs]), tuple(v)): return "bindings"', 'if tuple(DF.encode(b) for b in bs) != tuple(v): return "bindings"', T11, 1),
+ ("R116 item 10: the duty callback sees copies", STR, 'ev = orig(copy.deepcopy(pkg), copy.deepcopy(adm))', 'ev = orig(pkg, adm)', T12, 1),
+ ("R116 item 13: due schedule mandatory on the six", SD, '_hold("PROFILE_DUE_SCHEDULE_REQUIRED_HELD", profile)', 'pass', T13, 1),
+ ("R116 item 13: coverage window mandatory on the six", SD, '_hold("PROFILE_COVERAGE_WINDOW_REQUIRED_HELD", profile)', 'pass', T13, 1),
+ ("R116 item 13: the default three accepts only its three", SD, 'ivs = INTERVALS if profile is None else PROFILES[profile]', 'ivs = INTERVALS', T13, 1),
+ ("R116 item 13: unknown profile held", SD, 'if profile is not None and profile not in PROFILES: _hold(', 'if False: _hold(', T13, 1),
+]
 H.CASES = CASES
 if __name__ == "__main__": H.main(sys.argv[1] if len(sys.argv) > 1 else None)
