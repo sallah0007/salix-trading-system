@@ -237,6 +237,11 @@ class SimStrictRoute:
         if not callable(ex): return "EXPECTATION_PORT_NOT_CALLABLE"
         want = ex(k, d, step)
         if type(want) is not dict or not want: return "EXPECTATION_MISSING"
+        if self.ports.get("require_expected_delivery") is True:      # R114 (11): the STRICT edge needs a COMPLETE typed expectation; a partial one (only request_id / row_id keys) used to consume COMPLETE_VERIFIED while every other field was unchecked
+            need = {"bindings_encoded"} if k == "FW" else {"bindings_encoded", "row_id", "generation_binding_ref", "row_eligibility_reason", "row_exclusion_reason", "absence_applied"}
+            if set(want) - need: return "EXPECTATION_UNKNOWN_KEY:" + ",".join(sorted(map(str, set(want) - need)))
+            if need - set(want): return "EXPECTATION_INCOMPLETE:" + ",".join(sorted(need - set(want)))
+            if type(want["bindings_encoded"]) is not tuple or not want["bindings_encoded"]: return "EXPECTATION_BINDINGS_MALFORMED"
         for f, v in want.items():
             if f == "bindings_encoded":
                 if tuple(DF.encode(b) for b in bs) != tuple(v): return "bindings"
