@@ -1,5 +1,5 @@
 """R114 item 14 (#cause74 #receiptScope74; package level; SIM synthetic; CODER_AUTHORED_EXECUTION; `qualified` False): the verifier fingerprint is deterministic across fresh interpreters, covers captured closure values, and is NEVER an authority; an independent approval (policy) is required when supplied. OPEN (owner/source): which independent policy record is authoritative (Manager-owned); until then replay without a policy is labelled by what it proves (code identity only)."""
-import os, subprocess, sys, unittest
+import os, shutil, subprocess, sys, unittest
 from stage_a.candidate_s3a import sim_daily_package as D
 from .test_r110_ledger_schedule import full, pk
 from .test_r107_daily_package import code
@@ -22,7 +22,7 @@ class Fingerprint(unittest.TestCase):
     def test_3_the_identity_is_the_same_in_fresh_interpreters_on_every_available_python(self):
         src = "import sys;sys.path.insert(0,%r);from tests.trk_stage_a.test_r114_verifier import mkn;from stage_a.candidate_s3a import sim_daily_package as D;print(D._fp(mkn('RC-')))" % ROOT
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ}; env["PYTHONPATH"] = ROOT; per = {}
-        for py in ("python3.12", "python3.13", sys.executable):
+        for py in [x for x in ("python3.12", "python3.13") if shutil.which(x)] + [sys.executable]:      # an interpreter that is not installed (a hosted runner has only one) is simply not part of the comparison; the current interpreter always is
             runs = [subprocess.run([py, "-B", "-c", src], cwd=ROOT, env=env, capture_output=True, text=True, timeout=120) for _ in (1, 2)]
             if all(r.returncode == 0 for r in runs): per[py] = {r.stdout.strip() for r in runs}
         self.assertTrue(per, "at least one interpreter ran")
