@@ -79,7 +79,8 @@ class Owned(unittest.TestCase):
                 if l == 'legML_done': stg.before = sp.validity(); store._d.clear()
             return st
         with legacy_off(): f, sp, store, c = trial('ml', stages=stg, strict=False)
-        self.assertEqual(stg.before, {'ML': {'settled_in_history': True, 'current': True}}); self.assertEqual(sp.validity(), {'ML': {'settled_in_history': True, 'current': False}}); self.assertIn('ML', sp.issued, "history is not erased")
+        self.assertEqual(stg.before, {'ML': {'settled_in_history': True, 'current': True, 'why_not_current': None}})      # R114: the key why_not_current was added (dated deliberate change)
+        after = sp.validity()['ML']; self.assertEqual((after['settled_in_history'], after['current']), (True, False)); self.assertIsNotNone(after['why_not_current']); self.assertIn('ML', sp.issued, "history is not erased")
     def test_9_a_stored_final_without_an_issued_parent_is_held_with_no_new_issue(self):      # the crash between the principal-final write and the parent issue
         from stage_a.candidate_s3a import sim_assembly as SA
         for k in ('fw', 'ml'):

@@ -323,6 +323,7 @@ class Feed:
     @staticmethod
     def closure_digest(closure):
         import hashlib, json
+        if closure is not None and (type(closure) is not dict or not closure or any(type(k) is not bytes or type(v) not in (tuple, list) or any(type(x) is not bytes for x in v) for k, v in closure.items())): raise Refusal("failed_closure", code="SIM_FEED_FAILED_CLOSURE_MALFORMED_HELD")      # R114: validated BEFORE the digest (a str member used to leak AttributeError at .hex())
         return None if closure is None else hashlib.sha256(json.dumps(sorted([k.hex(), [x.hex() for x in v]] for k, v in closure.items())).encode()).hexdigest()
     def _integrity(self):
         """R111 (16): a strict profile that bound a pre-effect port or a closure keeps them: a removed / substituted port or a changed closure is a hold at startup, run, every effect and use (never a fallback to the V3 default)"""

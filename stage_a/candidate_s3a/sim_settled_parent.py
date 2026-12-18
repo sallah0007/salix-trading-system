@@ -18,13 +18,22 @@ class SettledParent:
         c = sd["context"]
         if m.consumer != side or any(c.get(f) != getattr(m, f) for f in ("build", "run", "attempt", "policy")): raise Refusal(side, code="SIM_SETTLED_PARENT_CONTEXT_DIFFERS_FROM_THE_MANIFEST_HELD")
         return sd
+    def _fresh(self, side):
+        """the SAME full evidence verify_stored needs, without recording anything: declaration unchanged, registry-bound, parent recovered by a fresh issuer, governed-exact, stored principal final present, readback against the actual outcome; returns the recovered package hash"""
+        g = self._g(); sd = self._bound(g, side); j = self._iss(g); pkg = j.recover(sd["parent"])
+        from ..gateway.response_issue import GOVERNED_EXACT
+        if j.policy_status(sd["parent"]) != GOVERNED_EXACT: raise Refusal(side, code="SIM_SETTLED_PARENT_POLICY_NOT_GOVERNED_EXACT_HELD")
+        out = g.final_store.outcome_for(sd["principal"])
+        if out is None: raise Refusal(side, code="SIM_SETTLED_PARENT_NO_STORED_PRINCIPAL_FINAL_HELD")
+        j.readback(sd["subs"][2], side, pkg, dict(sd["context"]), g.outcome(sd["subs"][2], side) or out)
+        return pkg.package_hash
     def validity(self):
-        """history (what this process once settled) is kept apart from CURRENT validity (does the evidence still hold now)"""
+        """history (what this process once settled) is kept apart from CURRENT validity: `current` is True only when the SAME full evidence that verify_stored and the gate need still holds now (R114: it used to compare only the recovered hash)"""
         out = {}
         for side, h in self.issued.items():
-            try: cur = self._iss(self._g()).recover(self._own[side]["parent"]).package_hash == h
-            except Refusal: cur = False
-            out[side] = {"settled_in_history": True, "current": cur}
+            try: cur = self._fresh(side) == h; why = None if cur else "PACKAGE_HASH_DIFFERS"
+            except Refusal as e: cur = False; why = e.code
+            out[side] = {"settled_in_history": True, "current": cur, "why_not_current": why}
         return out
     def principals(self):
         """the declared per-operation expectation bound up front (profile V6): the principal window identity and BOTH child identities per side"""

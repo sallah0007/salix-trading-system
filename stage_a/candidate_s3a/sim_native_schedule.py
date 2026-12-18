@@ -45,17 +45,21 @@ class RecallRegister:
         who_ok = all(type(f[k]) is str and f[k].strip() != "" for k in ("requester", "authority"))
         if not who_ok and not legacy: _hold("RECALL_REQUESTER_OR_AUTHORITY_MISSING_HELD", rid)      # R113 (4): a blank requester or authority is never a decision; an OLD record stays visible as UNRESOLVED
         if any(type(i) is not str or not i.strip() for i in f["parent_ids"]) or len(set(f["parent_ids"])) != len(f["parent_ids"]): _hold("RECALL_PARENT_IDS_MALFORMED_HELD", rid)
+        prov_ok = len(f["parent_ids"]) > 0 and f["before_version"] != f["after_version"] and all(type(f[k]) is str and f[k].strip() != "" for k in ("before_version", "after_version"))
         if supersedes is not None:      # R112: a VALID supersession names an EXISTING earlier decision of the SAME side+variable and is decided no earlier than it; anything else is held, never trusted
             old = [e for e in self._ev if e["id"] == supersedes]
             if type(supersedes) is not str or not old or old[0]["side"] != f["side"] or old[0]["variable"] != f["variable"] or f["decided_at"] < old[0]["decided_at"]: _hold("RECALL_SUPERSESSION_INVALID_HELD", rid)
             if (old[0].get("instrument"), old[0].get("timeframe")) != (instrument, timeframe): _hold("RECALL_SUPERSESSION_INVALID_HELD", rid)      # R113: only inside the same exact scope
             if legacy or not who_ok or not reason_ok or supersedes not in f["parent_ids"]: _hold("RECALL_SUPERSESSION_UNAUTHORISED_HELD", rid)      # R113 (4): a supersession needs a named requester, authority and reason AND must list the superseded decision among its parent ids
-        self._ev.append(dict(f, id=rid, legacy=bool(legacy), supersedes=supersedes, instrument=instrument, timeframe=timeframe, parent_ids=tuple(f["parent_ids"]), reason_status="OK" if reason_ok else "UNRESOLVED", who_status="OK" if who_ok else "UNRESOLVED"))
+        if not prov_ok and not legacy: _hold("RECALL_TRANSITION_OR_PARENT_PROVENANCE_MISSING_HELD", rid)      # R114: a NEW stop needs a real before->after transition and independent parent ids; an OLD record without them stays visible as UNRESOLVED
+        self._ev.append(dict(f, id=rid, legacy=bool(legacy), supersedes=supersedes, instrument=instrument, timeframe=timeframe, parent_ids=tuple(f["parent_ids"]), reason_status="OK" if reason_ok else "UNRESOLVED", who_status="OK" if who_ok else "UNRESOLVED", provenance_status="OK" if prov_ok else "UNRESOLVED"))
     @classmethod
     def restore(cls, day_of, events):
         """R113 (4) restart: rebuild the register from its exported events through the SAME validation (never a raw load); the superseding order is kept"""
         r = cls(day_of)
+        need = set(cls.FIELDS) | {"id", "legacy"}; opt = {"supersedes", "instrument", "timeframe", "reason_status", "who_status", "provenance_status"}
         for e in events:
+            if type(e) is not dict or not need <= set(e) or not set(e) <= need | opt: _hold("RECALL_EXPORT_MALFORMED_HELD", e.get("id") if type(e) is dict else type(e).__name__)      # R114: a deleted / extra key in an exported event is a typed hold (never a KeyError); a PRESENT blank value stays a visible UNRESOLVED legacy record
             f = {k: e[k] for k in cls.FIELDS}; r.append(e["id"], legacy=e["legacy"], supersedes=e.get("supersedes"), instrument=e.get("instrument"), timeframe=e.get("timeframe"), **f)
         return r
     def events(self): return copy.deepcopy(self._ev)
@@ -65,17 +69,19 @@ class RecallRegister:
         return datetime.date(year, 1, 1) <= d <= datetime.date(year, 6, 30)      # Jan 1 .. Jun 30 INCLUSIVE; Jul 1 is the first excluded day
     def recall_for(self, side, variable, cutoff, *, known_at=None, instrument=None, timeframe=None):
         """R110: KNOWN-AT is separate from EFFECTIVE time. The latest DECISION (decided_at, then effective_at) for this side+variable that was already decided by `known_at` (default: the asked cutoff) and whose effective instant and first excluded cutoff are <= cutoff; an event decided after `known_at` is invisible (no future leak). The other side is never touched. Returns a deep COPY (history cannot be edited through it)."""
+        if (instrument is None) != (timeframe is None) or any(v is not None and (type(v) is not str or not v.strip()) for v in (instrument, timeframe)): _hold("RECALL_QUERY_SCOPE_INCOMPLETE_HELD", "%s/%s" % (instrument, timeframe))      # R114: a half scope (timeframe only or instrument only) is refused BEFORE any lookup, never widened or narrowed silently
         k = cutoff if known_at is None else known_at
         hit = [e for e in self._ev if e["side"] == side and e["variable"] == variable and e["decided_at"] <= k and e["effective_at"] <= cutoff and e["first_excluded_cutoff"] <= cutoff and (instrument is None or (e.get("instrument"), e.get("timeframe")) in ((instrument, timeframe), (None, None)))]      # R113: a scoped query sees its exact scope AND any unscoped legacy record (never silently skipped)
         gone = {e["supersedes"] for e in hit if e.get("supersedes") is not None}; hit = [e for e in hit if e["id"] not in gone]      # R112: a proven supersession removes the superseded decision
         if not hit: return None
         top = max((e["decided_at"], e["effective_at"]) for e in hit); tied = [e for e in hit if (e["decided_at"], e["effective_at"]) == top]
-        same = lambda e: (e["reason"], e["requester"], e["authority"], e["before_version"], e["after_version"], e["first_excluded_cutoff"], e["parent_ids"])
+        same = lambda e: (e["reason"], e["requester"], e["authority"], e["before_version"], e["after_version"], e["first_excluded_cutoff"], e["parent_ids"], e.get("instrument"), e.get("timeframe"), bool(e.get("legacy")))      # R114: the exact scope and legacy status are part of the decision (two otherwise identical events, one scoped and one unscoped legacy, are a CONFLICT whose answer never depends on insertion order)
         if any(same(e) != same(tied[0]) for e in tied): _hold("RECALL_DECISIONS_CONFLICT_HELD", "%s/%s:%s:%s" % (side, variable, instrument, timeframe) + "|" + ",".join(sorted(e["id"] for e in tied)))      # R112: two different decisions at the SAME decision and effective instants are an explicit CONFLICT, never an insertion-order pick
         return copy.deepcopy(tied[0])
     def account(self, side, variable, cutoff, due_cutoffs, evidence, *, instrument=None, timeframe=None):
         """evidence: {"dispatched"|"acknowledged"|"received"|"used": set of cutoffs, or None when the history is unknown}. -> {cutoff: state}"""
         out = {}
+        if (instrument is None) != (timeframe is None) or any(v is not None and (type(v) is not str or not v.strip()) for v in (instrument, timeframe)): _hold("RECALL_QUERY_SCOPE_INCOMPLETE_HELD", "%s/%s" % (instrument, timeframe))      # R114: refused at account() before any lookup or cycle
         for c in due_cutoffs:
             if c > cutoff:      # R112 (MR09/MR13 timing): a FUTURE cycle is withheld even when evidence for it is supplied; a stop already decided for it is shown as a separate planned change
                 try: planned = self.recall_for(side, variable, c, known_at=cutoff, instrument=instrument, timeframe=timeframe) is not None
@@ -84,11 +90,12 @@ class RecallRegister:
             try: rc = self.recall_for(side, variable, c, known_at=cutoff, instrument=instrument, timeframe=timeframe)      # R110: `cutoff` is the AS-OF (known-at) instant of this accounting
             except Refusal: out[c] = "UNRESOLVED_CONFLICTING_RECALL_DECISIONS"; continue
             ev = {k: evidence.get(k) for k in ("dispatched", "acknowledged", "received", "used")}
-            if rc is not None and (rc["reason_status"] != "OK" or rc["who_status"] != "OK" or (instrument is not None and rc.get("instrument") is None)): out[c] = "UNRESOLVED_INCOMPLETE_RECALL_RECORD"; continue      # R113 (4): a record without reason, requester, authority or scope never reads as ENDED
+            if rc is not None and (rc["reason_status"] != "OK" or rc["who_status"] != "OK" or rc.get("provenance_status") != "OK" or (instrument is not None and rc.get("instrument") is None)): out[c] = "UNRESOLVED_INCOMPLETE_RECALL_RECORD"; continue      # R113 (4): a record without reason, requester, authority or scope never reads as ENDED
             if rc is not None:
                 if ev["dispatched"] is None: out[c] = "UNRESOLVED_UNKNOWN_HISTORY"
                 elif c in ev["dispatched"]: out[c] = "UNEXPECTED_POST_STOP_DELIVERY"
                 elif any(ev[k] is not None and c in ev[k] for k in ("acknowledged", "received", "used")): out[c] = "CONTRADICTORY_EVIDENCE_WITHOUT_DISPATCH"      # R111: later evidence with NO dispatch is shown as a contradiction, never read as ENDED, a dispatch or a revival
+                elif any(ev[k] is None for k in ("acknowledged", "received", "used")): out[c] = "UNRESOLVED_UNKNOWN_HISTORY"      # R114: ENDED needs KNOWN-empty evidence at every stage; unknown is never read as empty (positive contradictions above still win)
                 else: out[c] = "ENDED"
                 continue
             if any(v is None for v in ev.values()): out[c] = "UNRESOLVED_UNKNOWN_HISTORY"; continue
@@ -98,6 +105,6 @@ class RecallRegister:
                 if bits != (True,) * n + (False,) * (4 - n): out[c] = "CONTRADICTORY_EVIDENCE_OUT_OF_ORDER"      # R113 (4): 1011, 1101, 1001, 1010 ... a later stage without its earlier stage is never hidden behind the earlier state
                 else: out[c] = ("DISPATCHED_UNACKNOWLEDGED", "ACKNOWLEDGED_NOT_RECEIVED", "RECEIPT_ONLY", "USED")[n - 1]
         return out
-    def late_acknowledgements(self, side, variable, evidence_ack_after):
+    def late_acknowledgements(self, side, variable, evidence_ack_after, *, instrument=None, timeframe=None):
         """an acknowledgement that arrived AFTER the recall for a dispatch made BEFORE it is a LATE ACK OF A PRIOR DISPATCH, not a post-stop delivery"""
-        return {c: ("LATE_ACK_OF_PRIOR_DISPATCH" if self.recall_for(side, variable, a, known_at=a) is not None and self.recall_for(side, variable, c, known_at=a) is None else "ACK_IN_TIME") for c, a in evidence_ack_after.items()}
+        return {c: ("LATE_ACK_OF_PRIOR_DISPATCH" if self.recall_for(side, variable, a, known_at=a, instrument=instrument, timeframe=timeframe) is not None and self.recall_for(side, variable, c, known_at=a, instrument=instrument, timeframe=timeframe) is None else "ACK_IN_TIME") for c, a in evidence_ack_after.items()}
