@@ -78,7 +78,7 @@ CASES += [
  ("R116 time: the shipped default is no source", SAS, 'ATTEMPT_TIME = _no_attempt_time_source ', 'ATTEMPT_TIME = (lambda recover=False: Time(20)) ', T6, 1),
  ("R116 time: strict reopen needs the durable source", SAS, 'if required and getattr(type(p), "SIM_DURABLE", False) is not True: _no_attempt_time_source(recover)', 'if False: _no_attempt_time_source(recover)', T6, 1),
  ("R116 time: strict run needs the durable source", "stage_a/candidate_s3a/sim_feed.py", 'getattr(type(getattr(self.w.acc, "_time", None)), "SIM_DURABLE", False) is not True: raise', 'False: raise', T6, 1),
- ("R116 time: journal high-water at accept", RAC2, 'if hw is not None and t <= hw: raise', 'if False: raise', T6, 1),
+ ("R116 time: journal high-water at accept", RAC2, 'if hw is not None and t <= hw and getattr(type(self._time), "SIM_DURABLE", False) is True: raise', 'if False: raise', T6, 1),
  ("R116 time: reopened chain floor FW", "stage_a/candidate_s3a/sim_feed.py", '        n.acc.check_time_continuity(hs)', '        pass', T6, 1),
  ("R116 time: reopened chain floor ML", "stage_a/candidate_s3a/sim_ml_feed.py", '        n.acc.check_time_continuity(hs)', '        pass', T6, 1),
  ("R116 removal: find_attempt resolves a lost ack", RAC2, 'r = AT.find_attempt(j, basis, KIND, canonical_json(body))', 'r = None', T8, 1),

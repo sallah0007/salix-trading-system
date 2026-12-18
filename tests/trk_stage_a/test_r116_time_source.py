@@ -68,6 +68,7 @@ class Acceptor(unittest.TestCase):
         import json as J
         from stage_a.tracker import row_acceptance as RA
         class P:
+            SIM_DURABLE = True      # the journal high-water rule applies to a DURABLE source; the legacy in-process counter restarts by construction (named gap)
             def __init__(self, vs): self.vs = list(vs); self.minted = []
             def mint(self): v = self.vs.pop(0); self.minted.append(v); return v
         s, js, rows, out, _a = W.rig(); h = [o[1].row_hash for o in out]; p = P([500, 400, 500, 501]); a = RA.RowAcceptor(js, rows, W.T, p, W.CP())

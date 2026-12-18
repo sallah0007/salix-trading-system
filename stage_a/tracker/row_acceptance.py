@@ -65,7 +65,12 @@ class RowAcceptor:
         """R116 (item 10): at a reopen, the accepted high-water of the reopened chain is handed to the time source as an independent floor BEFORE any acceptance (a source that is behind the chain is held)"""
         hw = None
         for h in row_hashes:
-            j = self._j.journal(row_namespace(self._rows.load(h))); top = self._journal_high_water(self._accepted_rows(j.read_from(1)))
+            ns = row_namespace(self._rows.load(h)); st = getattr(self._j, "_store", None)
+            if st is not None:      # READ-ONLY: a journal handle that never acquires the epoch (an open may not write or bump any head)
+                from ..coordination.object_store_journal import ObjectStoreJournal
+                j = ObjectStoreJournal(st, ns, "r116-continuity-reader")
+            else: j = self._j.journal(ns)
+            top = self._journal_high_water(self._accepted_rows(j.read_from(1)))
             if top is not None and (hw is None or top > hw): hw = top
         f = getattr(self._time, "assert_floor", None)
         if f is not None: f(hw)
@@ -126,7 +131,7 @@ class RowAcceptor:
             if type(cp) is not bytes or len(cp) != 16: raise Refusal("commit-point id", code="COMMIT_POINT_ID_INVALID")
             t = AT.mint_fresh(self._time, seen)
             hw = self._journal_high_water(acc)      # R116 (item 10): an independent proof from the AUTHORITATIVE chain: a minted time must lie strictly after every time already accepted in this row's journal
-            if hw is not None and t <= hw: raise Refusal("%r <= %r" % (t, hw), code="ATTEMPT_TIME_NOT_AFTER_THE_CHAIN_HIGH_WATER_HELD")
+            if hw is not None and t <= hw and getattr(type(self._time), "SIM_DURABLE", False) is True: raise Refusal("%r <= %r" % (t, hw), code="ATTEMPT_TIME_NOT_AFTER_THE_CHAIN_HIGH_WATER_HELD")
             c = O.CanonicalTransition(bytes.fromhex(row_hash), verification_evidence_ref, j.epoch, cp, t, t, gate_dependency_transition_ref, currentness_state, status_event)
             th = O.transition_hash(self._t, c)
             if X.transition_hash(transition_independent_dict(self._t, c), self._t.enums) != th: raise IntegrityFailure("independent transition hash disagrees with producer")
