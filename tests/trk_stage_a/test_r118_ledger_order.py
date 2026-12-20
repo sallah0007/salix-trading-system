@@ -38,3 +38,26 @@ class Typed(unittest.TestCase):
             p = pk(side); SEEN.clear(); L = build(p, side, ("dispatch_id", "effective_version", "side", "cutoff")); b = L.export_bound(); self.assertIs(type(b["cutoff"]), int, "the control cutoff is an int")
             SEEN.clear(); from .test_r117_ledger import KW; self.assertIsNone(cr(replay, p, b, **KW()), side)
             bad = reseal(dict(b, cutoff=float(b["cutoff"]))); SEEN.clear(); self.assertEqual(cr(replay, p, bad, **KW()), "SIM_DAILY_CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD", side)
+ALLOW = {"RC-0", "RC-1", "RC-2", "RC-3"}
+def _dv_adds(rid, kind, ref, bind, ids):
+    if ref == "RC-ADD": ALLOW.add("RC-ADD")      # the callback widens the allow set it consults, then answers from the widened set
+    return ref in ALLOW
+_dv_adds.settings = lambda: sorted(ALLOW)
+def _dv_removes(rid, kind, ref, bind, ids):
+    ok = ref in ALLOW
+    if ref == "RC-1": ALLOW.discard("RC-3")      # the callback shrinks the allow set after consulting it
+    return ok
+_dv_removes.settings = lambda: sorted(ALLOW)
+class Callback(unittest.TestCase):
+    def _go(self, dvf, refs):
+        ALLOW.clear(); ALLOW.update({"RC-0", "RC-1", "RC-2", "RC-3"}); SEEN.clear(); p = pk("FW")
+        L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dvf, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(dvf))
+        L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); want = {"dispatch_id": "D1", "effective_version": "v1", "side": "FW", "cutoff": p["cutoff"]}; codes = []
+        L.evidence("r", "dispatched", ["H1_LAST"], binding=dict(want), receipt_ref=None)
+        for k, ref in zip(("acknowledged", "received", "used"), refs): codes.append(cr(L.evidence, "r", k, ["H1_LAST"], binding=dict(want), receipt_ref=ref))
+        return L, codes
+    def test_4_an_allow_set_changed_inside_the_callback_is_held_and_the_unchanged_control_accepts(self):
+        L, codes = self._go(real_dv, ["RC-0", "RC-1", "RC-2"]); self.assertEqual(codes, [None, None, None], "control: no settings change")
+        for dvf, refs, label in ((_dv_adds, ["RC-0", "RC-ADD", "RC-2"], "added"), (_dv_removes, ["RC-0", "RC-1", "RC-2"], "removed")):
+            L, codes = self._go(dvf, refs); self.assertIn("SIM_DAILY_CONSUMER_DELIVERY_VERIFIER_CHANGED_DURING_THE_CALLBACK_HELD", codes, label)
+            held = codes.index("SIM_DAILY_CONSUMER_DELIVERY_VERIFIER_CHANGED_DURING_THE_CALLBACK_HELD"); self.assertEqual(sum(1 for e in L.export() if e[0] == "evidence"), 1 + held, (label, "the held evidence was never written"))

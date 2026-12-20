@@ -168,6 +168,8 @@ class ConsumerLedger:
         if delivery_verify is not None and not callable(delivery_verifier_authority): _hold("CONSUMER_DELIVERY_VERIFIER_AUTHORITY_REQUIRED_HELD")      # R116 (item 12): a delivery verifier is 'verified' only under an INDEPENDENT approval of its exact id / version / code, required at the ORIGINAL use, not only at replay
         self._dva = delivery_verifier_authority; self._dvfp = None if delivery_verify is None else _dv_identity(delivery_verify)
         self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._dvid = delivery_verifier_id; self._dvver = delivery_verifier_version; self._dids = {}; self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._ver = set(); self._ver1 = set(); self._dv = delivery_verify; self._rv = receipt_verify; self._vid = verifier_id; self._authorise_dv()      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
+    def _authorise_dv_unchanged(self):
+        if _dv_identity(self._dv) != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_CHANGED_DURING_THE_CALLBACK_HELD")
     def _authorise_dv(self):
         if self._dv is None: return
         if _dv_identity(self._dv) != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_CHANGED_AFTER_CONSTRUCTION_HELD")      # the captured code / closure values are what was approved at construction
@@ -210,7 +212,8 @@ class ConsumerLedger:
             dbind = self._dbind(request_id, want); self._authorise_dv()      # R116: approval re-checked before EVERY verification
             if _replaying and type(recorded_delivery) is not str: _hold("CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD", request_id + ":" + kind)      # R116: a replayed delivery-verified entry MUST carry the recorded delivery digest; absence never skips the comparison
             if recorded_delivery is not None and recorded_delivery != _h("DBIND", dbind): _hold("CONSUMER_REPLAY_DELIVERY_BINDING_DIFFERS_HELD", request_id + ":" + kind)      # R115: the delivery binding recomputed from the package + request must be the one recorded when the verifier proved it
-            if self._dv(request_id, kind, receipt_ref, dbind, ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind + ":DELIVERY")
+            ok_dv = self._dv(request_id, kind, receipt_ref, dbind, ids); self._authorise_dv_unchanged()      # R118 (item 7): the identity (code AND declared settings) approved at construction must be the one that decided: an allow-set changed INSIDE the callback is a hold, never an accepted proof
+            if ok_dv is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind + ":DELIVERY")
         verified = self.strict and self._rv is not None and kind != "dispatched"      # R110: the receipt is verified by the SUPPLIED independent port against the exact binding and ids; a ref string alone is not evidence
         key = (request_id, kind)
         if key in self._ev:

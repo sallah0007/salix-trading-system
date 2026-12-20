@@ -153,7 +153,8 @@ CASES += [
  ("R118 item 3: typed stored identity (standalone ML)", "stage_a/candidate_s3a/sim_ml_standalone.py", '_dump(rec.get("identity")) == _dump(body) and', 'rec.get("identity") == body and', "tests/trk_stage_a/test_r118_typed_record.py", 1),
  ("R118 item 5: stored plan shape validated before membership", SP, 'if type(ids) is not list or not all(', 'if False and not all(', "tests/trk_stage_a/test_r118_plan_shape.py", 1),
  ("R118 item 7: a missing predecessor is out of order (decided before callbacks)", SD, '((request_id, prev) not in self._ev or not set(ids) <= set(self._ev[(request_id, prev)]))', 'not set(ids) <= set(self._ev.get((request_id, prev), ()))', "tests/trk_stage_a/test_r118_ledger_order.py", 1),
-  ("R118 item 7: typed replay of cutoff", SD, 'not _exact(b.get("cutoff"), probe.pkg["cutoff"])', 'b.get("cutoff") != probe.pkg["cutoff"]', "tests/trk_stage_a/test_r118_ledger_order.py", 1),
+  ("R118 item 7: verifier identity (code + declared settings) re-checked after the callback", SD, "ok_dv = self._dv(request_id, kind, receipt_ref, dbind, ids); self._authorise_dv_unchanged()", "ok_dv = self._dv(request_id, kind, receipt_ref, dbind, ids)", "tests/trk_stage_a/test_r118_ledger_order.py", 1),
+ ("R118 item 7: typed replay of cutoff", SD, 'not _exact(b.get("cutoff"), probe.pkg["cutoff"])', 'b.get("cutoff") != probe.pkg["cutoff"]', "tests/trk_stage_a/test_r118_ledger_order.py", 1),
 ]
 class _Lines:
     """streams the harness output line by line (a 3 h run must show progress) and relabels the NO_CREDIT cases"""
