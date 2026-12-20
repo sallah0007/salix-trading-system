@@ -141,7 +141,7 @@ NO_CREDIT = {
 }
 CASES += [
  # R118 (S1-S2 repairs): each removes ONLY its repair on the isolated copy; the named permanent test must fail by ASSERTION and pass again on restoration
- ("R118 item 1: accept re-proves the durable time source before any effect", RAC, 'if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()', 'if False: self._time.verify()', "tests/trk_stage_a/test_r118_time_marker.py", 1),
+ ("R118 item 1: accept re-proves the durable time source before any effect", RAC, 'vf()      # R118 (item 1)', 'pass      # R118 (item 1)', "tests/trk_stage_a/test_r118_time_marker.py", 1),
  ("R118 item 1: mint re-proves the source (marker + continuity)", AT, '    def mint(self):\n        self.verify()\n', '    def mint(self):\n        pass\n', "tests/trk_stage_a/test_r118_time_marker.py", 1),
  ("R118 item 2: unhashable guard forwarder (id registry, not set membership)", "stage_a/tracker/strict_return.py", 'if orig is not None and not _own(orig):', 'if orig is not None and orig not in _OWN:', "tests/trk_stage_a/test_r118_guard_identity.py", 1),
  ("R118 item 2: exact typed association retry (authority included; the pre-R118 intent-only clause restored)", OAU, 'or any(_same_association(p, ctx) for p in claims.order_provenance(oid))', 'or any(type(p.get("intent")) is dict and intent_matches(intent, p["intent"]) for p in claims.order_provenance(oid))', "tests/trk_stage_a/test_r118_assoc_authority.py", 1),

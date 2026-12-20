@@ -71,6 +71,7 @@ class Acceptor(unittest.TestCase):
             SIM_DURABLE = True      # the journal high-water rule applies to a DURABLE source; the legacy in-process counter restarts by construction (named gap)
             def __init__(self, vs): self.vs = list(vs); self.minted = []
             def mint(self): v = self.vs.pop(0); self.minted.append(v); return v
+            def verify(self): return None      # R118 (dated deliberate edit): a durable source is re-proven before every acceptance, so a fake durable source must provide `verify`
         s, js, rows, out, _a = W.rig(); h = [o[1].row_hash for o in out]; p = P([500, 400, 500, 501]); a = RA.RowAcceptor(js, rows, W.T, p, W.CP())
         r0 = W.acc(a, h[0]); self.assertEqual(J.loads(r0.body_json)["canonical_accepted_at"], 500)
         ns = RA.row_namespace(rows.load(h[1])); before = [x.record_hash for x in js.journal(ns).read_from(1)]

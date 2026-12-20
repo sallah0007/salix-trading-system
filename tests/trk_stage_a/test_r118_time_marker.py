@@ -35,3 +35,18 @@ class DirectMint(unittest.TestCase):
         try: t.mint(); got = None
         except Refusal as e: got = e.code
         self.assertEqual(got, "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD"); self.assertEqual(ATM.FileBackend(path).read(ATM.DurableAttemptTime.KEY), before, "a held mint advances nothing")
+
+class NoVerify(unittest.TestCase):
+    def test_4_a_source_that_declares_itself_durable_but_cannot_be_re_proven_is_held_before_any_mint(self):
+        from stage_a.tracker import row_acceptance as RA
+        from stage_a.errors import Refusal
+        from . import test_r116_time_source as T
+        W = T.W
+        class P:
+            SIM_DURABLE = True
+            def __init__(self): self.minted = []
+            def mint(self): self.minted.append(1); return 500
+        s, js, rows, out, _a = W.rig(); h = out[0][1].row_hash; p = P(); a = RA.RowAcceptor(js, rows, W.T, p, W.CP())
+        try: W.acc(a, h); c = None
+        except Refusal as e: c = e.code
+        self.assertEqual((c, p.minted), ("ATTEMPT_TIME_SOURCE_VERIFY_NOT_AVAILABLE_HELD", []))
