@@ -53,6 +53,13 @@ def ambiguous_local(d: dict) -> list:
 def order_id_for(candidate_identity) -> str:
     return domain_hash("TRK/CONSTRUCTION_ORDER_PROTOTYPE", canonical_bytes({"identity": candidate_identity}))       # INTERNAL prototype digest: no source-defined ORDER_ID composition; candidate identity alone, TARGET_CONSUMER excluded
 
+def _same_association(p, ctx) -> bool:
+    """R118 (item 2): an EXACT retry needs a stored association whose COMPLETE typed context (requester, target, constraints, intent AND the authority it was attached under) equals this request's; an entry with another or absent authority is never this request's retry"""
+    if type(p) is not dict: return False
+    q = {k: v for k, v in p.items() if k not in ("seq", "order_id")}
+    try: return set(q) == set(ctx) and all(canonical_bytes(q[k]) == canonical_bytes(ctx[k]) for k in ctx)
+    except Exception: return False
+
 def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_binding_hash: str, issued_by: str, valid_until_seq=None, strict_ack=False) -> dict:
     from tracker_component.order import ConstructionOrder
     for n, v in (("subject_key", subject_key), ("source_binding_hash", source_binding_hash), ("issued_by", issued_by)):
@@ -84,7 +91,7 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
         intent = {k: rec[k] for k in INTENT_KEYS if k in rec}      # R106: the WHOLE declared intent, not requester + target only
         ctx = {"requester_id": rec["REQUESTER_ID"], "requester_type": rec["REQUESTER_TYPE"], "target_consumer": rec["TARGET_CONSUMER"], "constraints": cons, "intent": intent, "authority": {"issued_by": issued_by, "source_binding_hash": source_binding_hash, "valid_until_seq": valid_until_seq}}      # R115: the association records the authority it was attached under
         orig = {k: ec[k] for k in INTENT_KEYS if k in ec}      # R107: presence AND value, symmetric (a REQUEST_ORIGIN removed at retry is NOT an idempotent retry)
-        if intent_matches(intent, orig) or any(type(p.get("intent")) is dict and intent_matches(intent, p["intent"]) for p in claims.order_provenance(oid)): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        if intent_matches(intent, orig) or any(_same_association(p, ctx) for p in claims.order_provenance(oid)): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         wrote = claims.attach_provenance(oid, ctx)
         ca = getattr(claims, "commit_authorship", None); au = ca() if callable(ca) else None      # R107: the authorship of THIS thread's last commit
         if wrote is not None and strict_ack and au != "WON": return {"status": "ATTACHED_ACK_INDETERMINATE" if au in (None, "INDETERMINATE") else "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}      # strict: no invented winner

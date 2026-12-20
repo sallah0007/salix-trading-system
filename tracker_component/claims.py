@@ -107,6 +107,19 @@ def _epoch_of(journal):
         return None
 
 
+def _coherent(p, order_constraints):
+    """R118 (item 2): an association is used only when its OUTER requester_id / requester_type / target_consumer, its recorded constraints (PURPOSE_STATEMENT, SCOPE vs the order's) and its NESTED intent agree, typed and exactly. Present fields only: a valid minimal legacy entry (no constraints key) is unchanged."""
+    it = p.get("intent"); cs = p.get("constraints")
+    if type(it) is not dict: return False
+    for outer, key in (("requester_id", "REQUESTER_ID"), ("requester_type", "REQUESTER_TYPE"), ("target_consumer", "TARGET_CONSUMER")):
+        if outer in p and (key not in it or type(p[outer]) is not type(it[key]) or p[outer] != it[key]): return False
+    if cs is not None:
+        if type(cs) is not dict: return False
+        for key in ("REQUESTER_ID", "REQUESTER_TYPE", "TARGET_CONSUMER", "PURPOSE_STATEMENT"):
+            if key in cs and key in it and (type(cs[key]) is not type(it[key]) or cs[key] != it[key]): return False
+        if order_constraints is not None and "SCOPE" in cs and "SCOPE" in order_constraints and (type(cs["SCOPE"]) is not type(order_constraints["SCOPE"]) or cs["SCOPE"] != order_constraints["SCOPE"]): return False
+    return True
+
 class ClaimService:
     """Authority = journal records verified immediately before each commit
     (compare-and-append on the journal head). No caller-supplied authority."""
@@ -295,7 +308,7 @@ class ClaimService:
         import dataclasses
         if order.constraints is None: return order
         auth = {"issued_by": order.issued_by, "source_binding_hash": order.source_binding_hash, "valid_until_seq": order.valid_until_seq}
-        ints = [copy.deepcopy(p["intent"]) for p in self._p.order_prov.get(order.order_id, []) if type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"])]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
+        ints = [copy.deepcopy(p["intent"]) for p in self._p.order_prov.get(order.order_id, []) if type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"]) and _coherent(p, order.constraints)]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
         return dataclasses.replace(order, constraints=dict(order.constraints, ORDER_ASSOCIATIONS=ints))
 
     @_recorded("REVOKE_ORDER")
