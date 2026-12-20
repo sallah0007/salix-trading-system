@@ -37,8 +37,10 @@ class SettledParent:
         from ..gateway import response_issue as RI
         got = getattr(self._iss(g), "_dur").get("issue/package/" + sd["parent"])
         if got is None: return
-        rec = RI._dec(got[0], sd["parent"]); recmap = {tuple(e[:-1]): e[-1] for e in rec.get("sub_ids", ())}
-        if recmap != {tuple(k): sub for k, sub in zip(sd["keys"], sd["subs"])} or len(rec.get("sub_ids", ())) != len(sd["subs"]): raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD")
+        rec = RI._dec(got[0], sd["parent"]); ids = rec.get("sub_ids", []) if type(rec) is dict else None      # an ABSENT key is the old empty-membership difference (unchanged code)
+        if type(ids) is not list or not all(type(e) is list and len(e) >= 2 and type(e[-1]) is str and all(type(x) in (str, int) for x in e[:-1]) for e in ids): raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_PLAN_SHAPE_HELD")      # R118 (item 5): the plan shape is validated BEFORE membership (a malformed member was an IndexError / TypeError)
+        recmap = {tuple(e[:-1]): e[-1] for e in ids}
+        if recmap != {tuple(k): sub for k, sub in zip(sd["keys"], sd["subs"])} or len(ids) != len(sd["subs"]): raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD")
         reg = getattr(getattr(self._iss(g), "_r", None), "_parent", {})
         for key, sub in recmap.items():
             if sub in reg and reg[sub] != sd["parent"]: raise Refusal(sd["parent"], code="SIM_SETTLED_PARENT_STORED_MEMBERSHIP_DIFFERS_FROM_THE_DECLARED_HELD")
