@@ -7,7 +7,7 @@ Equality of this table with the generator proves transcription only. WIRING is r
 | B01 | SD | S4 Reg p99; S3 | core/tracker_core: importers=contracts,fx_r24_composed,fx_r24_core,fx_r80_s0_observation_composition+5 | YES | not re-read in R54 |
 | B02 | IA | S4 Reg p97-102 | core/time_family: importers=fx_r80_s0_observation_composition,sim_assembly,snapshot_binding,tracker_core; tracker/snapshot_carrier: importers=fx_r44_snapshot_carrier,observation_snapshot | YES | not re-read in R54 |
 | B03 | IA | S4 Reg p104-124; S5 | tracker/registry_semantics: importers=adapter,registry_entry,registry_integrity,row_snapshot+2 | YES | not re-read in R54 |
-| B04 | SD | S4/S3 s6 | tracker/quant_intake_adapter: importers=composition,fx_fixtures,pipeline,request_classification+4 | YES | not re-read in R54 |
+| B04 | SD | S4/S3 s6 | tracker/quant_intake_adapter: importers=composition,fx_fixtures,order_authority,pipeline+5 | YES | not re-read in R54 |
 | B05 | MR | S3 s6 p6-8 | n/a (no module cited) | YES | not re-read in R54 |
 | B06 | SD | S4 Reg p129 | storage/byte_primitives: importers=atomic_publication,b0_producer,build_gate,composition+29; tracker/accepted_manifest: importers=composition,row_maintenance,row_publication,sim_assembly+1 | YES | not re-read in R54 |
 | B07 | IA | S4 Reg p130-134,194-195 | n/a (no module cited) | YES | R54: composer/expression operators exercised by R45-R47 parity tests; invoked by the intake/verification path, normative bytes held. |
