@@ -29,3 +29,12 @@ class Order(unittest.TestCase):
             n = len(L.export()); L.evidence("r", "used", ["H1_LAST"], binding=dict(want), receipt_ref="RC-2"); self.assertEqual(len(L.export()), n)
             self.assertEqual(cr(L.evidence, "r", "used", [], binding=dict(want), receipt_ref="RC-2"), "SIM_DAILY_CONSUMER_EVIDENCE_CONFLICT_HELD")
 if __name__ == "__main__": unittest.main()
+class Typed(unittest.TestCase):
+    def setUp(self): SEEN.clear()
+    def test_3_a_resealed_outer_cutoff_as_the_equal_float_is_held_and_the_exact_export_replays(self):
+        from .test_r115_ledger import reseal, replay
+        from .test_r117_ledger import build
+        for side in ("FW", "ML"):
+            p = pk(side); SEEN.clear(); L = build(p, side, ("dispatch_id", "effective_version", "side", "cutoff")); b = L.export_bound(); self.assertIs(type(b["cutoff"]), int, "the control cutoff is an int")
+            SEEN.clear(); from .test_r117_ledger import KW; self.assertIsNone(cr(replay, p, b, **KW()), side)
+            bad = reseal(dict(b, cutoff=float(b["cutoff"]))); SEEN.clear(); self.assertEqual(cr(replay, p, bad, **KW()), "SIM_DAILY_CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD", side)

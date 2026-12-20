@@ -254,7 +254,7 @@ class ConsumerLedger:
             b = log
             if type(b) is not dict or b.get("format") != "CONSUMER_LEDGER_BOUND_V1" or b.get("strict") is not True: _hold("CONSUMER_REPLAY_UNBOUND_HELD")      # a bare / non-strict log is never replayed as strict evidence
             probe = cls(pkg, strict=True)
-            if b.get("package_digest") != probe.package_digest() or b.get("value_ids") != tuple(sorted(r["variable_definition_id"] for r in probe.pkg["features"])) or b.get("cutoff") != probe.pkg["cutoff"] or b.get("downstream_ref") != probe.pkg["downstream_ref"]: _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")
+            if b.get("package_digest") != probe.package_digest() or not _exact(b.get("value_ids"), tuple(sorted(r["variable_definition_id"] for r in probe.pkg["features"]))) or not _exact(b.get("cutoff"), probe.pkg["cutoff"]) or not _exact(b.get("downstream_ref"), probe.pkg["downstream_ref"]): _hold("CONSUMER_REPLAY_PACKAGE_DIFFERS_HELD")      # R118 (item 7): typed (a resealed outer cutoff int -> the equal float survived `!=`)
             if type(b.get("log")) is not tuple or b.get("log_digest") != _h("LOG", b["log"]): _hold("CONSUMER_REPLAY_LOG_DIGEST_DIFFERS_HELD")
             if b.get("seal") != _h("SEAL", b.get("package_digest"), b.get("values"), b.get("log_digest"), b.get("verifier"), b.get("verifier_fp"), b.get("delivery_verifier"), b.get("delivery_verifier_fp"), b.get("delivery_verifier_version"), b.get("cutoff"), b.get("downstream_ref"), b.get("strict")): _hold("CONSUMER_REPLAY_SEAL_DIFFERS_HELD")      # R112
             if b.get("verifier") != verifier_id: _hold("CONSUMER_REPLAY_VERIFIER_DIFFERS_OR_MISSING_HELD")
