@@ -30,6 +30,11 @@ def intent_check(rr, oc, fail, require=True):
         except Exception: return False
     if "REQUEST_CLASS" in oc and "REQUEST_CLASS" in rr and not same(rr["REQUEST_CLASS"], oc["REQUEST_CLASS"]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:REQUEST_CLASS")
     if "REQUESTER_ID" not in oc: return      # legacy order that bound no intent
+    for k in ORDER_BINDING_FIELDS:      # R118 (item 2): the order-level fields outside the intent (IDEA_ORIGIN, IDEA_BASIS, contract, identity ...) are exact: presence AND typed value; a legacy order that never recorded one is not compared (never upgraded)
+        if k in INTENT_KEYS or k == "REQUEST_CLASS" or k not in oc: continue
+        if k not in rr:
+            if require: fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)      # the package record must carry it; a build request that states no part of it (require False) is compared on what it states
+        elif not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)
     ri = {k: rr[k] for k in INTENT_KEYS if k in rr}
     if not ri and not require: return      # a build request that states no intent of its own (the build gate; the package record is checked at admission)
     if intent_matches(ri, {k: oc[k] for k in INTENT_KEYS if k in oc}): return
