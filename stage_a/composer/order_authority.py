@@ -22,6 +22,10 @@ def constraints_of(rec: dict, lookups: dict, applicability: dict) -> dict:
     c["applicability"] = dict(applicability)
     return c
 
+def _already_pinned():
+    from ..tracker.quant_intake_adapter import _PINNED_AT_ORDER
+    return _PINNED_AT_ORDER
+
 def intent_check(rr, oc, fail, require=True):
     """R106 (strict SIM pins only; default unchanged): the package's declared request must be the EXACT original order intent or an EXACT authorised association (`ORDER_ASSOCIATIONS` view of the attached provenance). A changed requester, purpose, context, target, time, origin or REQUEST_CLASS is not an authorised association."""
     from ..storage.byte_primitives import canonical_bytes
@@ -31,7 +35,7 @@ def intent_check(rr, oc, fail, require=True):
     if "REQUEST_CLASS" in oc and "REQUEST_CLASS" in rr and not same(rr["REQUEST_CLASS"], oc["REQUEST_CLASS"]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:REQUEST_CLASS")
     if "REQUESTER_ID" not in oc: return      # legacy order that bound no intent
     for k in ORDER_BINDING_FIELDS:      # R118 (item 2): the order-level fields outside the intent (IDEA_ORIGIN, IDEA_BASIS, contract, identity ...) are exact: presence AND typed value; a legacy order that never recorded one is not compared (never upgraded)
-        if k in INTENT_KEYS or k == "REQUEST_CLASS" or k not in oc: continue
+        if k in INTENT_KEYS or k == "REQUEST_CLASS" or k in _already_pinned() or k not in oc: continue      # the fields the adapter already compares (R81/R82) keep their own codes
         if k not in rr:
             if require: fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)      # the package record must carry it; a build request that states no part of it (require False) is compared on what it states
         elif not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)
