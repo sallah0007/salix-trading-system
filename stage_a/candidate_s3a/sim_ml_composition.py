@@ -29,6 +29,21 @@ def _hook(name):
     if h is not None: h()
 PFX = "SIMULATION/fwml/"
 def _dump(o): return json.dumps(o, sort_keys=True, separators=(",", ":")).encode()
+def _tsame(a, b):
+    """R118 (item 3): TYPED recursive equality (60 != 60.0, 0 != False): a pin is the exact typed value, never a Python-equal one"""
+    if type(a) is not type(b): return False
+    if type(a) is dict:
+        if set(a) != set(b): return False
+        for k in a:
+            if not _tsame(a[k], b[k]): return False
+        return True
+    if type(a) in (list, tuple):
+        if len(a) != len(b): return False
+        for x, y in zip(a, b):
+            if not _tsame(x, y): return False
+        return True
+    return a == b
+
 class Result:
     """what `consume` returns: the consumer's blockers and `qualified` (always False), whether this call REPLAYED a committed record (no new effect), the record itself and the exact number of durable writes this call made"""
     def __init__(self, blockers, replayed, evidence, raw=None, writes=0):
@@ -222,7 +237,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
         if accepted_upstream is None or not callable(accepted_upstream): raise Refusal("accepted_upstream", code="SIM_ML_CONSUME_ACCEPTED_BASIS_REQUIRED_HELD")
         if type(row_id) is not str or not row_id: raise Refusal("row_id", code="SIM_ML_CONSUME_ROW_ID_MALFORMED_HELD")
         if readback is accepted_upstream or (getattr(readback, "__self__", None) is not None and getattr(readback, "__self__", None) is getattr(accepted_upstream, "__self__", 0)): raise Refusal("readback", code="SIM_ML_CONSUME_READBACK_NOT_INDEPENDENT_HELD")
-        if consumer_h1 is not None and dict(consumer_h1) != dict(self.h1ml): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_H1_DIFFERS_FROM_THE_GATEWAY_PIN_HELD")
+        if consumer_h1 is not None and not _tsame(dict(consumer_h1), dict(self.h1ml)): raise Refusal(REQ_ML, code="SIM_ML_CONSUME_H1_DIFFERS_FROM_THE_GATEWAY_PIN_HELD")
         self._hw = None; w0 = self._writes; issued = self._issued(); ident, _ = self.identity(issued); pre = self._load(self._k(ident, "prepared")); com = self._load(self._k(ident, "commit"))
         for k in self.st._d:
             if k.startswith(PFX) and k != PFX + "desk" and k.split("/")[3:4] != [ident]: raise Refusal(k, code="SIM_ML_COMPOSITION_FOREIGN_OR_RENAMED_KEY_HELD")      # a record that is not this identity is never ignored and never answered by a fresh pair

@@ -8,7 +8,10 @@ from ..storage.byte_primitives import canonical_bytes, domain_hash
 from .pipeline import Outcome
 STRICT = "SIM_STRICT_PINS_V1"
 def _s(x): return type(x) is str and bool(x)
-_OWN = weakref.WeakSet()      # R117 (item 4): the guards THIS module created; a `_strict_return_guard` ATTRIBUTE on a caller's callback is never trusted (it used to switch the copy guard off: 30/30 mutations reached the live package and the claim was consumed before the late hold)
+_OWN = {}      # R118: id -> weakref (identity ownership; a WeakSet hashes the callable and raised TypeError for a forwarding callable with __hash__ = None)
+def _own(f): r = _OWN.get(id(f)); return r is not None and r() is f
+def _add_own(f): _OWN[id(f)] = weakref.ref(f, lambda _r, i=id(f): _OWN.pop(i, None))
+# R117 (item 4): the guards THIS module created; a `_strict_return_guard` ATTRIBUTE on a caller's callback is never trusted (it used to switch the copy guard off: 30/30 mutations reached the live package and the claim was consumed before the late hold)
 _LOCKS = weakref.WeakKeyDictionary(); _LOCKS_GUARD = threading.Lock()
 def _lock_of(pipeline):
     """R117: the duty-callback swap is shared state of the pipeline; calls over one pipeline are serialised so overlapping runs never restore or observe each other's temporary callback"""
@@ -62,12 +65,12 @@ class StrictReturn:
             before = self._digest(pkg); ev = orig(copy.deepcopy(pkg), copy.deepcopy(adm))
             if self._digest(pkg) != before: raise Refusal("package", code="SIM_STRICT_RETURN_PACKAGE_CHANGED_BY_CALLBACK_HELD")
             return ev
-        guarded._strict_return_guard = orig; _OWN.add(guarded); return guarded
+        guarded._strict_return_guard = orig; _add_own(guarded); return guarded
     def run(self, pkg):
         with _lock_of(self._p): return self._run(pkg)
     def _run(self, pkg):
         pre = self._pre(pkg); orig = getattr(self._p, "_duty_source", None); installed = None
-        if orig is not None and orig not in _OWN: installed = self._guard_duty(orig); self._p._duty_source = installed
+        if orig is not None and not _own(orig): installed = self._guard_duty(orig); self._p._duty_source = installed
         try:
             snap = self._digest(pkg); out = self._p.run(pkg)
             if getattr(self._p, "_duty_source", None) is not (installed if installed is not None else orig): self._hold("DUTY_CALLBACK_REPLACED_DURING_RUN_HELD")
