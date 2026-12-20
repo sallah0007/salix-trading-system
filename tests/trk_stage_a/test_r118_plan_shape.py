@@ -2,7 +2,11 @@
 import unittest
 from . import test_r112_recovery as R
 from .test_r116_population import edit, snap, CUTS
-from .test_r107_source import code
+from stage_a.errors import Refusal
+def code(fn, *a, **k):
+    try: fn(*a, **k); return None
+    except Refusal as e: return e.code
+    except Exception as e: return "CRASH:" + type(e).__name__      # a crash is never counted as a refusal, and is an ASSERTION failure below, not a harness crash
 
 SHAPES = {"empty": lambda r: r.__setitem__("sub_ids", []), "null": lambda r: r.__setitem__("sub_ids", None), "empty_members": lambda r: r.__setitem__("sub_ids", [[] for _ in r["sub_ids"]]),
           "non_list_members": lambda r: r.__setitem__("sub_ids", ["x" for _ in r["sub_ids"]]), "unhashable_key": lambda r: r.__setitem__("sub_ids", [[{"a": 1}, "s"] for _ in r["sub_ids"]]), "key_missing": lambda r: r.pop("sub_ids")}
@@ -19,7 +23,7 @@ class Shape(unittest.TestCase):
         n = 0
         for k, lab in CUTS:
             for name, fn in SHAPES.items():
-                c, st, same = self._case(k, lab, fn); self.assertIsNotNone(c, (k, lab, name)); self.assertNotIn(c.split(":")[0], ("IndexError", "TypeError", "KeyError", "AttributeError"), (k, lab, name, c))
+                c, st, same = self._case(k, lab, fn); self.assertIsNotNone(c, (k, lab, name)); self.assertFalse(c.startswith("CRASH"), (k, lab, name, c))
                 self.assertTrue(c.endswith("_HELD") or "HELD" in c or "CORRUPT" in c, (k, lab, name, c)); self.assertNotEqual(st, "COMPLETE_VERIFIED", (k, lab, name)); self.assertTrue(same, (k, lab, name, "nothing written")); n += 1
         self.assertEqual(n, 18)
     def test_2_the_unedited_control_completes_at_every_cut(self):

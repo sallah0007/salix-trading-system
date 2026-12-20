@@ -6,7 +6,7 @@ C = H.C; SF = H.SF; SP = C + "sim_settled_parent.py"; SPR = C + "sim_strict_prof
 T = lambda n: "tests/trk_stage_a/test_r114_%s.py" % n
 T5 = lambda n: "tests/trk_stage_a/test_r115_%s.py" % n
 AT = "stage_a/candidate_s3a/sim_attempt_time.py"; RAC = "stage_a/tracker/row_acceptance.py"; IND = "tests/trk_stage_a/r115_independent_chain.py"; OAU = "stage_a/composer/order_authority.py"; CLM = "tracker_component/claims.py"; DP = "stage_a/candidate_s3a/sim_daily_package.py"; INTERP = "tests/trk_stage_a/r115_interp.py"; ROWS = "tools/r115_row_reconcile.py"
-PRE = 'if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored", None) is not None: self._gate_port.__self__.preflight_stored()'
+PRE = 'if getattr(getattr(self._gate_port, "__self__", None), "preflight_stored", None) is not None: self._gate_port.__self__.preflight_stored(plan_recorded=True)'
 CASES = [
  ("validity: current uses the full evidence (not only the hash)", SP, 'try: cur = self._fresh(side) == h; why = None if cur else "PACKAGE_HASH_DIFFERS"', 'try: cur = self._iss(self._g()).recover(self._own[side]["parent"]).package_hash == h; why = None', T("validity"), 1),
  ("closure: validated before the digest", SF, 'if closure is not None and (type(closure) is not dict or not closure or', 'if False and (type(closure) is not dict or not closure or', T("closure"), 1),
@@ -34,11 +34,11 @@ CASES = [
  ("recall: late-ack scope", SN, 'self.recall_for(side, variable, a, known_at=a, instrument=instrument, timeframe=timeframe) is not None', 'self.recall_for(side, variable, a, known_at=a) is not None', T("recall"), 1),
  ("JOINT restart: both resume preflights + existence check", [(SF, PRE, 'pass', 1), (SM, PRE, 'pass', 1), (SP, 'if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(', 'if False: raise Refusal(', 1)], "", "", T("restart"), 1),
  ("R115 time: fence is strict", AT, 'if n >= self.fence: raise Refusal(', 'if False: raise Refusal(', T5("attempt_time"), 1),
- ("R115 time: an existing durable value is never reset", AT, 'lambda cur: start if cur is None else cur)', 'lambda cur: start)', T5("attempt_time"), 1),
+ ("R115 time: an existing durable value is never reset", AT, 'if cur is not None: return cur', 'if cur is not None: return self._new()', T5("attempt_time"), 1),
  ("R115 time: malformed start/fence held", AT, 'type(start) is not int or isinstance(start, bool) or start < 0 or', 'False or', T5("attempt_time"), 1),
  ("R115 time: file backend exclusive lock", AT, 'fcntl.flock(lf, fcntl.LOCK_EX)', 'pass', T5("attempt_time"), 1),
- ("R115 cold compose FW: durable source hook", SF, 'A.ATTEMPT_TIME(), A.CP()', 'A.Time(20), A.CP()', T5("restart"), 1),
- ("R115 cold compose ML: durable source hook", SM, 'A.ATTEMPT_TIME(), A.CP()', 'A.Time(20), A.CP()', T5("restart"), 1),
+ ("R115 cold compose FW: durable source hook", SF, 'A.attempt_time(True, required=_plan_profile(images) == "SIM_STRICT_CONNECTED_V6"), A.CP()', 'A.Time(20), A.CP()', T5("restart"), 1),
+ ("R115 cold compose ML: durable source hook", SM, 'A.attempt_time(True, required=F._plan_profile(images) == "SIM_STRICT_CONNECTED_V6"), A.CP()', 'A.Time(20), A.CP()', T5("restart"), 1),
  ("R115 oracle: stored hash must equal the independent recomputation", IND, 'if th.hex() != b["transition_hash"]: raise Refusal(', 'if False: raise Refusal(', T5("restart"), 1),
  ("R115 oracle: exactly one winning record", IND, 'if len(hits) != 1: raise Refusal(', 'if False: raise Refusal(', T5("restart"), 1),
  ("R115 protocol: lost ack is resolved by reread (find_attempt)", RAC, 'r = AT.find_attempt(j, basis, KIND, canonical_json(body))', 'r = None', T5("acceptance_race"), 1),
@@ -47,11 +47,11 @@ CASES = [
  ("R115 declared: registry compared with the recorded request", SP, 'if got is not None and got[0] != self._declared(g): raise Refusal("declared", code=', 'if False: raise Refusal("declared", code=', T5("declared"), 1),
  ("R115 declared: write-once record compared on write", SP, 'if got is None or got[0] != data: raise Refusal("declared", code=', 'if False: raise Refusal("declared", code=', T5("declared"), 1),
  ("R115 declared: the run declares before any effect", SF, 'self._declare_request(); self._plan_begin(); self._ev_seen', 'self._plan_begin(); self._ev_seen', T5("declared"), 1),
- ("R115 declared: durable parents structurally validated at preflight", SP, 'self._bound(g, side); self._iss(g).retrieve_committed(sd["parent"])', 'pass', T5("declared"), 1),
+ ("R115 declared: durable parents structurally validated at preflight", SP, 'self._check_membership_map(g, sd); self._iss(g).validate_stored(sd["parent"])', 'pass', T5("declared"), 1),
  ("R115 authority: reuse under another authority is reviewed", OAU, 'if adiff: return {"status": "REVIEW_REQUIRED"', 'if False: return {"status": "REVIEW_REQUIRED"', T5("authority"), 1),
  ("R115 authority: use-time association must carry the order authority", CLM, 'and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"])]', ']', T5("authority"), 1),
  ("R115 ledger: delivery verifier requires strict", DP, 'if delivery_verify is not None and not strict: _hold(', 'if False: _hold(', T5("ledger"), 1),
- ("R115 ledger: replay may not add or substitute a delivery verifier", DP, 'if b.get("delivery_verifier") != delivery_verifier_id or b.get("delivery_verifier_version") != delivery_verifier_version or b.get("delivery_verifier_fp") != (None if delivery_verify is None else _fp(delivery_verify)): _hold(', 'if False: _hold(', T5("ledger"), 1),
+ ("R115 ledger: replay may not add or substitute a delivery verifier", DP, 'if b.get("delivery_verifier") != delivery_verifier_id or b.get("delivery_verifier_version") != delivery_verifier_version or b.get("delivery_verifier_fp") != (None if delivery_verify is None else _dv_identity(delivery_verify)): _hold(', 'if False: _hold(', T5("ledger"), 1),
  ("R115 ledger: dispatch id canonical", DP, 'if dispatch_id is not None and not _plain_id(dispatch_id): _hold(', 'if False: _hold(', T5("ledger"), 1),
  ("R115 ledger: dispatch id unique", DP, 'if dispatch_id is not None and dispatch_id in self._dids: _hold(', 'if False: _hold(', T5("ledger"), 1),
  ("R115 ledger: grant canonical string", DP, 'or any(type(k) is not str or not _plain_id(v) for k, v in ae.items())', 'or any(type(k) is not str or type(v) is not str or not v for k, v in ae.items())', T5("ledger"), 1),
@@ -97,9 +97,9 @@ CASES += [
  ("R116 item 12: replay entry shape", SD, '_hold("CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD", "evidence")', 'pass', T10, 1),
  ("R116 item 12: digest present exactly when a delivery verifier proved it", SD, 'if strict and (e[6] is None) != (delivery_verify is None or e[2] == "dispatched"): _hold(', 'if False: _hold(', T10, 1),
  ("R116 item 12: approval at the original use (construction)", SD, 'if delivery_verify is not None and not callable(delivery_verifier_authority): _hold(', 'if False: _hold(', T10, 1),
- ("R116 item 12: verifier code fixed at construction", SD, 'if _fp(self._dv) != self._dvfp: _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: verifier code fixed at construction", SD, 'if _dv_identity(self._dv) != self._dvfp: _hold(', 'if False: _hold(', T10, 1),
  ("R116 item 12: approval re-checked before each verification", SD, 'dbind = self._dbind(request_id, want); self._authorise_dv()', 'dbind = self._dbind(request_id, want)', T10, 1),
- ("R116 item 12: export equals the live state", SD, 'if r is None or self._ev.get(k) != tuple(e[3]) or self._ev.get(("ref",) + k) != e[5]: _hold(', 'if False: _hold(', T10, 1),
+ ("R116 item 12: export equals the live state", SD, 'if not _exact(e[3], tuple(self._ev[k])) or not _exact(e[5], self._ev.get(("ref",) + k)) or not _exact(e[6], ddig) or (self.strict and not _exact(e[4], want)): _hold(', 'if False: _hold(', T10, 1),
  ("R116 item 12: claimed vs verified counted separately", SD, 'c["INDEPENDENTLY_VERIFIED" if (request_id, k) in self._ver else', 'c["INDEPENDENTLY_VERIFIED" if True else', T10, 1),
  ("R116 item 10: typed attribute expectation", SRN, 'elif not _typed_same(getattr(o, f, _MISSING), v): return f', 'elif getattr(o, f, _MISSING) != v: return f', T11, 1),
  ("R116 item 10: typed bindings expectation", SRN, 'if not _typed_same(tuple([DF.encode(b) for b in bs]), tuple(v)): return "bindings"', 'if tuple(DF.encode(b) for b in bs) != tuple(v): return "bindings"', T11, 1),
@@ -111,7 +111,7 @@ CASES += [
 ]
 CASES += [
  # R117 (items 4, 7, 8, 9): guards added or re-anchored; every case names the test that must break
- ("R117 item 4: the guard registry is trusted, not the attribute", "stage_a/tracker/strict_return.py", 'if orig is not None and orig not in _OWN:', 'if orig is not None and not hasattr(orig, "_strict_return_guard"):', "tests/trk_stage_a/test_r117_purpose.py", 1),
+ ("R117 item 4: the guard registry is trusted, not the attribute", "stage_a/tracker/strict_return.py", 'if orig is not None and not _own(orig):', 'if orig is not None and not hasattr(orig, "_strict_return_guard"):', "tests/trk_stage_a/test_r117_purpose.py", 1),
  ("R117 item 4: calls over one pipeline are serialised", "stage_a/tracker/strict_return.py", 'with _lock_of(self._p): return self._run(pkg)', 'return self._run(pkg)', "tests/trk_stage_a/test_r117_purpose.py", 1),
  ("R117 item 8: mapping key SET, not key order", SD, 'return set(a) == set(b) and all(_exact(a[k], b[k]) for k in a)', 'return list(a) == list(b) and all(_exact(a[k], b[k]) for k in a)', "tests/trk_stage_a/test_r117_ledger.py", 1),
  ("R117 item 9: export audits the log against the live state", SD, 'import copy; self._authorise_dv(); self._audit()', 'import copy; self._authorise_dv()', "tests/trk_stage_a/test_r117_ledger.py", 1),
@@ -124,5 +124,52 @@ CASES += [
  ("R117 item 7 (re-anchor of 2/3): the recorded-plan declaration check on the population test", SP, 'if dur is not None and got is None and plan_recorded: raise', 'if False: raise', "tests/trk_stage_a/test_r116_population.py", 1),
  ("R117 item 6: the durable witness is the one the child opens", "tests/trk_stage_a/r115_restart_child.py", 'time_witness=ATM.FileWitness(os.path.join(d, "witness"))', 'time_witness=type("W", (), {"_d": {}, "put_if_absent": lambda s, k, v: s._d.setdefault(k, v) is v, "get": lambda s, k: (s._d[k], 1) if k in s._d else None, "list_prefix": lambda s, p: sorted(x for x in s._d if x.startswith(p))})()', "tests/trk_stage_a/test_r117_time_witness.py", 1),
 ]
+CASES += [
+ # R118 (item 10): re-anchors and necessity proofs for the cases that STILL PASSED in R117
+ ("R118 pair: preflight durable-record existence (both checks removed together)", [(SP, 'is not None and (dur is None or dur.get("issue/package/" + sd["parent"]) is None): raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")', 'is not None and False: raise Refusal(side, code="SIM_SETTLED_PARENT_STORED_FINAL_WITHOUT_AN_ISSUED_PARENT_HELD")', 1), (SP, 'if dur is None or dur.get("issue/package/" + sd["parent"]) is None: raise Refusal(', 'if False: raise Refusal(', 1)], "", "", T("restart"), 1),
+ ("R118 direct: write-once declared record compared on write (`_record_declared` called over a different stored record)", SP, 'if got is None or got[0] != data: raise Refusal("declared", code=', 'if False: raise Refusal("declared", code=', "tests/trk_stage_a/test_r118_record_declared.py", 1),
+]
+# a case whose removal still passes, because ANOTHER guard on every reachable path makes it defence in depth, is labelled so and earns NO credit as an independently necessary guard (R118 item 10)
+NO_CREDIT = {
+ "R118 item 7: conflict decided before callbacks": "NOT A CASE: the conflict hold still happens after the callbacks in the pre-R118 order and the same hold code results; only the callback ORDER differs and R118 item 7 proves the ORDER for the missing predecessor (a conflict with a present predecessor is not claimed as a separately proven guard)",
+ "R115 declared: write-once record compared on write": "`_check_declared` makes the same comparison first on every path the R115 test drives; the write-time comparison is proven directly by `R118 direct`",
+ "restart: preflight durable-record existence": "the same existence test is made twice in `preflight_stored` (first loop and after `_bound`); each alone is covered by the other; the PAIR is proven by `R118 pair`",
+ "R115 protocol: lost ack is resolved by reread (find_attempt)": "covered by the loop-head idempotent replay in `RowAcceptor.accept` (`row_hash in acc` reread of the authoritative chain before any new mint) and by the journal's own head/CAS check",
+ "R115 protocol: stale writer refused before the append": "covered by the loop-head `epoch_is_current()` check before any mint and by the journal append raising StaleFence on a lost epoch",
+ "R117 item 9: replay audits the rebuilt log": "the rebuilt log and live state are produced by the same `request`/`evidence` calls (bijection by construction) and the strict path then requires byte-equality of the rebuilt and imported logs",
+ "R117 item 7: sub-request map compared with the stored final": "`_check_membership_map` (run first in the same preflight) already requires the stored sub-request map to equal the declared one, which implies `[*key, sub] in sub_ids`",
+}
+CASES += [
+ # R118 (S1-S2 repairs): each removes ONLY its repair on the isolated copy; the named permanent test must fail by ASSERTION and pass again on restoration
+ ("R118 item 1: accept re-proves the durable time source before any effect", RAC, 'if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()', 'if False: self._time.verify()', "tests/trk_stage_a/test_r118_time_marker.py", 1),
+ ("R118 item 1: mint re-proves the source (marker + continuity)", AT, '    def mint(self):\n        self.verify()\n', '    def mint(self):\n        pass\n', "tests/trk_stage_a/test_r118_time_marker.py", 1),
+ ("R118 item 2: unhashable guard forwarder (id registry, not set membership)", "stage_a/tracker/strict_return.py", 'if orig is not None and not _own(orig):', 'if orig is not None and orig not in _OWN:', "tests/trk_stage_a/test_r118_guard_identity.py", 1),
+ ("R118 item 2: exact typed association retry (authority included; the pre-R118 intent-only clause restored)", OAU, 'or any(_same_association(p, ctx) for p in claims.order_provenance(oid))', 'or any(type(p.get("intent")) is dict and intent_matches(intent, p["intent"]) for p in claims.order_provenance(oid))', "tests/trk_stage_a/test_r118_assoc_authority.py", 1),
+ ("R118 item 2: contradicted association is not in the verified view", CLM, 'and _coherent(p, order.constraints)', '', "tests/trk_stage_a/test_r118_assoc_authority.py", 1),
+ ("R118 item 2: IDEA_ORIGIN / IDEA_BASIS value is exact", OAU, 'elif not same(rr[k], oc[k]): fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)', 'elif False: fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)', "tests/trk_stage_a/test_r118_idea_origin.py", 1),
+ ("R118 item 2: IDEA_ORIGIN / IDEA_BASIS presence is required in the package record", OAU, 'if require: fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)', 'if False: fail("REQUEST_RECORD", "ORDER_PINNED_FIELD_DIFFERS:" + k)', "tests/trk_stage_a/test_r118_idea_origin.py", 1),
+ ("R118 item 3: typed consumer H1 pin (60 vs 60.0)", "stage_a/candidate_s3a/sim_ml_composition.py", 'not _tsame(dict(consumer_h1), dict(self.h1ml))', 'dict(consumer_h1) != dict(self.h1ml)', "tests/trk_stage_a/test_r118_typed_pin.py", 1),
+ ("R118 item 3: typed stored identity (FW+ML)", "stage_a/candidate_s3a/sim_ml_composition.py", 'if not _tsame(rec["identity"], want_body): P.append("identity")', 'if rec["identity"] != want_body: P.append("identity")', "tests/trk_stage_a/test_r118_typed_record.py", 1),
+ ("R118 item 3: typed stored identity (standalone ML)", "stage_a/candidate_s3a/sim_ml_standalone.py", '_dump(rec.get("identity")) == _dump(body) and', 'rec.get("identity") == body and', "tests/trk_stage_a/test_r118_typed_record.py", 1),
+ ("R118 item 5: stored plan shape validated before membership", SP, 'if type(ids) is not list or not all(', 'if False and not all(', "tests/trk_stage_a/test_r118_plan_shape.py", 1),
+ ("R118 item 7: a missing predecessor is out of order (decided before callbacks)", SD, '((request_id, prev) not in self._ev or not set(ids) <= set(self._ev[(request_id, prev)]))', 'not set(ids) <= set(self._ev.get((request_id, prev), ()))', "tests/trk_stage_a/test_r118_ledger_order.py", 1),
+  ("R118 item 7: typed replay of cutoff", SD, 'not _exact(b.get("cutoff"), probe.pkg["cutoff"])', 'b.get("cutoff") != probe.pkg["cutoff"]', "tests/trk_stage_a/test_r118_ledger_order.py", 1),
+]
+class _Lines:
+    """streams the harness output line by line (a 3 h run must show progress) and relabels the NO_CREDIT cases"""
+    def __init__(self, out): self.out, self.buf = out, ""
+    def write(self, t):
+        self.buf += t
+        while "\n" in self.buf: line, self.buf = self.buf.split("\n", 1); self._emit(line)
+        return len(t)
+    def flush(self): self.out.flush()
+    def _emit(self, line):
+        f = line.split("\t")
+        if len(f) > 2 and f[1] == "STILL_PASSES" and f[0] in NO_CREDIT: f[1] = "REDUNDANT_NO_CREDIT"; f[2] = NO_CREDIT[f[0]]
+        self.out.write("\t".join(f) + "\n"); self.out.flush()
+def _main(only=None):
+    import contextlib
+    with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)
 H.CASES = CASES
-if __name__ == "__main__": H.main(sys.argv[1] if len(sys.argv) > 1 else None)
+if __name__ == "__main__": _main(sys.argv[1] if len(sys.argv) > 1 else None)
+

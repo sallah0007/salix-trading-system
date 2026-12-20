@@ -24,3 +24,14 @@ class Marker(unittest.TestCase):
             d = tempfile.mkdtemp(); rc, c, err = child("cut", k, "published1", d); rc, r, err = child("resume", k, "published1", d)
             self.assertEqual((rc, r["code"], r["status"]), (0, None, "COMPLETE_VERIFIED"), (k, r))
 if __name__ == "__main__": unittest.main()
+
+class DirectMint(unittest.TestCase):
+    def test_3_a_direct_mint_over_a_source_whose_creation_marker_is_gone_is_held_and_advances_nothing(self):
+        import os, tempfile
+        from stage_a.candidate_s3a import sim_attempt_time as ATM
+        from stage_a.errors import Refusal
+        d = tempfile.mkdtemp(); path = os.path.join(d, "t.json"); w = ATM.FileWitness(os.path.join(d, "w")); t = ATM.DurableAttemptTime(ATM.FileBackend(path), start=100, fence=1000, witness=w)
+        self.assertEqual(t.mint(), 101); marker = [w._p(ATM.DurableAttemptTime.CREATED)]; self.assertTrue(os.path.exists(marker[0]), marker); os.remove(marker[0]); before = ATM.FileBackend(path).read(ATM.DurableAttemptTime.KEY)
+        try: t.mint(); got = None
+        except Refusal as e: got = e.code
+        self.assertEqual(got, "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD"); self.assertEqual(ATM.FileBackend(path).read(ATM.DurableAttemptTime.KEY), before, "a held mint advances nothing")
