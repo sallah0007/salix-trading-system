@@ -201,6 +201,9 @@ class ConsumerLedger:
             if not _exact(binding, want) or r["dispatch_id"] is None: _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
             if kind != "dispatched" and (type(receipt_ref) is not str or not receipt_ref): _hold("CONSUMER_EVIDENCE_RECEIPT_REF_MISSING_HELD", request_id + ":" + kind)
         elif binding is not None and not _exact(binding, want): _hold("CONSUMER_EVIDENCE_BINDING_DIFFERS_HELD", request_id + ":" + kind)
+        prev = self.ORDER[self.ORDER.index(kind) - 1] if kind != "dispatched" else None      # R118 (item 7): ORDER and conflict are decided BEFORE any verifier callback; a MISSING predecessor is out of order (it was read as the empty set, so an empty `ids` jumped the order)
+        if prev is not None and ((request_id, prev) not in self._ev or not set(ids) <= set(self._ev[(request_id, prev)])): _hold("CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD", request_id + ":" + kind)
+        if (request_id, kind) in self._ev and not (self._ev[(request_id, kind)] == ids and self._ev.get(("ref", request_id, kind)) == receipt_ref): _hold("CONSUMER_EVIDENCE_CONFLICT_HELD", request_id + ":" + kind)
         if self.strict and self._rv is not None and kind != "dispatched" and self._rv(request_id, kind, receipt_ref, dict(want), ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind)
         dbind = None
         if self.strict and self._dv is not None and kind != "dispatched":      # R114 (15): a verifier that sees the WHOLE delivery (package digest, value ids, schedule, dispatch, recipient, delivery id); the V1 verifier below sees only (rid, kind, ref, want, ids) and so can never prove a delivery
@@ -213,8 +216,6 @@ class ConsumerLedger:
         if key in self._ev:
             if self._ev[key] == ids and self._ev.get(("ref",) + key) == receipt_ref: return      # exact repeat: idempotent, nothing written
             _hold("CONSUMER_EVIDENCE_CONFLICT_HELD", request_id + ":" + kind)      # write-once: a different or EMPTY overwrite is a held conflict, no mutation
-        prev = self.ORDER[self.ORDER.index(kind) - 1] if kind != "dispatched" else None
-        if prev is not None and not set(ids) <= set(self._ev.get((request_id, prev), ())): _hold("CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD", request_id + ":" + kind)
         if receipt_ref is not None:
             if receipt_ref in self._rcpt: _hold("CONSUMER_EVIDENCE_RECEIPT_REUSED_HELD", request_id + ":" + kind)
             self._rcpt.add(receipt_ref)
