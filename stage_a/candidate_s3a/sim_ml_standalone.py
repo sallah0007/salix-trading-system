@@ -178,7 +178,7 @@ class SimMlStandalone(PQ.ConnectedMixin):
         if ep: return {"status": "INVALID", "effects": 0, "problems": ["AUTHORITY_" + str(x) for x in ep]}
         if rec.get("request_sha") != _d(_dump(rec["request"]).decode()): return {"status": "INCONSISTENT", "effects": 0, "problems": ["REQUEST_DIGEST_DIFFERS_FROM_THE_STORED_REQUEST"]}      # R94: an edited request field (e.g. row_id) no longer matches the digest written with it
         if self.strict_integrated and not AN.strict_evidence_ok(rec["request"].get("ancestry")): return {"status": "INCONSISTENT", "effects": 0, "problems": ["NO_STRICT_ENTRY_EVIDENCE"]}      # R100 item 14: a strict reader never accepts a record written without the strict entry evidence as strict history
-        ok = rec.get("schema") == SCHEMA and rec.get("key") == ident and rec.get("identity") == body and rec.get("qualified") is False and rec.get("h1_sha") == _d(_dump(self.h1).decode()) and rec.get("row") == self._row_digest()
+        ok = rec.get("schema") == SCHEMA and rec.get("key") == ident and _dump(rec.get("identity")) == _dump(body) and rec.get("qualified") is False and rec.get("h1_sha") == _d(_dump(self.h1).decode()) and rec.get("row") == self._row_digest()
         return {"status": "VERIFIED" if ok else "INCONSISTENT", "effects": 1 if ok else 0, "not_checked": ["current authority", "ancestry source"]}
     def consume(self, *, ancestry, row_id="row-a", expected=None):
         """fresh effect (current authority under the fence) or an exact historical replay of the committed record. Everything per-call is an ARGUMENT or a local; no request field is kept on the instance."""

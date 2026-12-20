@@ -357,8 +357,8 @@ class SimFwMlConsume(PQ.ConnectedMixin):
         if ident != want_ident: P.append("key_is_not_this_history")
         if rec["schema"] != SCHEMA: P.append("schema")
         if rec["key"] != ident: P.append("body_key_differs_from_the_record_key")
-        if rec["identity"] != want_body: P.append("identity")
-        if rec["desk"] != self.desk_record(): P.append("desk")
+        if not _tsame(rec["identity"], want_body): P.append("identity")      # R118 (item 3): typed (event time 60 vs 60.0 is a different stored byte string)
+        if not _tsame(rec["desk"], self.desk_record()): P.append("desk")
         if rec["qualified"] is not False: P.append("qualified")
         if rec["blockers"] != [] or type(rec["blockers"]) is not list: P.append("blockers")
         rq = rec["request"]
@@ -389,7 +389,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
             cb = self._commit_problems(ident, pre, com)
             if cb: raise Refusal(ident, code="SIM_ML_COMPOSITION_COMMIT_INVALID_HELD:" + cb[0])
         dk = self._load(PFX + "desk")
-        if dk is not None and dk != pre["desk"]: raise Refusal(ident, code="SIM_ML_COMPOSITION_RECORD_INVALID_HELD:desk")
+        if dk is not None and not _tsame(dk, pre["desk"]): raise Refusal(ident, code="SIM_ML_COMPOSITION_RECORD_INVALID_HELD:desk")
         if dk is None and com is not None: raise Refusal(ident, code="SIM_ML_COMPOSITION_RECORD_INVALID_HELD:desk_lost_after_prepared")
         rq = pre["request"]
         for name, got, want in (("row_id", row_id, rq["row_id"]), ("view", _d(_canon(feature_view)), rq["view"])):
@@ -441,7 +441,7 @@ class SimFwMlConsume(PQ.ConnectedMixin):
         out = {"status": "INCOMPLETE", "missing": [], "problems": [], "effects": (0, 0)}
         try:
             d = self._load(PFX + "desk")
-            if d is not None and d != self.desk_record(): out["problems"].append("desk")
+            if d is not None and not _tsame(d, self.desk_record()): out["problems"].append("desk")
             keys = sorted(k for k in self.st._d if k.startswith(PFX) and k != PFX + "desk"); want_ident = self.identity()[0]; seen = {}
             for k in keys:
                 parts = k[len(PFX):].split("/")
