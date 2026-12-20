@@ -108,8 +108,14 @@ class DurableAttemptTime:
     def assert_floor(self, hw):
         """an independent chain proof supplied AFTER construction (the accepted high-water of the reopened journals)"""
         if hw is not None and (not _int(hw) or self._state(self._b.read(self.KEY)) < hw): raise Refusal("state behind the chain: %r" % (hw,), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+    def verify(self):
+        """R118 (item 1): the FULL source proof, re-run at every mint and before every new effect (not only at construction): the durable creation marker must still equal this binding, the state must carry the same binding, and the witness/floor continuity must hold"""
+        have = self._witness_created()
+        if have is None: raise Refusal("the creation marker is gone", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        if have != self._bj: raise Refusal("binding", code="ATTEMPT_TIME_SOURCE_BINDING_DIFFERS_HELD")
+        return self._continuity()
     def mint(self):
-        self._continuity()
+        self.verify()
         def inc(cur):
             n = self._state(cur) + 1
             if n >= self.fence: raise Refusal(repr(n), code="ATTEMPT_TIME_NOT_BEFORE_FENCE_HELD")      # acceptance time is STRICTLY before the fence; the counter is not advanced by a refusal

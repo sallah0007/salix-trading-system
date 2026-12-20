@@ -116,6 +116,7 @@ class RowAcceptor:
 
     def accept(self, row_hash, *, verification_result, verification_evidence_ref, currentness_state, status_event, gate_dependency_transition_ref=None):
         row = self._rows.load(row_hash)                                         # committed, re-verified row only
+        if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()      # R118 (item 1): the durable source is re-proven BEFORE any effect, even when no mint follows
         self._bind_evidence(row_hash, verification_result, verification_evidence_ref); self._bind_stored_row(row_hash, verification_result, row)      # both before ANY time mint, append or child effect
         j = self._j.journal(row_namespace(row)); seen = set()
         for _ in range(3):

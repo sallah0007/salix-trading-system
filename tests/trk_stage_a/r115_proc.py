@@ -51,17 +51,22 @@ def child(root, who, row_hash, go, q, fence, mode, bar=None):
     except Exception as e: out.update(ok=False, exc=type(e).__name__, code=getattr(e, "code", None))
     out["minted"] = list(minted); q.put(out)
 
-def verify_rendezvous(res, codes, strict=False):
-    """R117: the parent verifies EVERY rendezvous and exit. strict=True: every child reached the same barrier and the wait did not break. strict=False (a real compare-and-set race): a child that lost the epoch race may be refused with a typed code BEFORE it reaches the append; then (and only then) its partner's barrier wait may time out. A child that neither rendezvoused nor was refused, a wait that broke with no early refusal to explain it, and any non-zero exit are all reported (previously the BrokenBarrierError was swallowed into a local variable)"""
+def account(res, codes, strict=False, cancelled=False):
+    """R118 (item 1): PER-PARTICIPANT accounting. Every participant gets exactly one verdict: FULL (reached the barrier, wait intact), EARLY_REFUSED (never reached it, typed refusal code), WAIT_BROKEN (reached it, wait broke), UNACCOUNTED. Legitimate cancellation (cancelled=True, an abort the PARENT ordered) makes every reached participant WAIT_BROKEN by design. A race (strict=False) may only contain WAIT_BROKEN participants if the partners that never arrived are accounted for by typed early refusals: broken waiters + early refusals must equal the participant count (two waits cannot be explained by one early refusal in a two-party run); exits must all be 0."""
     st = lambda r: r.get("rendezvous") or {}
-    early = [r["who"] for r in res if st(r).get("n") == 0 and not r["ok"] and r.get("code")]
-    bad = []
+    v = {}
     for r in res:
         n, br = st(r).get("n"), "bar" in st(r)
-        if strict: ok = n == 1 and not br
-        else: ok = (n == 1 and not br) or (n == 1 and br and bool(early)) or r["who"] in early
-        if not ok: bad.append((r["who"], st(r)))
-    return bad + [("exit", c) for c in codes if c != 0]
+        v[r["who"]] = "FULL" if n == 1 and not br else "WAIT_BROKEN" if n == 1 else "EARLY_REFUSED" if n == 0 and not r["ok"] and r.get("code") else "UNACCOUNTED"
+    nb, ne = sum(1 for x in v.values() if x == "WAIT_BROKEN"), sum(1 for x in v.values() if x == "EARLY_REFUSED")
+    bad = []
+    for who, x in v.items():
+        if x == "UNACCOUNTED" or (strict and x != "FULL") or (cancelled and x == "FULL"): bad.append((who, x))
+        elif x == "WAIT_BROKEN" and not cancelled and (ne == 0 or nb + ne != len(res)): bad.append((who, "WAIT_BROKEN_UNEXPLAINED"))
+    return v, bad + [("exit", c) for c in codes if c != 0]
+def verify_rendezvous(res, codes, strict=False, cancelled=False):
+    """R117 interface retained: the list of rejected participants (empty = every rendezvous and exit verified); R118: derived from `account`"""
+    return account(res, codes, strict=strict, cancelled=cancelled)[1]
 def run(root, row_hash, whos, fence=1000, mode=None, race=False, abort_barrier=False):
     ctx = mp.get_context("spawn"); go, q = ctx.Event(), ctx.Queue(); bar = ctx.Barrier(len(whos)) if race else None
     ps = [ctx.Process(target=child, args=(root, w, row_hash, go, q, fence, mode, bar)) for w in whos]

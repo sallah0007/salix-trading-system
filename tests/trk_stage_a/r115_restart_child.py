@@ -41,6 +41,13 @@ def main(argv):
             try: g = R.reopen(k, env, box, env.sp())
             except Refusal as e:      # R116: a source that cannot be proven is held at the reopen, before any effect (the typed code is reported, never swallowed)
                 sys.stdout.write(json.dumps({"code": e.code, "status": None, "records": None, "mints": env.mints, "durable_last": None, "reopen_held": True, "store_same": dict(env.store._d) == st0, "witness_same": wsnap(d) == wt0}) + "\n"); return
+            dmg = os.environ.get("R118_DAMAGE")      # R118 item 1: damage the durable creation marker AFTER the source was opened and verified (construction-only checks missed this)
+            if dmg:
+                cp = os.path.join(d, "witness", ATM.DurableAttemptTime.CREATED.encode().hex())
+                if dmg == "remove_created": os.remove(cp)
+                else:
+                    b = json.loads(open(cp, "rb").read()); b["fence"] += 1; open(cp, "wb").write(json.dumps(b, sort_keys=True).encode())
+                wt0 = wsnap(d)
             c = code(R.resume, g, k)
             sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"], "reopen_held": False, "store_same": dict(env.store._d) == st0, "witness_same": wsnap(d) == wt0, "witness_keys": sorted(wsnap(d))}) + "\n")
 
