@@ -10,6 +10,9 @@ def code(fn):
 BRIEF67 = "Check date UTC|Destination|Instrument|Exact broker symbol|Variable name|Timeframe|Status|Due|Scope|Quality|Reason code|Comment|Responsible role|Case or decision ID|Scope authority|Last scheduled inclusion UTC|First excluded check UTC|Previous outcome|Disposition|Recorded UTC|Effective date UTC|Route|Selection revision|Planned refresh|Snapshot reference|Display confirmed UTC|Variable ID|Origin|Original provider|Instrument and basis|Created by|Definition state|Sample value|Input values|Lookback|Feed and adapter|Calendar|Definition first created UTC|Version|Version created UTC|Version effective from|Version effective through|Version reason|Raw field or formula|Source contract and schema|Units|Input interval|Output interval|Dispatch cadence|Request version|Requested by|Request start|First excluded date|Decision cutoff UTC|Candle close UTC|Tracker intake UTC|Value created UTC|Available UTC|Raw parent IDs|Calculation run|Value ID and revision|Package ID|Receipt ID|Dispatched UTC|Acknowledged UTC|Use confirmed UTC|Use reference"
 GOOD = {"Instrument": "XAUUSD.test", "Exact broker symbol": "XAUUSD.test", "Timeframe": "H1", "Variable ID": "RANGE", "Version": "v1", "Created by": "SIM-DESK", "Original provider": "SIM-PROVIDER", "Source contract and schema": "SIM-CONTRACT/1", "Raw field or formula": "high minus low", "Units": "price", "Input interval": "H1", "Output interval": "H1", "Lookback": "1", "Candle close UTC": "2026-01-01T11:00:00Z", "Value created UTC": "2026-01-01T11:00:05Z", "Available UTC": "2026-01-01T11:00:30Z", "Raw parent IDs": "RAW-1,RAW-2", "Input values": "2565.24 minus 2553.99 = 11.25", "Sample value": "11.25", "Value ID and revision": "VAL-1/1", "Calculation run": "SIM-BUILD-202601011100", "Tracker order ID": "ORD-1", "Return ID": "RET-1", "Returned UTC": "2026-01-01T11:00:10Z"}
 EVID = {"order_id": "ORD-1", "return_id": "RET-1", "returned_utc": "2026-01-01T11:00:10Z"}
+SRC = {"RAW-1": "2565.24", "RAW-2": "2553.99"}      # R121: the independent source values of the two raw parents
+PROOF = {"status": "proven-use", "current": "CURRENT_PROOF"}
+def V(row, **k): return R.validate_composer_row(row, **dict(dict(source_values=SRC), **k))
 
 class Headers(unittest.TestCase):
     def test_1_the_67_and_24_strings_equal_the_brief_in_order_with_21_common_and_a_55_column_history(self):
@@ -21,27 +24,27 @@ class Headers(unittest.TestCase):
         for bad in (h[:-1], h + ["x"], [h[1], h[0]] + h[2:], h[:5] + ["Variable  name"] + h[6:], h[:-1] + [h[0]]): self.assertFalse(R.check_columns(bad, R.DESTINATION_COLUMNS))
 class Composer(unittest.TestCase):
     def test_3_the_line_17_example_verifies_and_every_single_defect_withholds_it_with_a_restored_positive(self):
-        ok = R.validate_composer_row(dict(GOOD), evidence=dict(EVID)); self.assertEqual((ok["problems"], ok["verified_use"]), ([], True))
+        ok = V(dict(GOOD), evidence=dict(EVID)); self.assertEqual((ok["problems"], ok["verified_use"]), ([], True))
         muts = {"untrimmed": dict(GOOD, Units=" price"), "blank": dict(GOOD, Units=""), "non_str": dict(GOOD, Version=1), "calc_eq_order": dict(GOOD, **{"Calculation run": "ORD-1"}), "order_eq_return": dict(GOOD, **{"Return ID": "ORD-1"}), "returned_before_created": dict(GOOD, **{"Returned UTC": "2026-01-01T11:00:04Z"}), "returned_after_available": dict(GOOD, **{"Returned UTC": "2026-01-01T11:00:31Z"}), "fractional": dict(GOOD, **{"Returned UTC": "2026-01-01T11:00:10.5Z"}), "wrong_arithmetic": dict(GOOD, **{"Sample value": "11.26"}), "wrong_unit_calc": dict(GOOD, **{"Input values": "2565.24 plus 2553.99 = 11.25"})}
         for n, row in muts.items():
-            got = R.validate_composer_row(row, evidence=dict(EVID, returned_utc=row["Returned UTC"])); self.assertFalse(got["verified_use"], n); self.assertTrue(got["problems"], n)      # the independent evidence AGREES with the mutated row, so only the row's own rule can refuse it
+            got = V(row, evidence=dict(EVID, returned_utc=row["Returned UTC"])); self.assertFalse(got["verified_use"], n); self.assertTrue(got["problems"], n)      # the independent evidence AGREES with the mutated row, so only the row's own rule can refuse it
             if n.startswith("returned_") or n == "fractional": self.assertTrue(any(x.startswith(("RETURNED_UTC_OUTSIDE", "TIMESTAMP_NOT_SECOND")) for x in got["problems"]), (n, got))
-        self.assertTrue(R.validate_composer_row(dict(GOOD), evidence=dict(EVID))["verified_use"], "restored")
+        self.assertTrue(V(dict(GOOD), evidence=dict(EVID))["verified_use"], "restored")
         for k in ("order_id", "return_id", "returned_utc"):
-            self.assertFalse(R.validate_composer_row(dict(GOOD), evidence=dict(EVID, **{k: "OTHER-1" if k != "returned_utc" else "2026-01-01T11:00:11Z"}))["verified_use"], k)
-        self.assertFalse(R.validate_composer_row(dict(GOOD))["verified_use"], "no independent order/return evidence: withheld"); self.assertEqual(R.validate_composer_row(dict(GOOD))["withheld"], ["ORDER_RETURN_EVIDENCE_NOT_SUPPLIED"])
-        self.assertFalse(R.validate_composer_row({k: GOOD[k] for k in reversed(list(GOOD))}, evidence=dict(EVID))["verified_use"], "columns out of order")
+            self.assertFalse(V(dict(GOOD), evidence=dict(EVID, **{k: "OTHER-1" if k != "returned_utc" else "2026-01-01T11:00:11Z"}))["verified_use"], k)
+        self.assertFalse(V(dict(GOOD))["verified_use"], "no independent order/return evidence: withheld"); self.assertEqual(V(dict(GOOD))["withheld"], ["ORDER_RETURN_EVIDENCE_NOT_SUPPLIED"])
+        self.assertFalse(V({k: GOOD[k] for k in reversed(list(GOOD))}, evidence=dict(EVID))["verified_use"], "columns out of order")
     def test_4_the_21_common_fields_are_compared_with_the_destination_row_one_at_a_time(self):
         dest = {k: GOOD[k] for k in R.COMMON_COLUMNS}
-        self.assertTrue(R.validate_composer_row(dict(GOOD), evidence=dict(EVID), destination=dict(dest))["verified_use"])
+        self.assertTrue(V(dict(GOOD), evidence=dict(EVID), destination=dict(dest))["verified_use"])
         for k in R.COMMON_COLUMNS:
-            got = R.validate_composer_row(dict(GOOD), evidence=dict(EVID), destination=dict(dest, **{k: dest[k] + "x"})); self.assertIn("COMMON_FIELD_DIFFERS:" + k, got["problems"]); self.assertFalse(got["verified_use"], k)
+            got = V(dict(GOOD), evidence=dict(EVID), destination=dict(dest, **{k: dest[k] + "x"})); self.assertIn("COMMON_FIELD_DIFFERS:" + k, got["problems"]); self.assertFalse(got["verified_use"], k)
     def test_5_missing_cadence_or_unknown_calendar_or_adapter_withholds_verified_use_and_swapped_unique_keys_are_found(self):
-        base = R.validate_composer_row(dict(GOOD), evidence=dict(EVID))
+        base = V(dict(GOOD), evidence=dict(EVID))
         DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
-        self.assertTrue(R.verified_use(DEST, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
+        self.assertTrue(R.verified_use(DEST, expected=DEST, proof=PROOF, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
         for kw in (dict(cadence_known=False), dict(calendar_known=False), dict(adapter_known=False), dict(cadence_known=None)):
-            got = R.verified_use(DEST, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
+            got = R.verified_use(DEST, expected=DEST, proof=PROOF, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
         fw = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}; ml = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v1", "Destination": "ML"}
         self.assertEqual(R.swap_findings(fw, ml), [])
         for k in ("Receipt ID", "Package ID", "Use reference"): self.assertEqual(R.swap_findings(dict(fw, **{k: ml[k]}), ml), ["DUPLICATE_ACROSS_SIDES:" + k])
@@ -55,7 +58,7 @@ class Enumeration(unittest.TestCase):
         ch = U(2026, 4, 1)
         checks, f = R.due_checks([self.setting(15), self.setting(60, effective_from=ch, revision="r2")], self.S, self.E); a = [c for c in checks if c["check"] < ch]; b = [c for c in checks if c["check"] >= ch]
         self.assertEqual((len(a), len(b)), (90 * 96, 91 * 24)); self.assertEqual({c["revision"] for c in a}, {"r1"}); self.assertEqual({c["revision"] for c in b}, {"r2"})
-        cx = U(2026, 3, 1); checks, f = R.due_checks([self.setting(15, cancelled_from=cx)], self.S, self.E); self.assertEqual(len(checks), 59 * 96); self.assertEqual(f[("FW", "XAUUSD.test", "RANGE", "H1")], cx, "the first excluded check")
+        cx = U(2026, 3, 1); checks, f = R.due_checks([self.setting(15, cancelled_from=cx)], self.S, self.E); self.assertEqual(len(checks), 59 * 96); self.assertEqual(f[("A", ("FW", "XAUUSD.test", "RANGE", "H1"))], cx, "the first excluded check")
         checks, f = R.due_checks([self.setting(15, chart_hidden=True)], self.S, self.E); self.assertEqual(len(checks), 181 * 96, "hiding a chart does not cancel demand")
         two, f = R.due_checks([self.setting(15), self.setting(60, recipient="ML")], self.S, self.E); self.assertEqual(len(two), 181 * 96 + 181 * 24, "two recipients overlap without merging")
     def test_8_stream_b_is_on_demand_only_per_recipient_and_a_cancelled_demand_is_not_due(self):
@@ -68,24 +71,28 @@ class Enumeration(unittest.TestCase):
         self.assertEqual(sorted(R.STATUSES), sorted(E))
         for want, ev in E.items(): self.assertEqual(R.classify(c, ev), want)
         self.assertEqual(R.classify(c, dict(use_confirmed=True)), "due", "a use claim without a receipt proves nothing")
-        k = (c["series"], c["check"], c["stream"]); rep = R.report([c, dict(c)], {k: dict(receipt="R", late=True)}, now=c["check"] + 10); self.assertEqual((len(rep["rows"]), rep["duplicates"], rep["rows"][0]["late"], rep["rows"][0]["status"]), (1, [k], True, "receipt-only"))
+        k = R.ckey(c); rep = R.report([c, dict(c)], {k: dict(receipt="R", late=True)}, now=c["check"] + 10); self.assertEqual((len(rep["rows"]), rep["duplicates"], rep["rows"][0]["late"], rep["rows"][0]["status"]), (1, [k], True, "receipt-only"))
         self.assertEqual(R.report([c], {k: dict(produced=False)}, now=c["check"] - 1)["rows"][0]["status"], "due"); self.assertEqual(R.report([c], {k: dict(produced=False)}, now=c["check"] + 1)["rows"][0]["status"], "missing")
-        row = R.report([c], {k: dict(produced=False)}, now=c["check"] + 1)["rows"][0]; d = R.drill_down(row, {c["series"]: 5}, [dict(series=c["series"], check=c["check"] - 900, status="held")], {(c["series"], c["check"]): dict(reason="NO_FEED", case="CASE-1", role="OPS")})
+        row = R.report([c], {k: dict(produced=False)}, now=c["check"] + 1)["rows"][0]; d = R.drill_down(row, {("A", c["series"]): 5}, [dict(series=c["series"], stream="A", revision="r1", cutoff=0, check=c["check"] - 900, status="held")], {R.ckey(c): dict(reason="NO_FEED", case="CASE-1", role="OPS")})
         self.assertEqual((d["instrument"], d["timeframe"], d["reason"], d["case"], d["role"], d["first_excluded_check_utc"], len(d["prior"])), ("XAUUSD.test", "H1", "NO_FEED", "CASE-1", "OPS", 5, 1)); self.assertIsNone(R.drill_down(row, {}, [], {})["case"], "unsupported values are withheld, never invented")
     def test_10_a_window_off_the_15_minute_grid_is_held(self):
         self.assertEqual(code(lambda: R.due_checks([self.setting(15)], self.S + 1, self.E)), "SIM_LOCAL_REPORT_WINDOW_NOT_ON_THE_15_MINUTE_GRID"); self.assertEqual(code(lambda: R.due_checks([self.setting(30)], self.S, self.E)), "SIM_LOCAL_REPORT_SETTING_MALFORMED")
+RECORDS = {}
+def J(chain, records=None):
+    return R.join_mr10(chain, records=RECORDS if records is None else records)
 class Mr10Mr13(unittest.TestCase):
     CH = dict(purpose="P", requester="agent-1", idea="IDEA-1", tracker_order="ORD-1", authority="AUTH-1", ordered_inputs=["RAW-1", "RAW-2"], formula_version="RANGE/v1", validation=True, return_id="RET-1", returned_utc="2026-01-01T11:00:10Z", tracker_acceptance=True, final_use="USE-1", evidence={n: "EV-" + n for n in ("purpose", "requester", "idea", "tracker_order", "authority", "ordered_inputs", "formula_version", "validation", "return_id", "returned_utc", "tracker_acceptance", "final_use")})
     def test_11_the_mr10_join_is_complete_only_with_every_link_and_withholds_missing_conflicting_and_failed_chains(self):
-        self.assertTrue(R.join_mr10(dict(self.CH))["complete"])
+        self.assertTrue(J(dict(self.CH))["complete"])
         for n in R.MR10_LINKS:
-            got = R.join_mr10({k: v for k, v in self.CH.items() if k != n}); self.assertEqual((got["complete"], got["withheld"]), (False, [n]), n); self.assertIsNone(got["links"][n])
-        got = R.join_mr10(dict(self.CH, authority={"AUTH-1", "AUTH-2"})); self.assertEqual((got["complete"], got["conflicts"], got["links"]["authority"]), (False, ["authority"], None), "a conflict is preserved, the value withheld")
-        got = R.join_mr10(dict(self.CH, failure_or_supersession="SUPERSEDED-BY-2")); self.assertEqual((got["complete"], got["failure_or_supersession"]), (False, "SUPERSEDED-BY-2"))
-        self.assertFalse(R.join_mr10(dict(self.CH, return_id="ORD-1"))["complete"], "order and return distinct")
+            got = J({k: v for k, v in self.CH.items() if k != n}); self.assertEqual((got["complete"], got["withheld"]), (False, [n]), n); self.assertIsNone(got["links"][n])
+        got = J(dict(self.CH, authority={"AUTH-1", "AUTH-2"})); self.assertEqual((got["complete"], got["conflicts"], got["links"]["authority"]), (False, ["authority"], None), "a conflict is preserved, the value withheld")
+        got = J(dict(self.CH, failure_or_supersession="SUPERSEDED-BY-2")); self.assertEqual((got["complete"], got["failure_or_supersession"]), (False, "SUPERSEDED-BY-2"))
+        self.assertFalse(J(dict(self.CH, return_id="ORD-1"))["complete"], "order and return distinct")
     def test_12_the_mr13_lookups_are_read_only_withhold_unsupported_values_and_keep_separate_health_references(self):
         e = [dict(symbol="XAUUSD.test", timeframe="H1", version="v1", variable_id="RANGE", effective_from=10, effective_through=20, value="11.25", supported=True, health_ref="H-1"), dict(symbol="XAUUSD.test", timeframe="H1", version="v1", variable_id="SMA", effective_from=10, effective_through=None, value="9", supported=False, health_ref="H-2")]
         before = copy.deepcopy(e); got = R.forward_lookup(e, "XAUUSD.test", "H1", "v1", 15)
         self.assertEqual([(g["variable_id"], g["value"], g["withheld"], g["health_ref"]) for g in got], [("RANGE", "11.25", False, "H-1"), ("SMA", None, True, "H-2")]); self.assertEqual(R.forward_lookup(e, "XAUUSD.test", "H1", "v1", 20)[0]["variable_id"], "SMA"); self.assertEqual(e, before, "read only")
         rv = R.reverse_lookup(e + [dict(e[0], value="12.0", effective_from=15, effective_through=30)], "RANGE"); self.assertEqual(len(rv["where"]), 2); self.assertEqual(rv["conflicts"], [(10, 15)])
+RECORDS.update({"EV-" + n: {"link": n, "value": v} for n, v in Mr10Mr13.CH.items() if n not in ("evidence", "failure_or_supersession")})
 if __name__ == "__main__": unittest.main()

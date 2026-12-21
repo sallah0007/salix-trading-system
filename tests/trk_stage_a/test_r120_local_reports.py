@@ -2,7 +2,7 @@
 import copy, datetime, unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from stage_a.errors import Refusal
-from .test_r119_local_reports import Mr10Mr13 as _M, U, GOOD, EVID
+from .test_r119_local_reports import Mr10Mr13 as _M, U, GOOD, EVID, SRC, V, J, PROOF, RECORDS
 def code(f):
     try: f()
     except Refusal as e: return e.code
@@ -38,14 +38,14 @@ class Due(unittest.TestCase):
         self.assertEqual(R.due_checks([self.st(), self.st()], self.S, self.E)[0], R.due_checks([self.st()], self.S, self.E)[0])
     def test_7_exclusion_and_reinclusion_keep_the_first_excluded_check(self):
         x = self.st(included=False, effective_from=self.S + 3600, revision="r2"); y = self.st(effective_from=self.S + 7200, revision="r3")
-        got, firsts = R.due_checks([self.st(), x, y], self.S, self.E); self.assertEqual(firsts[("FW", "X", "V", "H1")], self.S + 3600); self.assertFalse([c for c in got if self.S + 3600 <= c["check"] < self.S + 7200]); self.assertTrue([c for c in got if c["check"] >= self.S + 7200])
+        got, firsts = R.due_checks([self.st(), x, y], self.S, self.E); self.assertEqual(firsts[("A", ("FW", "X", "V", "H1"))], self.S + 3600); self.assertFalse([c for c in got if self.S + 3600 <= c["check"] < self.S + 7200]); self.assertTrue([c for c in got if c["check"] >= self.S + 7200])
 class Status(unittest.TestCase):
     C = {"series": ("FW", "X", "V", "H1"), "check": 1000, "stream": "A", "revision": "r1", "cutoff": 0, "interval_minutes": 15}
     def test_8_string_false_flags_are_malformed_and_never_proven_use(self):
         for ev in (dict(use_confirmed="False", receipt="R"), dict(use_confirmed=True, receipt="False"), dict(use_confirmed=True, receipt=False), dict(display_confirmed="False", receipt=True)): self.assertNotIn(R.classify(self.C, ev), ("proven-use", "displayed"), ev)
         self.assertEqual(R.classify(self.C, dict(use_confirmed=True, receipt=True)), "proven-use"); self.assertEqual(R.classify(self.C, dict(use_confirmed=True, receipt="R-1")), "proven-use")
     def test_9_a_blocker_or_a_contradiction_never_gives_current_green_proof_and_history_stays_separate(self):
-        k = (self.C["series"], self.C["check"], self.C["stream"])
+        k = R.ckey(self.C)
         for blocker in R.BLOCKERS:
             ev = {"use_confirmed": True, "receipt": True, blocker: True}; row = R.report([self.C], {k: ev}, now=2000)["rows"][0]; self.assertEqual(row["status"], "proven-use"); self.assertEqual(row["current"], "NOT_CURRENT:" + blocker.upper(), blocker)
         self.assertEqual(R.report([self.C], {k: dict(use_confirmed=True, receipt=True)}, now=2000)["rows"][0]["current"], "CURRENT_PROOF")
@@ -57,10 +57,10 @@ class Composer(unittest.TestCase):
     DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
     ML = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v2", "Destination": "ML"}
     def test_11_a_verified_use_needs_a_real_destination_and_typed_true_flags(self):
-        base = R.validate_composer_row(dict(GOOD), evidence=dict(EVID)); ok = dict(cadence_known=True, calendar_known=True, adapter_known=True)
-        self.assertFalse(R.verified_use({}, base=base, **ok)["verified_use"]); self.assertIn("DESTINATION_ROW_MISSING_OR_INCOMPLETE", R.verified_use({}, base=base, **ok)["why"])
-        self.assertTrue(R.verified_use(self.DEST, base=base, **ok)["verified_use"]); self.assertFalse(R.verified_use(self.DEST, base=dict(base, verified_use="False"), **ok)["verified_use"])
-        for k in ok: self.assertFalse(R.verified_use(self.DEST, base=base, **dict(ok, **{k: "True"}))["verified_use"], k)
+        base = V(dict(GOOD), evidence=dict(EVID)); ok = dict(cadence_known=True, calendar_known=True, adapter_known=True)
+        self.assertFalse(R.verified_use({}, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", R.verified_use({}, expected=self.DEST, proof=PROOF, base=base, **ok)["why"])
+        self.assertTrue(R.verified_use(self.DEST, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertFalse(R.verified_use(self.DEST, expected=self.DEST, proof=PROOF, base=dict(base, verified_use="False"), **ok)["verified_use"])
+        for k in ok: self.assertFalse(R.verified_use(self.DEST, expected=self.DEST, proof=PROOF, base=base, **dict(ok, **{k: "True"}))["verified_use"], k)
     def test_12_exchange_of_each_of_the_six_identity_fields_between_fw_and_ml_is_detected_individually(self):
         exp = {"FW": self.DEST, "ML": self.ML}; self.assertEqual(R.swap_findings(self.DEST, self.ML, exp), [])
         for k in R.DEST_KEYS:
@@ -69,13 +69,13 @@ class Composer(unittest.TestCase):
 class Mr10(unittest.TestCase):
     CH = _M.CH
     def test_13_each_link_ill_typed_or_unevidenced_keeps_the_chain_incomplete(self):
-        self.assertTrue(R.join_mr10(dict(self.CH))["complete"])
+        self.assertTrue(J(dict(self.CH))["complete"])
         for n, bad in (("validation", False), ("tracker_acceptance", False), ("returned_utc", "bad"), ("ordered_inputs", "missing"), ("validation", "True"), ("returned_utc", "2026-01-01"), ("ordered_inputs", ["", "X"])):
-            got = R.join_mr10(dict(self.CH, **{n: bad})); self.assertFalse(got["complete"], (n, bad)); self.assertIn(n, got["invalid"]); self.assertIsNone(got["links"][n])
+            got = J(dict(self.CH, **{n: bad})); self.assertFalse(got["complete"], (n, bad)); self.assertIn(n, got["invalid"]); self.assertIsNone(got["links"][n])
         for n in R.MR10_LINKS:
-            ev = {k: v for k, v in self.CH["evidence"].items() if k != n}; got = R.join_mr10(dict(self.CH, evidence=ev)); self.assertFalse(got["complete"], n); self.assertIn("EVIDENCE:" + n, got["withheld"])
-        self.assertFalse(R.join_mr10({k: v for k, v in self.CH.items() if k != "evidence"})["complete"])
-        self.assertTrue(R.join_mr10(dict(self.CH, returned_utc="2026-01-01 11:00:10"))["complete"], "the space form is exact seconds too")
+            ev = {k: v for k, v in self.CH["evidence"].items() if k != n}; got = J(dict(self.CH, evidence=ev)); self.assertFalse(got["complete"], n); self.assertIn("EVIDENCE:" + n, got["withheld"])
+        self.assertFalse(J({k: v for k, v in self.CH.items() if k != "evidence"})["complete"])
+        self.assertTrue(J(dict(self.CH, returned_utc="2026-01-01 11:00:10"), records=dict(RECORDS, **{"EV-returned_utc": {"link": "returned_utc", "value": "2026-01-01 11:00:10"}}))["complete"], "the space form is exact seconds too")
 class Mr13(unittest.TestCase):
     E = lambda self, value, **k: dict(dict(variable_id="V1", symbol="X", timeframe="H1", version="v1", effective_from=0, effective_through=None, value=value, supported=True, health_ref="HR-" + str(value), evidence_ref="EV-" + str(value)), **k)
     def test_14_same_scope_overlapping_values_102_and_109_are_withheld_in_both_directions_with_details_and_health(self):
