@@ -125,7 +125,7 @@ class RowAcceptor:
         if getattr(type(self._time), "SIM_DURABLE", False) is True:
             vf = getattr(self._time, "verify", None)
             if not callable(vf): raise Refusal(row_hash, code="ATTEMPT_TIME_SOURCE_VERIFY_NOT_AVAILABLE_HELD")      # fail closed: a source that declares itself durable but cannot be re-proven is never trusted
-            if not atomic and not AT.legacy_split_allowed(): raise Refusal(row_hash, code="STRICT_ROW_ACCEPTANCE_REQUIRES_THE_ATOMIC_TIME_PROOF_HELD")      # R122: a durable source whose marker and counter are NOT committed with the journal head cannot authorise a strict acceptance (only inside the explicit legacy scope)
+            if not atomic and not AT.legacy_scope_active(getattr(self._time, "legacy_scope", None)): raise Refusal(row_hash, code="STRICT_ROW_ACCEPTANCE_REQUIRES_THE_ATOMIC_TIME_PROOF_HELD")      # R122: a durable source whose marker and counter are NOT committed with the journal head cannot authorise a strict acceptance (only inside the explicit legacy scope)
             vf()      # R118 (item 1): the durable source is re-proven BEFORE any effect, even when no mint follows
         self._bind_evidence(row_hash, verification_result, verification_evidence_ref); self._bind_stored_row(row_hash, verification_result, row)      # both before ANY time mint, append or child effect
         j = self._j.journal(row_namespace(row)); seen = set()

@@ -1,6 +1,7 @@
 """R115 item 10 (SIM / test source ONLY; NOT an appointed time source; the production acceptance-time source stays UNAPPOINTED; `qualified` False).
 An explicit DURABLE, PROCESS-SAFE attempt-time source in the fence's time domain for the per-CAS-attempt protocol (`coordination/attempt_time`): every `mint()` is an atomic fetch-and-increment on a durable backend, so a value is minted exactly once across processes, restarts and instances, and is strictly increasing. It never reads a wall, bar or report clock, has no default start (the start and the fence are SUPPLIED), and refuses to mint at or after the fence (an acceptance time is strictly before the fence). It is a port the protocol consumes; it decides nothing about which writer wins (that is the journal CAS)."""
 import json, os, threading
+from ..coordination import attempt_time as _AT
 from ..errors import Refusal
 
 class MemBackend:
@@ -74,6 +75,7 @@ class DurableAttemptTime:
         if witness is None or not all(callable(getattr(witness, m, None)) for m in ("put_if_absent", "get", "list_prefix")): raise Refusal("attempt-time witness", code="ATTEMPT_TIME_WITNESS_REQUIRED_HELD")
         if type(domain) is not str or not domain or type(recover) is not bool or (floor is not None and not callable(floor)): raise Refusal("attempt-time source", code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD")
         self._b, self._w, self.start, self.fence, self.domain, self._floor = backend, witness, start, fence, domain, floor
+        self.legacy_scope = _AT.legacy_split_scope_now()      # R123: the explicit legacy scope is CAPTURED here, in the constructing context; the strict acceptor reads this object (and whether it is still active), never ambient state
         self.binding = {"name": _NAME, "domain": domain, "start": start, "fence": fence}; self._bj = json.dumps(self.binding, sort_keys=True).encode()
         if not recover:
             def create(cur):      # under the backend lock: creation is serialised, so two creators cannot both see an empty state and neither can mistake the other for a loss
