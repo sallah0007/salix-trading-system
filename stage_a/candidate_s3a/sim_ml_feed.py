@@ -112,6 +112,7 @@ class MlFeed(F.Feed):
         if pl is None or _graph_digests(ancestry) != pl["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")      # R96: the plan is verified immediately before the effect
         self._adopt_final()
         res = self._sa().consume(ancestry=ancestry, row_id=self.cfg["row_id"]); self.receipt_result = res
+        if not res["blockers"] and getattr(self, "recipient", None) is not None: self.recipient.observe_standalone(S.REQ_ML, self._sa())      # R123 (SIM, optional): the SOLO ML consumer's own durable record is observed by the separate recipient store
         if res["blockers"]: raise Refusal(self.op, code="SIM_MLFEED_CONSUMER_BLOCKED_HELD:" + ",".join(map(str, res["blockers"]))[:160])
         return res
     def _adopt_final(self):
@@ -239,7 +240,7 @@ class MlFeed(F.Feed):
         path = SP.SimulationPublicationPath(rig2.store, rig2.journals.journal(fk.namespace()), sj, A.SPEC)
         co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
-        n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=A.FB); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
+        _old_w = f.w; n = f.w = A.RouteWorld(); n.recipient = getattr(_old_w, "recipient", None); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=A.FB); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
         n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.attempt_time(True, required=F._plan_profile(images) == "SIM_STRICT_CONNECTED_V6"), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(F._mk(images["authority"]), A.B79.art(), A.B79.cart())
         n.rights = n.auth.rights_port; n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}

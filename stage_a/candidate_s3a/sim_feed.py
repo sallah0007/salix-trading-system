@@ -588,7 +588,7 @@ class Feed:
         path = SP.SimulationPublicationPath(rig2.store, rig2.journals.journal(fk.namespace()), sj, A.SPEC)
         co2 = CO.Composition(pipeline=rig2.pipe, journals=rig2.journals, store=rig2.store, core=c2, path=path, gateway_factory=lambda proj: A._gw(proj, c2, raws), upstream={})
         res = co2.recover_publication(fk)
-        n = f.w = A.RouteWorld(); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=(LN.WIRE if learned is not None else A.FB)); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
+        _old_w = f.w; n = f.w = A.RouteWorld(); n.recipient = getattr(_old_w, "recipient", None); n.a = types.SimpleNamespace(raws={"B": raws}, rig=rig2, wire_b=(LN.WIRE if learned is not None else A.FB)); n.c = c2; n.o = {"B": (fk, co2, res, b, e)}; n.res = res; n.rows = RS.PendingRowStore(rig2.store, A.T)
         n.acc = RA.RowAcceptor(rig2.journals, n.rows, A.T, A.attempt_time(True, required=_plan_profile(images) == "SIM_STRICT_CONNECTED_V6"), A.CP()); n.obs = TrackerCore(j2, simulation=True, timeframes=A.REG()); n.auth = AU.DurableAuthority.load(_mk(images["authority"]), A.B79.art(), A.B79.cart())      # R87: rebuilt ONLY from the authority ROLE of the image (never re-minted as allowed)
         n.rights = n.auth.rights_port; n.wm = {"H4": 9, "H1": 20}; n.deriv = {}; n.chains = {}; n.step_log = []; n.hashes = []
         hs = [k.rsplit("/", 1)[1] for k in sorted(rig2.store._i._d) if k.startswith("SIMULATION/pending-row/")]; rows = sorted(((n.rows.load(h), h) for h in hs), key=lambda p: p[0].event_time); n.chain = {"B": [(r_, types.SimpleNamespace(row_hash=h_)) for r_, h_ in rows]}      # the committed rows are READ from the rows role by their durable keys

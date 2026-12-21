@@ -204,6 +204,7 @@ class Chain:
 
 
 class RouteWorld(Chain):
+    recipient = None      # R123 (SIM, optional): a separate recipient-side evidence store (`sim_consumer_evidence.RecipientEvidence`) that observes what the ACTUAL owning deliver call returned; the world never reads it back
     def setUp(self):
         super().setUp(); self.rights = lambda key, f, av, asof: V.RightsEvidence("ALLOWED", 0, "rights-syn-1", None, 1)          # a VERSIONED supplied rights evidence (the strict use basis requires a version)
     def make(self, tag="B", n="a", step=0, pending=True, ledger_store=None):
@@ -220,6 +221,7 @@ class RouteWorld(Chain):
         def deliver(kind, d, v, snapshot, intent=None):
             o = self.consume(tag, n, intent.step, snapshot=snapshot, which=(kind.lower(),), pending=pending, intent=intent)[kind.lower()]
             if isinstance(o, Exception): raise o
+            if self.recipient is not None: self.recipient.observe(kind, ("fw-" if kind == "FW" else "ml-") + n, o, stored_outcome(kind))      # R123: the recipient observes the object the owning call RETURNED, against the owning Gateway store's own stored outcome
             return o
         def receipt(kind, d, o):
             rid = ("fw-" if kind == "FW" else "ml-") + n; fs = co.gateway.final_store; e = o.entry if kind == "FW" else o.bindings[0].entry
