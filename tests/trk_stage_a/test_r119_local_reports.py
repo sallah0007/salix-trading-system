@@ -11,8 +11,11 @@ BRIEF67 = "Check date UTC|Destination|Instrument|Exact broker symbol|Variable na
 GOOD = {"Instrument": "XAUUSD.test", "Exact broker symbol": "XAUUSD.test", "Timeframe": "H1", "Variable ID": "RANGE", "Version": "v1", "Created by": "SIM-DESK", "Original provider": "SIM-PROVIDER", "Source contract and schema": "SIM-CONTRACT/1", "Raw field or formula": "high minus low", "Units": "price", "Input interval": "H1", "Output interval": "H1", "Lookback": "1", "Candle close UTC": "2026-01-01T11:00:00Z", "Value created UTC": "2026-01-01T11:00:05Z", "Available UTC": "2026-01-01T11:00:30Z", "Raw parent IDs": "RAW-1,RAW-2", "Input values": "2565.24 minus 2553.99 = 11.25", "Sample value": "11.25", "Value ID and revision": "VAL-1/1", "Calculation run": "SIM-BUILD-202601011100", "Tracker order ID": "ORD-1", "Return ID": "RET-1", "Returned UTC": "2026-01-01T11:00:10Z"}
 EVID = {"order_id": "ORD-1", "return_id": "RET-1", "returned_utc": "2026-01-01T11:00:10Z"}
 SRC = {"RAW-1": "2565.24", "RAW-2": "2553.99"}      # R121: the independent source values of the two raw parents
-PROOF = {"status": "proven-use", "current": "CURRENT_PROOF"}
-def V(row, **k): return R.validate_composer_row(row, **dict(dict(source_values=SRC), **k))
+IDENT = {"series": ("FW", "XAUUSD.test", "RANGE", "H1"), "stream": "A", "receipt": "RC-F", "sample": "11.25"}      # R122 (L11): the independent delivery identity the legacy fixtures use; the legacy helper VU passes it
+PROOF = {"status": "proven-use", "current": "CURRENT_PROOF", **IDENT}
+def VU(*a, **k): return R.verified_use(*a, **dict(dict(identity=IDENT), **k))
+AUTH = {"order_id": "ORD-1", "parents": ["RAW-1", "RAW-2"], "formula": "high minus low", "symbol": "XAUUSD.test", "timeframe": "H1", "candle_close": GOOD["Candle close UTC"]}      # R122 (L11): the authorised request of this fixture; the legacy helper `V` is scoped to pass it so the R119/R121 assertions keep their meaning
+def V(row, **k): return R.validate_composer_row(row, **dict(dict(source_values=SRC, request=AUTH), **k))
 
 class Headers(unittest.TestCase):
     def test_1_the_67_and_24_strings_equal_the_brief_in_order_with_21_common_and_a_55_column_history(self):
@@ -42,9 +45,9 @@ class Composer(unittest.TestCase):
     def test_5_missing_cadence_or_unknown_calendar_or_adapter_withholds_verified_use_and_swapped_unique_keys_are_found(self):
         base = V(dict(GOOD), evidence=dict(EVID))
         DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
-        self.assertTrue(R.verified_use(DEST, expected=DEST, proof=PROOF, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
+        self.assertTrue(VU(DEST, expected=DEST, proof=PROOF, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
         for kw in (dict(cadence_known=False), dict(calendar_known=False), dict(adapter_known=False), dict(cadence_known=None)):
-            got = R.verified_use(DEST, expected=DEST, proof=PROOF, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
+            got = VU(DEST, expected=DEST, proof=PROOF, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
         fw = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}; ml = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v1", "Destination": "ML"}
         self.assertEqual(R.swap_findings(fw, ml), [])
         for k in ("Receipt ID", "Package ID", "Use reference"): self.assertEqual(R.swap_findings(dict(fw, **{k: ml[k]}), ml), ["DUPLICATE_ACROSS_SIDES:" + k])

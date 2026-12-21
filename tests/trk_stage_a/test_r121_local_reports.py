@@ -2,7 +2,7 @@
 import unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from stage_a.errors import Refusal
-from .test_r119_local_reports import GOOD, EVID, SRC, V, J, PROOF, RECORDS, Mr10Mr13 as _M, U
+from .test_r119_local_reports import GOOD, EVID, SRC, V, J, PROOF, RECORDS, VU, Mr10Mr13 as _M, U
 CH = _M.CH
 OK = dict(cadence_known=True, calendar_known=True, adapter_known=True)
 FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
@@ -13,7 +13,7 @@ def code(f):
 class Arithmetic(unittest.TestCase):
     def test_1_input_values_not_available_is_refused_and_a_coherent_edit_is_reproved_from_independent_sources(self):
         r = V(dict(GOOD, **{"Input values": "not available"}), evidence=dict(EVID)); self.assertFalse(r["verified_use"]); self.assertIn("ARITHMETIC_NOT_RESOLVABLE", r["problems"])
-        self.assertFalse(R.verified_use(FW, expected=FW, proof=PROOF, base=r, **OK)["verified_use"])
+        self.assertFalse(VU(FW, expected=FW, proof=PROOF, base=r, **OK)["verified_use"])
         self.assertFalse(V(dict(GOOD, **{"Sample value": "109"}), evidence=dict(EVID))["verified_use"], "109 alone fails for gold H1 range 11.25")
         coherent = dict(GOOD, **{"Input values": "2566.00 minus 2557.00 = 9.00", "Sample value": "9.00"}); self.assertEqual(R.validate_composer_row(coherent, evidence=dict(EVID))["problems"], [], "internally coherent")
         got = V(coherent, evidence=dict(EVID)); self.assertFalse(got["verified_use"]); self.assertIn("SAMPLE_VALUE_NOT_THE_INDEPENDENT_SOURCE_ARITHMETIC", got["problems"]); self.assertIn("INPUT_VALUES_NOT_THE_INDEPENDENT_SOURCE_VALUES", got["problems"])
@@ -21,18 +21,18 @@ class Arithmetic(unittest.TestCase):
         self.assertTrue(V(dict(GOOD), evidence=dict(EVID))["verified_use"], "restored")
 class Destination(unittest.TestCase):
     def test_2_each_of_the_six_swapped_keys_is_refused_at_the_decision_on_both_sides(self):
-        base = V(dict(GOOD), evidence=dict(EVID)); self.assertTrue(R.verified_use(FW, expected=FW, proof=PROOF, base=base, **OK)["verified_use"])
+        base = V(dict(GOOD), evidence=dict(EVID)); self.assertTrue(VU(FW, expected=FW, proof=PROOF, base=base, **OK)["verified_use"])
         for k in R.DEST_KEYS:
             fw, ml = dict(FW, **{k: ML[k]}), dict(ML, **{k: FW[k]}); self.assertIn("SWAPPED:" + k, R.swap_findings(fw, ml, {"FW": FW, "ML": ML}))
-            for row, exp in ((fw, FW), (ml, ML)): got = R.verified_use(row, expected=exp, proof=PROOF, base=base, **OK); self.assertFalse(got["verified_use"], k); self.assertIn("DESTINATION_NOT_THE_EXPECTED_DELIVERY", got["why"])
+            for row, exp in ((fw, FW), (ml, ML)): got = VU(row, expected=exp, proof=PROOF, base=base, **OK); self.assertFalse(got["verified_use"], k); self.assertIn("DESTINATION_NOT_THE_EXPECTED_DELIVERY", got["why"])
     def test_3_no_proof_or_a_non_proving_status_or_a_placeholder_withholds(self):
         base = V(dict(GOOD), evidence=dict(EVID))
         for st in ("missing", "held", "quarantined", "receipt-only", "due", "displayed", "excluded", "unavailable"):
-            self.assertFalse(R.verified_use(FW, expected=FW, proof={"status": st, "current": "NOT_CURRENT:" + st.upper()}, base=base, **OK)["verified_use"], st)
-        self.assertFalse(R.verified_use(FW, expected=FW, proof={"status": "proven-use", "current": "NOT_CURRENT:HELD"}, base=base, **OK)["verified_use"])
-        self.assertIn("PROOF_NOT_SUPPLIED", R.verified_use(FW, expected=FW, base=base, **OK)["why"]); self.assertIn("EXPECTED_DELIVERY_NOT_SUPPLIED", R.verified_use(FW, proof=PROOF, base=base, **OK)["why"])
+            self.assertFalse(VU(FW, expected=FW, proof={"status": st, "current": "NOT_CURRENT:" + st.upper()}, base=base, **OK)["verified_use"], st)
+        self.assertFalse(VU(FW, expected=FW, proof={"status": "proven-use", "current": "NOT_CURRENT:HELD"}, base=base, **OK)["verified_use"])
+        self.assertIn("PROOF_NOT_SUPPLIED", VU(FW, expected=FW, base=base, **OK)["why"]); self.assertIn("EXPECTED_DELIVERY_NOT_SUPPLIED", VU(FW, proof=PROOF, base=base, **OK)["why"])
         for ph in ("Missing", "n/a", "Held", "Quarantined", "Receipt only", "x", "not available"):
-            row = dict(FW, **{"Use reference": ph}); got = R.verified_use(row, expected=row, proof=PROOF, base=base, **OK); self.assertFalse(got["verified_use"], ph); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", got["why"])
+            row = dict(FW, **{"Use reference": ph}); got = VU(row, expected=row, proof=PROOF, base=base, **OK); self.assertFalse(got["verified_use"], ph); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", got["why"])
 class Chain(unittest.TestCase):
     def test_4_changing_tracker_order_requester_or_return_id_under_unchanged_evidence_is_incomplete(self):
         self.assertTrue(J(dict(CH))["complete"])

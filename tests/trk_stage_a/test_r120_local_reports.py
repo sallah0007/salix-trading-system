@@ -2,7 +2,7 @@
 import copy, datetime, unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from stage_a.errors import Refusal
-from .test_r119_local_reports import Mr10Mr13 as _M, U, GOOD, EVID, SRC, V, J, PROOF, RECORDS
+from .test_r119_local_reports import Mr10Mr13 as _M, U, GOOD, EVID, SRC, V, J, PROOF, RECORDS, VU
 def code(f):
     try: f()
     except Refusal as e: return e.code
@@ -58,9 +58,9 @@ class Composer(unittest.TestCase):
     ML = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v2", "Destination": "ML"}
     def test_11_a_verified_use_needs_a_real_destination_and_typed_true_flags(self):
         base = V(dict(GOOD), evidence=dict(EVID)); ok = dict(cadence_known=True, calendar_known=True, adapter_known=True)
-        self.assertFalse(R.verified_use({}, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", R.verified_use({}, expected=self.DEST, proof=PROOF, base=base, **ok)["why"])
-        self.assertTrue(R.verified_use(self.DEST, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertFalse(R.verified_use(self.DEST, expected=self.DEST, proof=PROOF, base=dict(base, verified_use="False"), **ok)["verified_use"])
-        for k in ok: self.assertFalse(R.verified_use(self.DEST, expected=self.DEST, proof=PROOF, base=base, **dict(ok, **{k: "True"}))["verified_use"], k)
+        self.assertFalse(VU({}, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", VU({}, expected=self.DEST, proof=PROOF, base=base, **ok)["why"])
+        self.assertTrue(VU(self.DEST, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertFalse(VU(self.DEST, expected=self.DEST, proof=PROOF, base=dict(base, verified_use="False"), **ok)["verified_use"])
+        for k in ok: self.assertFalse(VU(self.DEST, expected=self.DEST, proof=PROOF, base=base, **dict(ok, **{k: "True"}))["verified_use"], k)
     def test_12_exchange_of_each_of_the_six_identity_fields_between_fw_and_ml_is_detected_individually(self):
         exp = {"FW": self.DEST, "ML": self.ML}; self.assertEqual(R.swap_findings(self.DEST, self.ML, exp), [])
         for k in R.DEST_KEYS:

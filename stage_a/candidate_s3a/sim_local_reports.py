@@ -25,7 +25,7 @@ def _ts(v):
 def check_columns(header, expected):
     """exact header: the same strings in the same order (no extra, missing, renamed, duplicated or reordered column)"""
     return type(header) in (list, tuple) and tuple(header) == tuple(expected)
-def validate_composer_row(row, *, evidence=None, destination=None, source_values=None):
+def validate_composer_row(row, *, evidence=None, destination=None, source_values=None, request=None):
     """-> {'problems': [...], 'verified_use': bool, 'withheld': [...]}. `row` is a dict keyed by the 24 COMPOSER_COLUMNS; `evidence` the independent order/return evidence {'order_id','return_id','returned_utc'}; `destination` an optional destination row compared on the 21 common fields. Fail-closed: any problem means verified_use False."""
     P = []; W = []
     if type(row) is not dict or tuple(row) != COMPOSER_COLUMNS: return {"problems": ["COLUMNS_NOT_THE_24_COMPOSER_STRINGS_IN_ORDER"], "verified_use": False, "withheld": list(COMPOSER_COLUMNS)}
@@ -47,6 +47,9 @@ def validate_composer_row(row, *, evidence=None, destination=None, source_values
     m = _arith(row["Input values"], row["Sample value"])
     if m is False: P.append("SAMPLE_VALUE_NOT_THE_INPUT_ARITHMETIC")
     if m is None: P.append("ARITHMETIC_NOT_RESOLVABLE")      # R121 (item 6): 'not available' or any text that is not the closed form is a problem, never a pass
+    q = _request_problems(row, request, created)      # R122 (L11): the AUTHORISED request (ordered parents, exact formula, symbol, timeframe, candle close, order) is compared with the row BEFORE the source arithmetic
+    if q is None: W.append("AUTHORISED_REQUEST_NOT_SUPPLIED_NO_REQUEST_COMPARISON")
+    else: P.extend(q)
     r = _reprove(row, source_values)
     if r is None: W.append("SOURCE_VALUES_NOT_SUPPLIED_NO_INDEPENDENT_REPROOF")
     elif r: P.extend(r)
@@ -56,6 +59,22 @@ def validate_composer_row(row, *, evidence=None, destination=None, source_values
             for k in COMMON_COLUMNS:
                 if k not in destination or destination[k] != row[k]: P.append("COMMON_FIELD_DIFFERS:" + k)
     return {"problems": P, "verified_use": not P and not W, "withheld": W}
+REQUEST_KEYS = {"order_id", "parents", "formula", "symbol", "timeframe", "candle_close"}
+def _request_problems(row, rq, created):
+    """R122 (L11): None = no authorised request supplied; else the typed problems. A coherent edit of the second parent, the Input values AND the Sample value, a changed symbol / timeframe / formula, or a candle close later than the value's creation are each a problem."""
+    if rq is None: return None
+    if type(rq) is not dict or set(rq) != REQUEST_KEYS or any(not _s(rq[k]) for k in REQUEST_KEYS - {"parents"}) or type(rq["parents"]) is not list or not rq["parents"] or any(not _s(x) for x in rq["parents"]): return ["AUTHORISED_REQUEST_MALFORMED"]
+    out = []
+    if row["Raw parent IDs"].split(",") != rq["parents"]: out.append("RAW_PARENTS_NOT_THE_AUTHORISED_ORDERED_PARENTS")
+    if row["Raw field or formula"] != rq["formula"]: out.append("FORMULA_NOT_THE_AUTHORISED_FORMULA")
+    if row["Exact broker symbol"] != rq["symbol"]: out.append("SYMBOL_NOT_THE_AUTHORISED_SYMBOL")
+    if row["Timeframe"] != rq["timeframe"]: out.append("TIMEFRAME_NOT_THE_AUTHORISED_TIMEFRAME")
+    if row["Tracker order ID"] != rq["order_id"]: out.append("ORDER_NOT_THE_AUTHORISED_ORDER")
+    if row["Candle close UTC"] != rq["candle_close"]: out.append("CANDLE_CLOSE_NOT_THE_AUTHORISED_CANDLE_CLOSE")
+    cc = _ts(row["Candle close UTC"])
+    if cc is None: out.append("CANDLE_CLOSE_NOT_SECOND_PRECISION_UTC")
+    elif created is not None and cc > created: out.append("CANDLE_CLOSE_AFTER_THE_VALUE_WAS_CREATED")      # a candle that had not closed cannot have produced the value
+    return out
 def _reprove(row, src):
     """R121: re-derive the value from INDEPENDENT source values keyed by the raw parent IDs ({'RAW-1': '2565.24', ...}); the formula is `A minus B` / `A plus B` over the parents in order. None = not supplied; else a list of problems (a coherent edit of Input values AND Sample value is still caught)"""
     if src is None: return None
@@ -83,7 +102,7 @@ def _arith(inputs, sample):
     return None
 DEST_KEYS = ("Receipt ID", "Package ID", "Use reference", "Requested by", "Request version", "Destination")
 PLACEHOLDERS = {"n/a", "na", "not available", "missing", "none", "null", "tbd", "x", "-", "unknown", "held", "quarantined", "receipt only", "false", "0"}
-def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base, expected=None, proof=None):
+def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base, expected=None, proof=None, identity=None):
     """R121 (item 6): a destination use is VERIFIED only when (1) the row is the EXPECTED delivery and destination: every DEST_KEYS value equals the independent `expected` record for that side and none is a placeholder; (2) the Composer base row verified (typed True); (3) cadence, calendar and adapter typed True; (4) `proof` is the report row for THIS delivery with status proven-use and current CURRENT_PROOF (Missing, Held, Quarantined, Receipt only and absent proof all withhold). Nothing is defaulted."""
     why = []
     if type(destination_row) is not dict or any(not _s(destination_row.get(k)) or destination_row[k].strip().lower() in PLACEHOLDERS for k in DEST_KEYS): why.append("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER")
@@ -92,6 +111,12 @@ def verified_use(destination_row, *, cadence_known, calendar_known, adapter_know
     if type(base) is not dict or base.get("verified_use") is not True: why.append("COMPOSER_ROW_NOT_VERIFIED")
     if type(proof) is not dict: why.append("PROOF_NOT_SUPPLIED")
     elif proof.get("status") != "proven-use" or proof.get("current") != "CURRENT_PROOF": why.append("PROOF_NOT_CURRENT_PROVEN_USE:" + str(proof.get("status")) + "/" + str(proof.get("current")))
+    if type(proof) is dict:      # R122 (L11): the proof row must be for THIS delivery: series (recipient, symbol, variable, interval), stream, receipt and sample are compared with the independent identity; a proven-use row of another delivery proves nothing here
+        if type(identity) is not dict or set(identity) != {"series", "stream", "receipt", "sample"}: why.append("PROOF_IDENTITY_NOT_SUPPLIED")
+        else:
+            for k in ("series", "stream", "receipt", "sample"):
+                if proof.get(k) != identity[k] or (k != "series" and not _s(identity[k])) or (k == "series" and (type(identity[k]) is not tuple or len(identity[k]) != 4)): why.append("PROOF_NOT_FOR_THIS_DELIVERY:" + k)
+            if type(expected) is dict and identity.get("receipt") != expected.get("Receipt ID"): why.append("PROOF_NOT_FOR_THIS_DELIVERY:expected_receipt")
     why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
     return {"verified_use": not why, "why": why}
 def swap_findings(fw, ml, expected=None):
@@ -122,13 +147,16 @@ def _setting_ok(x):
     if type(x.get("included")) is not bool or type(x.get("effective_from")) is not int: return False
     if x["stream"] == "A" and x["interval_minutes"] != 15 and not (type(x.get("anchor")) is int and x["anchor"] % 900 == 0 and _s(x.get("calendar"))): return False      # a longer cadence needs an explicit effective ANCHOR and CALENDAR, never an assumed midnight
     return True
+class _Firsts(dict):
+    """R122: {(stream, series): first excluded check} as before, plus `.episodes` {(stream, series): [(first_excluded_check, revision_in_force_then)]}: an exclusion belongs to the revision that carried it"""
+    def __init__(self): super().__init__(); self.episodes = {}
 def due_checks(settings, start, end):
     """Stream A: every tick of the EFFECTIVE setting for a series: the standard 15-minute UTC quarter-hour base, or, for 60 / 120 minutes, ticks `anchor + n * interval` for the explicit effective anchor (R120: no midnight assumption; a missing anchor or calendar is held). Stream B: only the RECORDED in-scope demands, independent of Stream A and judged against the setting effective AT THE DEMAND (a demand before the setting's effective_from is not due: R119 wrongly counted it). Series are keyed by stream AND series, so A and B on one series never overwrite each other and the result does not depend on input order; two settings with the same effective_from but different content are a held conflict. `settings`: dicts {recipient, symbol, variable, interval, revision, cutoff, effective_from, interval_minutes, included, stream, anchor, calendar, cancelled_from?, demands?}."""
     settings = list(settings)      # R121: a generator is consumed ONCE; the validation pass no longer empties it
     if end <= start or start % 900 or end % 900: _hold("WINDOW_NOT_ON_THE_15_MINUTE_GRID")
     for x in settings:
         if not _setting_ok(x): _hold("SETTING_MALFORMED", str((x or {}).get("variable") if type(x) is dict else x))
-    checks = []; firsts = {}; series = {}
+    checks = []; firsts = _Firsts(); series = {}
     for x in settings: series.setdefault((x["stream"], (x["recipient"], x["symbol"], x["variable"], x["interval"])), []).append(x)
     for (stream, key), hist in sorted(series.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         uniq = []
@@ -144,28 +172,35 @@ def due_checks(settings, start, end):
             x = cur[-1]
             return dict(x, included=False) if x.get("cancelled_from") is not None and t >= x["cancelled_from"] else x
         if stream == "B":
-            ds = sorted({(t, x["revision"]) for x in hist for t in x.get("demands", ())})      # a demand belongs to the revision it was RECORDED under; a repeat inside one revision is one idempotent request
-            for t, rv in ds:
+            ds = sorted({(t, x["revision"], x["cutoff"]) for x in hist for t in x.get("demands", ())}, key=lambda d: (d[0], str(d[1]), str(d[2])))      # a demand belongs to the revision AND cutoff it was RECORDED under (R122); a repeat inside one revision and cutoff is one idempotent request
+            for t, rv, co in ds:
                 if not (start <= t < end): continue
                 x = eff(t)
                 if x is None or x["revision"] != rv: continue      # R121: a demand recorded under a superseded revision is never borrowed by the later one
                 if not x["included"]:
                     if (stream, key) not in firsts: firsts[(stream, key)] = t
-                    continue
-                checks.append({"series": key, "check": t, "stream": "B", "revision": x["revision"], "cutoff": x["cutoff"], "interval_minutes": None})
+                    firsts.episodes.setdefault((stream, key), []).append((t, x["revision"])); continue
+                checks.append({"series": key, "check": t, "stream": "B", "revision": x["revision"], "cutoff": co, "interval_minutes": None})      # R122: the cutoff the demand was recorded under; a later cutoff of the SAME revision is never moved onto it (no new demand)
             continue
+        pre = eff(start - 900)      # R122: an exclusion that begins AT the query start still follows an inclusion that began before it
+        if pre is not None and pre["included"]: last_incl = start - 900
+        was_excl = False
         for t in range(start, end, 900):
             x = eff(t)
             if x is None: continue
             if not x["included"]:
-                if last_incl is not None and (stream, key) not in firsts: firsts[(stream, key)] = t
-                continue
+                if last_incl is not None and not was_excl:
+                    if (stream, key) not in firsts: firsts[(stream, key)] = t
+                    firsts.episodes.setdefault((stream, key), []).append((t, x["revision"]))
+                was_excl = True; continue
+            was_excl = False
             if x["interval_minutes"] != 15 and (t < x["anchor"] or (t - x["anchor"]) % (x["interval_minutes"] * 60)): continue
             if x["interval_minutes"] == 15 and t % 900: continue
             last_incl = t; checks.append({"series": key, "check": t, "stream": "A", "revision": x["revision"], "cutoff": x["cutoff"], "interval_minutes": x["interval_minutes"]})
     checks.sort(key=lambda c: (c["check"], c["series"], c["stream"])); return checks, firsts
 BLOCKERS = ("quarantined", "held", "excluded", "unavailable")
-def _rec(e): return e.get("receipt") is True or (_s(e.get("receipt")) and e["receipt"].strip().lower() not in ("false", "0", "no", "none", "null"))      # a receipt is a typed True or a real reference string; the string 'False' is not a receipt
+def _real_ref(v): return _s(v) and any(ch.isalnum() for ch in v) and v.strip().lower() not in PLACEHOLDERS      # R122: a punctuation-only string (an em dash, '-', '...') or a placeholder is not a receipt reference
+def _rec(e): return e.get("receipt") is True or _real_ref(e.get("receipt"))      # a receipt is a typed True or a real reference string; the string 'False' is not a receipt
 def _typed(e):
     """every flag is a real bool (or absent); a string such as 'False' is MALFORMED and fails closed"""
     return [k for k in ("use_confirmed", "display_confirmed", "produced") + BLOCKERS if k in e and e[k] is not None and type(e[k]) is not bool] + (["receipt"] if "receipt" in e and e["receipt"] is not None and type(e["receipt"]) is not bool and not _s(e["receipt"]) else [])
@@ -173,6 +208,7 @@ def classify(check, evidence):
     """-> one of STATUSES = the HISTORICAL action. Typed booleans only (R120: the string 'False' no longer returns proven-use; a malformed record is `held`). Precedence: proven-use > displayed > receipt-only > quarantined > held > excluded > unavailable > missing > due. A use or display WITHOUT its receipt proves nothing. A hidden chart (`chart_hidden`) is NOT evidence of anything. Whether the proof is CURRENT is separate: see `current_eligibility`."""
     e = evidence or {}
     if type(e) is not dict or _typed(e): return "held"
+    if e.get("produced") is False and (e.get("use_confirmed") is True or e.get("display_confirmed") is True or _rec(e)): return "held"      # R122: 'not produced' contradicts a receipt, a display and a use: never a proof, shown as held
     if e.get("use_confirmed") is True and _rec(e): return "proven-use"
     if e.get("display_confirmed") is True and _rec(e): return "displayed"
     if _rec(e): return "receipt-only"
@@ -187,6 +223,7 @@ def current_eligibility(status, evidence):
     e = evidence or {}
     if type(e) is not dict or _typed(e): return "NOT_CURRENT:MALFORMED_EVIDENCE"
     bl = [k.upper() for k in BLOCKERS if e.get(k) is True]
+    if e.get("produced") is False and (e.get("use_confirmed") is True or e.get("display_confirmed") is True or _rec(e)): return "NOT_CURRENT:CONTRADICTORY_NOT_PRODUCED_WITH_RECEIPT_USE_OR_DISPLAY"
     if (e.get("use_confirmed") is True or e.get("display_confirmed") is True) and not _rec(e): return "NOT_CURRENT:CONTRADICTORY_USE_OR_DISPLAY_WITHOUT_RECEIPT"
     if status not in ("proven-use", "displayed"): return "NOT_CURRENT:" + (status.upper() if status else "NONE")
     return "NOT_CURRENT:" + ",".join(bl) if bl else "CURRENT_PROOF"
@@ -200,16 +237,23 @@ def report(checks, evidence_by_check, now):
         seen[k] = 1; slot = k[:3]
         if slot in slots: conflicts.append((slots[slot], k[3:]))
         slots.setdefault(slot, k[3:])
-        ev = dict(evidence_by_check.get(k) or {}); st = classify(c, ev)
+        ev = dict(evidence_by_check.get(k) or {}); st = classify(c, ev); cur = current_eligibility(st, ev)
         if st == "missing" and c["check"] > now: st = "due"
-        rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "current": current_eligibility(st, ev), "revision": c["revision"], "cutoff": c["cutoff"], "late": ev.get("late") is True})
+        if c["check"] > now and (_rec(ev) or ev.get("use_confirmed") is True or ev.get("display_confirmed") is True): st = "held"; cur = "NOT_CURRENT:EVIDENCE_FOR_A_CHECK_AFTER_NOW"      # R122: a check that has not happened yet cannot have been received, displayed or used
+        rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "current": cur, "receipt": ev.get("receipt") if _real_ref(ev.get("receipt")) else None, "sample": ev.get("sample") if _s(ev.get("sample")) else None, "revision": c["revision"], "cutoff": c["cutoff"], "late": ev.get("late") is True})
     return {"rows": rows, "duplicates": dup, "conflicts": conflicts}
+def _first_for(firsts, row, key):
+    """R122: the first excluded check shown for a row is the one of an exclusion EPISODE carried by THIS row's revision; a reactivated later revision never borrows an earlier revision's exclusion. A plain dict (no episodes) keeps the former lookup."""
+    ep = getattr(firsts, "episodes", None)
+    if ep is None: return firsts.get((row["stream"], key))
+    mine = [t for t, rv in ep.get((row["stream"], key), ()) if rv == row["revision"]]
+    return min(mine) if mine else None
 def drill_down(row, firsts, history, cases):
     """the exact instrument, timeframe, reason, case, role, settings and PRIOR history for one report row, even when it was missed. R121: history, cases and the first-excluded date are matched on series AND stream AND revision AND cutoff (cases keyed (series, tick, stream, revision, cutoff); `firsts` keyed (stream, series)); another revision's or stream's record is never borrowed. A value the evidence does not contain is withheld (None)."""
     key = row["series"]; sym, var, interval = key[1], key[2], key[3]
     prior = [h for h in history if h.get("series") == key and h.get("stream") == row["stream"] and h.get("revision") == row["revision"] and h.get("cutoff") == row["cutoff"] and h.get("check") < row["check"]]
     case = cases.get(ckey(row)) or {}
-    return {"instrument": sym, "variable": var, "timeframe": interval, "status": row["status"], "reason": case.get("reason"), "case": case.get("case"), "role": case.get("role"), "recipient": key[0], "stream": row["stream"], "current": row.get("current"), "settings": {"revision": row["revision"], "cutoff": row["cutoff"]}, "first_excluded_check_utc": firsts.get((row["stream"], key)), "prior": prior}
+    return {"instrument": sym, "variable": var, "timeframe": interval, "status": row["status"], "reason": case.get("reason"), "case": case.get("case"), "role": case.get("role"), "recipient": key[0], "stream": row["stream"], "current": row.get("current"), "settings": {"revision": row["revision"], "cutoff": row["cutoff"]}, "first_excluded_check_utc": _first_for(firsts, row, key), "prior": prior}
 
 # ---- MR10: join purpose -> final use --------------------------------------------------------------------------
 MR10_LINKS = ("purpose", "requester", "idea", "tracker_order", "authority", "ordered_inputs", "formula_version", "validation", "return_id", "returned_utc", "tracker_acceptance", "final_use")
@@ -219,9 +263,9 @@ def _link_ok(n, v):
     if n == "returned_utc": return _ts(v) is not None
     if n == "ordered_inputs": return type(v) in (list, tuple) and bool(v) and all(_s(x) for x in v)
     return _s(v)
-def join_mr10(chain, records=None):
+def join_mr10(chain, records=None, strict_scope=False):
     """-> {'links': {...}, 'withheld': [names], 'invalid': [names], 'conflicts': [...], 'complete': bool}. Every link must be supplied, TYPED (see _link_ok) and carry a linked independent evidence reference in chain['evidence'][link]; a missing link is WITHHELD with its name, an ill-typed one is INVALID and withheld, a link without evidence is `EVIDENCE:<link>`; a failure or supersession is shown, never dropped; two values for one link (a SET of >1 alternatives) are preserved as a conflict and the link is withheld. `complete` is True only with every link present, typed, evidenced, no conflict and no failure."""
-    links = {}; withheld = []; conflicts = []; invalid = []; ev = chain.get("evidence") if type(chain.get("evidence")) is dict else {}
+    links = {}; withheld = []; conflicts = []; invalid = []; order0 = chain.get("tracker_order"); order0 = next(iter(order0)) if isinstance(order0, (set, frozenset)) and len(order0) == 1 else order0; ev = chain.get("evidence") if type(chain.get("evidence")) is dict else {}
     for n in MR10_LINKS:
         v = chain.get(n)
         if isinstance(v, (set, frozenset)) and len(v) > 1: conflicts.append(n); withheld.append(n); links[n] = None      # two different values supplied for one link (a set of alternatives)
@@ -233,7 +277,9 @@ def join_mr10(chain, records=None):
         if links[n] is not None and not _s(ev.get(n)): withheld.append("EVIDENCE:" + n)
         elif links[n] is not None:      # R121 (item 6): the evidence string must RESOLVE to an independent record for THIS link and carry THIS value
             rec = (records or {}).get(ev.get(n)) if type(records) is dict else None
-            if type(rec) is not dict or rec.get("link") != n or rec.get("value") != links[n]: withheld.append("EVIDENCE_UNRESOLVED_OR_DIFFERENT:" + n)
+            if type(rec) is not dict or rec.get("link") != n or type(rec.get("value")) is not type(links[n]) or rec.get("value") != links[n]: withheld.append("EVIDENCE_UNRESOLVED_OR_DIFFERENT:" + n)      # R122: typed equality, the integer 1 is not the boolean True
+            elif rec.get("order") is not None and rec.get("order") != order0: withheld.append("EVIDENCE_FOR_ANOTHER_ORDER:" + n)      # R122: a record names the order it belongs to; a record of another chain is no evidence here
+            elif strict_scope and rec.get("order") is None: withheld.append("EVIDENCE_SCOPE_NOT_BOUND:" + n)
     fs = chain.get("failure_or_supersession")
     if links["return_id"] is not None and links["tracker_order"] is not None and links["return_id"] == links["tracker_order"]: conflicts.append("return_id_equals_tracker_order")
     return {"links": links, "withheld": withheld, "invalid": invalid, "conflicts": conflicts, "failure_or_supersession": fs, "complete": not withheld and not conflicts and not fs}
@@ -300,6 +346,7 @@ def export_rows(columns, rows):
 def import_rows(columns, text):
     """inverse of export_rows: a wrong, reordered, renamed, duplicated, missing or extra header column, or a short or long row, is held; unknown keys are rejected, never ignored"""
     import csv, io
+    if type(text) is str and text.startswith("\ufeff"): text = text[1:]      # R122: ONE leading byte-order mark (a utf-8-sig file read as text) is removed; a mark anywhere else, or a second one, still fails the exact-header check
     rows = list(csv.reader(io.StringIO(text)))
     if not rows or tuple(rows[0]) != tuple(columns): _hold("IMPORT_HEADER_NOT_THE_EXACT_COLUMNS")
     out = []
