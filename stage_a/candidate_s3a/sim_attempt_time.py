@@ -175,18 +175,22 @@ class AtomicAttemptTime:
         if m[0] != self._bj: raise Refusal("binding", code="ATTEMPT_TIME_SOURCE_BINDING_DIFFERS_HELD")
         hw = self._witness_high_water(); g = s.get(self.KEY)
         if g is None: raise Refusal("the state is gone", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
-        last = self._parse(g[0])["last"]; fl = None if self._floor is None else self._floor()
+        st = self._parse(g[0]); last = st["last"]; fl = None if self._floor is None else self._floor()
         if hw is not None and last < hw: raise Refusal("state behind the witness: %r < %r" % (last, hw), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        # R123: every commit moves the state by EXACTLY one witnessed value and one generation in the same transaction, so the state must equal the witnessed high water (the start before any commit) and its generation must equal the number of witnesses; a state moved ahead alone (30 -> 31), a deleted witness, or a generation reset is an integrity failure at open and at every re-proof, never accepted silently
+        n = sum(1 for _ in s.list_prefix(self.MINTED))
+        if last != (self.start if hw is None else hw): raise Refusal("state %r is not the witnessed high water %r" % (last, hw), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        if st["generation"] != n: raise Refusal("generation %r but %r witnesses" % (st["generation"], n), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
         if fl is not None and (not _int(fl) or last < fl): raise Refusal("state behind the chain: %r < %r" % (last, fl), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
         return last
     def assert_floor(self, hw):
         if hw is not None and (not _int(hw) or self._parse(self._need().get(self.KEY)[0])["last"] < hw): raise Refusal("state behind the chain: %r" % (hw,), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
     def mint(self): raise Refusal("atomic source", code="ATTEMPT_TIME_ATOMIC_SOURCE_CANNOT_MINT_OUTSIDE_THE_COMMIT_HELD")
     def last(self): return self._parse(self._need().get(self.KEY)[0])["last"]
-    def begin(self):
-        """-> (t, TxnProof): the candidate value of this ATTEMPT and the proof generation it is derived from. Nothing is written; the value is authorised only if the journal commit that carries `proof` wins."""
+    def begin(self, burned=()):
+        """R123: `burned` = candidate times of EARLIER abandoned attempts of this call: the new candidate is strictly after every one of them (a fresh time, hence a fresh record hash and key, after a failed or unresolved commit; the abandoned value is never reused). -> (t, TxnProof): the candidate value of this ATTEMPT and the proof generation it is derived from. Nothing is written; the value is authorised only if the journal commit that carries `proof` wins."""
         from ..storage.txn_contract import TxnProof
-        self.verify(); s = self._need(); g = s.get(self.KEY); st = self._parse(g[0]); n = st["last"] + 1
+        self.verify(); s = self._need(); g = s.get(self.KEY); st = self._parse(g[0]); n = max([st["last"]] + [b for b in burned if _int(b)]) + 1
         if n >= self.fence: raise Refusal(repr(n), code="ATTEMPT_TIME_NOT_BEFORE_FENCE_HELD")
         def build(ctx): return self._enc({**{k: st[k] for k in ("name", "domain", "start", "fence")}, "last": n, "generation": st["generation"] + 1, "epoch": ctx.epoch, "head": [ctx.expected_head.seq, ctx.expected_head.hash], "journal_key": ctx.journal_key})
         return n, TxnProof(self.KEY, g[0], build, expect={self.CREATED: self._bj}, creates=[(self.MINTED + "%020d" % n, b"1")])
