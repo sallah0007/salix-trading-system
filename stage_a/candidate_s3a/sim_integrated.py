@@ -60,6 +60,7 @@ class StrictIntegrated:
         else: cur["provider"] = "NO_REQUEST_TO_CHECK"
         try: self._preconditions(self._provider); cur["entry"] = "ELIGIBLE"
         except Refusal as e: cur["entry"] = "HELD:" + e.code      # R100 item 14: the report applies the ENTRY's own preconditions (strict provider bound at construction, carried anchor, fenced authoritative source, complete integrated evidence), not only the provider read
+        cur["record"] = "ELIGIBLE" if h["status"] != "INCONSISTENT" else "HELD:STORED_RECORD_INCONSISTENT:" + ",".join(str(x) for x in h.get("problems", [])[:3])[:120]      # R120 (item 3): a stored prepared/commit record that fails its own validation (the run refuses it) is never a CURRENT-eligible use; history keeps what it proves
         cur["ancestry"] = self._ancestry_current(req)      # R99 item 12: the SAME classification, world binding and strict-integrated checks a run applies (R98 only ran `integrated_problems`, which does not compare the pin digest: a corrupted pin read ELIGIBLE while a run refused it)
         cur["decision"] = self._decision_current(pre, req)      # R99: the approvals / rights / Health / accepted upstream decision a run recomputes at its effect instant
         cur["health"] = c.health_current()      # R101 item 21: the SAME Health decision a run repeats at its effect instant; a committed record stays HISTORICAL success while its CURRENT eligibility turns false

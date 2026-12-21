@@ -219,6 +219,13 @@ CASES += [
  ("R120 item 2: activity check before the write-less (stale writer) acknowledgement", OAU, 'if wrote is None or au == "OBSERVED": return _inactive(claims, oid) or {', 'if wrote is None or au == "OBSERVED": return {', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
  ("R120 item 11: typed association equality (typed `_teq` replaced by untyped ==; the R119 survivor)", "tracker_component/claims.py", 'try: return all(_teq(q[k], ctx[k]) for k in q)', 'try: return all(q[k] == ctx[k] for k in q)', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
 ]
+CASES += [
+ ('R120 item 3: historical issuance snapshot compared (manifest_hash)', "stage_a/candidate_s3a/sim_ml_composition.py", ', "manifest_hash": gm.manifest_hash, "generation_id"', ', "generation_id"', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
+ ('R120 item 3: historical issuance snapshot compared (generation_id)', "stage_a/candidate_s3a/sim_ml_composition.py", ', "generation_id": gm.generation_id, "epoch_at_snapshot"', ', "epoch_at_snapshot"', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
+ ('R120 item 3: historical issuance snapshot compared (epoch_at_snapshot)', "stage_a/candidate_s3a/sim_ml_composition.py", ', "epoch_at_snapshot": reg.epoch, "request_start_ts": ft}]}', ', "request_start_ts": ft}]}', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
+ ('R120 item 3: historical issuance snapshot compared (request_start_ts)', "stage_a/candidate_s3a/sim_ml_composition.py", ', "request_start_ts": ft}]}', '}]}', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
+ ("R120 item 3: current eligibility carries the stored record's own validity", "stage_a/candidate_s3a/sim_integrated.py", 'cur["record"] = "ELIGIBLE" if h["status"] != "INCONSISTENT" else', 'cur["record"] = "ELIGIBLE" if True else', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
+]
 def _main(only=None):
     import contextlib
     with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)

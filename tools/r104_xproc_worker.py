@@ -77,6 +77,10 @@ def _profile():
         from stage_a.fw import receiver as FR; wrap(FR, "receive_verified", "receive_verified")
     except Exception: counts.setdefault("receive_verified", -1)
     return counts
+def _report(k):
+    """R120 (item 3): the CURRENT-use eligibility the connected object reports AFTER the run (a pure read), for the cold-restart agreement tests"""
+    try: cu = k.current_use(); return {"eligible": cu.get("eligible"), "held": {n: str(v)[:80] for n, v in cu.items() if v != "ELIGIBLE" and n != "eligible"}}
+    except Exception as e: return {"eligible": None, "raised": type(e).__name__}
 def publish_conn(db, argv):
     """R105 item 5: the JOINED connected flow in ONE spawned process over the SHARED durable store: REAL calls = Feed.new_connected(issuer_store=durable) -> run -> independent CUR witness -> Feed.compose_connected(expect_strict_loss) -> SimFwMlConsume -> sim_sources.connect (durable boundary, strict joint, locked) -> Composite.run (guard, prepare, commit) -> seal. FIXTURE PORTS (labelled, not appointed sources): SimFixtureSources, the deterministic raw world (RouteWorld), ledger_for/expected ancestry, HistoricalWitness/WitnessSource (in-memory per process). OMISSIONS: the Composite evidence (seal) store is process-local; Gateway and the FW/ML production services are not called."""
     import copy
@@ -85,7 +89,7 @@ def publish_conn(db, argv):
     from tests.trk_stage_a.test_r92_provider import ledger_for
     from tests.trk_stage_a.test_r98_ancestry import expected
     st = D.DurableObjectStore(db); b = boundary(st)
-    flags = [x for x in argv if x in ("--lose-ack", "--profile")]; argv = [x for x in argv if x not in flags]; opt = dict(zip(argv[::2], argv[1::2]))
+    flags = [x for x in argv if x in ("--lose-ack", "--profile", "--report")]; argv = [x for x in argv if x not in flags]; opt = dict(zip(argv[::2], argv[1::2]))
     counts = _profile() if "--profile" in flags else None      # R106: MEASURED call counts per Gateway/receiver entry point (output field `calls`)
     f0 = F.Feed.new_connected(F.STEPS, {"fw_ml": "ML_FW_AUGMENTED", "learned": list(RW.LEARNED)}, issuer_store=st); f0.run()
     w = REC.HistoricalWitness.capture("W-R105", f0.rec._astore, include_current=True); src = REC.WitnessSource().pin(w)
@@ -107,7 +111,7 @@ def publish_conn(db, argv):
     try: k.run(); res = {"code": None}
     except Refusal as e: res = {"code": e.code}
     except UnknownCommit: res = {"code": "UNKNOWN_COMMIT"}
-    out(tag=opt.get("--tag", ""), recovery=g.current_recovery(), effects=len([x for x in st._d if x.startswith("SIMULATION/fwml/effect/")]), commits=len([x for x in st._d if x.endswith("/commit")]), seals=len(getattr(k.evidence, "_d", ())), pid=os.getpid(), **({} if counts is None else {"calls": counts}), flow="REAL:new_connected+issuer_store>compose_connected>connect>Composite.run,SimulatedGateway.resolve_window(SIM fixture of the governed exchange);FIXTURE:SimFixtureSources,RouteWorld,witness,SimulatedGateway;OMITTED:response-package check_response,positive-L2 require_positive,appointed Gateway/exchange,production FW/ML,durable seal store", **res)
+    out(tag=opt.get("--tag", ""), recovery=g.current_recovery(), effects=len([x for x in st._d if x.startswith("SIMULATION/fwml/effect/")]), commits=len([x for x in st._d if x.endswith("/commit")]), seals=len(getattr(k.evidence, "_d", ())), pid=os.getpid(), **({} if counts is None else {"calls": counts}), **({} if "--report" not in flags else {"report": _report(k)}), flow="REAL:new_connected+issuer_store>compose_connected>connect>Composite.run,SimulatedGateway.resolve_window(SIM fixture of the governed exchange);FIXTURE:SimFixtureSources,RouteWorld,witness,SimulatedGateway;OMITTED:response-package check_response,positive-L2 require_positive,appointed Gateway/exchange,production FW/ML,durable seal store", **res)
 def main(a):
     if a[0] == "publish": return publish(a[1], a[2:])
     if a[0] == "publish-conn": return publish_conn(a[1], a[2:])

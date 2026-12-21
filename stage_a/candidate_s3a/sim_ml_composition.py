@@ -180,7 +180,8 @@ class SimFwMlConsume(PQ.ConnectedMixin):
                 "basis_source": "STORED_ACCEPTED_CONSTRUCTION" if con is not None else "CALLER_SUPPLIED_NOT_BOUND_TO_A_STORED_CONSTRUCTION", "dataset": self.mlid.manifest_or_dataset_binding_id, "row": self._row_digest()}
     def _expected_effects(self, issued):
         gid = issued.result.generation_id; dsid = self.mlid.manifest_or_dataset_binding_id; ft = self.h1ml["ELIGIBILITY_AS_OF_T"]
-        return {"links": [[dsid, self.mlid.manifest_or_dataset_binding_id]], "issues": [{"request_id": REQ_ML, "forecast_ts": ft, "instrument_id": "XAUUSD", "target_horizon_id": "T1", "manifest_id": gid}]}
+        reg = self.registries(issued)[0]; gm = reg.manifest_of(gid)      # R120 (item 3): the HISTORICAL issuance snapshot (manifest hash, generation identity, ledger epoch at the snapshot, request start) is RECOMPUTED from the same disposable registries the real consume uses; before R120 only the types of the last two and none of the first two values were compared, so an altered stored snapshot was committed and used
+        return {"links": [[dsid, self.mlid.manifest_or_dataset_binding_id]], "issues": [{"request_id": REQ_ML, "forecast_ts": ft, "instrument_id": "XAUUSD", "target_horizon_id": "T1", "manifest_id": gid, "manifest_hash": gm.manifest_hash, "generation_id": gm.generation_id, "epoch_at_snapshot": reg.epoch, "request_start_ts": ft}]}
     def _effects_match(self, eff, exp):
         if not (type(eff) is dict and set(eff) == {"links", "issues"} and type(eff["links"]) is list and type(eff["issues"]) is list): return False
         if eff["links"] != exp["links"] or len(eff["issues"]) != len(exp["issues"]): return False
