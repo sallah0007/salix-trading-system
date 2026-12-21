@@ -7,6 +7,13 @@ from stage_a.candidate_s3a import sim_attempt_time as ATM, sim_assembly as SA
 from tests.trk_stage_a import test_r112_recovery as R, test_r53_row_acceptance as W
 from tests.trk_stage_a.test_r107_source import code
 
+from stage_a.coordination import attempt_time as _R122_AT
+_R122_SCOPE = []
+def setUpModule():      # R122: this PRESERVED test exercises the split (non-atomic) durable time source, so it runs inside the EXPLICIT legacy scope; the strict acceptor otherwise holds such a source
+    _R122_SCOPE.append(_R122_AT.legacy_split_proof_scope()); _R122_SCOPE[-1].__enter__()
+def tearDownModule(): _R122_SCOPE.pop().__exit__(None, None, None)
+
+
 def cr(f, *a, **k):
     try: f(*a, **k); return None
     except Refusal as e: return e.code
@@ -18,6 +25,7 @@ def child(*a):
 def mk(b, w, **kw): return ATM.DurableAttemptTime(b, start=kw.pop("start", 20), fence=kw.pop("fence", 60), witness=w, **kw)
 SHIPPED = SA.ATTEMPT_TIME
 
+from stage_a.candidate_s3a import sim_attempt_time as ATM_R122      # R122: these PRESERVED tests assert the split source's mint evidence (env.mints); they select it explicitly (the default Env world now uses the atomic source)
 class Source(unittest.TestCase):
     def test_1_creation_needs_both_stores_empty_recovery_needs_both_present(self):
         b, w = ATM.MemBackend(), InMemoryObjectStore(); self.assertEqual(cr(mk, b, w, recover=True), "ATTEMPT_TIME_SOURCE_CONTINUITY_HELD", "recovery of something that never existed is not a creation")
@@ -82,7 +90,7 @@ class Acceptor(unittest.TestCase):
 class Chain(unittest.TestCase):
     def _cut(self, k, label="published0"):
         with R.legacy_off():
-            env = R.Env(k)
+            env = R.Env(k, time_backend=ATM_R122.MemBackend())
             with env.active(): f, sp, box = R.cut(k, env, label); st = copy.deepcopy(env.store._d)
         return env, box, st
     def test_7_the_shipped_default_is_no_source_and_a_strict_recovery_holds_before_any_effect(self):
@@ -95,7 +103,7 @@ class Chain(unittest.TestCase):
     def test_8_a_strict_run_over_the_legacy_counter_is_held_at_startup(self):
         for k in ("fw", "ml"):
             with R.legacy_off():
-                env = R.Env(k)
+                env = R.Env(k, time_backend=ATM_R122.MemBackend())
                 with env.active(), patch.object(SA, "ATTEMPT_TIME", lambda recover=False: SA.Time(20)): self.assertEqual(cr(R.cut, k, env, "published0"), "ATTEMPT_TIME_SOURCE_NOT_PROVIDED_HELD", k)
     def test_9_the_intact_source_completes_with_consumed_times_21_22_and_a_chain_floor_holds_a_source_that_is_behind(self):
         for k in ("fw", "ml"):

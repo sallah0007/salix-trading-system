@@ -8,6 +8,13 @@ from stage_a.tracker import row_acceptance as RA
 from stage_a.tracker.registry import FeatureJournalSet
 from tests.trk_stage_a import test_r53_row_acceptance as W, r115_proc as P
 
+from stage_a.coordination import attempt_time as _R122_AT
+_R122_SCOPE = []
+def setUpModule():      # R122: this PRESERVED test exercises the split (non-atomic) durable time source, so it runs inside the EXPLICIT legacy scope; the strict acceptor otherwise holds such a source
+    _R122_SCOPE.append(_R122_AT.legacy_split_proof_scope()); _R122_SCOPE[-1].__enter__()
+def tearDownModule(): _R122_SCOPE.pop().__exit__(None, None, None)
+
+
 def recs(js, rows, rh):
     row = rows.load(rh); j = js.journal(RA.row_namespace(row)); h = j.head()
     return [r for r in j.read_from(1) if r.seq <= h.seq and r.kind == RA.KIND and json.loads(r.body_json)["row_content_hash"] == rh]

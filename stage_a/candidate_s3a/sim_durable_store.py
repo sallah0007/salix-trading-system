@@ -98,6 +98,27 @@ class DurableObjectStore:
             if r is None or r[0] != etag: return False
             self._c.execute("UPDATE kv SET data=?, etag=? WHERE key=?", (bytes(data), self._next_etag(), key))
         self._ack(); return True
+    TRANSACTIONAL = True
+    TXN_ADAPTER_VERSION = "SIM_TXN_V1"
+    def txn(self, checks, writes):
+        """R122 (S1): the SIM_TXN_V1 multi-key conditional write as ONE `BEGIN IMMEDIATE` SQLite transaction (all checks read inside the write lock, then every write, then COMMIT). The named R104 fault points apply to the N-th such commit of this process. False = a check failed and nothing was written; a lost acknowledgement or a dropped write raises UnknownCommit (the outcome is read back by the caller)."""
+        from ..storage.txn_contract import prepare
+        checks, writes = prepare(checks, writes)
+        self._maybe_fault()
+        ok = True
+        with self._lock:
+            self._armed = True; self._nth += 1
+            try:
+                with self.transaction():
+                    self._pt("before_read")
+                    for k, e in checks:
+                        r = self._c.execute("SELECT etag FROM kv WHERE key=?", (k,)).fetchone()
+                        if (r is None) != (e is None) or (r is not None and r[0] != e): ok = False; break
+                    self._pt("after_check")
+                    if ok:
+                        for k, d in writes: self._c.execute("INSERT OR REPLACE INTO kv(key,data,etag) VALUES(?,?,?)", (k, d, self._next_etag()))
+            finally: self._armed = False
+        self._ack(); return ok
     def list_prefix(self, prefix):
         with self._lock: return sorted(k for (k,) in self._c.execute("SELECT key FROM kv") if k.startswith(prefix))
     @property
@@ -129,3 +150,8 @@ class DurableObjectStore:
         with self._lock: return {n: (n, i, s, ver, _val_from_db(v)) for n, i, s, ver, v in self._c.execute("SELECT name,identity,scope,version,value FROM inputs")}
     def close(self):
         with self._lock: self._c.close()
+
+def _approve():
+    from ..storage.authority_class import approve_test_adapter
+    approve_test_adapter(DurableObjectStore)      # R122: a LABELLED SIM test adapter, so a `SimulationStore` can wrap it (physical SIMULATION/ prefix); nothing is qualified by this
+_approve()

@@ -27,6 +27,7 @@ def _acceptor(root, who, time_src):
 def child(root, who, row_hash, go, q, fence, mode, bar=None):
     import tests.trk_stage_a.conftest  # noqa: F401
     from stage_a.candidate_s3a import sim_attempt_time as ATM
+    from stage_a.coordination import attempt_time as _AT22; globals()['_SCOPE22'] = _AT22.legacy_split_proof_scope(); _SCOPE22.__enter__()      # R122: the PRESERVED split-source race runs in the explicit legacy scope (this child process only)
     from tests.trk_stage_a import test_r53_row_acceptance as W
     from stage_a.errors import Refusal, StaleFence
     ts = ATM.DurableAttemptTime(ATM.FileBackend(os.path.join(root, "time.json")), start=100, fence=fence, witness=ATM.FileWitness(os.path.join(root, "witness")))

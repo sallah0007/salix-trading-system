@@ -9,6 +9,13 @@ from stage_a.tracker import row_acceptance as RA
 from stage_a.tracker.registry import FeatureJournalSet
 from tests.trk_stage_a import test_r53_row_acceptance as W, test_r112_recovery as R
 
+from stage_a.coordination import attempt_time as _R122_AT
+_R122_SCOPE = []
+def setUpModule():      # R122: this PRESERVED test exercises the split (non-atomic) durable time source, so it runs inside the EXPLICIT legacy scope; the strict acceptor otherwise holds such a source
+    _R122_SCOPE.append(_R122_AT.legacy_split_proof_scope()); _R122_SCOPE[-1].__enter__()
+def tearDownModule(): _R122_SCOPE.pop().__exit__(None, None, None)
+
+
 def cr(f, *a, **k):
     try: f(*a, **k); return None
     except Refusal as e: return e.code

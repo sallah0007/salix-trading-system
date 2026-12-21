@@ -10,6 +10,18 @@ from tracker_component.canonical import canonical_json
 
 TIME_KEY = "canonical_accepted_at"     # candidate name (schema/objects.canonical_accepted_at); a candidate, versioned by whoever wires it
 
+import contextlib, threading
+_LEGACY_LOCK = threading.Lock(); _LEGACY_DEPTH = 0      # a PROCESS-wide counter (not thread-local): the preserved R115-R120 race tests drive the acceptor from worker threads
+@contextlib.contextmanager
+def legacy_split_proof_scope():
+    """R122: an EXPLICIT, scoped permission for the OLD, non-atomic durable time source (marker and counter in stores other than the journal, proof repeated after the publication). It exists only so the preserved R115-R120 evidence of that split design stays runnable; inside the scope `RowAcceptor` does NOT hold, outside it a durable source that cannot commit atomically with the journal head is HELD."""
+    global _LEGACY_DEPTH
+    with _LEGACY_LOCK: _LEGACY_DEPTH += 1
+    try: yield
+    finally:
+        with _LEGACY_LOCK: _LEGACY_DEPTH -= 1
+def legacy_split_allowed(): return _LEGACY_DEPTH > 0
+
 def port_ok(port):
     if port is None: raise Refusal("attempt-time port", code="ATTEMPT_TIME_PORT_UNBOUND_HELD")
     if isinstance(port, Clock): raise Refusal(type(port).__name__, code="ATTEMPT_TIME_PORT_IS_IDENTITY_CLOCK")

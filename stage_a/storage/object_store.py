@@ -59,14 +59,17 @@ class InMemoryObjectStore:
             return sorted(k for k in self._d if k.startswith(prefix))
 
     TRANSACTIONAL = True      # R121 (item 3): this unit aid can commit several keys atomically; a store without `txn` cannot (strict atomic writes are HELD on it)
+    TXN_ADAPTER_VERSION = "SIM_TXN_V1"
     def txn(self, checks, writes):
-        """ALL-OR-NOTHING under one lock: `checks` = [(key, etag | None)] (None = the key must be absent; an int = it must hold exactly that etag), `writes` = [(key, bytes)] (create or replace). True = every write landed; False = a check failed and NOTHING was written. Faults: drop_next_write (nothing lands, UnknownCommit) and lose_ack_on_next_write (everything lands, UnknownCommit)."""
+        """R122: the SIM_TXN_V1 contract (see storage/txn_contract): arguments are validated and frozen BEFORE the lock is taken or anything is changed; ALL-OR-NOTHING under one lock; False = a check failed and nothing was written"""
+        from .txn_contract import prepare
+        checks, writes = prepare(checks, writes)
         with self._lock:
             self._maybe_fault()
             for k, e in checks:
                 cur = self._d.get(k)
                 if (cur is None) != (e is None) or (cur is not None and cur[1] != e): return False
             for k, d in writes:
-                self._etag += 1; self._d[k] = (bytes(d), self._etag)
+                self._etag += 1; self._d[k] = (d, self._etag)
             self._ack()
             return True

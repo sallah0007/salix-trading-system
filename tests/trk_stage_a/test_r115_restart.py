@@ -19,13 +19,14 @@ def present(w):
         if "absent" not in rec: out[rec["step"]] = rec
     return out
 
+from stage_a.candidate_s3a import sim_attempt_time as ATM_R122      # R122: these PRESERVED tests assert the split source's mint evidence (env.mints); they select it explicitly (the default Env world now uses the atomic source)
 class Restart(unittest.TestCase):
     def test_1_every_cut_at_every_label_completes_after_a_cold_reopen_with_one_record_per_row_and_a_preserved_original_acceptance(self):
         n = 0
         for k in ('fw', 'ml'):
             for lab in LABELS:
                 with R.legacy_off():
-                    env = R.Env(k)
+                    env = R.Env(k, time_backend=ATM_R122.MemBackend())
                     with env.active():
                         f, sp, box = R.cut(k, env, lab); pre = present(f.w); cut_mints = list(env.mints); g = R.reopen(k, env, box, env.sp())
                         self.assertIsNone(code(R.resume, g, k), (k, lab)); self.assertEqual(g.read()['status'], 'COMPLETE_VERIFIED', (k, lab))
@@ -47,7 +48,7 @@ class Restart(unittest.TestCase):
         for name, wrong in (("time+1", wrong_time), ("transition-hash", wrong_transition)):
             for k in ('fw', 'ml'):
                 with R.legacy_off():
-                    env = R.Env(k)
+                    env = R.Env(k, time_backend=ATM_R122.MemBackend())
                     with env.active():
                         f, sp, box = R.cut(k, env, 'committed1'); g = R.reopen(k, env, box, env.sp())
                         with patch.object(RPB.RowPublication, "_derive", wrong): c = code(R.resume, g, k)
@@ -58,7 +59,7 @@ class Restart(unittest.TestCase):
         o = RPB.RowPublication._derive
         def wrong_time(self, *a, **k): sup, org = o(self, *a, **k); return replace(sup, available_asof=sup.available_asof + 7), org
         with R.legacy_off():
-            env = R.Env('fw')
+            env = R.Env('fw', time_backend=ATM_R122.MemBackend())
             with env.active():
                 f, sp, box = R.cut('fw', env, 'accepted0'); w = f.w; fk, co = w.o['B'][0], w.o['B'][1]; rh = w.chain['B'][0][1].row_hash
                 t, tref, _r, _n = IC.facts(w.a.rig.journals, w.rows, SA.T, rh); rp = RPB.RowPublication(co._path, w.a.rig.journals, w.rows, SA.T, w.a.rig.store); kw = dict(visible_at=t, published_projection_hash=b"\0" * 32, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=None)

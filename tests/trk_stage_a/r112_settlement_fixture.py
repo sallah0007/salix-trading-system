@@ -48,12 +48,13 @@ def v6(k, sp):
     from .test_r107_source import make
     from .test_r107_facts import table; from .test_r107_profile import ed; from .test_r108_receipts import receipts, CONTRACTS; from .test_r109_failed import FID
     return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp)
+from stage_a.coordination import attempt_time as AT
 from stage_a.candidate_s3a import sim_attempt_time as ATM
 from stage_a.schema import objects as O
 class Env:
     """one SIM environment (registry, policy-authority port, durable parent store) that outlives the feed: a cold reopen builds a NEW feed and a NEW SettledParent over the SAME durable store"""
     def __init__(self, k, time_backend=None, time_witness=None, **reg):
-        self.k = k; self.r = registry(**reg); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.time_backend = time_backend or ATM.MemBackend(); self.time_witness = time_witness if time_witness is not None else InMemoryObjectStore(); self.mints = []      # R115: the durable attempt-time counter outlives every feed built over this environment
+        self.k = k; self.r = registry(**reg); self.a = SA.R('tc'); self.store = InMemoryObjectStore(); self.box = {}; self.atomic = time_backend is None and time_witness is None; self.time_backend = time_backend or ATM.MemBackend(); self.time_witness = time_witness if time_witness is not None else InMemoryObjectStore(); self.mints = []      # R122: with no explicit backend or witness the world uses the ATOMIC store-bound time source (strict, one commit with the journal head); an explicit backend / witness selects the preserved R115-R120 split design inside the explicit legacy scope      # R115: the durable attempt-time counter outlives every feed built over this environment
     def _install(self):
         old = C.SimulatedGateway.set_settlement_authority; a = self.a
         def install(g, st):
@@ -70,11 +71,18 @@ class Env:
         t, tref, _r, _n = IC.facts(w.a.rig.journals, w.rows, SA.T, w.chain['B'][step][1].row_hash)      # independent raw-record oracle (NOT RowPublication._derive)
         e2 = replace(e, available_asof=t, canonical_transition_ref=tref); return replace(b, entry=e2, delivered_feature_hash=O.delivered_hash(co.gateway.t, e2))
     def _time_source(self, recover=False):
+        if self.atomic: return ATM.AtomicAttemptTime(start=20, fence=60, recover=recover)
         env = self; ts = ATM.DurableAttemptTime(self.time_backend, start=20, fence=60, witness=self.time_witness, recover=recover); om = ts.mint      # R116: a typed, bound state + an independent witness; create only when both are empty, recover needs both
         def mint(): v = om(); env.mints.append(v); return v      # every durable mint of every time-source instance built in this environment, in order
         ts.mint = mint; return ts
     @contextlib.contextmanager
     def active(self):
+        with contextlib.ExitStack() as es:
+            if not self.atomic: es.enter_context(AT.legacy_split_proof_scope())
+            with self._active():
+                yield self
+    @contextlib.contextmanager
+    def _active(self):
         with patch.object(A, 'REQUEST_REGISTRY', lambda: self.r), patch.object(C.SimulatedGateway, 'set_settlement_authority', self._install()), patch.object(ResponseIssuer, 'bind_outcomes', True), patch.object(SA, 'ATTEMPT_TIME', self._time_source):
             yield self
     def sp(self):

@@ -10,7 +10,7 @@ class Base(unittest.TestCase):
 class Shape(Base):
     def test_1_a_shortened_or_none_digest_used_entry_never_skips_the_delivery_comparison(self):
         p = pk(); b = ledger(p, ["H1_LAST"], dv=real_dv).export_bound(); ok = replay(p, b, **KW(), verifier_authority=lambda v: {"status": "APPROVED", "verifier": v, "fp": b["verifier_fp"]}); self.assertEqual(set(ok.account("r")["basis"].values()) - {"CLAIMED_ONLY"}, {"DELIVERY_VERIFIED_NO_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT:DV"})
-        for name, mut, want in (("six", lambda e: e[:6] if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD"), ("none", lambda e: e[:6] + (None,) if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD"), ("seven_short", lambda e: e[:6] + ("ab",) if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD"), ("dispatched_with_digest", lambda e: e[:6] + ("0" * 64,) if e[0] != "request" and e[2] == "dispatched" else e, "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD")):
+        for name, mut, want in (("six", lambda e: e[:6] if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD"), ("none", lambda e: e[:6] + (None,) + e[7:] if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD"), ("seven_short", lambda e: e[:6] + ("ab",) + e[7:] if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD"), ("dispatched_with_digest", lambda e: e[:6] + ("0" * 64,) + e[7:] if e[0] != "request" and e[2] == "dispatched" else e, "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD")):
             f = reseal(b, mut)
             for ver in ("dv-1",):
                 SEEN.clear(); self.assertEqual(cr(replay, p, f, **KW(real_dv, ver), verifier_authority=lambda v: {"status": "APPROVED", "verifier": v, "fp": b["verifier_fp"]}), P + want, name)
@@ -24,7 +24,7 @@ counting_dv.settings = lambda: {'p': 'count'}
 class Order(Base):
     def test_1b_a_replayed_entry_without_the_recorded_digest_is_held_BEFORE_the_verifier_runs(self):
         p = pk(); CALLS.clear(); b = ledger(p, ["H1_LAST"], dv=counting_dv).export_bound(); CALLS.clear()
-        f = reseal(b, lambda e: e[:6] + (None,) if e[0] != "request" and e[2] == "acknowledged" else e)
+        f = reseal(b, lambda e: e[:6] + (None,) + e[7:] if e[0] != "request" and e[2] == "acknowledged" else e)
         self.assertEqual(cr(replay, p, f, **KW(counting_dv), verifier_authority=lambda v: {"status": "APPROVED", "verifier": v, "fp": b["verifier_fp"]}), P + "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD"); self.assertEqual(CALLS, [], "the delivery verifier was never asked about an entry that carries no recorded digest")
 class Authority(Base):
     def test_3_a_delivery_verifier_needs_an_approval_at_the_original_use(self):

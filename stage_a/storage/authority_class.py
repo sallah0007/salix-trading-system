@@ -21,6 +21,15 @@ class SimulationStore:
     def put_if_absent(self, key, data): return self._i.put_if_absent(_PREFIX + key, data)
     def put_if_match(self, key, data, etag): return self._i.put_if_match(_PREFIX + key, data, etag)
     def list_prefix(self, prefix): return [k[len(_PREFIX):] for k in self._i.list_prefix(_PREFIX + prefix)]
+    @property
+    def TRANSACTIONAL(self): return getattr(self._i, "TRANSACTIONAL", False) is True      # R122: the capability of the inner store, carried without exposing it
+    def txn(self, checks, writes):
+        """R122: the checks and the writes are carried through the SAME physical prefix as every other key; an inner store without a transaction HOLDS (never a fallback to single-key writes)"""
+        from .txn_contract import prepare
+        t = getattr(self._i, "txn", None)
+        if not callable(t) or getattr(self._i, "TRANSACTIONAL", False) is not True: raise Refusal("store", code="STRICT_ATOMIC_COMMIT_STORE_HAS_NO_TRANSACTION_HELD")
+        c, w = prepare(checks, writes)
+        return t([(_PREFIX + k, e) for k, e in c], [(_PREFIX + k, d) for k, d in w])
 
 _APPROVED_TEST_ADAPTERS = []          # explicit registry for approved fault-injection/test adapters; each entry is an exact type added under review (NOT a Python security sandbox)
 

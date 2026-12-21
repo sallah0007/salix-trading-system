@@ -124,3 +124,67 @@ class DurableAttemptTime:
         if not self._w.put_if_absent(self.MINTED + "%020d" % n, b"1"): raise Refusal(repr(n), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")      # this value was already minted by someone: the state was replaced
         return n
     def last(self): return self._state(self._b.read(self.KEY))
+
+class AtomicAttemptTime:
+    """R122 (S1; SIM only; NOT an appointed production source; `qualified` False). The attempt-time source whose ENTIRE proof state lives in the SAME transactional store as the journal it stamps (the physical SIM prefix included), so one `SIM_TXN_V1` commit carries the journal-head compare (and with it the fencing epoch), the record, the NEW proof generation (value, writer epoch, expected head, journal key) and the per-value continuity witness together. A value is therefore authorised only by the winning HEAD transition: a failed compare writes nothing and the next attempt re-reads the generation (a FRESH attempt). `mint()` is refused on purpose: no value exists outside a commit.
+    Built unbound (`start`, `fence`, `domain`) and bound to the journal's store by `RowAcceptor` (`bind(store)`); `recover=True` requires the marker and state to exist. Continuity (R116-R118 semantics): the creation marker must still equal the binding, the state must carry it, the witnessed high-water must not exceed the state, and an optional floor (the accepted chain) must not exceed it. The marker and the minted witnesses are compared INSIDE the commit, so deleting the marker between the read and the commit fails the commit."""
+    SIM_DURABLE = True; ATOMIC_TXN = True
+    NAME = "SIM_ATTEMPT_TIME_ATOMIC_V1"
+    KEY = "sim/attempt_time/atomic/state"; CREATED = "sim/attempt_time/atomic/created"; MINTED = "sim/attempt_time/atomic/minted/"
+    def __init__(self, *, start, fence, domain=_DOMAIN, recover=False, floor=None):
+        if type(start) is not int or isinstance(start, bool) or start < 0 or type(fence) is not int or isinstance(fence, bool) or fence <= start: raise Refusal("attempt-time source", code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD")
+        if type(domain) is not str or not domain or type(recover) is not bool or (floor is not None and not callable(floor)): raise Refusal("attempt-time source", code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD")
+        self.start, self.fence, self.domain, self._recover, self._floor = start, fence, domain, recover, floor; self._s = None
+        self.binding = {"name": self.NAME, "domain": domain, "start": start, "fence": fence}; self._bj = json.dumps(self.binding, sort_keys=True).encode()
+    def _new_state(self): return {**self.binding, "last": self.start, "generation": 0, "epoch": 0, "head": [0, ""], "journal_key": ""}
+    @staticmethod
+    def _enc(st): return json.dumps(st, sort_keys=True).encode()
+    def bind(self, store):
+        """-> a BOUND copy over `store` (the journal's store). Creating needs a transactional store: the marker and the first state are written in one commit and only when both are absent."""
+        if getattr(store, "TRANSACTIONAL", False) is not True or not callable(getattr(store, "txn", None)): raise Refusal("store", code="STRICT_ATOMIC_COMMIT_STORE_HAS_NO_TRANSACTION_HELD")
+        b = AtomicAttemptTime(start=self.start, fence=self.fence, domain=self.domain, recover=self._recover, floor=self._floor); b._s = store
+        if not self._recover:
+            m, st = store.get(self.CREATED), store.get(self.KEY)
+            if m is None and st is None:
+                if not store.txn([(self.CREATED, None), (self.KEY, None)], [(self.CREATED, self._bj), (self.KEY, self._enc(b._new_state()))]) and (store.get(self.CREATED) is None or store.get(self.KEY) is None): raise Refusal("create", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+            elif m is None or st is None: raise Refusal("the state or the marker exists without the other", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        b.verify(); return b
+    def _need(self):
+        if self._s is None: raise Refusal("source", code="ATTEMPT_TIME_SOURCE_UNBOUND_HELD")
+        return self._s
+    def _parse(self, raw):
+        try: st = json.loads(raw.decode())
+        except (ValueError, UnicodeDecodeError, AttributeError) as e: raise Refusal("state", code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD") from e
+        keys = {"name", "domain", "start", "fence", "last", "generation", "epoch", "head", "journal_key"}
+        if type(st) is not dict or set(st) != keys or not all(_int(st[k]) for k in ("start", "fence", "last", "generation", "epoch")) or type(st["journal_key"]) is not str or type(st["head"]) is not list or len(st["head"]) != 2 or not _int(st["head"][0]) or type(st["head"][1]) is not str: raise Refusal("state", code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD")
+        if {k: st[k] for k in ("name", "domain", "start", "fence")} != self.binding: raise Refusal("state", code="ATTEMPT_TIME_SOURCE_BINDING_DIFFERS_HELD")
+        if st["last"] < st["start"] or st["last"] > st["fence"]: raise Refusal("state", code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD")
+        return st
+    def _witness_high_water(self):
+        hw = None
+        for k in self._need().list_prefix(self.MINTED):
+            n = k[len(self.MINTED):]
+            if not n.isdigit(): raise Refusal(k, code="ATTEMPT_TIME_SOURCE_MALFORMED_HELD")
+            hw = int(n) if hw is None or int(n) > hw else hw
+        return hw
+    def verify(self):
+        s = self._need(); m = s.get(self.CREATED)
+        if m is None: raise Refusal("the creation marker is gone", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        if m[0] != self._bj: raise Refusal("binding", code="ATTEMPT_TIME_SOURCE_BINDING_DIFFERS_HELD")
+        hw = self._witness_high_water(); g = s.get(self.KEY)
+        if g is None: raise Refusal("the state is gone", code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        last = self._parse(g[0])["last"]; fl = None if self._floor is None else self._floor()
+        if hw is not None and last < hw: raise Refusal("state behind the witness: %r < %r" % (last, hw), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        if fl is not None and (not _int(fl) or last < fl): raise Refusal("state behind the chain: %r < %r" % (last, fl), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+        return last
+    def assert_floor(self, hw):
+        if hw is not None and (not _int(hw) or self._parse(self._need().get(self.KEY)[0])["last"] < hw): raise Refusal("state behind the chain: %r" % (hw,), code="ATTEMPT_TIME_SOURCE_CONTINUITY_HELD")
+    def mint(self): raise Refusal("atomic source", code="ATTEMPT_TIME_ATOMIC_SOURCE_CANNOT_MINT_OUTSIDE_THE_COMMIT_HELD")
+    def last(self): return self._parse(self._need().get(self.KEY)[0])["last"]
+    def begin(self):
+        """-> (t, TxnProof): the candidate value of this ATTEMPT and the proof generation it is derived from. Nothing is written; the value is authorised only if the journal commit that carries `proof` wins."""
+        from ..storage.txn_contract import TxnProof
+        self.verify(); s = self._need(); g = s.get(self.KEY); st = self._parse(g[0]); n = st["last"] + 1
+        if n >= self.fence: raise Refusal(repr(n), code="ATTEMPT_TIME_NOT_BEFORE_FENCE_HELD")
+        def build(ctx): return self._enc({**{k: st[k] for k in ("name", "domain", "start", "fence")}, "last": n, "generation": st["generation"] + 1, "epoch": ctx.epoch, "head": [ctx.expected_head.seq, ctx.expected_head.hash], "journal_key": ctx.journal_key})
+        return n, TxnProof(self.KEY, g[0], build, expect={self.CREATED: self._bj}, creates=[(self.MINTED + "%020d" % n, b"1")])

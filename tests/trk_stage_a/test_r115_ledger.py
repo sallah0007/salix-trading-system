@@ -101,10 +101,10 @@ class Binding(Base):
             q = copy.deepcopy(p); q["features"][0][field] = val
             self.assertIsNotNone(cr(replay, q, b, **kw), field)      # a changed package under the same export is held (package digest / values)
     def test_8_the_recorded_delivery_digest_is_part_of_the_sealed_log(self):
-        p = pk(); dv = make_dv(); b = ledger(p, ["H1_LAST"], dv=dv).export_bound(); ev = [e for e in b["log"] if e[0] == "evidence" and e[2] != "dispatched"]; self.assertTrue(all(len(e) == 7 and type(e[6]) is str and len(e[6]) == 64 for e in ev)); self.assertTrue(all(e[6] is None for e in b["log"] if e[0] == "evidence" and e[2] == "dispatched"))
-        t = copy.deepcopy(b); t["log"] = tuple(e[:6] + ("0" * 64,) if (e[0] == "evidence" and e[2] != "dispatched") else e for e in t["log"])
+        p = pk(); dv = make_dv(); b = ledger(p, ["H1_LAST"], dv=dv).export_bound(); ev = [e for e in b["log"] if e[0] == "evidence" and e[2] != "dispatched"]; self.assertTrue(all(len(e) == 8 and type(e[6]) is str and len(e[6]) == 64 for e in ev)); self.assertTrue(all(e[6] is None for e in b["log"] if e[0] == "evidence" and e[2] == "dispatched"))
+        t = copy.deepcopy(b); t["log"] = tuple(e[:6] + ("0" * 64,) + e[7:] if (e[0] == "evidence" and e[2] != "dispatched") else e for e in t["log"])
         self.assertEqual(cr(replay, p, t, delivery_verify=make_dv(), delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(make_dv())), P + "CONSUMER_REPLAY_LOG_DIGEST_DIFFERS_HELD")
-        t2 = reseal(b, lambda e: e[:6] + ("0" * 64,) if (e[0] == "evidence" and e[2] != "dispatched") else e); self.assertEqual(cr(replay, p, t2, delivery_verify=make_dv(), delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(make_dv())), P + "CONSUMER_REPLAY_DELIVERY_BINDING_DIFFERS_HELD")
+        t2 = reseal(b, lambda e: e[:6] + ("0" * 64,) + e[7:] if (e[0] == "evidence" and e[2] != "dispatched") else e); self.assertEqual(cr(replay, p, t2, delivery_verify=make_dv(), delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(make_dv())), P + "CONSUMER_REPLAY_DELIVERY_BINDING_DIFFERS_HELD")
 
 class Grants(Base):
     def test_10_a_grant_is_a_canonical_string_at_the_request_and_is_part_of_the_delivery_identity(self):

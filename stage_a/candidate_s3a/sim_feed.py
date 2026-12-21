@@ -422,8 +422,17 @@ class Feed:
             self._stored_observations(); m = self._obs_extra.get("P4", [])
             if "P4" not in (getattr(self, "_facts_contract", None) or {}): raise Refusal("P4", code="SIM_FEED_SOURCE_RECEIPT_WITHOUT_FACTS_HELD_BEFORE_" + where)
             if len(m) != 1 or not m[0][2]: raise Refusal("P4", code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD_BEFORE_" + where)
+            self._p4_declaration(p4, m[0], where)      # R122 (item 6): the FULL typed declaration is compared with the independent stored observation and its stored availability BEFORE the receipt and before any derivation or write; the receipt below then binds the SAME stored bytes
             try: self._receipt_match("P4", m[0][0], int(p4[2]))
             except Refusal as e: raise Refusal("P4", code=e.code + "_BEFORE_" + where) from e
+    def _p4_declaration(self, p4, stored, where):
+        """R122 (item 6): the declared optional H4 observation (x, y, availability, timeframe label) must EQUAL what the Core role actually stored for P4: the decoded x and y (exact floats, bytes `x=..;y=..;tag`), the stored availability (a stored time altered either way is held, not only a declaration changed) and the stored timeframe fact. A receipt over the stored bytes cannot stand in for the declaration."""
+        raw, av, ok = stored; bad = "SIM_FEED_P4_DECLARATION_DIFFERS_FROM_STORED_OBSERVATION_HELD_BEFORE_" + where
+        if type(p4) not in (tuple, list) or len(p4) < 3 or not ok: raise Refusal("P4", code=bad)
+        m = A.PAYLOAD_RE.match(raw.decode("ascii")); tag = m.group(3)
+        if raw != ("x=%r;y=%r;%s" % (float(p4[0]), float(p4[1]), tag)).encode() or av != int(p4[2]): raise Refusal("P4", code=bad)
+        ft = dict((getattr(self, "_facts_contract", None) or {}).get("P4", ()))
+        if len(p4) > 3 and ft.get("timeframe") != p4[3]: raise Refusal("P4", code=bad)
     def _verify_admitted(self, bar, x, y, av):
         """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE interpretation and compared (field AND bytes) with the plan; with a bound source contract it must also be the contracted one. Exactly one stored observation per bar. Edge-neutral by design: the committed R99-R103 call traces are unchanged (the reader is inline in `_stored_observations`)."""
         have = {o for o in self._stored_observations() if o[0] == bar}; mine = self._obs_extra.get(bar, [])

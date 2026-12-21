@@ -48,6 +48,11 @@ class RowAcceptor:
         self._failed = failed_input_check; self._fstat = failed_input_status
         if gate_dependency_relation is not None and not callable(gate_dependency_relation): raise Refusal("gate dependency relation port", code="GATE_DEPENDENCY_RELATION_PORT_INVALID")
         self._j, self._rows, self._t, self._time, self._cp = journals, rows, copy.deepcopy(tables), time_port, commit_point_port; self._gate_rel = gate_dependency_relation
+        if getattr(time_port, "ATOMIC_TXN", False) is True:      # R122 (S1): an atomic source lives in the SAME store as the journals it stamps; it is bound here (never to a separate marker or counter store)
+            st = getattr(journals, "_store", getattr(journals, "_s", None))
+            if st is None: raise Refusal("journals", code="ATOMIC_TIME_SOURCE_NEEDS_THE_JOURNAL_STORE_HELD")
+            if getattr(time_port, "_s", None) is None: self._time = time_port.bind(st)
+            elif time_port._s is not st: raise Refusal("store", code="ATOMIC_TIME_SOURCE_NOT_IN_THE_JOURNAL_STORE_HELD")
 
     @staticmethod
     def _accepted_rows(records):
@@ -116,9 +121,11 @@ class RowAcceptor:
 
     def accept(self, row_hash, *, verification_result, verification_evidence_ref, currentness_state, status_event, gate_dependency_transition_ref=None):
         row = self._rows.load(row_hash)                                         # committed, re-verified row only
+        atomic = getattr(self._time, "ATOMIC_TXN", False) is True
         if getattr(type(self._time), "SIM_DURABLE", False) is True:
             vf = getattr(self._time, "verify", None)
             if not callable(vf): raise Refusal(row_hash, code="ATTEMPT_TIME_SOURCE_VERIFY_NOT_AVAILABLE_HELD")      # fail closed: a source that declares itself durable but cannot be re-proven is never trusted
+            if not atomic and not AT.legacy_split_allowed(): raise Refusal(row_hash, code="STRICT_ROW_ACCEPTANCE_REQUIRES_THE_ATOMIC_TIME_PROOF_HELD")      # R122: a durable source whose marker and counter are NOT committed with the journal head cannot authorise a strict acceptance (only inside the explicit legacy scope)
             vf()      # R118 (item 1): the durable source is re-proven BEFORE any effect, even when no mint follows
         self._bind_evidence(row_hash, verification_result, verification_evidence_ref); self._bind_stored_row(row_hash, verification_result, row)      # both before ANY time mint, append or child effect
         j = self._j.journal(row_namespace(row)); seen = set()
@@ -133,7 +140,8 @@ class RowAcceptor:
             if row.predecessor_row_hash is not None and row.predecessor_row_hash.hex() not in acc: raise Refusal(row_hash, code="PREDECESSOR_ROW_NOT_ACCEPTED")
             cp = self._cp.derive(row_hash)
             if type(cp) is not bytes or len(cp) != 16: raise Refusal("commit-point id", code="COMMIT_POINT_ID_INVALID")
-            t = AT.mint_fresh(self._time, seen)
+            if atomic: t, tproof = self._time.begin()      # R122: a candidate for THIS attempt, derived from the current proof generation; it is authorised only if the one commit below wins
+            else: t = AT.mint_fresh(self._time, seen)
             hw = self._journal_high_water(acc)      # R116 (item 10): an independent proof from the AUTHORITATIVE chain: a minted time must lie strictly after every time already accepted in this row's journal
             if hw is not None and t <= hw and getattr(type(self._time), "SIM_DURABLE", False) is True: raise Refusal("%r <= %r" % (t, hw), code="ATTEMPT_TIME_NOT_AFTER_THE_CHAIN_HIGH_WATER_HELD")
             c = O.CanonicalTransition(bytes.fromhex(row_hash), verification_evidence_ref, j.epoch, cp, t, t, gate_dependency_transition_ref, currentness_state, status_event)
@@ -143,7 +151,15 @@ class RowAcceptor:
                     "sifp_fencing_epoch": j.epoch, "canonical_commit_point_id": cp.hex(), AT.TIME_KEY: t, "available_asof": t,
                     "gate_dependency_transition_ref": _ref_j(gate_dependency_transition_ref), "currentness_state_at_acceptance": currentness_state, "status_event": status_event}
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance commit")
-            if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()      # R119 (item 1): the durable source is re-proven immediately before the commit, AFTER the mint: a marker or binding damaged since the mint refuses here (the mint stays spent, nothing is accepted, nothing is re-minted)
+            if getattr(type(self._time), "SIM_DURABLE", False) is True and not atomic: self._time.verify()      # R119 (item 1): the durable source is re-proven immediately before the commit, AFTER the mint: a marker or binding damaged since the mint refuses here (the mint stays spent, nothing is accepted, nothing is re-minted)
+            if atomic:
+                try: rec, _how = j.append_atomic(basis, KIND, body, tproof)
+                except HeadMismatch: continue      # a failed compare wrote nothing; the next attempt re-reads the chain and the proof generation (a fresh attempt)
+                except Refusal as e:
+                    if e.code == "TIME_PROOF_GENERATION_MOVED_RETRY": continue
+                    raise
+                except UnknownCommit: continue      # the chain is read back at the top of the loop: an acceptance that landed (even under a later winner) is returned as the SAME record, never reissued
+                return rec
             try:
                 rec = j.append(basis, KIND, body)
             except HeadMismatch:
