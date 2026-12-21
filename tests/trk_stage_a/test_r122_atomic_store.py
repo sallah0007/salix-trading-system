@@ -39,7 +39,10 @@ class Matrix(unittest.TestCase):
         with self.assertRaises(Refusal) as c: j.append_atomic(j.head(), "K", {"a": 1}, PR(b"P1"))
         self.assertEqual(c.exception.code, "STRICT_ATOMIC_COMMIT_STORE_HAS_NO_TRANSACTION_HELD"); self.assertEqual(dict(inner._d), before)
     def test_2_the_simulation_prefix_carries_the_checks_and_the_writes_and_a_wrapped_non_transactional_inner_holds(self):
-        inner = InMemoryObjectStore(); st = SimulationStore(inner); j = mk(st); j.append_atomic(j.head(), "K", {"a": 1}, PR(b"P1"))
+        inner = InMemoryObjectStore(); st = SimulationStore(inner); j = mk(st)
+        try: how = j.append_atomic(j.head(), "K", {"a": 1}, PR(b"P1"))[1]
+        except Exception as e: how = "RAISED_" + type(e).__name__
+        self.assertEqual(how, "WON", "the SIM-prefixed store commits the strict atomic append")
         self.assertTrue(inner._d and all(k.startswith("SIMULATION/") for k in inner._d), "every key, including the proof and the head, is physically under the SIM prefix")
         self.assertIsNone(inner.get(PK)); self.assertEqual(inner.get("SIMULATION/" + PK)[0], b"P1")
         class Plain(InMemoryObjectStore): TRANSACTIONAL = False
@@ -47,6 +50,8 @@ class Matrix(unittest.TestCase):
         p = Plain(); ws = SimulationStore(p); jj = mk(ws); jj_before = dict(p._d)
         with self.assertRaises(Refusal) as c: jj.append_atomic(jj.head(), "K", {"a": 1}, PR(b"P1"))
         self.assertEqual(c.exception.code, "STRICT_ATOMIC_COMMIT_STORE_HAS_NO_TRANSACTION_HELD"); self.assertEqual(dict(p._d), jj_before)
+        with self.assertRaises(Refusal) as c2: ws.txn([], [("k", b"v")])      # the wrapper's OWN guard: an inner that has a txn method but is not TRANSACTIONAL
+        self.assertEqual(c2.exception.code, "STRICT_ATOMIC_COMMIT_STORE_HAS_NO_TRANSACTION_HELD"); self.assertEqual(dict(p._d), jj_before)
 class Reproduced(unittest.TestCase):
     def test_3_a_stale_prior_generation_cannot_win_after_the_proof_was_replaced_before_entry(self):
         for name, make in stores().items():
@@ -104,7 +109,8 @@ class Faults(unittest.TestCase):
                 j.append_atomic(j.head(), "K2", {"later": 1}, TxnProof(PK, st.get(PK)[0], b"P2"))      # ... a later winner moves the head AND the proof ...
                 raise UnknownCommit("ack lost")      # ... and only then do we hear nothing
             st.txn = lose_then_later_winner
-            rec, how = j.append_atomic(h, "K", {"a": 1}, PR(b"P1", creates=[("sim/proof/w/1", b"1")]))
+            try: rec, how = j.append_atomic(h, "K", {"a": 1}, PR(b"P1", creates=[("sim/proof/w/1", b"1")]))
+            except UnknownCommit: how = "RAISED_UNKNOWN_COMMIT"
             self.assertEqual(how, "OBSERVED", name); self.assertEqual(j.head().seq, 2, name); self.assertEqual(st.get(PK)[0], b"P2", name)
             self.assertEqual([r.kind for r in j.read_from(1)], ["K", "K2"], name)      # exactly one copy of our record; no blind reissue
     def test_8_takeover_epochs_2_3_4_fence_older_writers_on_sqlite_and_nothing_is_written(self):

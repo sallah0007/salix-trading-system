@@ -20,6 +20,11 @@ class Evidence(unittest.TestCase):
         self.assertEqual((fw, ml), (["acknowledged", "dispatched", "received"], ["acknowledged", "dispatched", "received", "used"]))
         self.assertIn(("FW", "fw-a", CE.MISSING_FW_USE), rec.missing); self.assertNotIn("used", fw)
 if __name__ == "__main__": unittest.main()
+class Observe(unittest.TestCase):
+    def test_1b_an_object_that_is_not_the_stored_outcome_is_not_observed(self):
+        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); o = r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="o2"); before = rec.records()
+        self.assertEqual(rec.observe("ML", "ml-b", o["ML"], None, ids), (), "no stored outcome"); self.assertEqual(rec.observe("ML", "ml-b", o["ML"], o["FW"], ids), (), "another consumer's stored outcome")
+        self.assertEqual(rec.records(), before); self.assertEqual([m for m in rec.missing if m[1] == "ml-b"], [("ML", "ml-b", CE.MISSING_ML_ROW)] * 2)
 class Credit(unittest.TestCase):
     def run_side(self, kind, snapshot_ok=True):
         w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); r.use(d, v, 0, h, snapshot=sn, kinds=(kind,), operation="o-" + kind)

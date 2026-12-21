@@ -30,4 +30,14 @@ class Declaration(unittest.TestCase):
         for kind in ("fw", "ml"):
             with self.assertRaises(Refusal) as c: feed(kind, (1, 1, 5), (1, 1, 5), tf="H1")
             self.assertEqual(c.exception.code, "SIM_FEED_CONFIG_MALFORMED_HELD" if kind == "fw" else "SIM_MLFEED_CONFIG_MALFORMED_HELD", kind)
+class Direct(unittest.TestCase):
+    def test_5_the_declaration_check_itself_compares_the_timeframe_label_and_each_field(self):
+        from stage_a.errors import Refusal
+        f = feed("fw", (1, 1, 5), (1, 1, 5)); f._facts_contract = dict(getattr(f, "_facts_contract", None) or {}, P4=(("timeframe", "H4"),)); raw = b"x=1.0;y=1.0;t"
+        def go(p4, stored=(raw, 5, True)):
+            try: f._p4_declaration(p4, stored, "T")
+            except Refusal as e: return e.code
+        self.assertIsNone(go((1.0, 1.0, 5, "H4")), "the agreeing declaration passes the check"); bad = "SIM_FEED_P4_DECLARATION_DIFFERS_FROM_STORED_OBSERVATION_HELD_BEFORE_T"
+        for p4 in ((1.0, 1.0, 5, "D1"), (2.0, 1.0, 5, "H4"), (1.0, 2.0, 5, "H4"), (1.0, 1.0, 6, "H4")): self.assertEqual(go(p4), bad, p4)
+        self.assertEqual(go((1.0, 1.0, 5, "H4"), (raw, 5, False)), bad)
 if __name__ == "__main__": unittest.main()

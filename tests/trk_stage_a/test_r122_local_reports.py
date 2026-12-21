@@ -20,6 +20,10 @@ class Composer(unittest.TestCase):
     def test_3_no_authorised_request_withholds_and_a_malformed_one_is_a_problem(self):
         got = R.validate_composer_row(dict(GOOD), evidence=dict(EVID), source_values=SRC); self.assertFalse(got["verified_use"]); self.assertIn("AUTHORISED_REQUEST_NOT_SUPPLIED_NO_REQUEST_COMPARISON", got["withheld"])
         self.assertIn("AUTHORISED_REQUEST_MALFORMED", V(dict(GOOD), request=dict(AUTH, parents="RAW-1,RAW-2"))["problems"]); self.assertIn("AUTHORISED_REQUEST_MALFORMED", V(dict(GOOD), request={k: v for k, v in AUTH.items() if k != "symbol"})["problems"])
+class Candle(unittest.TestCase):
+    def test_3b_a_candle_that_had_not_closed_when_the_value_was_created_is_refused_even_if_the_request_names_it(self):
+        late = "2026-01-01T13:00:00Z"; got = V(dict(GOOD, **{"Candle close UTC": late}), request=dict(AUTH, candle_close=late))
+        self.assertEqual(got["problems"], ["CANDLE_CLOSE_AFTER_THE_VALUE_WAS_CREATED"]); self.assertFalse(got["verified_use"])
 class Proof(unittest.TestCase):
     def test_4_a_proven_use_row_of_another_delivery_does_not_verify_this_one(self):
         base = V(dict(GOOD)); FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
@@ -47,7 +51,7 @@ class Due(unittest.TestCase):
     K = ("A", ("FW", "X", "V", "H1"))
     def test_8_an_exclusion_that_begins_at_the_query_start_is_still_the_first_excluded_check(self):
         x = self.st(included=False, effective_from=self.S + 3600, revision="r2"); got, firsts = R.due_checks([self.st(), x], self.S + 3600, self.E)
-        self.assertEqual(firsts[self.K], self.S + 3600); full = R.due_checks([self.st(), x], self.S, self.E)[1]; self.assertEqual(full[self.K], self.S + 3600)
+        self.assertEqual(firsts.get(self.K), self.S + 3600); full = R.due_checks([self.st(), x], self.S, self.E)[1]; self.assertEqual(full.get(self.K), self.S + 3600)
     def test_9_a_reactivated_revision_never_borrows_the_earlier_revisions_first_exclusion(self):
         x = self.st(included=False, effective_from=self.S + 3600, revision="r2"); y = self.st(effective_from=self.S + 6300 - 6300 % 900, revision="r3"); got, firsts = R.due_checks([self.st(), x, y], self.S, self.E)
         rows = R.report(got, {}, now=self.E)["rows"]; r1 = [r for r in rows if r["revision"] == "r1"][0]; r3 = [r for r in rows if r["revision"] == "r3"][0]
@@ -69,7 +73,7 @@ class Mr10(unittest.TestCase):
 class Csv(unittest.TestCase):
     def test_13_a_single_leading_bom_round_trips_and_a_second_or_inner_one_fails(self):
         cols = R.COMPOSER_COLUMNS; row = dict(GOOD); text = R.export_rows(cols, [row])
-        self.assertEqual(R.import_rows(cols, "\ufeff" + text), [row]); self.assertEqual(R.import_rows(cols, text), [row])
+        self.assertIsNone(code(lambda: R.import_rows(cols, "\ufeff" + text))); self.assertEqual(R.import_rows(cols, text), [row]); self.assertEqual(R.import_rows(cols, "\ufeff" + text), [row])
         self.assertEqual(code(lambda: R.import_rows(cols, "\ufeff\ufeff" + text)), "SIM_LOCAL_REPORT_IMPORT_HEADER_NOT_THE_EXACT_COLUMNS")
         self.assertEqual(code(lambda: R.import_rows(cols, text.replace("Instrument", "\ufeffInstrument", 1).replace("\ufeffInstrument", "Instrument\ufeff", 1))), "SIM_LOCAL_REPORT_IMPORT_HEADER_NOT_THE_EXACT_COLUMNS")
 if __name__ == "__main__": unittest.main()

@@ -35,8 +35,9 @@ class Current(unittest.TestCase):
                 for i, k in enumerate(D.ConsumerLedger.ORDER[1:], 1): L.evidence("r", k, ["H1_LAST"], binding=dict(want), receipt_ref="RC-%d" % i)
                 self.assertEqual(L._counts("r")["INDEPENDENTLY_VERIFIED"], 0, (side, snap)); b = L.export_bound()
                 T.HOLD["f"] = lambda L=L, want=want: T.bound(L, want)
-                r = replay(p, b, snap=True)
-                self.assertEqual(r._counts("r")["INDEPENDENTLY_VERIFIED"], 0, (side, snap, "0 -> 3 upgrade must not happen"))
+                try: n = replay(p, b, snap=True)._counts("r")["INDEPENDENTLY_VERIFIED"]
+                except Refusal as e: n = "REFUSED:" + e.code
+                self.assertEqual(n, 0, (side, snap, "0 -> 3 upgrade must not happen"))
     def test_4_an_independent_history_replays_as_independent_and_a_forged_class_is_refused(self):
         L, want, p = run_all("FW"); b = L.export_bound(); T.HOLD["f"] = lambda: T.bound(L, want)
         r = replay(p, b); self.assertEqual(r._counts("r")["INDEPENDENTLY_VERIFIED"], 3)
