@@ -62,6 +62,11 @@ def ambiguous_local(d: dict) -> list:
 def order_id_for(candidate_identity) -> str:
     return domain_hash("TRK/CONSTRUCTION_ORDER_PROTOTYPE", canonical_bytes({"identity": candidate_identity}))       # INTERNAL prototype digest: no source-defined ORDER_ID composition; candidate identity alone, TARGET_CONSUMER excluded
 
+def _inactive(claims, oid):
+    """R120 (item 2): a POSITIVE acknowledgement (idempotent / attached) is only given while the order verifies NOW at the claim head (anchored issuer and source, not revoked, not expired); otherwise the retry is reviewed and nothing is acknowledged"""
+    try: claims.verified_order(oid); return None
+    except ClaimRefusal as e: return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_NOT_ACTIVE:" + str(e.code)], "order_id": oid}
+
 def _same_association(p, ctx) -> bool:
     """R118/R119 (item 2): an EXACT retry needs a stored association whose typed context (requester, target, constraints, intent AND the authority it was attached under) equals this request's; OPTIONAL legacy fields (outer requester keys, constraints) may be absent; an entry with another or absent authority is never this request's retry"""
     return association_exact(p, ctx)
@@ -97,16 +102,16 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
         intent = {k: rec[k] for k in INTENT_KEYS if k in rec}      # R106: the WHOLE declared intent, not requester + target only
         ctx = {"requester_id": rec["REQUESTER_ID"], "requester_type": rec["REQUESTER_TYPE"], "target_consumer": rec["TARGET_CONSUMER"], "constraints": cons, "intent": intent, "authority": {"issued_by": issued_by, "source_binding_hash": source_binding_hash, "valid_until_seq": valid_until_seq}}      # R115: the association records the authority it was attached under
         orig = {k: ec[k] for k in INTENT_KEYS if k in ec}      # R107: presence AND value, symmetric (a REQUEST_ORIGIN removed at retry is NOT an idempotent retry)
-        if intent_matches(intent, orig): return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        if intent_matches(intent, orig): return _inactive(claims, oid) or {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         st = association_state(claims.order_provenance(oid), ctx)
         if st == "CONFLICT": return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_ASSOCIATION_HISTORY_CONFLICT"], "order_id": oid}      # R119: conflicting same-intent history is reviewed BEFORE any mutation, never turned into authority by appending a clean record
-        if st == "EXACT": return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        if st == "EXACT": return _inactive(claims, oid) or {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
         try: wrote = claims.attach_provenance(oid, ctx, guard=True)      # the same classification again AT the append head (a conflicting entry landing since the read)
         except ClaimRefusal as e:
             if e.code == "ORDER_ASSOCIATION_HISTORY_CONFLICT": return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_ASSOCIATION_HISTORY_CONFLICT"], "order_id": oid}
             raise
         ca = getattr(claims, "commit_authorship", None); au = ca() if callable(ca) else None      # R107: the authorship of THIS thread's last commit
-        if wrote is not None and strict_ack and au != "WON": return {"status": "ATTACHED_ACK_INDETERMINATE" if au in (None, "INDETERMINATE") else "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}      # strict: no invented winner
-        if wrote is None or au == "OBSERVED": return {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
-        return {"status": "ATTACHED_AS_PROVENANCE", "order_id": oid, "reasons": list(d.reasons)}
+        if wrote is not None and strict_ack and au != "WON": return ({"status": "ATTACHED_ACK_INDETERMINATE", "order_id": oid, "reasons": list(d.reasons)} if au in (None, "INDETERMINATE") else (_inactive(claims, oid) or {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}))      # strict: no invented winner
+        if wrote is None or au == "OBSERVED": return _inactive(claims, oid) or {"status": "ATTACHED_EXISTING_IDEMPOTENT", "order_id": oid, "reasons": list(d.reasons)}
+        return _inactive(claims, oid) or {"status": "ATTACHED_AS_PROVENANCE", "order_id": oid, "reasons": list(d.reasons)}
     raise Refusal(oid, code="ORDER_ISSUE_RACE_EXHAUSTED")

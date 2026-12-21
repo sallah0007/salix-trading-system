@@ -64,7 +64,7 @@ class ConflictingRetries(unittest.TestCase):
                     for e in ((good, bad) if order == "valid_then_bad" else (bad, good)): c.attach_provenance(oid, e)
                     c2 = c if warm else ClaimService(rig.claims_journal, ANCHOR); n0 = len(c2.order_provenance(oid)); got = issue(c2, other, strict_ack=True); tag = (start, order, warm, got)
                     self.assertEqual(got["status"], "REVIEW_REQUIRED", tag); self.assertEqual(len(c2.order_provenance(oid)), n0, tag)
-                    self.assertEqual(len(view(c2, oid)), 1, (tag, "the valid association stays usable, not upgraded")); n += 1
+                    self.assertEqual(len(view(c2, oid)), 0, (tag, "R120 AMENDMENT: a valid row for an intent whose stored history is contested is NOT usable (R119 asserted 1 here; that oracle encoded the consumption defect; see test_r120_mixed_history; the old line is in git at 6f45bb4f)")); n += 1
         self.assertEqual(n, 8)
     def test_4_controls_legacy_minimal_retry_writes_nothing_and_genuinely_new_appends_once_and_unrelated_sharing_is_untouched(self):
         n = 0

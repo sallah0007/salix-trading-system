@@ -212,6 +212,13 @@ class _Lines:
         f = line.split("\t")
         if len(f) > 2 and f[1] == "STILL_PASSES" and f[0] in NO_CREDIT: f[1] = "REDUNDANT_NO_CREDIT"; f[2] = NO_CREDIT[f[0]]
         self.out.write("\t".join(f) + "\n"); self.out.flush()
+CASES += [
+ ("R120 item 2: contested intent history makes the older matching row unusable (view)", CLM, 'ints = [copy.deepcopy(p["intent"]) for p in entries if valid(p) and not contested(p)]', 'ints = [copy.deepcopy(p["intent"]) for p in entries if valid(p)]', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
+ ("R120 item 2: activity check before the original-intent acknowledgement", OAU, 'if intent_matches(intent, orig): return _inactive(claims, oid) or {', 'if intent_matches(intent, orig): return {', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
+ ("R120 item 2: activity check before the EXACT acknowledgement", OAU, 'if st == "EXACT": return _inactive(claims, oid) or {', 'if st == "EXACT": return {', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
+ ("R120 item 2: activity check before the write-less (stale writer) acknowledgement", OAU, 'if wrote is None or au == "OBSERVED": return _inactive(claims, oid) or {', 'if wrote is None or au == "OBSERVED": return {', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
+ ("R120 item 11: typed association equality (typed `_teq` replaced by untyped ==; the R119 survivor)", "tracker_component/claims.py", 'try: return all(_teq(q[k], ctx[k]) for k in q)', 'try: return all(q[k] == ctx[k] for k in q)', "tests/trk_stage_a/test_r120_mixed_history.py", 1),
+]
 def _main(only=None):
     import contextlib
     with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)

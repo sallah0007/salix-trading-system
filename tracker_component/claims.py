@@ -145,7 +145,7 @@ def association_state(entries, ctx) -> str:
         if type(p) is not dict: continue
         try:
             same_intent = type(p.get("intent")) is dict and _teq(p["intent"], ctx["intent"])
-            same_req = "requester_id" in p and _teq(p["requester_id"], ctx["requester_id"])
+            same_req = "requester_id" in p and _teq(p["requester_id"], ctx["requester_id"]) and not _coherent(p, None)      # R120: a requester's OTHER, self-coherent intents are not this request's history; only an entry that names this requester on the outside while contradicting itself is
         except Exception: same_intent = same_req = True      # an entry that cannot be compared is not provably unrelated: reviewed
         if not (same_intent or same_req): continue
         mine = True
@@ -344,7 +344,16 @@ class ClaimService:
         import dataclasses
         if order.constraints is None: return order
         auth = {"issued_by": order.issued_by, "source_binding_hash": order.source_binding_hash, "valid_until_seq": order.valid_until_seq}
-        ints = [copy.deepcopy(p["intent"]) for p in self._p.order_prov.get(order.order_id, []) if type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"]) and _coherent(p, order.constraints)]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
+        entries = self._p.order_prov.get(order.order_id, [])
+        def valid(p): return type(p) is dict and type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"]) and _coherent(p, order.constraints)
+        def contested(p):      # R120 (item 2): ALL stored history for this intent is read at this ONE head; a stored entry that concerns the intent but is not itself a valid association (another authority, a contradicting outer field or constraints) makes the intent UNUSABLE, never silently usable through an older matching row
+            for r in entries:
+                if r is p or type(r) is not dict or valid(r): continue
+                try:
+                    if (type(r.get("intent")) is dict and _teq(r["intent"], p["intent"])) or ("requester_id" in r and not _coherent(r, order.constraints) and _teq(r["requester_id"], p["intent"].get("REQUESTER_ID"))): return True
+                except Exception: return True
+            return False
+        ints = [copy.deepcopy(p["intent"]) for p in entries if valid(p) and not contested(p)]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
         return dataclasses.replace(order, constraints=dict(order.constraints, ORDER_ASSOCIATIONS=ints))
 
     @_recorded("REVOKE_ORDER")
