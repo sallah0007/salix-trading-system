@@ -225,6 +225,7 @@ CASES += [
  ('R120 item 3: historical issuance snapshot compared (epoch_at_snapshot)', "stage_a/candidate_s3a/sim_ml_composition.py", ', "epoch_at_snapshot": reg.epoch, "request_start_ts": ft}]}', ', "request_start_ts": ft}]}', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
  ('R120 item 3: historical issuance snapshot compared (request_start_ts)', "stage_a/candidate_s3a/sim_ml_composition.py", ', "request_start_ts": ft}]}', '}]}', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
  ("R120 item 3: current eligibility carries the stored record's own validity", "stage_a/candidate_s3a/sim_integrated.py", 'cur["record"] = "ELIGIBLE" if h["status"] != "INCONSISTENT" else', 'cur["record"] = "ELIGIBLE" if True else', "tests/trk_stage_a/test_r120_worker_prepared.py", 1),
+ ("R120 item 1/4: the durable proof is repeated after the conditional publication", "stage_a/tracker/row_acceptance.py", 'if getattr(type(self._time), "SIM_DURABLE", False) is True:      # R120 (items 1/4)', 'if False:      # R120 (items 1/4)', "tests/trk_stage_a/test_r120_cas_window.py", 1),
 ]
 def _main(only=None):
     import contextlib

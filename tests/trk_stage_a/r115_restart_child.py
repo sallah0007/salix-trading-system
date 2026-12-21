@@ -58,6 +58,24 @@ def main(argv):
                         b2 = json.loads(open(cp2, "rb").read()); b2["fence"] += 1; open(cp2, "wb").write(json.dumps(b2, sort_keys=True).encode())
                     return n
                 tm.mint = mint_then_damage; wt0 = wsnap(d)
+            cas = os.environ.get("R120_CAS_DAMAGE")      # R120 items 1/4: damage the durable marker INSIDE the acceptance CAS window (after the last verify, at the head `put_if_match`), then inject UnknownCommit BEFORE or AFTER the real conditional write
+            if cas:
+                from stage_a.errors import UnknownCommit
+                fault = os.environ.get("R120_CAS_FAULT", "none"); cp3 = os.path.join(d, "witness", ATM.DurableAttemptTime.CREATED.encode().hex()); tm3 = g.w.acc._time; om3 = tm3.mint; flag = {"minted": False, "fired": False}
+                def mint_flag():
+                    n = om3(); flag["minted"] = True; return n
+                tm3.mint = mint_flag; st3 = type(env.store); op = st3.put_if_match
+                def cas_put(self_, key, data, etag):
+                    if not flag["minted"] or flag["fired"]: return op(self_, key, data, etag)
+                    flag["fired"] = True
+                    if cas == "remove_created": os.remove(cp3)
+                    else:
+                        b3 = json.loads(open(cp3, "rb").read()); b3["fence"] += 1; open(cp3, "wb").write(json.dumps(b3, sort_keys=True).encode())
+                    if fault == "before": raise UnknownCommit("R120 injected before the write")
+                    res = op(self_, key, data, etag)
+                    if fault == "after": raise UnknownCommit("R120 injected after the write")
+                    return res
+                st3.put_if_match = cas_put; wt0 = wsnap(d)
             c = code(R.resume, g, k)
             sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"], "reopen_held": False, "store_same": dict(env.store._d) == st0, "witness_same": wsnap(d) == wt0, "witness_keys": sorted(wsnap(d))}) + "\n")
 

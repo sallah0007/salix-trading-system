@@ -145,11 +145,14 @@ class RowAcceptor:
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance commit")
             if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()      # R119 (item 1): the durable source is re-proven immediately before the commit, AFTER the mint: a marker or binding damaged since the mint refuses here (the mint stays spent, nothing is accepted, nothing is re-minted)
             try:
-                return j.append(basis, KIND, body)
+                rec = j.append(basis, KIND, body)
             except HeadMismatch:
                 continue
             except UnknownCommit:
-                r = AT.find_attempt(j, basis, KIND, canonical_json(body))
-                if r is not None: return r
-                continue
+                rec = AT.find_attempt(j, basis, KIND, canonical_json(body))
+                if rec is None: continue
+            if getattr(type(self._time), "SIM_DURABLE", False) is True:      # R120 (items 1/4): the proof is repeated AFTER the conditional publication (and after an UnknownCommit resolved to our own record). It does NOT make the publication atomic with the proof (the marker and the journal head live in different stores: NAMED LIMIT): it only stops THIS path from reporting an acceptance whose source was damaged inside the CAS window
+                try: self._time.verify()
+                except Refusal as e: raise Refusal(row_hash, code="ATTEMPT_TIME_SOURCE_DAMAGED_INSIDE_THE_COMMIT_WINDOW_HELD:" + str(e.code)[:90]) from e
+            return rec
         raise Refusal(row_hash, code="ROW_ACCEPTANCE_RACE_EXHAUSTED")
