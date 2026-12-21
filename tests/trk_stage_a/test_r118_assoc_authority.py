@@ -1,3 +1,4 @@
+"""R119 AMENDMENT (21 Dec 2026): test_1 below originally REQUIRED the valid retry after a conflicting seed to be ATTACHED_AS_PROVENANCE and the verified view to gain the entry (that oracle is preserved in git history at 0d7d13fd). R119 overturned it: appending a clean record over conflicting same-intent history created new authority and the claim was consumed. test_1 now requires REVIEW_REQUIRED with zero writes; the full matrix is test_r119_assoc_history."""
 """R118 item 2 (R117/4-5, 02a/b, #190/#201/#203/#205-207; SIM; CODER_AUTHORED_EXECUTION; `qualified` False). FOUND on 76d12096: `issue_order` answered ATTACHED_EXISTING_IDEMPOTENT whenever ANY stored association carried the same nested intent, whatever authority it had been attached under. After a seeded association (via `ClaimService.attach_provenance`) with absent authority, an OTHER issuer, a WRONG source or expiry 0, the valid strict_ack retry was reported idempotent while the verified `ORDER_ASSOCIATIONS` stayed EMPTY (use then blocked). WHY MISSED: R115/R116 tests seeded unauthorised entries and checked only that USE was blocked, never the status the valid retry received. FIX: an idempotent answer needs a stored association whose complete typed context (requester, target, constraints, intent AND authority) equals this request's; otherwise the valid association is attached (one append) or the result is a conflict, never a false retry."""
 import copy, unittest
 from stage_a.composer import order_authority as OA
@@ -17,7 +18,7 @@ def view(c, oid): return c.verified_order(oid).constraints["ORDER_ASSOCIATIONS"]
 
 class Assoc(unittest.TestCase):
     def _n(self): return None
-    def test_1_a_valid_retry_after_an_unauthorised_seed_is_never_a_false_idempotent_and_the_verified_view_gains_it_exactly_once(self):
+    def test_1_a_valid_retry_after_an_unauthorised_seed_is_never_a_false_idempotent_and_is_reviewed_with_no_write(self):
         n = 0
         for start in ("FORWARD_WALK", "MACHINE_LEARNING"):
             for who in ("new_requester", "opposite_side"):
@@ -28,9 +29,8 @@ class Assoc(unittest.TestCase):
                         seed(c, oid, other, how); c2 = c if warm else ClaimService(rig.claims_journal, ANCHOR)
                         self.assertEqual(view(c2, oid), [], (start, who, warm, how, "the seeded entry is not authorised: nothing verified")); n0 = len(c2.order_provenance(oid))
                         got = issue(c2, other, strict_ack=True); tag = (start, who, warm, how, got)
-                        self.assertNotEqual(got["status"], "ATTACHED_EXISTING_IDEMPOTENT", tag); self.assertEqual(got["status"], "ATTACHED_AS_PROVENANCE", tag)
-                        self.assertEqual((len(c2.order_provenance(oid)) - n0, len(view(c2, oid))), (1, 1), tag)
-                        again = issue(c2, other, strict_ack=True); self.assertEqual(again["status"], "ATTACHED_EXISTING_IDEMPOTENT", tag); self.assertEqual(len(c2.order_provenance(oid)) - n0, 1, "the exact retry writes nothing")
+                        self.assertNotEqual(got["status"], "ATTACHED_EXISTING_IDEMPOTENT", tag); self.assertEqual(got["status"], "REVIEW_REQUIRED", tag)      # R119 correction: the R118 oracle here required ATTACHED_AS_PROVENANCE (an append over conflicting same-intent history); superseded by test_r119_assoc_history
+                        self.assertEqual((len(c2.order_provenance(oid)) - n0, len(view(c2, oid))), (0, 0), tag)
                         n += 1
         self.assertEqual(n, 32)
     def test_2_controls_exact_retries_write_nothing_and_new_valid_associations_append_once(self):
