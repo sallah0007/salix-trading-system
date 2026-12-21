@@ -11,6 +11,7 @@ from stage_a.coordination.object_store_journal import ObjectStoreJournal as OSJ
 from tests.trk_stage_a import test_r53_row_acceptance as W
 
 def open_store(db, wrap):
+    if not os.path.isabs(db): raise ValueError("R123: a worker database path must be ABSOLUTE (a relative name such as `accept` once left a tracked SQLite file in the repository root)")
     st = DurableObjectStore(db); return SimulationStore(st) if wrap else st
 def build(db, wrap=False):
     """the three committed rows of the R53 rig over the SQLite file; returns their hashes (no acceptance yet)"""
