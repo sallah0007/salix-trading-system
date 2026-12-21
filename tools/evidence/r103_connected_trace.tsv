@@ -366,6 +366,9 @@ candidate_s3a.sim_ancestry:integrated_evidence	candidate_s3a.sim_ancestry:digest
 candidate_s3a.sim_ml_composition:consume	candidate_s3a.sim_ml_composition:_pv	module
 candidate_s3a.sim_ml_composition:consume	candidate_s3a.sim_provider:is_strict	bool
 candidate_s3a.sim_ml_composition:consume	candidate_s3a.sim_ml_composition:_expected_effects	dict
+candidate_s3a.sim_ml_composition:_expected_effects	candidate_s3a.sim_ml_composition:registries	tuple
+candidate_s3a.sim_ml_composition:_expected_effects	ml.generation_lifecycle:manifest_of	CertifiedGenerationManifest
+candidate_s3a.sim_ml_composition:_expected_effects	ml.generation_lifecycle:epoch	int
 candidate_s3a.sim_ml_composition:consume	candidate_s3a.sim_ml_composition:_effects_match	bool
 candidate_s3a.sim_ml_composition:_effects_match	candidate_s3a.sim_ml_composition:<genexpr>	bool
 candidate_s3a.sim_ml_composition:<genexpr>	candidate_s3a.sim_ml_composition:<genexpr>	bool
