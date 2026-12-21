@@ -2586,7 +2586,7 @@
   "tests/trk_stage_a/test_r120_p4_receipt.py": "08158b9cf8fa0a52db12c2ad019d30e2a15f778fadf502bf5eb5f38b5927b7fa",
   "tests/trk_stage_a/test_r120_worker_prepared.py": "68bc58496930c0fd9b25a8f99965dd46e741f7b1934e6a602a66cfe512cd750c",
   "tests/trk_stage_a/test_r121_atomic_commit.py": "e7333b671fabc4b88c2cf07763204c64a3e0b1af13827f9ea1ff44c83e3c4ad3",
-  "tests/trk_stage_a/test_r121_local_reports.py": "fb60317bb6f527a6e62db1ca0936dda9d1ade8147cefff1fc57520e81414ece6",
+  "tests/trk_stage_a/test_r121_local_reports.py": "c3627cae16ce7bd64ec40d0e19af93a910bffaa039db7938ddb31a173465f332",
   "tests/trk_stage_a/test_r122_atomic_store.py": "dc01679ae258ec9dc341671f7d4a3f5d1ed4a774607b4520d7eb772abcecd6c6",
   "tests/trk_stage_a/test_r122_consumer_evidence.py": "4e655a373da4b9ee3faf8f0bcfa9a60799fc7336936d1bebf2eb9bcdd4fd0ed1",
   "tests/trk_stage_a/test_r122_ledger_current.py": "7c436d71475bac7f8df6d56f9a1c2253df9b9bef861f2013d4c03e5cffd9c5a1",
@@ -2722,14 +2722,14 @@
   "tools/r115_row_reconcile.py": "fa65fea9429e143e39aee330a5f87d2e463d799f8dc5ca8fd67526d465670591",
   "tracker_component/claims.py": "11fa7a386201c0920c2c10986f9333f93def3e5386935b877c8cd6ac4f63288d"
  },
- "head": "f813361af039167a75473350d5bcb286c4c74bc1",
+ "head": "968c863842d5596f3b64022822e8b2dff7f6c3a8",
  "junit_counts": {
   "errors": 0,
   "failures": 0,
   "skipped": 0,
   "tests": 2071
  },
- "junit_sha256": "331e5594ce4141d8cb7e71630974390bd39aba6d03ff25e7586c0d1a5f0aa5c4",
+ "junit_sha256": "022bf2dbce52c56fec81b846aea8866fd00bb26008fafe4096d6c9839fb9c5e6",
  "kind": "R70_CANDIDATE_RECEIPT",
  "test_files": [
   "tests/trk_stage_a/test_r100_c1_model.py",
