@@ -38,15 +38,16 @@ class Composer(unittest.TestCase):
             got = R.validate_composer_row(dict(GOOD), evidence=dict(EVID), destination=dict(dest, **{k: dest[k] + "x"})); self.assertIn("COMMON_FIELD_DIFFERS:" + k, got["problems"]); self.assertFalse(got["verified_use"], k)
     def test_5_missing_cadence_or_unknown_calendar_or_adapter_withholds_verified_use_and_swapped_unique_keys_are_found(self):
         base = R.validate_composer_row(dict(GOOD), evidence=dict(EVID))
-        self.assertTrue(R.verified_use({}, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
+        DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
+        self.assertTrue(R.verified_use(DEST, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
         for kw in (dict(cadence_known=False), dict(calendar_known=False), dict(adapter_known=False), dict(cadence_known=None)):
-            got = R.verified_use({}, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
+            got = R.verified_use(DEST, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
         fw = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}; ml = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v1", "Destination": "ML"}
         self.assertEqual(R.swap_findings(fw, ml), [])
         for k in ("Receipt ID", "Package ID", "Use reference"): self.assertEqual(R.swap_findings(dict(fw, **{k: ml[k]}), ml), ["DUPLICATE_ACROSS_SIDES:" + k])
 class Enumeration(unittest.TestCase):
     S, E = U(2026, 1, 1), U(2026, 7, 1)      # six months: 181 days
-    def setting(self, im, **k): return dict(dict(recipient="FW", symbol="XAUUSD.test", variable="RANGE", interval="H1", revision="r1", cutoff=0, effective_from=self.S, interval_minutes=im, included=True, stream="A"), **k)
+    def setting(self, im, **k): return dict(dict(anchor=self.S, calendar="UTC-24x7", recipient="FW", symbol="XAUUSD.test", variable="RANGE", interval="H1", revision="r1", cutoff=0, effective_from=self.S, interval_minutes=im, included=True, stream="A"), **k)
     def test_6_six_months_at_15_60_and_120_minutes_are_counted_independently(self):
         for im, per_day in ((15, 96), (60, 24), (120, 12)):
             checks, firsts = R.due_checks([self.setting(im)], self.S, self.E); self.assertEqual(len(checks), 181 * per_day, im); self.assertEqual(firsts, {}); self.assertTrue(all(c["check"] % (im * 60) == 0 for c in checks))
@@ -74,7 +75,7 @@ class Enumeration(unittest.TestCase):
     def test_10_a_window_off_the_15_minute_grid_is_held(self):
         self.assertEqual(code(lambda: R.due_checks([self.setting(15)], self.S + 1, self.E)), "SIM_LOCAL_REPORT_WINDOW_NOT_ON_THE_15_MINUTE_GRID"); self.assertEqual(code(lambda: R.due_checks([self.setting(30)], self.S, self.E)), "SIM_LOCAL_REPORT_SETTING_MALFORMED")
 class Mr10Mr13(unittest.TestCase):
-    CH = dict(purpose="P", requester="agent-1", idea="IDEA-1", tracker_order="ORD-1", authority="AUTH-1", ordered_inputs=["RAW-1", "RAW-2"], formula_version="RANGE/v1", validation="VAL-OK", return_id="RET-1", returned_utc="2026-01-01T11:00:10Z", tracker_acceptance="ACC-1", final_use="USE-1")
+    CH = dict(purpose="P", requester="agent-1", idea="IDEA-1", tracker_order="ORD-1", authority="AUTH-1", ordered_inputs=["RAW-1", "RAW-2"], formula_version="RANGE/v1", validation=True, return_id="RET-1", returned_utc="2026-01-01T11:00:10Z", tracker_acceptance=True, final_use="USE-1", evidence={n: "EV-" + n for n in ("purpose", "requester", "idea", "tracker_order", "authority", "ordered_inputs", "formula_version", "validation", "return_id", "returned_utc", "tracker_acceptance", "final_use")})
     def test_11_the_mr10_join_is_complete_only_with_every_link_and_withholds_missing_conflicting_and_failed_chains(self):
         self.assertTrue(R.join_mr10(dict(self.CH))["complete"])
         for n in R.MR10_LINKS:

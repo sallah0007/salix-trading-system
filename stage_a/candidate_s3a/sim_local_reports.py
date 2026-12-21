@@ -5,16 +5,20 @@ from ..errors import Refusal
 
 DESTINATION_COLUMNS = tuple("""Check date UTC|Destination|Instrument|Exact broker symbol|Variable name|Timeframe|Status|Due|Scope|Quality|Reason code|Comment|Responsible role|Case or decision ID|Scope authority|Last scheduled inclusion UTC|First excluded check UTC|Previous outcome|Disposition|Recorded UTC|Effective date UTC|Route|Selection revision|Planned refresh|Snapshot reference|Display confirmed UTC|Variable ID|Origin|Original provider|Instrument and basis|Created by|Definition state|Sample value|Input values|Lookback|Feed and adapter|Calendar|Definition first created UTC|Version|Version created UTC|Version effective from|Version effective through|Version reason|Raw field or formula|Source contract and schema|Units|Input interval|Output interval|Dispatch cadence|Request version|Requested by|Request start|First excluded date|Decision cutoff UTC|Candle close UTC|Tracker intake UTC|Value created UTC|Available UTC|Raw parent IDs|Calculation run|Value ID and revision|Package ID|Receipt ID|Dispatched UTC|Acknowledged UTC|Use confirmed UTC|Use reference""".split("|"))
 COMPOSER_COLUMNS = tuple("""Instrument|Exact broker symbol|Timeframe|Variable ID|Version|Created by|Original provider|Source contract and schema|Raw field or formula|Units|Input interval|Output interval|Lookback|Candle close UTC|Value created UTC|Available UTC|Raw parent IDs|Input values|Sample value|Value ID and revision|Calculation run|Tracker order ID|Return ID|Returned UTC""".split("|"))
-VARIABLE_HISTORY_COLUMNS = DESTINATION_COLUMNS[12:]      # ASSUMPTION (1)
+HISTORY_LEAD_COLUMNS = ("Dataset", "Recipient", "Date", "Sample time", "Variable", "Route", "Request reference", "Expected", "Issue recorded", "Receipt confirmed", "Use confirmed", "Status", "Reason", "Evidence reference")      # R120 (S3): the first 14 columns of the verified actual Tracker_Variable_History_Sample.csv, written out literally (independent of DESTINATION_COLUMNS)
+VARIABLE_HISTORY_COLUMNS = HISTORY_LEAD_COLUMNS + DESTINATION_COLUMNS[26:]      # R120: 14 + 41 (Variable ID .. Use reference) = 55; the R119 split (DESTINATION_COLUMNS[12:]) was WRONG (Manager decision)
 COMMON_COLUMNS = tuple(c for c in COMPOSER_COLUMNS if c in DESTINATION_COLUMNS)
 STATUSES = ("due", "unavailable", "excluded", "held", "quarantined", "receipt-only", "missing", "displayed", "proven-use")
 INTERVALS = (15, 60, 120)
 def _hold(code, why=""): raise Refusal(str(why), code="SIM_LOCAL_REPORT_" + code)
 def _s(v): return type(v) is str and bool(v) and v == v.strip()
 def _ts(v):
-    """strict `YYYY-MM-DDTHH:MM:SSZ` -> aware datetime, or None (second precision only; a fractional second or an offset is not accepted)"""
-    if not _s(v) or len(v) != 20 or v[10] != "T" or v[-1] != "Z": return None
-    try: return datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    """exact SECONDS in UTC from `YYYY-MM-DD HH:MM:SS` or ISO `YYYY-MM-DDTHH:MM:SSZ`; anything else (a date only, minutes only, a fraction, an offset) is None: a missing precision is never guessed"""
+    if not _s(v): return None
+    if len(v) == 20 and v[10] == "T" and v[-1] == "Z": f = "%Y-%m-%dT%H:%M:%SZ"
+    elif len(v) == 19 and v[10] == " ": f = "%Y-%m-%d %H:%M:%S"
+    else: return None
+    try: return datetime.datetime.strptime(v, f).replace(tzinfo=datetime.timezone.utc)
     except ValueError: return None
 
 # ---- the destination / Composer row contract ---------------------------------------------------------------
@@ -57,58 +61,109 @@ def _arith(inputs, sample):
             return r == decimal.Decimal(sample)
     except decimal.InvalidOperation: return False
     return None
+DEST_KEYS = ("Receipt ID", "Package ID", "Use reference", "Requested by", "Request version", "Destination")
 def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base):
-    """a destination use is VERIFIED only with the Composer base row verified AND dispatch cadence, calendar and feed adapter all KNOWN; any missing one WITHHOLDS verified use (never defaulted)"""
-    if not (base or {}).get("verified_use"): return {"verified_use": False, "why": ["COMPOSER_ROW_NOT_VERIFIED"]}
-    why = [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
+    """a destination use is VERIFIED only with a real destination row (the six identity fields, trimmed non-blank strings), the Composer base row verified (typed True) AND dispatch cadence, calendar and feed adapter all KNOWN (typed True); any missing one WITHHOLDS verified use (never defaulted). R120: `verified_use({}, flags True)` no longer succeeds without a destination, and a truthy string like 'False' is not True."""
+    why = []
+    if type(destination_row) is not dict or any(not _s(destination_row.get(k)) for k in DEST_KEYS): why.append("DESTINATION_ROW_MISSING_OR_INCOMPLETE")
+    if type(base) is not dict or base.get("verified_use") is not True: why.append("COMPOSER_ROW_NOT_VERIFIED")
+    why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
     return {"verified_use": not why, "why": why}
-def swap_findings(fw, ml):
-    """FW vs ML destination rows: every unique key (receipt, package, use reference, requester, request version, destination) must differ between the two sides; a swapped or duplicated one is reported separately per field"""
+def swap_findings(fw, ml, expected=None):
+    """FW vs ML destination rows. Without independent records: a missing field, a duplicate receipt / package / use reference across sides, and a row whose requester or destination names the OTHER side. With `expected` = {"FW": {...six fields}, "ML": {...}} from independent records: EACH of the six fields is compared per side and an exchange of any one field between FW and ML is reported separately as SWAPPED:<field>; a value that matches neither record is WRONG_FOR_SIDE (R120: the R119 version detected none of the six exchanges)."""
     out = []
-    for k in ("Receipt ID", "Package ID", "Use reference", "Requested by", "Request version", "Destination"):
+    for k in DEST_KEYS:
         if k not in fw or k not in ml: out.append("MISSING:" + k)
         elif k in ("Receipt ID", "Package ID", "Use reference") and fw[k] == ml[k]: out.append("DUPLICATE_ACROSS_SIDES:" + k)
+    for side, row in (("FW", fw), ("ML", ml)):
+        other = "ML" if side == "FW" else "FW"
+        for k in ("Requested by", "Destination"):
+            if row.get(k) == other and "SWAPPED:" + k not in out: out.append("SWAPPED:" + k)
+    if expected is not None:
+        if type(expected) is not dict or set(expected) != {"FW", "ML"} or any(type(expected[x]) is not dict or any(not _s(expected[x].get(k)) for k in DEST_KEYS) for x in expected): out.append("EXPECTED_RECORDS_MALFORMED"); return out
+        for k in DEST_KEYS:
+            if k not in fw or k not in ml: continue
+            f_ok, m_ok = fw[k] == expected["FW"][k], ml[k] == expected["ML"][k]
+            if f_ok and m_ok: continue
+            if fw[k] == expected["ML"][k] and ml[k] == expected["FW"][k] and expected["FW"][k] != expected["ML"][k]: f = "SWAPPED:" + k
+            else:
+                f = "WRONG_FOR_SIDE:" + k
+            if f not in out: out.append(f)
     return out
 
 # ---- MR09: independent enumeration of due checks --------------------------------------------------------------
+def _setting_ok(x):
+    if type(x) is not dict or x.get("stream") not in ("A", "B") or x.get("interval_minutes") not in INTERVALS: return False
+    if type(x.get("included")) is not bool or type(x.get("effective_from")) is not int: return False
+    if x["stream"] == "A" and x["interval_minutes"] != 15 and not (type(x.get("anchor")) is int and x["anchor"] % 900 == 0 and _s(x.get("calendar"))): return False      # a longer cadence needs an explicit effective ANCHOR and CALENDAR, never an assumed midnight
+    return True
 def due_checks(settings, start, end):
-    """Stream A: every UTC 15-minute tick in [start, end) at which a series' EFFECTIVE setting includes it and the tick is aligned to its interval; Stream B: only the recorded on-demand demands. `settings` is a list of dicts {recipient, symbol, variable, interval, revision, cutoff, effective_from, interval_minutes (15|60|120), included (bool), stream ('A'|'B'), cancelled_from (optional), demands (B only: list of check times), chart_hidden (ignored)}. -> (checks, firsts) with checks sorted and each carrying its inclusion setting; `firsts[series]` the first excluded check after a lawful inclusion."""
+    """Stream A: every tick of the EFFECTIVE setting for a series: the standard 15-minute UTC quarter-hour base, or, for 60 / 120 minutes, ticks `anchor + n * interval` for the explicit effective anchor (R120: no midnight assumption; a missing anchor or calendar is held). Stream B: only the RECORDED in-scope demands, independent of Stream A and judged against the setting effective AT THE DEMAND (a demand before the setting's effective_from is not due: R119 wrongly counted it). Series are keyed by stream AND series, so A and B on one series never overwrite each other and the result does not depend on input order; two settings with the same effective_from but different content are a held conflict. `settings`: dicts {recipient, symbol, variable, interval, revision, cutoff, effective_from, interval_minutes, included, stream, anchor, calendar, cancelled_from?, demands?}."""
     if end <= start or start % 900 or end % 900: _hold("WINDOW_NOT_ON_THE_15_MINUTE_GRID")
-    checks = []; firsts = {}
-    for s in settings:
-        if s.get("stream") not in ("A", "B") or s.get("interval_minutes") not in INTERVALS: _hold("SETTING_MALFORMED", str(s.get("variable")))
-    series = {}
-    for s in settings: series.setdefault((s["recipient"], s["symbol"], s["variable"], s["interval"]), []).append(s)
-    for key, hist in sorted(series.items()):
-        hist = sorted(hist, key=lambda x: x["effective_from"]); last_incl = None
-        if hist[0]["stream"] == "B":
-            for s in hist:
-                for t in s.get("demands", ()):
-                    if start <= t < end and s["included"] and not (s.get("cancelled_from") is not None and t >= s["cancelled_from"]): checks.append({"series": key, "check": t, "stream": "B", "revision": s["revision"], "cutoff": s["cutoff"], "interval_minutes": None})
+    for x in settings:
+        if not _setting_ok(x): _hold("SETTING_MALFORMED", str((x or {}).get("variable") if type(x) is dict else x))
+    checks = []; firsts = {}; series = {}
+    for x in settings: series.setdefault((x["stream"], (x["recipient"], x["symbol"], x["variable"], x["interval"])), []).append(x)
+    for (stream, key), hist in sorted(series.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        uniq = []
+        for x in sorted(hist, key=lambda x: (x["effective_from"], str(x["revision"]))):
+            if uniq and uniq[-1]["effective_from"] == x["effective_from"]:
+                if {k: v for k, v in uniq[-1].items() if k != "demands"} != {k: v for k, v in x.items() if k != "demands"}: _hold("SETTING_CONFLICT", str(key) + "@" + str(x["effective_from"]))
+                uniq[-1] = dict(uniq[-1], demands=tuple(sorted(set(uniq[-1].get("demands", ())) | set(x.get("demands", ())))))
+            else: uniq.append(x)
+        hist = uniq; last_incl = None
+        def eff(t):
+            cur = [x for x in hist if x["effective_from"] <= t]
+            if not cur: return None
+            x = cur[-1]
+            return dict(x, included=False) if x.get("cancelled_from") is not None and t >= x["cancelled_from"] else x
+        if stream == "B":
+            ds = sorted({t for x in hist for t in x.get("demands", ())})
+            for t in ds:
+                if not (start <= t < end): continue
+                x = eff(t)
+                if x is None: continue
+                if not x["included"]:
+                    if key not in firsts: firsts[key] = t
+                    continue
+                checks.append({"series": key, "check": t, "stream": "B", "revision": x["revision"], "cutoff": x["cutoff"], "interval_minutes": None})
             continue
         for t in range(start, end, 900):
-            cur = [s for s in hist if s["effective_from"] <= t]
-            if not cur: continue
-            s = cur[-1]
-            if s.get("cancelled_from") is not None and t >= s["cancelled_from"]: s = dict(s, included=False)
-            if not s["included"]:
+            x = eff(t)
+            if x is None: continue
+            if not x["included"]:
                 if last_incl is not None and key not in firsts: firsts[key] = t
                 continue
-            if t % (s["interval_minutes"] * 60): continue      # not aligned to this series' interval
-            last_incl = t; checks.append({"series": key, "check": t, "stream": "A", "revision": s["revision"], "cutoff": s["cutoff"], "interval_minutes": s["interval_minutes"]})
+            if x["interval_minutes"] != 15 and (t < x["anchor"] or (t - x["anchor"]) % (x["interval_minutes"] * 60)): continue
+            if x["interval_minutes"] == 15 and t % 900: continue
+            last_incl = t; checks.append({"series": key, "check": t, "stream": "A", "revision": x["revision"], "cutoff": x["cutoff"], "interval_minutes": x["interval_minutes"]})
     checks.sort(key=lambda c: (c["check"], c["series"], c["stream"])); return checks, firsts
+BLOCKERS = ("quarantined", "held", "excluded", "unavailable")
+def _rec(e): return e.get("receipt") is True or (_s(e.get("receipt")) and e["receipt"].strip().lower() not in ("false", "0", "no", "none", "null"))      # a receipt is a typed True or a real reference string; the string 'False' is not a receipt
+def _typed(e):
+    """every flag is a real bool (or absent); a string such as 'False' is MALFORMED and fails closed"""
+    return [k for k in ("use_confirmed", "display_confirmed", "produced") + BLOCKERS if k in e and e[k] is not None and type(e[k]) is not bool] + (["receipt"] if "receipt" in e and e["receipt"] is not None and type(e["receipt"]) is not bool and not _s(e["receipt"]) else [])
 def classify(check, evidence):
-    """-> one of STATUSES. Precedence (a stronger proof first): proven-use > displayed > receipt-only > quarantined > held > excluded > unavailable > missing > due. `evidence` is a dict of booleans/refs for THIS check: use_confirmed, display_confirmed, receipt, quarantined, held, excluded, unavailable, produced. A hidden chart (`chart_hidden`) is NOT evidence of anything."""
+    """-> one of STATUSES = the HISTORICAL action. Typed booleans only (R120: the string 'False' no longer returns proven-use; a malformed record is `held`). Precedence: proven-use > displayed > receipt-only > quarantined > held > excluded > unavailable > missing > due. A use or display WITHOUT its receipt proves nothing. A hidden chart (`chart_hidden`) is NOT evidence of anything. Whether the proof is CURRENT is separate: see `current_eligibility`."""
     e = evidence or {}
-    if e.get("use_confirmed") and e.get("receipt"): return "proven-use"
-    if e.get("display_confirmed") and e.get("receipt"): return "displayed"
-    if e.get("receipt"): return "receipt-only"
-    if e.get("quarantined"): return "quarantined"
-    if e.get("held"): return "held"
-    if e.get("excluded"): return "excluded"
-    if e.get("unavailable"): return "unavailable"
+    if type(e) is not dict or _typed(e): return "held"
+    if e.get("use_confirmed") is True and _rec(e): return "proven-use"
+    if e.get("display_confirmed") is True and _rec(e): return "displayed"
+    if _rec(e): return "receipt-only"
+    if e.get("quarantined") is True: return "quarantined"
+    if e.get("held") is True: return "held"
+    if e.get("excluded") is True: return "excluded"
+    if e.get("unavailable") is True: return "unavailable"
     if e.get("produced") is False: return "missing"
     return "due"
+def current_eligibility(status, evidence):
+    """the CURRENT proof, kept apart from the historical action: green (`CURRENT_PROOF`) only for proven-use / displayed with NO active quarantine, hold, exclusion or unavailability and no contradiction; otherwise `NOT_CURRENT:<reasons>`"""
+    e = evidence or {}
+    if type(e) is not dict or _typed(e): return "NOT_CURRENT:MALFORMED_EVIDENCE"
+    bl = [k.upper() for k in BLOCKERS if e.get(k) is True]
+    if (e.get("use_confirmed") is True or e.get("display_confirmed") is True) and not _rec(e): return "NOT_CURRENT:CONTRADICTORY_USE_OR_DISPLAY_WITHOUT_RECEIPT"
+    if status not in ("proven-use", "displayed"): return "NOT_CURRENT:" + (status.upper() if status else "NONE")
+    return "NOT_CURRENT:" + ",".join(bl) if bl else "CURRENT_PROOF"
 def report(checks, evidence_by_check, now):
     """one row per check with its status; a check whose time is after `now` is `due` and never `missing`; duplicates (the same check key twice) and late responses (a receipt after `late_after`) are listed separately, never merged"""
     rows = []; seen = {}; dup = []
@@ -117,41 +172,86 @@ def report(checks, evidence_by_check, now):
         if k in seen: dup.append(k); continue
         seen[k] = 1; ev = dict(evidence_by_check.get(k) or {}); st = classify(c, ev)
         if st == "missing" and c["check"] > now: st = "due"
-        rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "revision": c["revision"], "cutoff": c["cutoff"], "late": bool(ev.get("late"))})
+        rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "current": current_eligibility(st, ev), "revision": c["revision"], "cutoff": c["cutoff"], "late": ev.get("late") is True})
     return {"rows": rows, "duplicates": dup}
 def drill_down(row, firsts, history, cases):
     """the exact instrument, timeframe, reason, case, role, settings and PRIOR history for one report row, even when it was missed; a value the evidence does not contain is withheld (None), never invented"""
     sym, var, interval = row["series"][1], row["series"][2], row["series"][3]; key = row["series"]
     prior = [h for h in history if h.get("series") == key and h.get("check") < row["check"]]
     case = cases.get((key, row["check"])) or {}
-    return {"instrument": sym, "variable": var, "timeframe": interval, "status": row["status"], "reason": case.get("reason"), "case": case.get("case"), "role": case.get("role"), "settings": {"revision": row["revision"], "cutoff": row["cutoff"]}, "first_excluded_check_utc": firsts.get(key), "prior": prior}
+    return {"instrument": sym, "variable": var, "timeframe": interval, "status": row["status"], "reason": case.get("reason"), "case": case.get("case"), "role": case.get("role"), "recipient": key[0], "stream": row["stream"], "current": row.get("current"), "settings": {"revision": row["revision"], "cutoff": row["cutoff"]}, "first_excluded_check_utc": firsts.get(key), "prior": prior}
 
 # ---- MR10: join purpose -> final use --------------------------------------------------------------------------
 MR10_LINKS = ("purpose", "requester", "idea", "tracker_order", "authority", "ordered_inputs", "formula_version", "validation", "return_id", "returned_utc", "tracker_acceptance", "final_use")
+def _link_ok(n, v):
+    """R120: typed links. validation / tracker_acceptance must be the bool True (False, 'True', 1 are not); returned_utc must be exact seconds UTC; ordered_inputs a non-empty list/tuple of trimmed strings (never the string 'missing'); every other link a trimmed non-blank string"""
+    if n in ("validation", "tracker_acceptance"): return v is True
+    if n == "returned_utc": return _ts(v) is not None
+    if n == "ordered_inputs": return type(v) in (list, tuple) and bool(v) and all(_s(x) for x in v)
+    return _s(v)
 def join_mr10(chain):
-    """-> {'links': {...}, 'withheld': [names], 'conflicts': [...], 'complete': bool}. Every link must be supplied; a missing link is WITHHELD with its name, a failure or supersession is shown, never dropped; two values for one link (a SET of >1 alternatives) are preserved as a conflict and the link is withheld. `complete` is True only with every link present, no conflict and no failure."""
-    links = {}; withheld = []; conflicts = []
+    """-> {'links': {...}, 'withheld': [names], 'invalid': [names], 'conflicts': [...], 'complete': bool}. Every link must be supplied, TYPED (see _link_ok) and carry a linked independent evidence reference in chain['evidence'][link]; a missing link is WITHHELD with its name, an ill-typed one is INVALID and withheld, a link without evidence is `EVIDENCE:<link>`; a failure or supersession is shown, never dropped; two values for one link (a SET of >1 alternatives) are preserved as a conflict and the link is withheld. `complete` is True only with every link present, typed, evidenced, no conflict and no failure."""
+    links = {}; withheld = []; conflicts = []; invalid = []; ev = chain.get("evidence") if type(chain.get("evidence")) is dict else {}
     for n in MR10_LINKS:
         v = chain.get(n)
         if isinstance(v, (set, frozenset)) and len(v) > 1: conflicts.append(n); withheld.append(n); links[n] = None      # two different values supplied for one link (a set of alternatives)
-        elif v in (None, "", [], (), set(), frozenset()): withheld.append(n); links[n] = None
-        else: links[n] = next(iter(v)) if isinstance(v, (set, frozenset)) else v
+        elif v in (None, "", [], (), set(), frozenset()) and v is not False: withheld.append(n); links[n] = None
+        else:
+            v = next(iter(v)) if isinstance(v, (set, frozenset)) else v
+            if not _link_ok(n, v): invalid.append(n); withheld.append(n); links[n] = None
+            else: links[n] = v
+        if links[n] is not None and not _s(ev.get(n)): withheld.append("EVIDENCE:" + n)
     fs = chain.get("failure_or_supersession")
     if links["return_id"] is not None and links["tracker_order"] is not None and links["return_id"] == links["tracker_order"]: conflicts.append("return_id_equals_tracker_order")
-    return {"links": links, "withheld": withheld, "conflicts": conflicts, "failure_or_supersession": fs, "complete": not withheld and not conflicts and not fs}
+    return {"links": links, "withheld": withheld, "invalid": invalid, "conflicts": conflicts, "failure_or_supersession": fs, "complete": not withheld and not conflicts and not fs}
 
 # ---- MR13: read-only forward and reverse lookup -----------------------------------------------------------------
-def forward_lookup(entries, symbol, timeframe, version, asof):
-    """symbol/timeframe/version/as-of -> the entries (variables) effective then, with the SEPARATE Health reference of each; a value without support is withheld; nothing is changed"""
+def _overlap(a, b): return a["effective_from"] < (b.get("effective_through") or 1 << 62) and b["effective_from"] < (a.get("effective_through") or 1 << 62)
+def _same_scope(a, b): return (a["symbol"], a["timeframe"], a["version"]) == (b["symbol"], b["timeframe"], b["version"])
+def _conflicting(entries):
+    """pairs (i, j) of entries with the SAME scope (symbol, timeframe, version), overlapping windows and a different value (the same variable id or two ids claiming one slot)"""
     out = []
-    for e in entries:
+    for i, a in enumerate(entries):
+        for j in range(i + 1, len(entries)):
+            b = entries[j]
+            if _same_scope(a, b) and a["variable_id"] == b["variable_id"] and a.get("value") != b.get("value") and _overlap(a, b): out.append((i, j))
+    return out
+def forward_lookup(entries, symbol, timeframe, version, asof):
+    """symbol/timeframe/version/as-of -> the entries effective then. R120: an entry that conflicts (same scope and variable, overlapping, different value) with another is WITHHELD on BOTH sides with the conflict details retained, exactly as the reverse lookup reports it; the Health reference stays SEPARATE; as-of, version, symbol, timeframe and the evidence reference are bound in every row."""
+    bad = {}
+    live = lambda e: e["effective_from"] <= asof and (e.get("effective_through") is None or asof < e["effective_through"])      # a conflict withholds at the as-of only where BOTH entries are effective; the reverse lookup reports the whole overlapping window
+    for i, j in _conflicting(entries):
+        if live(entries[i]) and live(entries[j]): bad.setdefault(i, []).append(j); bad.setdefault(j, []).append(i)
+    out = []
+    for n, e in enumerate(entries):
         if e["symbol"] == symbol and e["timeframe"] == timeframe and e["version"] == version and e["effective_from"] <= asof and (e.get("effective_through") is None or asof < e["effective_through"]):
-            out.append({"variable_id": e["variable_id"], "value": e.get("value") if e.get("supported") is True else None, "withheld": e.get("supported") is not True, "health_ref": e.get("health_ref")})
+            conflict = [{"other_value": entries[o].get("value"), "other_effective_from": entries[o]["effective_from"], "other_health_ref": entries[o].get("health_ref")} for o in bad.get(n, ())]
+            ok = e.get("supported") is True and not conflict
+            out.append({"variable_id": e["variable_id"], "value": e.get("value") if ok else None, "withheld": not ok, "conflict": conflict, "health_ref": e.get("health_ref"), "symbol": symbol, "timeframe": timeframe, "version": version, "asof": asof, "evidence_ref": e.get("evidence_ref")})
     return out
 def reverse_lookup(entries, variable_id):
-    """variable -> every (symbol, timeframe, version, window) it appears under; conflicts (the same variable id with two different definitions in an overlapping window) are preserved"""
-    hits = [e for e in entries if e["variable_id"] == variable_id]; conflicts = []
-    for i, a in enumerate(hits):
-        for b in hits[i + 1:]:
-            if (a["symbol"], a["timeframe"], a["version"]) == (b["symbol"], b["timeframe"], b["version"]) and a.get("value") != b.get("value") and a["effective_from"] < (b.get("effective_through") or 1 << 62) and b["effective_from"] < (a.get("effective_through") or 1 << 62): conflicts.append((a["effective_from"], b["effective_from"]))
-    return {"where": [(e["symbol"], e["timeframe"], e["version"], e["effective_from"], e.get("effective_through"), e.get("health_ref")) for e in hits], "conflicts": conflicts}
+    """variable -> every (symbol, timeframe, version, window) it appears under with its evidence reference; conflicts (the same variable id with two different values in an overlapping window of one scope) are preserved"""
+    idx = [n for n, e in enumerate(entries) if e["variable_id"] == variable_id]; hits = [entries[n] for n in idx]; conflicts = []
+    for a_, b_ in _conflicting(entries):
+        if a_ in idx and b_ in idx: conflicts.append((entries[a_]["effective_from"], entries[b_]["effective_from"]))
+    return {"where": [(e["symbol"], e["timeframe"], e["version"], e["effective_from"], e.get("effective_through"), e.get("health_ref"), e.get("evidence_ref")) for e in hits], "conflicts": conflicts}
+LOOKUP_FIELDS = ("variable_id", "symbol", "timeframe", "version", "effective_from", "effective_through", "value", "supported", "health_ref", "evidence_ref")
+def export_entries(entries):
+    """local CSV text (header + rows, the fields above in order); None is an empty cell, booleans `True`/`False`, integers decimal"""
+    import csv, io
+    b = io.StringIO(); w = csv.writer(b, lineterminator="\n"); w.writerow(LOOKUP_FIELDS)
+    for e in entries: w.writerow(["" if e.get(k) is None else str(e.get(k)) for k in LOOKUP_FIELDS])
+    return b.getvalue()
+def import_entries(text):
+    """the inverse of export_entries; a wrong header, a short row, a non-integer time or a non-bool `supported` is held, never repaired"""
+    import csv, io
+    rows = list(csv.reader(io.StringIO(text)))
+    if not rows or tuple(rows[0]) != LOOKUP_FIELDS: _hold("IMPORT_HEADER_NOT_THE_LOOKUP_FIELDS")
+    out = []
+    for r in rows[1:]:
+        if len(r) != len(LOOKUP_FIELDS): _hold("IMPORT_ROW_SHAPE")
+        d = dict(zip(LOOKUP_FIELDS, r))
+        try: e = {"variable_id": d["variable_id"], "symbol": d["symbol"], "timeframe": d["timeframe"], "version": d["version"], "effective_from": int(d["effective_from"]), "effective_through": int(d["effective_through"]) if d["effective_through"] != "" else None, "value": d["value"] if d["value"] != "" else None, "supported": {"True": True, "False": False, "": None}[d["supported"]], "health_ref": d["health_ref"] or None, "evidence_ref": d["evidence_ref"] or None}
+        except (ValueError, KeyError): _hold("IMPORT_FIELD_MALFORMED")
+        out.append(e)
+    return out
