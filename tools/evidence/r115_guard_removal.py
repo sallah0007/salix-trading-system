@@ -147,6 +147,17 @@ CASES += [
  ("R119 item 7: evidence receipt must be a member of the independent approved snapshot (decided before the callback)", SD, 'if snap0 is not None and receipt_ref not in snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
  ("R119 item 7: the approved snapshot must be unchanged after the callback", SD, 'if snap1 != snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
 ]
+CASES += [
+ ('R119 item 8: returned UTC between creation and availability', "stage_a/candidate_s3a/sim_local_reports.py", 'if created and avail and ret and not (created <= ret <= avail): P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: calculation / order / return distinct', "stage_a/candidate_s3a/sim_local_reports.py", 'if len({a, b, c3}) != 3: P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: independent order/return evidence compared', "stage_a/candidate_s3a/sim_local_reports.py", 'if evidence[k] != row[col]: P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: the 21 common fields compared', "stage_a/candidate_s3a/sim_local_reports.py", 'if k not in destination or destination[k] != row[k]: P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: Stream A aligned to the series interval', "stage_a/candidate_s3a/sim_local_reports.py", 'if t % (s["interval_minutes"] * 60): continue', 'if False: continue', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: cancellation ends demand', "stage_a/candidate_s3a/sim_local_reports.py", 'if s.get("cancelled_from") is not None and t >= s["cancelled_from"]: s = dict(s, included=False)', 'if False: s = dict(s, included=False)', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: use needs a receipt to be proven', "stage_a/candidate_s3a/sim_local_reports.py", 'if e.get("use_confirmed") and e.get("receipt"): return "proven-use"', 'if e.get("use_confirmed"): return "proven-use"', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: a future check is never missing', "stage_a/candidate_s3a/sim_local_reports.py", 'if st == "missing" and c["check"] > now: st = "due"', 'pass', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: a conflict in an MR10 link is withheld', "stage_a/candidate_s3a/sim_local_reports.py", 'if isinstance(v, (set, frozenset)) and len(v) > 1: conflicts.append(n)', 'if False: conflicts.append(n)', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+]
 # a case whose removal still passes, because ANOTHER guard on every reachable path makes it defence in depth, is labelled so and earns NO credit as an independently necessary guard (R118 item 10)
 NO_CREDIT = {
  "R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)": "the worker detects an edited stored identity through another binding of the stored bytes; the test also passes on 76d12096 and with the whole `_validate_prepared` identity check disabled; the guard is proven at cold-read level by `test_r118_typed_record`; NOT claimed as an independently necessary guard at worker level",
