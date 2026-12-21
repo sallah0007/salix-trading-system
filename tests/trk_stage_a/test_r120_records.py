@@ -10,7 +10,7 @@ PIPELINE_BLOB = "48327c9c74945f7489ed211a93fd5d82ae36f3d8"
 CHANGED = ('tracker_component/claims.py', 'stage_a/composer/order_authority.py', 'stage_a/tracker/row_acceptance.py', 'stage_a/candidate_s3a/sim_ml_composition.py', 'stage_a/candidate_s3a/sim_integrated.py', 'stage_a/candidate_s3a/sim_daily_package.py', 'stage_a/candidate_s3a/sim_feed.py', 'stage_a/candidate_s3a/sim_local_reports.py')
 def r120_section():
     t = DOC.read_text(); c = t.split("### 4.1 ", 1)[1].split("#### 4.1-R97", 1)[0]
-    return c.split("#### 4.1-R120 ", 1)[1].split("#### 4.1-R97", 1)[0] if "#### 4.1-R120 " in c else None
+    return c.split("#### 4.1-R120 ", 1)[1].split("#### 4.1-R121 ", 1)[0] if "#### 4.1-R120 " in c else None
 def sha(p): return hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
 CJ, CC = str(ROOT / "tools/evidence/r120_candidate.junit.xml"), str(ROOT / "tools/evidence/r120_candidate.collect.txt")
 RJ, RC = str(ROOT / "tools/evidence/r57_row_receipts_13dec.junit.xml"), str(ROOT / "tools/evidence/r57_row_receipts_13dec.collect.txt")

@@ -6,10 +6,10 @@ DOC = ROOT / "docs/closeout/TRK-STAGE-A-R68-MANAGER-RECORDS.md"
 R120_ROW_JSON = "fcce2caed228ab70b4aba8e13314f028f70d55b8aabe418c599bca2a14b7767e"
 TRACKER_IDENTITY_TREE = "f7a639d7670b177531e48b13bc55ec9ee5769f3b"
 PIPELINE_BLOB = "48327c9c74945f7489ed211a93fd5d82ae36f3d8"
-CHANGED = ('stage_a/candidate_s3a/sim_local_reports.py', 'stage_a/storage/object_store.py', 'stage_a/coordination/object_store_journal.py')
+CHANGED = ('stage_a/candidate_s3a/sim_local_reports.py', 'stage_a/coordination/object_store_journal.py')   # stage_a/storage/object_store.py is not in the candidate file list; it is pinned only through the row receipt's stage_a code digest
 def r121_section():
     t = DOC.read_text(); c = t.split("### 4.1 ", 1)[1].split("#### 4.1-R97", 1)[0]
-    return c.split("#### 4.1-R121 ", 1)[1].split("#### 4.1-R120 ", 1)[0] if "#### 4.1-R121 " in c else None
+    return c.split("#### 4.1-R121 ", 1)[1] if "#### 4.1-R121 " in c else None
 def sha(p): return hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
 CJ, CC = str(ROOT / "tools/evidence/r121_candidate.junit.xml"), str(ROOT / "tools/evidence/r121_candidate.collect.txt")
 RJ, RC = str(ROOT / "tools/evidence/r57_row_receipts_13dec.junit.xml"), str(ROOT / "tools/evidence/r57_row_receipts_13dec.collect.txt")
