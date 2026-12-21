@@ -47,3 +47,9 @@ Execution head (row AND candidate receipts executed at): `a765e26396ce781f45b2b2
 - Candidate receipt `tools/evidence/r118_candidate_receipt.json` sha256 `8313a4c5f3c083a848924a2a2bf49a75295237e2e762c4cda811469d216f8792`: 341 covered files, 1930 tests. The two counts are never added.
 - R116 historical triplet check (item 9): `tools/evidence/r116_row_receipt_historical.json` sha256 `8a126b7af334cc30b202e77edb595d1f6d106c24826795c574ee182b6de7e01c`, junit sha256 `a148cac2d74bf2f3d8fd121afe3a3ebc5760cb46e7db50364529d31f5be635c9`, collect sha256 `3da31ebbe3a60bc6982661fc8b23983699f0abf3f18ec7f4eb914ee02b60518b`; the real verifier returns no finding; runtime head is the R116 EXECUTION commit `07dbc6177185dd0c186e0e40786935fb120fbc92` (a commit object present in this checkout; the R116 final head `8fb50586` is also present), 359 files, 3894 passed, 1 skipped, 0 failed. The stale labels in `test_r117_records` (header said R114, one test name said R107) are corrected to R116 in the rolled history form.
 - Removal controls: see `tools/evidence/r115_guard_removal.txt` (one raw run on the final files).
+
+## Dated amendment (R119, 21 December 2026; the text above is kept unchanged)
+- "one raw run" (removal controls): it was a stitched run of four retries, not one raw run.
+- "four no-credit guards": it was six.
+- The ledger transient allowance still escaped; see R119 item 7.
+- The no-regression assessment of `issue_order` is withdrawn (R119 item 2).

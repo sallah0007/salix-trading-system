@@ -348,6 +348,23 @@ Inputs only. The documentation names no final head; 04/13, MR09, TR-10 and every
 | new tests | `tests/trk_stage_a/test_r118_{time_marker,rendezvous,typed_pin,guard_identity,assoc_authority,idea_origin,typed_record,plan_shape,ledger_order,record_declared,records}.py`; cases appended to `tools/evidence/r115_guard_removal.py`; rollover of `test_r117_records` | `python -B tools/evidence/r115_guard_removal.py` |
 | OPEN (NOT BUILT) | items 4, 5 (rest), 6, 7 (rest), 8, item 2 original-80 / concurrency matrices, TR-10 symbol mapping (unresolved), pytest 9.2.0 order control (NOT RUN), hosted per-node evidence | see the closeout document |
 
+#### 4.1-R119 R119 engineering tuple (APPENDED 21 December 2026; DG-18 snapshot; separate from the R118 tuple below and earlier tuples; every cell here is CODER_AUTHORED_READING of repository files or CODER_AUTHORED_EXECUTION of the receipts' test runs; EXECUTION, EVIDENCE and FINAL are kept apart: FINAL (the pushed head) is reported in the Coder's return and never named here)
+
+Inputs only. The documentation names no final head; 04/13, MR09 (local only), TR-10 and every NOT BUILT item remain open.
+
+| item | value | how to verify |
+|---|---|---|
+| EXECUTION runtime head (row AND candidate receipt executed at) | `ce5bb5ebbaa3056701fb5ca0b471fb3b64c54d77` | `git rev-parse` on that commit |
+| row receipt (R57) | `tools/r57_row_receipts_13dec.json`, sha256 `1fbf7d775610a7e3102f9b85bfb241768a3966f1993246c2d7dad9e1c68ccdae`, runtime head `ce5bb5ebbaa3056701fb5ca0b471fb3b64c54d77`, date `2026-12-21` | `sha256sum`; `python tools/r57_row_receipts.py verify tools/r57_row_receipts_13dec.json tools/evidence/r57_row_receipts_13dec.junit.xml tools/evidence/r57_row_receipts_13dec.collect.txt` |
+| row receipt scope | 378 test files: 3961 collected, 3960 passed, 1 skipped (R06 real originals), 0 failed | receipt fields `totals`, `files`, `collected` |
+| candidate receipt | `tools/evidence/r119_candidate_receipt.json`, sha256 `b38879cd9db9b27ae3c2ddbd0258c0352666dfae0cbe131c471cc85cf3f55d30`, runtime head `ce5bb5ebbaa3056701fb5ca0b471fb3b64c54d77`; earlier candidate receipts stay as history | `sha256sum`; `python tools/r70_candidate_receipt.py verify tools/evidence/r119_candidate_receipt.json tools/evidence/r119_candidate.junit.xml tools/evidence/r119_candidate.collect.txt` |
+| candidate receipt scope | 348 covered files, 1959 tests, 0 failures; not the row receipt, the two counts are never added | receipt fields `files`, `junit_counts` |
+| preserved history | `tools/evidence/r118_row_receipt_historical.{json,junit.xml,collect.txt}` (byte for byte the R118 row receipt; json sha256 `d0882b7083576516938d598ddd6e64ee190c71a1810e87f96ba6d0b164204950`, pinned in `test_r118_records`); R117 and earlier triplets unchanged | `sha256sum` |
+| bootstrap note | the receipts come from a second execution run against a transient bootstrap receipt (the first run failed 1 row and 4 candidate receipt-consistency tests against the stale R118 receipt); see the closeout | closeout document |
+| changed runtime | association history (`claims`, `order_authority`), clock proof at the commit (`row_acceptance`), ledger snapshot (`sim_daily_package`), P4 receipt recheck (`sim_feed`), new `sim_local_reports`; `pipeline.py` blob `48327c9c74945f7489ed211a93fd5d82ae36f3d8` and `tracker_identity` tree `f7a639d7670b177531e48b13bc55ec9ee5769f3b` unchanged | `git diff --stat 0d7d13fd..HEAD` |
+| new tests | `tests/trk_stage_a/test_r119_{assoc_history,clock_commit,worker_identity,ledger_snapshot,local_reports,p4_receipt,records}.py`; cases appended to `tools/evidence/r115_guard_removal.py`; rollover of `test_r118_records` | `python -B tools/evidence/r115_guard_removal.py` |
+| OPEN (NOT BUILT) | items 4, 6, 5 (rest), 7 (rest), 9 (rest, D12 prime, TR-10), item 2 matrices, MR11/MR12, hosted per-node evidence | see the closeout document |
+
 #### 4.1-R97 Historical R97 snapshot (the R97 evidence head 559eb83f; SUPERSEDED as current by 4.1 after R98 regenerated the row receipt and added the R98 candidate receipt; kept whole)
 One coherent tuple, every cell read at the same commit. It names inputs only (CODER_AUTHORED_READING for repository facts; CODER_AUTHORED_EXECUTION for the receipts' test runs). The documentation commit that carries this section is LATER than the commit named and is not named here; it changes the commit and tree but, being documentation only, not the receipts, the code tables or the runtime head. The R98 hosted run is NOT part of this snapshot (the document precedes the push); it is reported separately on the actual final head. Re-read the tuple at the commit you are citing.
 | Item | Value | How to reproduce |
