@@ -175,6 +175,10 @@ class ConsumerLedger:
         if _dv_identity(self._dv) != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_CHANGED_AFTER_CONSTRUCTION_HELD")      # the captured code / closure values are what was approved at construction
         a = self._dva(self._dvid)
         if type(a) is not dict or a.get("status") != "APPROVED" or a.get("verifier") != self._dvid or a.get("version") != self._dvver or a.get("fp") != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD", str(a.get("status") if type(a) is dict else None))
+        sn = a.get("approved_receipts")      # R119 (item 7): the OPTIONAL independent approved snapshot of receipt refs, copied to an immutable tuple of exact strings
+        if sn is None: return None
+        if type(sn) not in (list, tuple) or any(type(x) is not str or not x for x in sn): _hold("CONSUMER_DELIVERY_APPROVED_SNAPSHOT_MALFORMED_HELD")
+        return tuple(sn)
     def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
         if type(ids) not in (list, tuple) or any(type(i) is not str for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
@@ -209,10 +213,12 @@ class ConsumerLedger:
         if self.strict and self._rv is not None and kind != "dispatched" and self._rv(request_id, kind, receipt_ref, dict(want), ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind)
         dbind = None
         if self.strict and self._dv is not None and kind != "dispatched":      # R114 (15): a verifier that sees the WHOLE delivery (package digest, value ids, schedule, dispatch, recipient, delivery id); the V1 verifier below sees only (rid, kind, ref, want, ids) and so can never prove a delivery
-            dbind = self._dbind(request_id, want); self._authorise_dv()      # R116: approval re-checked before EVERY verification
+            dbind = self._dbind(request_id, want); snap0 = self._authorise_dv()      # R116: approval re-checked before EVERY verification
+            if snap0 is not None and receipt_ref not in snap0: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_IN_THE_APPROVED_SNAPSHOT_HELD", request_id + ":" + kind)      # R119 (item 7): membership of the APPROVED snapshot is decided by the ledger BEFORE the callback; the callback's own answer (and any permission it holds only while answering) never stands in for it
             if _replaying and type(recorded_delivery) is not str: _hold("CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD", request_id + ":" + kind)      # R116: a replayed delivery-verified entry MUST carry the recorded delivery digest; absence never skips the comparison
             if recorded_delivery is not None and recorded_delivery != _h("DBIND", dbind): _hold("CONSUMER_REPLAY_DELIVERY_BINDING_DIFFERS_HELD", request_id + ":" + kind)      # R115: the delivery binding recomputed from the package + request must be the one recorded when the verifier proved it
-            ok_dv = self._dv(request_id, kind, receipt_ref, dbind, ids); self._authorise_dv_unchanged()      # R118 (item 7): the identity (code AND declared settings) approved at construction must be the one that decided: an allow-set changed INSIDE the callback is a hold, never an accepted proof
+            ok_dv = self._dv(request_id, kind, receipt_ref, dbind, ids); self._authorise_dv_unchanged(); snap1 = self._authorise_dv()      # R118 (item 7): the identity (code AND declared settings) approved at construction must be the one that decided: an allow-set changed INSIDE the callback is a hold, never an accepted proof
+            if snap1 != snap0: _hold("CONSUMER_DELIVERY_APPROVED_SNAPSHOT_CHANGED_DURING_THE_CALLBACK_HELD", request_id + ":" + kind)      # R119: the independent approver must answer the identical snapshot after the callback
             if ok_dv is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind + ":DELIVERY")
         verified = self.strict and self._rv is not None and kind != "dispatched"      # R110: the receipt is verified by the SUPPLIED independent port against the exact binding and ids; a ref string alone is not evidence
         key = (request_id, kind)

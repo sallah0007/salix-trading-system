@@ -143,6 +143,10 @@ CASES += [
 CASES += [
  ("R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)", "stage_a/candidate_s3a/sim_ml_composition.py", 'if not _tsame(rec["identity"], want_body): P.append("identity")', 'if rec["identity"] != want_body: P.append("identity")', "tests/trk_stage_a/test_r119_worker_identity.py", 1),
 ]
+CASES += [
+ ("R119 item 7: evidence receipt must be a member of the independent approved snapshot (decided before the callback)", SD, 'if snap0 is not None and receipt_ref not in snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
+ ("R119 item 7: the approved snapshot must be unchanged after the callback", SD, 'if snap1 != snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
+]
 # a case whose removal still passes, because ANOTHER guard on every reachable path makes it defence in depth, is labelled so and earns NO credit as an independently necessary guard (R118 item 10)
 NO_CREDIT = {
  "R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)": "the worker detects an edited stored identity through another binding of the stored bytes; the test also passes on 76d12096 and with the whole `_validate_prepared` identity check disabled; the guard is proven at cold-read level by `test_r118_typed_record`; NOT claimed as an independently necessary guard at worker level",
