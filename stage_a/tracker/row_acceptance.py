@@ -143,6 +143,7 @@ class RowAcceptor:
                     "sifp_fencing_epoch": j.epoch, "canonical_commit_point_id": cp.hex(), AT.TIME_KEY: t, "available_asof": t,
                     "gate_dependency_transition_ref": _ref_j(gate_dependency_transition_ref), "currentness_state_at_acceptance": currentness_state, "status_event": status_event}
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance commit")
+            if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()      # R119 (item 1): the durable source is re-proven immediately before the commit, AFTER the mint: a marker or binding damaged since the mint refuses here (the mint stays spent, nothing is accepted, nothing is re-minted)
             try:
                 return j.append(basis, KIND, body)
             except HeadMismatch:

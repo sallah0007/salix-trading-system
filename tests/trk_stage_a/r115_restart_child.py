@@ -48,6 +48,16 @@ def main(argv):
                 else:
                     b = json.loads(open(cp, "rb").read()); b["fence"] += 1; open(cp, "wb").write(json.dumps(b, sort_keys=True).encode())
                 wt0 = wsnap(d)
+            ad = os.environ.get("R119_DAMAGE_AFTER_MINT")      # R119 item 1: damage the marker AFTER the bound `_time.mint` returned and BEFORE the acceptance CAS
+            if ad:
+                tm = g.w.acc._time; orig_mint = tm.mint; cp2 = os.path.join(d, "witness", ATM.DurableAttemptTime.CREATED.encode().hex())
+                def mint_then_damage():
+                    n = orig_mint()
+                    if ad == "remove_created": os.remove(cp2)
+                    else:
+                        b2 = json.loads(open(cp2, "rb").read()); b2["fence"] += 1; open(cp2, "wb").write(json.dumps(b2, sort_keys=True).encode())
+                    return n
+                tm.mint = mint_then_damage; wt0 = wsnap(d)
             c = code(R.resume, g, k)
             sys.stdout.write(json.dumps({"code": c, "status": g.read()["status"], "records": records(g.w), "mints": env.mints, "durable_last": env.time_backend.read(ATM.DurableAttemptTime.KEY)["last"], "reopen_held": False, "store_same": dict(env.store._d) == st0, "witness_same": wsnap(d) == wt0, "witness_keys": sorted(wsnap(d))}) + "\n")
 

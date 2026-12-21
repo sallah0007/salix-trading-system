@@ -137,6 +137,9 @@ CASES += [
  ("R119 item 2: unrelated sharing is not blocked (only entries about this intent or requester are compared)", CLM, 'if not (same_intent or same_req): continue', 'if False: continue', "tests/trk_stage_a/test_r119_assoc_history.py", 1),
  ("R119 item 2: the pre-read classification alone", OAU, 'if st == "CONFLICT": return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_ASSOCIATION_HISTORY_CONFLICT"], "order_id": oid}', 'if False: return {"status": "REVIEW_REQUIRED", "reasons": ["ORDER_ASSOCIATION_HISTORY_CONFLICT"], "order_id": oid}', "tests/trk_stage_a/test_r119_assoc_history.py", 1),
 ]
+CASES += [
+ ("R119 item 1: the durable source is re-proven immediately before the acceptance commit (after the mint)", RAC, 'if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()      # R119 (item 1)', 'pass      # R119 (item 1)', "tests/trk_stage_a/test_r119_clock_commit.py", 1),
+]
 # a case whose removal still passes, because ANOTHER guard on every reachable path makes it defence in depth, is labelled so and earns NO credit as an independently necessary guard (R118 item 10)
 NO_CREDIT = {
  "R119 item 2: the pre-read classification alone": "the append-head guard in `attach_provenance(guard=True)` makes the same classification on the same history and returns the same REVIEW_REQUIRED; each alone is covered by the other; the PAIR is proven by `R119 item 2 pair`",
