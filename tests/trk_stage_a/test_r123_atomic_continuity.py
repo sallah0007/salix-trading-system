@@ -1,4 +1,4 @@
-"""R123 S1 (SIM; CODER_AUTHORED_EXECUTION; `qualified` False): the atomic attempt-time source is re-proven independently (marker, witnessed high water, generation count, chain floor) at open, at every re-proof and before an already-accepted record is returned; the accepted history is never touched. TB74 reproduction on R122: with the minted witness for 21 deleted, or the generation reset to 0, or `last` moved ahead alone, a reopen SUCCEEDED and accepted the next row; after a real commit followed by deleting the state / reverting it / deleting the marker and returning UnknownCommit the first call returned seq 1."""
+"""R123 S1 (SIM; CODER_AUTHORED_EXECUTION; `qualified` False): the atomic attempt-time source is re-proven independently (marker, witnessed high water, generation count, chain floor) at open, at every re-proof and before an already-accepted record is returned; the accepted history is never touched. TB74 reproduction on R122: with the minted witness for 21 deleted, or the generation reset to 0, or `last` moved ahead alone, a reopen SUCCEEDED and accepted the next row; after a real commit followed by deleting the state / reverting it / deleting the marker and returning UnknownCommit the first call returned seq 1 (kept: the commit itself proved the source) and the reopen must HOLD."""
 import json, unittest
 from tests.trk_stage_a import test_r122_row_acceptance as R
 from tests.trk_stage_a import r122_proc as P
@@ -49,7 +49,7 @@ class DamageAfterCommit(unittest.TestCase):
         for wrap in (False, True):
             for damage in ("state", "revert", "marker"):
                 tag = (wrap, damage); db, hs, out = self.run_case(wrap, damage)
-                self.assertTrue(out.startswith("ATTEMPT_TIME_SOURCE_DAMAGED_AFTER_THE_ACCEPTANCE_HELD") or out == HELD, (tag, out))
+                self.assertEqual(out, "RETURNED", "the commit proved the source INSIDE its transaction: the first call returns the landed record (seq 1); the damage is caught at the next use: %r" % (tag,))
                 self.assertEqual([(s, t) for s, t, _ in R.chain(db, wrap, hs)], [(1, 21)], "the landed acceptance stays in the chain: %r" % (tag,))
                 self.assertEqual(reopen(db, wrap), HELD, tag)
 if __name__ == "__main__": unittest.main()

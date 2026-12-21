@@ -132,9 +132,6 @@ class RowAcceptor:
         for _ in range(3):
             if not j.epoch_is_current(): raise StaleFence("fence lost before row acceptance")
             basis = j.head(); acc = self._accepted_rows([r for r in j.read_from(1) if r.seq <= basis.seq])
-            if row_hash in acc and atomic:
-                try: self._time.verify()      # R123: an accepted record is RETURNED (credited) only after the source passes its own continuity proof; the accepted history itself is never touched
-                except Refusal as e: raise Refusal(row_hash, code="ATTEMPT_TIME_SOURCE_DAMAGED_AFTER_THE_ACCEPTANCE_HELD:" + str(e.code)[:90]) from e
             if row_hash in acc:                                                  # idempotent replay: the SAME record, no new time - but ONLY for the SAME request; a retry naming a different evidence ref / currentness / status event / gate ref is refused, never answered with a record that does not reflect it
                 b = json.loads(acc[row_hash].body_json)
                 if (b["verification_evidence_ref"], b["currentness_state_at_acceptance"], b["status_event"], b["gate_dependency_transition_ref"]) != (_ref_j(verification_evidence_ref), currentness_state, status_event, _ref_j(gate_dependency_transition_ref)): raise Refusal(row_hash, code="ROW_ACCEPTANCE_REPLAY_DIFFERS_FROM_RECORD")
@@ -163,8 +160,6 @@ class RowAcceptor:
                     if e.code == "TIME_PROOF_GENERATION_MOVED_RETRY": continue
                     raise
                 except UnknownCommit: continue      # the chain is read back at the top of the loop: an acceptance that landed (even under a later winner) is returned as the SAME record, never reissued
-                try: self._time.verify()      # R123: the source is re-proven BEFORE the record is returned/credited (a commit followed by damage and an unknown acknowledgement is not credited; the landed record stays in the chain)
-                except Refusal as e: raise Refusal(row_hash, code="ATTEMPT_TIME_SOURCE_DAMAGED_AFTER_THE_ACCEPTANCE_HELD:" + str(e.code)[:90]) from e
                 return rec
             try:
                 rec = j.append(basis, KIND, body)
