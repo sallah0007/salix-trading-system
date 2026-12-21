@@ -39,7 +39,7 @@ def replace_nth(s, old, new, n):
     return s[:i] + new + s[i + len(old):]
 def run_pytest(dst, test, timeout=420):
     xml = os.path.join(dst, "_r107.xml")
-    try: r = subprocess.run([sys.executable, "-B", "-m", "pytest", test, "-q", "-p", "no:cacheprovider", "-x", "--junitxml=" + xml], cwd=dst, env={**os.environ, "PYTHONPATH": dst}, capture_output=True, text=True, timeout=timeout)
+    try: r = subprocess.run([sys.executable, "-B", "-m", "pytest", *test.split(), "-q", "-p", "no:cacheprovider", "-x", "--junitxml=" + xml], cwd=dst, env={**os.environ, "PYTHONPATH": dst}, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired: return 124, []
     kinds = []
     if os.path.exists(xml):

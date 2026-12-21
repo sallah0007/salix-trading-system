@@ -158,6 +158,16 @@ CASES += [
  ('R119 item 8: a future check is never missing', "stage_a/candidate_s3a/sim_local_reports.py", 'if st == "missing" and c["check"] > now: st = "due"', 'pass', "tests/trk_stage_a/test_r119_local_reports.py", 1),
  ('R119 item 8: a conflict in an MR10 link is withheld', "stage_a/candidate_s3a/sim_local_reports.py", 'if isinstance(v, (set, frozenset)) and len(v) > 1: conflicts.append(n)', 'if False: conflicts.append(n)', "tests/trk_stage_a/test_r119_local_reports.py", 1),
 ]
+def _joint_six():
+    """R119 (item 10): ALL SIX REDUNDANT_NO_CREDIT guards removed together (their single edits), run against every test file that covers any of them: if nothing fails jointly, the six are not protected by ANY test in combination"""
+    six = ["restart: preflight durable-record existence", "R115 protocol: lost ack is resolved by reread (find_attempt)", "R115 protocol: stale writer refused before the append", "R115 declared: write-once record compared on write", "R117 item 9: replay audits the rebuilt log", "R117 item 7: sub-request map compared with the stored final"]
+    edits = []; tests = []
+    for c in CASES:
+        if c[0] in six:
+            edits.append((c[1], c[2], c[3], c[5])); tests.append(c[4])
+    assert len(edits) == 6, len(edits)
+    return ("R119 item 10 joint: the six NO_CREDIT guards removed together", edits, "", "", " ".join(sorted(set(tests))), 1)
+CASES += [_joint_six()]
 # a case whose removal still passes, because ANOTHER guard on every reachable path makes it defence in depth, is labelled so and earns NO credit as an independently necessary guard (R118 item 10)
 NO_CREDIT = {
  "R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)": "the worker detects an edited stored identity through another binding of the stored bytes; the test also passes on 76d12096 and with the whole `_validate_prepared` identity check disabled; the guard is proven at cold-read level by `test_r118_typed_record`; NOT claimed as an independently necessary guard at worker level",
