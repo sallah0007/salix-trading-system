@@ -45,3 +45,8 @@ Raw outcomes, survivors and retries are kept in `tools/evidence/r115_guard_remov
 
 ## Receipts
 See the R68 section 4.1-R119 for hashes and heads (EXECUTION, EVIDENCE and FINAL are kept apart; FINAL is reported only in the Coder's return).
+
+## Dated amendment (21 December 2026, R120; the text above is kept unchanged)
+- The R119 association-history oracle (view length 1) encoded a defect; R120 asserts 0 (`test_r119_assoc_history` test_3).
+- The opt-in ledger snapshot and the legacy "P4 absent completes" path are superseded by the Manager decisions of R120 line 3: see register `### 7.75` and `docs/closeout/TRK-STAGE-A-R120-MIXED-HISTORY-WORKER-SNAPSHOT-CAS-WINDOW-LEDGER-P4-LOCAL-REPORTS.md`.
+- The 55-column split stated here was wrong (Manager); R120 uses 14 + 41.
