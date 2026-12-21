@@ -144,7 +144,7 @@ CASES += [
  ("R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)", "stage_a/candidate_s3a/sim_ml_composition.py", 'if not _tsame(rec["identity"], want_body): P.append("identity")', 'if rec["identity"] != want_body: P.append("identity")', "tests/trk_stage_a/test_r119_worker_identity.py", 1),
 ]
 CASES += [
- ("R119 item 7: evidence receipt must be a member of the independent approved snapshot (decided before the callback)", SD, 'if snap0 is not None and receipt_ref not in snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
+ ("R119 item 7: evidence receipt must be a member of the independent approved snapshot (decided before the callback)", SD, 'if snap0 is not None and receipt_ref not in snap0 and bound_entry not in snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
  ("R119 item 7: the approved snapshot must be unchanged after the callback", SD, 'if snap1 != snap0: _hold(', 'if False: _hold(', "tests/trk_stage_a/test_r119_ledger_snapshot.py", 1),
 ]
 CASES += [
@@ -152,9 +152,9 @@ CASES += [
  ('R119 item 8: calculation / order / return distinct', "stage_a/candidate_s3a/sim_local_reports.py", 'if len({a, b, c3}) != 3: P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
  ('R119 item 8: independent order/return evidence compared', "stage_a/candidate_s3a/sim_local_reports.py", 'if evidence[k] != row[col]: P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
  ('R119 item 8: the 21 common fields compared', "stage_a/candidate_s3a/sim_local_reports.py", 'if k not in destination or destination[k] != row[k]: P.append(', 'if False: P.append(', "tests/trk_stage_a/test_r119_local_reports.py", 1),
- ('R119 item 8: Stream A aligned to the series interval', "stage_a/candidate_s3a/sim_local_reports.py", 'if t % (s["interval_minutes"] * 60): continue', 'if False: continue', "tests/trk_stage_a/test_r119_local_reports.py", 1),
- ('R119 item 8: cancellation ends demand', "stage_a/candidate_s3a/sim_local_reports.py", 'if s.get("cancelled_from") is not None and t >= s["cancelled_from"]: s = dict(s, included=False)', 'if False: s = dict(s, included=False)', "tests/trk_stage_a/test_r119_local_reports.py", 1),
- ('R119 item 8: use needs a receipt to be proven', "stage_a/candidate_s3a/sim_local_reports.py", 'if e.get("use_confirmed") and e.get("receipt"): return "proven-use"', 'if e.get("use_confirmed"): return "proven-use"', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: Stream A aligned to the series interval', "stage_a/candidate_s3a/sim_local_reports.py", '(t < x["anchor"] or (t - x["anchor"]) % (x["interval_minutes"] * 60))', '(t < x["anchor"])', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: cancellation ends demand', "stage_a/candidate_s3a/sim_local_reports.py", 'return dict(x, included=False) if x.get("cancelled_from") is not None and t >= x["cancelled_from"] else x', 'return x', "tests/trk_stage_a/test_r119_local_reports.py", 1),
+ ('R119 item 8: use needs a receipt to be proven', "stage_a/candidate_s3a/sim_local_reports.py", 'if e.get("use_confirmed") is True and _rec(e): return "proven-use"', 'if e.get("use_confirmed") is True: return "proven-use"', "tests/trk_stage_a/test_r119_local_reports.py", 1),
  ('R119 item 8: a future check is never missing', "stage_a/candidate_s3a/sim_local_reports.py", 'if st == "missing" and c["check"] > now: st = "due"', 'pass', "tests/trk_stage_a/test_r119_local_reports.py", 1),
  ('R119 item 8: a conflict in an MR10 link is withheld', "stage_a/candidate_s3a/sim_local_reports.py", 'if isinstance(v, (set, frozenset)) and len(v) > 1: conflicts.append(n)', 'if False: conflicts.append(n)', "tests/trk_stage_a/test_r119_local_reports.py", 1),
 ]
