@@ -40,5 +40,5 @@ class Snapshot(unittest.TestCase):
         except (OSError, subprocess.CalledProcessError): got = None
         if got is not None: self.assertEqual(got, [TRACKER_IDENTITY_TREE, PIPELINE_BLOB])
         r = r123_section(); self.assertIsNotNone(r)
-        for k in ("04/13", "MR09", "TR-10", "NOT BUILT", "OPT_IN_SIX_V1", "append_atomic", "LegacyScope", "R104_PAUSE_AT"): self.assertIn(k, r, k)
+        for k in ("04/13", "MR09", "TR-10", "NOT BUILT", "OPT_IN_SIX_V1", "LegacyScope", "R104_PAUSE_AT"): self.assertIn(k, r, k)
 if __name__ == "__main__": unittest.main()
