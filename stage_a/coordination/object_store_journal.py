@@ -77,6 +77,29 @@ class ObjectStoreJournal:
     # -- write ----------------------------------------------------------------
     def append(self, expected_head: Head, kind: str, body: dict) -> JournalRecord:
         return self.append_status(expected_head, kind, body)[0]
+    def append_atomic(self, expected_head: Head, kind: str, body: dict, proof_key: str, proof_data: bytes):
+        """R121 (item 3, Manager decision): ONE transactional commit of (a) the journal-head compare (head etag, which carries the fencing epoch), (b) the append of the record and the new head, and (c) the authoritative time-proof state at `proof_key` (compared with the etag read now, replaced by `proof_data`). A store without `txn` cannot give this guarantee: the write is HELD before any effect (NO_TRANSACTION_HELD); a second check after publication is NOT a substitute. A lost acknowledgement is resolved by reading back: only our own head AND our own proof landing together is WON. Returns (record, 'WON'|'OBSERVED')."""
+        if self._epoch is None: raise Refusal("acquire_epoch first", code="NO_EPOCH")
+        if not callable(getattr(self._s, "txn", None)): raise Refusal("store", code="STRICT_ATOMIC_COMMIT_STORE_HAS_NO_TRANSACTION_HELD")
+        doc, etag = self._read_head_doc()
+        if doc is None or doc["epoch"] != self._epoch: raise StaleFence("writer %s epoch %s" % (self._w, self._epoch))
+        if Head(doc["seq"], doc["hash"]) != expected_head: raise HeadMismatch(expected_head, Head(doc["seq"], doc["hash"]))
+        pcur = self._s.get(proof_key)
+        if pcur is None: raise Refusal(proof_key, code="TIME_PROOF_STATE_ABSENT_HELD")      # marker deletion: nothing is written
+        body_json = canonical_json(body); seq = doc["seq"] + 1; rh = record_hash(seq, doc["hash"], kind, body_json)
+        rec = JournalRecord(seq, doc["hash"], kind, body_json, rh)
+        blob = canonical_bytes({"seq": seq, "prev_hash": doc["hash"], "kind": kind, "body_json": body_json, "record_hash": rh, "epoch": self._epoch, "writer": self._w})
+        new_head = canonical_bytes({"seq": seq, "hash": rh, "epoch": self._epoch}); jk = journal_key(self._ns, seq, rh)
+        checks = [(head_key(self._ns), etag), (proof_key, pcur[1]), (jk, None)]; writes = [(jk, blob), (proof_key, bytes(proof_data)), (head_key(self._ns), new_head)]
+        try: ok = self._s.txn(checks, writes)
+        except UnknownCommit:
+            h, _ = self._read_head_doc(); pr = self._s.get(proof_key)
+            if h is not None and h["seq"] == seq and h["hash"] == rh and h["epoch"] == self._epoch and pr is not None and pr[0] == bytes(proof_data): return rec, "OBSERVED"
+            raise
+        if ok: return rec, "WON"
+        cur, _ = self._read_head_doc()
+        if cur is None or cur["epoch"] != self._epoch: raise StaleFence("fenced out during the atomic append")
+        raise HeadMismatch(expected_head, Head(cur["seq"], cur["hash"]))
     def append_status(self, expected_head: Head, kind: str, body: dict):
         """R107 03: (record, 'WON'|'OBSERVED'), bound to THIS call (no thread-local, no shared mutable). OBSERVED = the identical content landed but this call's conditional write did not win (an observer or our own lost-acknowledgement attempt): authorship is NOT claimed."""
         if self._epoch is None:

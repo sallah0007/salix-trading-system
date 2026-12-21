@@ -57,3 +57,16 @@ class InMemoryObjectStore:
     def list_prefix(self, prefix):
         with self._lock:
             return sorted(k for k in self._d if k.startswith(prefix))
+
+    TRANSACTIONAL = True      # R121 (item 3): this unit aid can commit several keys atomically; a store without `txn` cannot (strict atomic writes are HELD on it)
+    def txn(self, checks, writes):
+        """ALL-OR-NOTHING under one lock: `checks` = [(key, etag | None)] (None = the key must be absent; an int = it must hold exactly that etag), `writes` = [(key, bytes)] (create or replace). True = every write landed; False = a check failed and NOTHING was written. Faults: drop_next_write (nothing lands, UnknownCommit) and lose_ack_on_next_write (everything lands, UnknownCommit)."""
+        with self._lock:
+            self._maybe_fault()
+            for k, e in checks:
+                cur = self._d.get(k)
+                if (cur is None) != (e is None) or (cur is not None and cur[1] != e): return False
+            for k, d in writes:
+                self._etag += 1; self._d[k] = (bytes(d), self._etag)
+            self._ack()
+            return True
