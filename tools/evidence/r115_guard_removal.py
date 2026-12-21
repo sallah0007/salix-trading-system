@@ -140,8 +140,12 @@ CASES += [
 CASES += [
  ("R119 item 1: the durable source is re-proven immediately before the acceptance commit (after the mint)", RAC, 'if getattr(type(self._time), "SIM_DURABLE", False) is True: self._time.verify()      # R119 (item 1)', 'pass      # R119 (item 1)', "tests/trk_stage_a/test_r119_clock_commit.py", 1),
 ]
+CASES += [
+ ("R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)", "stage_a/candidate_s3a/sim_ml_composition.py", 'if not _tsame(rec["identity"], want_body): P.append("identity")', 'if rec["identity"] != want_body: P.append("identity")', "tests/trk_stage_a/test_r119_worker_identity.py", 1),
+]
 # a case whose removal still passes, because ANOTHER guard on every reachable path makes it defence in depth, is labelled so and earns NO credit as an independently necessary guard (R118 item 10)
 NO_CREDIT = {
+ "R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / publish-conn --profile)": "the worker detects an edited stored identity through another binding of the stored bytes; the test also passes on 76d12096 and with the whole `_validate_prepared` identity check disabled; the guard is proven at cold-read level by `test_r118_typed_record`; NOT claimed as an independently necessary guard at worker level",
  "R119 item 2: the pre-read classification alone": "the append-head guard in `attach_provenance(guard=True)` makes the same classification on the same history and returns the same REVIEW_REQUIRED; each alone is covered by the other; the PAIR is proven by `R119 item 2 pair`",
  "R118 item 7: conflict decided before callbacks": "NOT A CASE: the conflict hold still happens after the callbacks in the pre-R118 order and the same hold code results; only the callback ORDER differs and R118 item 7 proves the ORDER for the missing predecessor (a conflict with a present predecessor is not claimed as a separately proven guard)",
  "R115 declared: write-once record compared on write": "`_check_declared` makes the same comparison first on every path the R115 test drives; the write-time comparison is proven directly by `R118 direct`",
