@@ -10,7 +10,10 @@ from .test_r107_source import make, run, resume, code, Stop
 from .test_r107_facts import table
 from .test_r107_profile import ed
 CONTRACTS = [("SRC-C1", "v1", 10)]
-def receipts(cid=("SRC-C1", "v1")): return {bar: {"contract": cid, "raw_digest": domain_hash("TRK/RAW", A.payload(x, y, ""))} for bar, x, y, av, _f in F.STEPS}
+def receipts(cid=("SRC-C1", "v1"), p4=True):      # R120 (item 5): the optional auxiliary H4 observation P4 is declared by the default plan, so its independent receipt is part of the standard table (p4=False builds the pre-R120 table that now holds)
+    r = {bar: {"contract": cid, "raw_digest": domain_hash("TRK/RAW", A.payload(x, y, ""))} for bar, x, y, av, _f in F.STEPS}
+    if p4: r["P4"] = {"contract": cid, "raw_digest": domain_hash("TRK/RAW", A.payload(1.0, 1.0, ""))}
+    return r
 def strict2(kind, rc=None, ct=None): return SP.enter(make(kind), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc or receipts(), contracts=ct or CONTRACTS)
 def cut2(kind, label):
     f = strict2(kind); box = {}

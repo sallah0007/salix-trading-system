@@ -17,7 +17,7 @@ class P4(unittest.TestCase):
                 f = strict2(kind, with_p4(**ch)); c = code(run, f, kind)
                 self.assertTrue(type(c) is str and c.startswith("SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:DIFFERS"), (kind, name, c)); self.assertEqual(f.values, [], (kind, name, "no derived value")); self.assertNotEqual(f.read()["status"], "COMPLETE_VERIFIED"); n += 1
         self.assertEqual(n, 6)
-    def test_3_the_unchanged_receipts_without_p4_still_complete_the_legacy_path_is_documented_not_closed(self):
+    def test_3_the_receipts_without_p4_no_longer_complete_the_legacy_path_is_closed_by_r120(self):
         for kind in ("fw", "ml"):
-            f = strict2(kind, receipts()); self.assertIsNone(code(run, f, kind), kind); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED")
+            f = strict2(kind, receipts(p4=False)); c = code(run, f, kind); self.assertTrue(type(c) is str and c.startswith("SIM_FEED_P4_DECLARED_WITHOUT_AN_INDEPENDENT_RECEIPT_HELD_BEFORE_"), (kind, c))      # R119 asserted COMPLETE_VERIFIED here and named the path legacy-not-closed; R120 (Manager SIM decision) closes it (old oracle in git at 6f45bb4f)
 if __name__ == "__main__": unittest.main()

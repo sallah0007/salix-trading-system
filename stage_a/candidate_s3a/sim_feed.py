@@ -139,6 +139,7 @@ def _lock_feed(f):
     base = type(f); sub = _LOCKED_FEEDS.get(base)
     if sub is None: sub = _LOCKED_FEEDS[base] = type("Connected" + base.__name__, (base,), {"__setattr__": _feed_locked_setattr})
     f.__class__ = sub
+P4_RECEIPT_RULE = "R120_P4_RECEIPT_REQUIRED_WHEN_DECLARED_ADMITTED_OR_USED_V2"      # the earlier path (R119: compared only when the receipts table named P4) was the named legacy rule R119_P4_RECEIPT_IF_NAMED_V1 and is no longer reachable
 class Feed:
     """the seven-role world; `new()` builds from scratch, `compose()` rebuilds over detached image copies"""
     connected = False      # R104: a CONNECTED world was created strict (`new_connected`) or reopened through `compose_connected` with the independent expectation; legacy worlds stay readable but are never current-eligible
@@ -412,6 +413,11 @@ class Feed:
             try: self._receipt_match(bar, m[0][0], av)
             except Refusal as e: raise Refusal(bar, code=e.code + "_BEFORE_" + where) from e
         p4 = self.cfg.get("p4")
+        if p4 is not None and "P4" not in self._receipts: raise Refusal("P4", code="SIM_FEED_P4_DECLARED_WITHOUT_AN_INDEPENDENT_RECEIPT_HELD_BEFORE_" + where)      # R120 (item 5, Manager SIM decision; rule version P4_RECEIPT_RULE): a declared / admitted / used optional H4 observation REQUIRES its receipt, including on recovery; no fabricated P4, held before any dependency write
+        if p4 is None:
+            if "P4" in self._receipts: raise Refusal("P4", code="SIM_FEED_P4_RECEIPT_FOR_AN_UNDECLARED_OBSERVATION_HELD_BEFORE_" + where)
+            self._stored_observations()
+            if self._obs_extra.get("P4"): raise Refusal("P4", code="SIM_FEED_P4_ADMITTED_WITHOUT_A_DECLARATION_HELD_BEFORE_" + where)      # absence is established by reading the stored observations, never assumed
         if p4 is not None and "P4" in self._receipts and upto >= 1:      # R119 (item 5): the OPTIONAL AUXILIARY H4 observation is compared with its independent receipt ONLY when the receipts table names it (presence bound to the original authority, never to a fixture); the stored P4 is re-read NOW, so a P4 admitted after the step bar is seen
             self._stored_observations(); m = self._obs_extra.get("P4", [])
             if "P4" not in (getattr(self, "_facts_contract", None) or {}): raise Refusal("P4", code="SIM_FEED_SOURCE_RECEIPT_WITHOUT_FACTS_HELD_BEFORE_" + where)
