@@ -11,7 +11,7 @@ verifier fp: nested code by content (not address)	ASSERTION_BROKEN		restored=Tru
 verifier: independent approval	ASSERTION_BROKEN		restored=True
 delivery: requested ids in the identity	ASSERTION_BROKEN		restored=True
 delivery: bound receipt port is enforced	ASSERTION_BROKEN		restored=True
-delivery: V1 shown as unbound	ASSERTION_BROKEN		restored=True
+delivery: V1 shown as unbound	TARGET_NOT_FOUND	
 expectation: complete key set	ASSERTION_BROKEN		restored=True
 expectation: unknown key	ASSERTION_BROKEN		restored=True
 recall: scope and legacy status in the tie identity	ASSERTION_BROKEN		restored=True
@@ -31,7 +31,7 @@ R115 cold compose FW: durable source hook	ASSERTION_BROKEN		restored=True
 R115 cold compose ML: durable source hook	ASSERTION_BROKEN		restored=True
 R115 oracle: stored hash must equal the independent recomputation	ASSERTION_BROKEN		restored=True
 R115 oracle: exactly one winning record	ASSERTION_BROKEN		restored=True
-R115 protocol: lost ack is resolved by reread (find_attempt)	REDUNDANT_NO_CREDIT	covered by the loop-head idempotent replay in `RowAcceptor.accept` (`row_hash in acc` reread of the authoritative chain before any new mint) and by the journal's own head/CAS check	restored=True
+R115 protocol: lost ack is resolved by reread (find_attempt)	TARGET_NOT_FOUND	
 R115 protocol: stale writer refused before any mint	ASSERTION_BROKEN		restored=True
 R115 protocol: stale writer refused before the append	REDUNDANT_NO_CREDIT	covered by the loop-head `epoch_is_current()` check before any mint and by the journal append raising StaleFence on a lost epoch	restored=True
 R115 declared: registry compared with the recorded request	ASSERTION_BROKEN		restored=True
@@ -39,7 +39,7 @@ R115 declared: write-once record compared on write	REDUNDANT_NO_CREDIT	`_check_d
 R115 declared: the run declares before any effect	ASSERTION_BROKEN		restored=True
 R115 declared: durable parents structurally validated at preflight	ASSERTION_BROKEN		restored=True
 R115 authority: reuse under another authority is reviewed	ASSERTION_BROKEN		restored=True
-R115 authority: use-time association must carry the order authority	ASSERTION_BROKEN		restored=True
+R115 authority: use-time association must carry the order authority	TARGET_NOT_FOUND	
 R115 ledger: delivery verifier requires strict	ASSERTION_BROKEN		restored=True
 R115 ledger: replay may not add or substitute a delivery verifier	ASSERTION_BROKEN		restored=True
 R115 ledger: dispatch id canonical	ASSERTION_BROKEN		restored=True
@@ -67,7 +67,7 @@ R116 time: strict run needs the durable source	ASSERTION_BROKEN		restored=True
 R116 time: journal high-water at accept	ASSERTION_BROKEN		restored=True
 R116 time: reopened chain floor FW	ASSERTION_BROKEN		restored=True
 R116 time: reopened chain floor ML	ASSERTION_BROKEN		restored=True
-R116 removal: find_attempt resolves a lost ack	ASSERTION_BROKEN		restored=True
+R116 removal: find_attempt resolves a lost ack	TARGET_NOT_FOUND	
 R116 removal: first epoch guard	ASSERTION_BROKEN		restored=True
 R116 removal: pre-append epoch guard	ASSERTION_BROKEN		restored=True
 R116 removal: compare on write of the declaration	ASSERTION_BROKEN		restored=True
@@ -81,7 +81,7 @@ R116 item 12: replay entry shape	ASSERTION_BROKEN		restored=True
 R116 item 12: digest present exactly when a delivery verifier proved it	ASSERTION_BROKEN		restored=True
 R116 item 12: approval at the original use (construction)	ASSERTION_BROKEN		restored=True
 R116 item 12: verifier code fixed at construction	ASSERTION_BROKEN		restored=True
-R116 item 12: approval re-checked before each verification	TARGET_NOT_FOUND	
+R116 item 12: approval re-checked before each verification	STILL_PASSES		restored=True
 R116 item 12: export equals the live state	ASSERTION_BROKEN		restored=True
 R116 item 12: claimed vs verified counted separately	ASSERTION_BROKEN		restored=True
 R116 item 10: typed attribute expectation	ASSERTION_BROKEN		restored=True
@@ -123,12 +123,12 @@ R119 item 8: cancellation ends demand	ASSERTION_BROKEN		restored=True
 R119 item 8: use needs a receipt to be proven	ASSERTION_BROKEN		restored=True
 R119 item 8: a future check is never missing	ASSERTION_BROKEN		restored=True
 R119 item 8: a conflict in an MR10 link is withheld	ASSERTION_BROKEN		restored=True
-R119 item 10 joint: the six NO_CREDIT guards removed together	STILL_PASSES		restored=True
+R119 item 10 joint: the six NO_CREDIT guards removed together	TARGET_NOT_FOUND	
 R119 item 5: the auxiliary P4 observation is compared with its independent receipt when the receipts table names it	ASSERTION_BROKEN		restored=True
 R118 item 1: accept re-proves the durable time source before any effect	ASSERTION_BROKEN		restored=True
 R118 item 1: mint re-proves the source (marker + continuity)	ASSERTION_BROKEN		restored=True
 R118 item 2: unhashable guard forwarder (id registry, not set membership)	ASSERTION_BROKEN		restored=True
-R118 item 2: exact typed association retry (authority included; the pre-R118 intent-only clause restored)	TARGET_NOT_FOUND	
+R118 item 2 (re-anchored in R119): exact typed association equality (typed `_teq` replaced by untyped ==)	STILL_PASSES		restored=True
 R118 item 2: contradicted association is not in the verified view	ASSERTION_BROKEN		restored=True
 R118 item 2: IDEA_ORIGIN / IDEA_BASIS value is exact	ASSERTION_BROKEN		restored=True
 R118 item 2: IDEA_ORIGIN / IDEA_BASIS presence is required in the package record	ASSERTION_BROKEN		restored=True
@@ -139,7 +139,32 @@ R118 item 5: stored plan shape validated before membership	ASSERTION_BROKEN		res
 R118 item 7: a missing predecessor is out of order (decided before callbacks)	ASSERTION_BROKEN		restored=True
 R118 item 7: verifier identity (code + declared settings) re-checked after the callback	ASSERTION_BROKEN		restored=True
 R118 item 7: typed replay of cutoff	ASSERTION_BROKEN		restored=True
-# R119 re-anchor pass (two cases above were TARGET_NOT_FOUND because R119 moved their anchors; the raw first-run lines are kept; the re-anchored cases were run separately, same final files):
-R116 item 12: approval re-checked before each verification	STILL_PASSES		restored=True
-R118 item 2 (re-anchored in R119): exact typed association equality (typed _teq replaced by untyped ==)	STILL_PASSES		restored=True
-# Both are raw survivors; no credit is claimed for either. The first is covered only by the post-callback approval read (not shown to be redundant); the second means no test pins True/1/1.0 typing inside association_exact. Candidate control (not added; it would change a receipt-covered file): association_exact(base, ctx) with n=True/1.0/'1' must be False.
+R120 item 2: contested intent history makes the older matching row unusable (view)	ASSERTION_BROKEN		restored=True
+R120 item 2: activity check before the original-intent acknowledgement	ASSERTION_BROKEN		restored=True
+R120 item 2: activity check before the EXACT acknowledgement	ASSERTION_BROKEN		restored=True
+R120 item 2: activity check before the write-less (stale writer) acknowledgement	ASSERTION_BROKEN		restored=True
+R120 item 11: typed association equality (typed `_teq` replaced by untyped ==; the R119 survivor)	ASSERTION_BROKEN		restored=True
+R120 item 3: historical issuance snapshot compared (manifest_hash)	ASSERTION_BROKEN		restored=True
+R120 item 3: historical issuance snapshot compared (generation_id)	ASSERTION_BROKEN		restored=True
+R120 item 3: historical issuance snapshot compared (epoch_at_snapshot)	ASSERTION_BROKEN		restored=True
+R120 item 3: historical issuance snapshot compared (request_start_ts)	ASSERTION_BROKEN		restored=True
+R120 item 3: current eligibility carries the stored record's own validity	ASSERTION_BROKEN		restored=True
+R120 item 1/4: the durable proof is repeated after the conditional publication	ASSERTION_BROKEN		restored=True
+R120 item 7: an independent credit needs a bound approved snapshot entry	ASSERTION_BROKEN		restored=True
+R120 item 7: the evidence must be in the approved snapshot (a bound entry or the legacy ref)	ASSERTION_BROKEN		restored=True
+R120 item 7: the entry binds the delivery digest	ASSERTION_BROKEN		restored=True
+R120 S3: the 14 + 41 history split	ASSERTION_BROKEN		restored=True
+R120 S3: the space form of exact seconds	ASSERTION_BROKEN		restored=True
+R120 S3: a Stream B demand before the setting is effective is not due	ASSERTION_BROKEN		restored=True
+R120 S3: a longer cadence is counted from its explicit anchor	ASSERTION_BROKEN		restored=True
+R120 S3: two settings at one effective time with different content are a conflict	ASSERTION_BROKEN		restored=True
+R120 S3: typed flags (a string such as 'False' is malformed)	ASSERTION_BROKEN		restored=True
+R120 S3: an active blocker is not current proof	ASSERTION_BROKEN		restored=True
+R120 S3: verified use needs a real destination row	ASSERTION_BROKEN		restored=True
+R120 S3: an exchanged identity field between FW and ML is reported as SWAPPED	ASSERTION_BROKEN		restored=True
+R120 S3: an MR10 link needs its linked evidence	ASSERTION_BROKEN		restored=True
+R120 S3: an ill-typed MR10 link is invalid and withheld	ASSERTION_BROKEN		restored=True
+R120 S3: MR13 withholds both sides of a same-scope overlapping conflict	ASSERTION_BROKEN		restored=True
+R120 item 5: a declared P4 needs its independent receipt	ASSERTION_BROKEN		restored=True
+R120 item 5: a P4 receipt for an undeclared observation is held	ASSERTION_BROKEN		restored=True
+R120 item 5: a P4 admitted without a declaration is held (absence read from the stored observations)	ASSERTION_BROKEN		restored=True
