@@ -28,8 +28,8 @@ class Destination(unittest.TestCase):
     def test_3_no_proof_or_a_non_proving_status_or_a_placeholder_withholds(self):
         base = V(dict(GOOD), evidence=dict(EVID))
         for st in ("missing", "held", "quarantined", "receipt-only", "due", "displayed", "excluded", "unavailable"):
-            self.assertFalse(VU(FW, expected=FW, proof={"status": st, "current": "NOT_CURRENT:" + st.upper()}, base=base, **OK)["verified_use"], st)
-        self.assertFalse(VU(FW, expected=FW, proof={"status": "proven-use", "current": "NOT_CURRENT:HELD"}, base=base, **OK)["verified_use"])
+            self.assertFalse(VU(FW, expected=FW, proof=dict(PROOF, status=st, current="NOT_CURRENT:" + st.upper()), base=base, **OK)["verified_use"], st)
+        self.assertFalse(VU(FW, expected=FW, proof=dict(PROOF, current="NOT_CURRENT:HELD"), base=base, **OK)["verified_use"])
         self.assertIn("PROOF_NOT_SUPPLIED", VU(FW, expected=FW, base=base, **OK)["why"]); self.assertIn("EXPECTED_DELIVERY_NOT_SUPPLIED", VU(FW, proof=PROOF, base=base, **OK)["why"])
         for ph in ("Missing", "n/a", "Held", "Quarantined", "Receipt only", "x", "not available"):
             row = dict(FW, **{"Use reference": ph}); got = VU(row, expected=row, proof=PROOF, base=base, **OK); self.assertFalse(got["verified_use"], ph); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", got["why"])
