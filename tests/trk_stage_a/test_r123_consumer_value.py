@@ -56,4 +56,7 @@ class Process(unittest.TestCase):
         w, r, rec, L, rq, ids, pkg = CEV.Credit().run_side("ML"); rd = CE.RecipientReader(rec.path, rec.rid)
         with self.assertRaises(sqlite3.OperationalError): c = rd._c(); c.execute("DELETE FROM kv"); c.close()
         self.assertFalse(hasattr(CE, "_REG")); self.assertEqual(rd.records(), rec.records())
+    def test_9_a_request_frozen_for_one_side_is_not_observed_as_the_other_side(self):
+        w, r, rows, rec, ids = world(); d, v, h = rows[0]; rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(float(v), ("ML",)), {"H1_LAST": "acc"})
+        self.assertEqual(rec.observe("FW", "ml-a", object(), None), ()); self.assertIn(["FW", "ml-a", CE.MISSING_FROZEN], [list(m) for m in rec.missing]); self.assertEqual(rec.records(), ())
 if __name__ == "__main__": unittest.main()

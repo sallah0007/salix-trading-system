@@ -289,6 +289,20 @@ CASES += [
  ('R122 L12: a B demand keeps its recorded cutoff', 'stage_a/candidate_s3a/sim_local_reports.py', '"revision": x["revision"], "cutoff": co, "interval_minutes": None})', '"revision": x["revision"], "cutoff": x["cutoff"], "interval_minutes": None})', 'tests/trk_stage_a/test_r122_local_reports.py', 1),
  ('R122 L12: one leading BOM is removed on import', 'stage_a/candidate_s3a/sim_local_reports.py', 'if type(text) is str and text.startswith("\\ufeff"): text = text[1:]', 'pass', 'tests/trk_stage_a/test_r122_local_reports.py', 1),
 ]
+CASES += [
+ ('R123 S1: the burned attempt times make the retry strictly later', 'stage_a/candidate_s3a/sim_attempt_time.py', 'n = max([st["last"]] + [b for b in burned if _int(b)]) + 1', 'n = st["last"] + 1', 'tests/trk_stage_a/test_r123_atomic_retry.py', 1),
+ ('R123 S1: the state must equal the witnessed high water', 'stage_a/candidate_s3a/sim_attempt_time.py', 'if last != (self.start if hw is None else hw): raise Refusal(', 'if False: raise Refusal(', 'tests/trk_stage_a/test_r123_atomic_continuity.py', 1),
+ ('R123 S1: the generation must equal the witness count', 'stage_a/candidate_s3a/sim_attempt_time.py', 'if st["generation"] != n: raise Refusal(', 'if False: raise Refusal(', 'tests/trk_stage_a/test_r123_atomic_continuity.py', 1),
+ ('R123 S1: the abandoned candidate is burned before the commit', 'stage_a/tracker/row_acceptance.py', 'seen.add(t)      # R123', 'pass      # R123', 'tests/trk_stage_a/test_r123_atomic_retry.py', 1),
+ ('R123 S2: the owning result must carry the frozen value', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if repr(struct.unpack(">d", bits)[0]) != req["values"][i]: return', 'if False: return', 'tests/trk_stage_a/test_r123_consumer_value.py', 1),
+ ('R123 S2: the frozen request must be for this side', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if req is None or req["side"] != kind: self._miss(kind, request_id, MISSING_FROZEN); return ()', 'if req is None: self._miss(kind, request_id, MISSING_FROZEN); return ()', 'tests/trk_stage_a/test_r123_consumer_value.py', 1),
+ ('R123 S3: the whole authorised identity is compared', 'stage_a/candidate_s3a/sim_local_reports.py', 'if row[col] != rq[k]: out.append(code + "_NOT_THE_AUTHORISED_" + code)', 'if False: out.append(code)', 'tests/trk_stage_a/test_r123_local_reports.py', 1),
+ ('R123 S3: the delivered Sample value is the proven sample', 'stage_a/candidate_s3a/sim_local_reports.py', 'if "Sample value" in destination_row and destination_row["Sample value"] != identity["sample"]: why.append(', 'if False: why.append(', 'tests/trk_stage_a/test_r123_local_reports.py', 1),
+ ('R123 S3: the delivered Status is proven use', 'stage_a/candidate_s3a/sim_local_reports.py', 'if "Status" in destination_row and destination_row["Status"] != "proven-use": why.append(', 'if False: why.append(', 'tests/trk_stage_a/test_r123_local_reports.py', 1),
+ ('R123 S3: MR10 record of another requester', 'stage_a/candidate_s3a/sim_local_reports.py', 'elif rec.get("requester") is not None and rq0 is not None and rec.get("requester") != rq0: withheld.append(', 'elif False: withheld.append(', 'tests/trk_stage_a/test_r123_local_reports.py', 1),
+ ('R123 S3: MR10 record of another request id', 'stage_a/candidate_s3a/sim_local_reports.py', 'elif rec.get("request_id") is not None and rid0 is not None and rec.get("request_id") != rid0: withheld.append(', 'elif False: withheld.append(', 'tests/trk_stage_a/test_r123_local_reports.py', 1),
+ ('R123 S3: MR10 strict scope needs order, requester, request id', 'stage_a/candidate_s3a/sim_local_reports.py', 'elif strict_scope and any(rec.get(k) is None for k in ("order", "requester", "request_id")): withheld.append(', 'elif False: withheld.append(', 'tests/trk_stage_a/test_r123_local_reports.py', 1),
+]
 def _main(only=None):
     import contextlib
     with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)
