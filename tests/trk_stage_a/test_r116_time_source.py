@@ -77,7 +77,7 @@ class Acceptor(unittest.TestCase):
         from stage_a.tracker import row_acceptance as RA
         class P:
             SIM_DURABLE = True      # the journal high-water rule applies to a DURABLE source; the legacy in-process counter restarts by construction (named gap)
-            def __init__(self, vs): self.vs = list(vs); self.minted = []
+            def __init__(self, vs): self.vs = list(vs); self.minted = []; self.legacy_scope = _R122_AT.legacy_split_scope_now()      # R123: the strict acceptor reads only the scope the source captured at construction
             def mint(self): v = self.vs.pop(0); self.minted.append(v); return v
             def verify(self): return None      # R118 (dated deliberate edit): a durable source is re-proven before every acceptance, so a fake durable source must provide `verify`
         s, js, rows, out, _a = W.rig(); h = [o[1].row_hash for o in out]; p = P([500, 400, 500, 501]); a = RA.RowAcceptor(js, rows, W.T, p, W.CP())

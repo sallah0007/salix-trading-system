@@ -1,0 +1,12 @@
+R123 S1: the burned attempt times make the retry strictly later	ASSERTION_BROKEN		restored=True
+R123 S1: the state must equal the witnessed high water	ASSERTION_BROKEN		restored=True
+R123 S1: the generation must equal the witness count	ASSERTION_BROKEN		restored=True
+R123 S1: the abandoned candidate is burned before the commit	ASSERTION_BROKEN		restored=True
+R123 S2: the owning result must carry the frozen value	ASSERTION_BROKEN		restored=True
+R123 S2: the frozen request must be for this side	ASSERTION_BROKEN		restored=True
+R123 S3: the whole authorised identity is compared	ASSERTION_BROKEN		restored=True
+R123 S3: the delivered Sample value is the proven sample	ASSERTION_BROKEN		restored=True
+R123 S3: the delivered Status is proven use	ASSERTION_BROKEN		restored=True
+R123 S3: MR10 record of another requester	ASSERTION_BROKEN		restored=True
+R123 S3: MR10 record of another request id	ASSERTION_BROKEN		restored=True
+R123 S3: MR10 strict scope needs order, requester, request id	ASSERTION_BROKEN		restored=True
