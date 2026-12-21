@@ -59,7 +59,7 @@ def validate_composer_row(row, *, evidence=None, destination=None, source_values
             for k in COMMON_COLUMNS:
                 if k not in destination or destination[k] != row[k]: P.append("COMMON_FIELD_DIFFERS:" + k)
     return {"problems": P, "verified_use": not P and not W, "withheld": W}
-REQUEST_KEYS = {"order_id", "parents", "formula", "symbol", "timeframe", "candle_close"}
+REQUEST_KEYS = {"order_id", "parents", "formula", "symbol", "timeframe", "candle_close", "instrument", "variable_id", "version", "units", "input_interval", "output_interval", "value_revision", "calculation_run"}      # R123: the WHOLE authorised identity of the value, not only its parents and formula
 def _request_problems(row, rq, created):
     """R122 (L11): None = no authorised request supplied; else the typed problems. A coherent edit of the second parent, the Input values AND the Sample value, a changed symbol / timeframe / formula, or a candle close later than the value's creation are each a problem."""
     if rq is None: return None
@@ -70,6 +70,8 @@ def _request_problems(row, rq, created):
     if row["Exact broker symbol"] != rq["symbol"]: out.append("SYMBOL_NOT_THE_AUTHORISED_SYMBOL")
     if row["Timeframe"] != rq["timeframe"]: out.append("TIMEFRAME_NOT_THE_AUTHORISED_TIMEFRAME")
     if row["Tracker order ID"] != rq["order_id"]: out.append("ORDER_NOT_THE_AUTHORISED_ORDER")
+    for col, k, code in (("Instrument", "instrument", "INSTRUMENT"), ("Variable ID", "variable_id", "VARIABLE_ID"), ("Version", "version", "VERSION"), ("Units", "units", "UNITS"), ("Input interval", "input_interval", "INPUT_INTERVAL"), ("Output interval", "output_interval", "OUTPUT_INTERVAL"), ("Value ID and revision", "value_revision", "VALUE_REVISION"), ("Calculation run", "calculation_run", "CALCULATION_RUN")):
+        if row[col] != rq[k]: out.append(code + "_NOT_THE_AUTHORISED_" + code)      # R123: e.g. Instrument EURUSD while the exact broker symbol stays gold is no longer accepted
     if row["Candle close UTC"] != rq["candle_close"]: out.append("CANDLE_CLOSE_NOT_THE_AUTHORISED_CANDLE_CLOSE")
     cc = _ts(row["Candle close UTC"])
     if cc is None: out.append("CANDLE_CLOSE_NOT_SECOND_PRECISION_UTC")
@@ -112,10 +114,13 @@ def verified_use(destination_row, *, cadence_known, calendar_known, adapter_know
     if type(proof) is not dict: why.append("PROOF_NOT_SUPPLIED")
     elif proof.get("status") != "proven-use" or proof.get("current") != "CURRENT_PROOF": why.append("PROOF_NOT_CURRENT_PROVEN_USE:" + str(proof.get("status")) + "/" + str(proof.get("current")))
     if type(proof) is dict:      # R122 (L11): the proof row must be for THIS delivery: series (recipient, symbol, variable, interval), stream, receipt and sample are compared with the independent identity; a proven-use row of another delivery proves nothing here
-        if type(identity) is not dict or set(identity) != {"series", "stream", "receipt", "sample"}: why.append("PROOF_IDENTITY_NOT_SUPPLIED")
+        if type(identity) is not dict or set(identity) != {"series", "stream", "receipt", "sample", "check", "revision", "cutoff"}: why.append("PROOF_IDENTITY_NOT_SUPPLIED")
         else:
-            for k in ("series", "stream", "receipt", "sample"):
-                if proof.get(k) != identity[k] or (k != "series" and not _s(identity[k])) or (k == "series" and (type(identity[k]) is not tuple or len(identity[k]) != 4)): why.append("PROOF_NOT_FOR_THIS_DELIVERY:" + k)
+            for k in ("series", "stream", "receipt", "sample", "check", "revision", "cutoff"):      # R123: the check, the effective row revision and the cutoff are part of the delivery identity (the same receipt at check 1000 and 2000, or at an OLD revision, is not this delivery)
+                if type(proof.get(k)) is not type(identity[k]) or proof.get(k) != identity[k] or (k in ("stream", "receipt", "sample", "revision") and not _s(identity[k])) or (k in ("check", "cutoff") and (type(identity[k]) is not int or isinstance(identity[k], bool))) or (k == "series" and (type(identity[k]) is not tuple or len(identity[k]) != 4)): why.append("PROOF_NOT_FOR_THIS_DELIVERY:" + k)
+            if type(destination_row) is dict:      # R123: the destination row's own Sample value / Status, when it carries them, must be the identity's sample and a proven-use status (a Sample value 109 or Status Quarantined on the delivered row is a contradiction)
+                if "Sample value" in destination_row and destination_row["Sample value"] != identity["sample"]: why.append("DESTINATION_SAMPLE_VALUE_NOT_THE_PROVEN_SAMPLE")
+                if "Status" in destination_row and destination_row["Status"] != "proven-use": why.append("DESTINATION_STATUS_NOT_PROVEN_USE")
             if type(expected) is dict and identity.get("receipt") != expected.get("Receipt ID"): why.append("PROOF_NOT_FOR_THIS_DELIVERY:expected_receipt")
     why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
     return {"verified_use": not why, "why": why}
@@ -266,6 +271,7 @@ def _link_ok(n, v):
 def join_mr10(chain, records=None, strict_scope=False):
     """-> {'links': {...}, 'withheld': [names], 'invalid': [names], 'conflicts': [...], 'complete': bool}. Every link must be supplied, TYPED (see _link_ok) and carry a linked independent evidence reference in chain['evidence'][link]; a missing link is WITHHELD with its name, an ill-typed one is INVALID and withheld, a link without evidence is `EVIDENCE:<link>`; a failure or supersession is shown, never dropped; two values for one link (a SET of >1 alternatives) are preserved as a conflict and the link is withheld. `complete` is True only with every link present, typed, evidenced, no conflict and no failure."""
     links = {}; withheld = []; conflicts = []; invalid = []; order0 = chain.get("tracker_order"); order0 = next(iter(order0)) if isinstance(order0, (set, frozenset)) and len(order0) == 1 else order0; ev = chain.get("evidence") if type(chain.get("evidence")) is dict else {}
+    rq0 = chain.get("requester"); rq0 = next(iter(rq0)) if isinstance(rq0, (set, frozenset)) and len(rq0) == 1 else rq0; rid0 = chain.get("request_id")
     for n in MR10_LINKS:
         v = chain.get(n)
         if isinstance(v, (set, frozenset)) and len(v) > 1: conflicts.append(n); withheld.append(n); links[n] = None      # two different values supplied for one link (a set of alternatives)
@@ -279,7 +285,9 @@ def join_mr10(chain, records=None, strict_scope=False):
             rec = (records or {}).get(ev.get(n)) if type(records) is dict else None
             if type(rec) is not dict or rec.get("link") != n or type(rec.get("value")) is not type(links[n]) or rec.get("value") != links[n]: withheld.append("EVIDENCE_UNRESOLVED_OR_DIFFERENT:" + n)      # R122: typed equality, the integer 1 is not the boolean True
             elif rec.get("order") is not None and rec.get("order") != order0: withheld.append("EVIDENCE_FOR_ANOTHER_ORDER:" + n)      # R122: a record names the order it belongs to; a record of another chain is no evidence here
-            elif strict_scope and rec.get("order") is None: withheld.append("EVIDENCE_SCOPE_NOT_BOUND:" + n)
+            elif strict_scope and any(rec.get(k) is None for k in ("order", "requester", "request_id")): withheld.append("EVIDENCE_SCOPE_NOT_BOUND:" + n)
+            elif rec.get("requester") is not None and rq0 is not None and rec.get("requester") != rq0: withheld.append("EVIDENCE_FOR_ANOTHER_REQUESTER:" + n)      # R123: the record names the requester and the request it belongs to
+            elif rec.get("request_id") is not None and rid0 is not None and rec.get("request_id") != rid0: withheld.append("EVIDENCE_FOR_ANOTHER_REQUEST:" + n)
     fs = chain.get("failure_or_supersession")
     if links["return_id"] is not None and links["tracker_order"] is not None and links["return_id"] == links["tracker_order"]: conflicts.append("return_id_equals_tracker_order")
     return {"links": links, "withheld": withheld, "invalid": invalid, "conflicts": conflicts, "failure_or_supersession": fs, "complete": not withheld and not conflicts and not fs}

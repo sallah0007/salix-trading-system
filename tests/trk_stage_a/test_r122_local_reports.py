@@ -68,7 +68,7 @@ class Mr10(unittest.TestCase):
         recs = {k: dict(v) for k, v in RECORDS.items()}; recs[self.CH["evidence"]["tracker_acceptance"]] = {"link": "tracker_acceptance", "value": 1}; self.assertIn("EVIDENCE_UNRESOLVED_OR_DIFFERENT:tracker_acceptance", R.join_mr10(dict(self.CH), records=recs)["withheld"])
     def test_12_a_record_of_another_order_is_no_evidence_and_strict_scope_requires_the_binding(self):
         recs = {k: dict(v, order="ORD-9") for k, v in RECORDS.items()}; got = R.join_mr10(dict(self.CH), records=recs); self.assertFalse(got["complete"]); self.assertTrue(any(w.startswith("EVIDENCE_FOR_ANOTHER_ORDER:") for w in got["withheld"]))
-        ok = {k: dict(v, order="ORD-1") for k, v in RECORDS.items()}; self.assertTrue(R.join_mr10(dict(self.CH), records=ok, strict_scope=True)["complete"])
+        ok = {k: dict(v, order="ORD-1", requester=self.CH["requester"], request_id="REQ-1") for k, v in RECORDS.items()}; self.assertTrue(R.join_mr10(dict(self.CH, request_id="REQ-1"), records=ok, strict_scope=True)["complete"])      # R123: strict scope binds order, requester AND request id
         self.assertFalse(R.join_mr10(dict(self.CH), records={k: dict(v) for k, v in RECORDS.items()}, strict_scope=True)["complete"])
 class Csv(unittest.TestCase):
     def test_13_a_single_leading_bom_round_trips_and_a_second_or_inner_one_fails(self):
