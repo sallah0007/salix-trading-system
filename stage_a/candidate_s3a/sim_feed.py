@@ -411,6 +411,13 @@ class Feed:
             if len(m) != 1 or not m[0][2]: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD")
             try: self._receipt_match(bar, m[0][0], av)
             except Refusal as e: raise Refusal(bar, code=e.code + "_BEFORE_" + where) from e
+        p4 = self.cfg.get("p4")
+        if p4 is not None and "P4" in self._receipts and upto >= 1:      # R119 (item 5): the OPTIONAL AUXILIARY H4 observation is compared with its independent receipt ONLY when the receipts table names it (presence bound to the original authority, never to a fixture); the stored P4 is re-read NOW, so a P4 admitted after the step bar is seen
+            self._stored_observations(); m = self._obs_extra.get("P4", [])
+            if "P4" not in (getattr(self, "_facts_contract", None) or {}): raise Refusal("P4", code="SIM_FEED_SOURCE_RECEIPT_WITHOUT_FACTS_HELD_BEFORE_" + where)
+            if len(m) != 1 or not m[0][2]: raise Refusal("P4", code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD_BEFORE_" + where)
+            try: self._receipt_match("P4", m[0][0], int(p4[2]))
+            except Refusal as e: raise Refusal("P4", code=e.code + "_BEFORE_" + where) from e
     def _verify_admitted(self, bar, x, y, av):
         """R106/R107: the opaque raw tag is not proof of the decoded economics. After each admission (fresh AND resumed) and for every adopted prefix, BEFORE any dependent effect, the observation the Core role actually stored for this bar is decoded by the ONE interpretation and compared (field AND bytes) with the plan; with a bound source contract it must also be the contracted one. Exactly one stored observation per bar. Edge-neutral by design: the committed R99-R103 call traces are unchanged (the reader is inline in `_stored_observations`)."""
         have = {o for o in self._stored_observations() if o[0] == bar}; mine = self._obs_extra.get(bar, [])
