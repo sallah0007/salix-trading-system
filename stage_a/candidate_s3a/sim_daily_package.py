@@ -167,7 +167,8 @@ class ConsumerLedger:
         if delivery_verify is not None and not strict: _hold("CONSUMER_DELIVERY_VERIFIER_REQUIRES_STRICT_HELD")
         if delivery_verify is not None and not callable(delivery_verifier_authority): _hold("CONSUMER_DELIVERY_VERIFIER_AUTHORITY_REQUIRED_HELD")      # R116 (item 12): a delivery verifier is 'verified' only under an INDEPENDENT approval of its exact id / version / code, required at the ORIGINAL use, not only at replay
         self._dva = delivery_verifier_authority; self._dvfp = None if delivery_verify is None else _dv_identity(delivery_verify)
-        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._dvid = delivery_verifier_id; self._dvver = delivery_verifier_version; self._dids = {}; self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._ver = set(); self._ver1 = set(); self._dv = delivery_verify; self._rv = receipt_verify; self._vid = verifier_id; self._authorise_dv()      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
+        self.pkg = copy.deepcopy(pkg); self.strict = bool(strict); self._dvid = delivery_verifier_id; self._dvver = delivery_verifier_version; self._dids = {}; self._req = {}; self._ev = {}; self._rcpt = set(); self._log = []; self._ver = set(); self._ver1 = set(); self._nosnap = set(); self._dv = delivery_verify; self._rv = receipt_verify; self._vid = verifier_id; self._authorise_dv()      # R110: an INDEPENDENT receipt verifier port (strict edge; the ledger never judges a receipt itself)
+    _SNAP_KEYS = frozenset(("ref", "stage", "request_id", "delivery_digest"))
     def _authorise_dv_unchanged(self):
         if _dv_identity(self._dv) != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_CHANGED_DURING_THE_CALLBACK_HELD")
     def _authorise_dv(self):
@@ -177,8 +178,8 @@ class ConsumerLedger:
         if type(a) is not dict or a.get("status") != "APPROVED" or a.get("verifier") != self._dvid or a.get("version") != self._dvver or a.get("fp") != self._dvfp: _hold("CONSUMER_DELIVERY_VERIFIER_NOT_APPROVED_HELD", str(a.get("status") if type(a) is dict else None))
         sn = a.get("approved_receipts")      # R119 (item 7): the OPTIONAL independent approved snapshot of receipt refs, copied to an immutable tuple of exact strings
         if sn is None: return None
-        if type(sn) not in (list, tuple) or any(type(x) is not str or not x for x in sn): _hold("CONSUMER_DELIVERY_APPROVED_SNAPSHOT_MALFORMED_HELD")
-        return tuple(sn)
+        if type(sn) not in (list, tuple) or any(not (type(x) is str and x) and not (type(x) is dict and set(x) == self._SNAP_KEYS and all(type(v) is str and v for v in x.values())) for x in sn): _hold("CONSUMER_DELIVERY_APPROVED_SNAPSHOT_MALFORMED_HELD")
+        return tuple(x if type(x) is str else tuple(sorted(x.items())) for x in sn)      # R120 (item 7): immutable; a BARE ref string is insufficient for an independent credit, only an entry bound to ref + stage + request + the delivery digest is
     def request(self, side, request_id, ids, *, effective_version, schedule, dispatch_id=None, authorised_extra=None):
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or request_id in self._req: _hold("CONSUMER_REQUEST_IDENTITY_HELD", str(request_id))
         if type(ids) not in (list, tuple) or any(type(i) is not str for i in ids): _hold("CONSUMER_REQUEST_VARIABLE_UNKNOWN_HELD", request_id)
@@ -211,10 +212,11 @@ class ConsumerLedger:
         if prev is not None and ((request_id, prev) not in self._ev or not set(ids) <= set(self._ev[(request_id, prev)])): _hold("CONSUMER_EVIDENCE_OUT_OF_ORDER_HELD", request_id + ":" + kind)
         if (request_id, kind) in self._ev and not (self._ev[(request_id, kind)] == ids and self._ev.get(("ref", request_id, kind)) == receipt_ref): _hold("CONSUMER_EVIDENCE_CONFLICT_HELD", request_id + ":" + kind)
         if self.strict and self._rv is not None and kind != "dispatched" and self._rv(request_id, kind, receipt_ref, dict(want), ids) is not True: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", request_id + ":" + kind)
-        dbind = None
+        dbind = None; snap0 = None; bound_entry = None
         if self.strict and self._dv is not None and kind != "dispatched":      # R114 (15): a verifier that sees the WHOLE delivery (package digest, value ids, schedule, dispatch, recipient, delivery id); the V1 verifier below sees only (rid, kind, ref, want, ids) and so can never prove a delivery
             dbind = self._dbind(request_id, want); snap0 = self._authorise_dv()      # R116: approval re-checked before EVERY verification
-            if snap0 is not None and receipt_ref not in snap0: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_IN_THE_APPROVED_SNAPSHOT_HELD", request_id + ":" + kind)      # R119 (item 7): membership of the APPROVED snapshot is decided by the ledger BEFORE the callback; the callback's own answer (and any permission it holds only while answering) never stands in for it
+            bound_entry = None if snap0 is None else self._entry(receipt_ref, kind, request_id, dbind)      # R120 (item 7): what the independent approval must have bound for THIS delivery
+            if snap0 is not None and receipt_ref not in snap0 and bound_entry not in snap0: _hold("CONSUMER_EVIDENCE_RECEIPT_NOT_IN_THE_APPROVED_SNAPSHOT_HELD", request_id + ":" + kind)
             if _replaying and type(recorded_delivery) is not str: _hold("CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD", request_id + ":" + kind)      # R116: a replayed delivery-verified entry MUST carry the recorded delivery digest; absence never skips the comparison
             if recorded_delivery is not None and recorded_delivery != _h("DBIND", dbind): _hold("CONSUMER_REPLAY_DELIVERY_BINDING_DIFFERS_HELD", request_id + ":" + kind)      # R115: the delivery binding recomputed from the package + request must be the one recorded when the verifier proved it
             ok_dv = self._dv(request_id, kind, receipt_ref, dbind, ids); self._authorise_dv_unchanged(); snap1 = self._authorise_dv()      # R118 (item 7): the identity (code AND declared settings) approved at construction must be the one that decided: an allow-set changed INSIDE the callback is a hold, never an accepted proof
@@ -229,7 +231,8 @@ class ConsumerLedger:
             if receipt_ref in self._rcpt: _hold("CONSUMER_EVIDENCE_RECEIPT_REUSED_HELD", request_id + ":" + kind)
             self._rcpt.add(receipt_ref)
         ddig = None if dbind is None else _h("DBIND", dbind)
-        if dbind is not None: self._ver.add(key)
+        if dbind is not None and bound_entry is not None and bound_entry in snap0: self._ver.add(key)      # R120 (item 7): an INDEPENDENT credit needs an approved immutable snapshot entry bound to this exact delivery; no snapshot (or a bare ref list) records the evidence as before but earns no independent credit and is never upgraded
+        elif dbind is not None: self._nosnap.add(key)
         elif verified: self._ver1.add(key)      # R114 (15): V1 only: counted, but never as a verified DELIVERY
         self._ev[key] = ids; self._ev[("ref",) + key] = receipt_ref; self._log.append(("evidence", request_id, kind, ids, binding, receipt_ref, ddig))
     def _audit(self):
@@ -292,16 +295,21 @@ class ConsumerLedger:
         l._audit()
         if strict and not _exact(tuple(l._log), tuple(b["log"])): _hold("CONSUMER_REPLAY_LOG_NOT_THE_REPLAYED_STATE_HELD")      # R117: replay re-exports exactly what was imported
         return l
+    @staticmethod
+    def _entry(ref, kind, request_id, dbind): return tuple(sorted({"ref": ref, "stage": kind, "request_id": request_id, "delivery_digest": _h("DBIND", dbind)}.items()))      # R120 (item 7): the immutable shape an independent approver binds
+    def approved_entry(self, request_id, kind, ref, binding):
+        """What an approver binds for ONE delivery (a dict for the approval record): ref + stage + request + the digest of the package/ids/version/schedule/cutoff/dispatch/side of this exact delivery."""
+        return dict(self._entry(ref, kind, request_id, self._dbind(request_id, dict(binding))))
     def _dbind(self, request_id, want):
         """R115 (item 4): what the independent delivery verifier is shown and what the export records: the package, the REQUESTED value ids with their real value ids, parents, version, units / price, intervals, cutoff (time), the dispatch / recipient / schedule (cadence), the EXACT extra grants and the verifier's own identity and version"""
         r = self._req[request_id]; rows = {x["variable_definition_id"]: x for x in self.pkg["features"]}
         vals = tuple((i, rows[i].get("value_id"), rows[i].get("parents_digest"), rows[i]["version"], rows[i]["units"], rows[i]["input_interval"], rows[i]["output_interval"], rows[i]["lookback"], rows[i]["formula"], repr(rows[i].get("value")), rows[i]["cutoff"], rows[i]["raw_parent_ref"]) for i in r["ids"])
         return dict(want, delivery_id=self._delivery_id(request_id), package_digest=self.package_digest(), requested=tuple(r["ids"]), value_ids=tuple(sorted(x["variable_definition_id"] for x in self.pkg["features"])), schedule=r["schedule"], authorised_extra=tuple(sorted(r["extra"].items())), values=vals, snapshots=tuple(sorted((k, v["snapshot_id"]) for k, v in self.pkg["snapshots"].items())), delivery_verifier=self._dvid, delivery_verifier_version=self._dvver)
     def _counts(self, request_id):
-        g = lambda k: self._ev.get((request_id, k)); c = {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 0, "CLAIMED_ONLY": 0}      # R116: claimed and verified are counted separately; a claim never counts as verified
+        g = lambda k: self._ev.get((request_id, k)); c = {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 0, "CLAIMED_ONLY": 0, "DELIVERY_VERIFIED_WITHOUT_A_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT": 0}      # R116: claimed and verified are counted separately; a claim never counts as verified
         for k in self.ORDER:
             if g(k) is None: continue
-            c["INDEPENDENTLY_VERIFIED" if (request_id, k) in self._ver else ("V1_VERIFIED_UNBOUND_TO_THE_DELIVERY" if (request_id, k) in self._ver1 else "CLAIMED_ONLY")] += 1
+            c["INDEPENDENTLY_VERIFIED" if (request_id, k) in self._ver else ("DELIVERY_VERIFIED_WITHOUT_A_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT" if (request_id, k) in self._nosnap else ("V1_VERIFIED_UNBOUND_TO_THE_DELIVERY" if (request_id, k) in self._ver1 else "CLAIMED_ONLY"))] += 1
         return c
     def _delivery_id(self, request_id):
         r = self._req[request_id]; return _h("DELIVERY", self.pkg["digest"], request_id, r["side"], r["effective_version"], r["schedule"], r["dispatch_id"], tuple(r["ids"]), tuple(sorted(r["extra"].items())))      # R114 (15); R115: the exact extra grants too: the REQUESTED ids are part of the delivery identity (H1_LAST and MN1_MEAN12 under one package/side/rid/dispatch/version/schedule are two deliveries)
@@ -309,4 +317,4 @@ class ConsumerLedger:
         r = self._req[request_id]; issued = tuple(i for i in r["ids"] if any(x["variable_definition_id"] == i and x["status"] == "ISSUED" for x in self.pkg["features"]))
         excl = tuple((x["variable_definition_id"], tuple(x["reasons"])) for x in self.pkg["features"] if x["variable_definition_id"] in r["ids"] and x["status"] != "ISSUED")
         g = lambda k: self._ev.get((request_id, k))
-        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"], "delivery_id": self._delivery_id(request_id), "counts": self._counts(request_id), "basis": {k: ("INDEPENDENTLY_VERIFIED:" + str(self._dvid) if (request_id, k) in self._ver else ("V1_VERIFIED_UNBOUND_TO_THE_DELIVERY:" + str(self._vid) if (request_id, k) in self._ver1 else "CLAIMED_ONLY")) for k in self.ORDER if g(k) is not None}}      # R113 (3): a claimed use is never shown as a verified one; only a receipt that passed the supplied independent verifier (by id) is VERIFIED; the dispatch has no receipt and is always CLAIMED
+        return {"request_id": request_id, "side": r["side"], "requested": r["ids"], "issued": issued, "dispatched": g("dispatched"), "acknowledged": g("acknowledged"), "received": g("received"), "used": g("used"), "excluded": excl, "effective_version": r["effective_version"], "schedule": r["schedule"], "package_ref": self.pkg["downstream_ref"], "delivery_id": self._delivery_id(request_id), "counts": self._counts(request_id), "basis": {k: ("INDEPENDENTLY_VERIFIED:" + str(self._dvid) if (request_id, k) in self._ver else ("DELIVERY_VERIFIED_NO_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT:" + str(self._dvid) if (request_id, k) in self._nosnap else ("V1_VERIFIED_UNBOUND_TO_THE_DELIVERY:" + str(self._vid) if (request_id, k) in self._ver1 else "CLAIMED_ONLY"))) for k in self.ORDER if g(k) is not None}}      # R113 (3): a claimed use is never shown as a verified one; only a receipt that passed the supplied independent verifier (by id) is VERIFIED; the dispatch has no receipt and is always CLAIMED

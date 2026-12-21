@@ -9,7 +9,7 @@ class Base(unittest.TestCase):
     def setUp(self): SEEN.clear()
 class Shape(Base):
     def test_1_a_shortened_or_none_digest_used_entry_never_skips_the_delivery_comparison(self):
-        p = pk(); b = ledger(p, ["H1_LAST"], dv=real_dv).export_bound(); ok = replay(p, b, **KW(), verifier_authority=lambda v: {"status": "APPROVED", "verifier": v, "fp": b["verifier_fp"]}); self.assertEqual(set(ok.account("r")["basis"].values()) - {"CLAIMED_ONLY"}, {"INDEPENDENTLY_VERIFIED:DV"})
+        p = pk(); b = ledger(p, ["H1_LAST"], dv=real_dv).export_bound(); ok = replay(p, b, **KW(), verifier_authority=lambda v: {"status": "APPROVED", "verifier": v, "fp": b["verifier_fp"]}); self.assertEqual(set(ok.account("r")["basis"].values()) - {"CLAIMED_ONLY"}, {"DELIVERY_VERIFIED_NO_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT:DV"})
         for name, mut, want in (("six", lambda e: e[:6] if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD"), ("none", lambda e: e[:6] + (None,) if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD"), ("seven_short", lambda e: e[:6] + ("ab",) if e[0] != "request" and e[2] == "used" else e, "CONSUMER_REPLAY_LOG_ENTRY_MALFORMED_HELD"), ("dispatched_with_digest", lambda e: e[:6] + ("0" * 64,) if e[0] != "request" and e[2] == "dispatched" else e, "CONSUMER_REPLAY_DELIVERY_BINDING_MISSING_HELD")):
             f = reseal(b, mut)
             for ver in ("dv-1",):
@@ -77,7 +77,7 @@ class Surface(Base):
         L._log[i] = good; self.assertEqual(L.export_bound()["format"], "CONSUMER_LEDGER_BOUND_V1")
         j = next(n for n, e in enumerate(L._log) if e[0] == "request"); r = L._log[j]; L._log[j] = r[:6] + ("D9",) + r[7:]; self.assertEqual(cr(L.export_bound), P + "CONSUMER_EXPORT_LOG_DIFFERS_FROM_THE_LIVE_STATE_HELD", "request dispatch id"); L._log[j] = r
     def test_10_claimed_and_verified_are_counted_separately(self):
-        p = pk(); a = ledger(p, ["H1_LAST"]).account("r"); self.assertEqual(a["counts"], {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 3, "CLAIMED_ONLY": 1})
-        b = ledger(p, ["H1_LAST"], dv=real_dv).account("r"); self.assertEqual(b["counts"], {"INDEPENDENTLY_VERIFIED": 3, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 0, "CLAIMED_ONLY": 1})
-        L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1"); L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); self.assertEqual(L.account("r")["counts"], {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 0, "CLAIMED_ONLY": 0})
+        p = pk(); a = ledger(p, ["H1_LAST"]).account("r"); self.assertEqual(a["counts"], {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 3, "CLAIMED_ONLY": 1, "DELIVERY_VERIFIED_WITHOUT_A_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT": 0})
+        b = ledger(p, ["H1_LAST"], dv=real_dv).account("r"); self.assertEqual(b["counts"], {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 0, "CLAIMED_ONLY": 1, "DELIVERY_VERIFIED_WITHOUT_A_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT": 3})
+        L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1"); L.request("FW", "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); self.assertEqual(L.account("r")["counts"], {"INDEPENDENTLY_VERIFIED": 0, "V1_VERIFIED_UNBOUND_TO_THE_DELIVERY": 0, "CLAIMED_ONLY": 0, "DELIVERY_VERIFIED_WITHOUT_A_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT": 0})
 if __name__ == "__main__": unittest.main()

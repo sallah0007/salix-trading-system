@@ -11,14 +11,22 @@ def temp_dv(rid, kind, ref, bind, ids):
     finally:
         if added: ALLOW.discard(ref)
 temp_dv.settings = lambda: {"policy": "SIM-DV-TEMP"}      # the declared settings never show the transient entry: identical before and after
-SNAP = ("RC-1", "RC-2", "RC-3")
-def authority(dv, snap=SNAP, version="dv-1"):
+KINDS = (("acknowledged", "RC-1"), ("received", "RC-2"), ("used", "RC-3"))
+HOLD = {}
+def bound(L, want, extra=()):      # R120 (item 7): the INDEPENDENT approval binds each ref to its stage, request and the exact delivery; a bare list of refs earns no credit
+    return tuple(L.approved_entry("r", k, r, want) for k, r in KINDS) + tuple(extra)
+def authority(dv, snap=True, version="dv-1"):
     base = approve(dv, version)
-    return (lambda vid: dict(base(vid), approved_receipts=tuple(snap))) if snap is not None else base
-def build(side, snap=SNAP, dvf=temp_dv):
-    ALLOW.clear(); ALLOW.update({"RC-0", "RC-1", "RC-2", "RC-3"}); SEEN.clear(); p = pk(side)
+    def f(vid):
+        d = base(vid)
+        if snap: d["approved_receipts"] = tuple(HOLD.get("f", lambda: ())())
+        return d
+    return f
+def build(side, snap=True, dvf=temp_dv):
+    ALLOW.clear(); ALLOW.update({"RC-0", "RC-1", "RC-2", "RC-3"}); SEEN.clear(); HOLD.clear(); p = pk(side)
     L = D.ConsumerLedger(p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dvf, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=authority(dvf, snap))
     L.request(side, "r", ["H1_LAST"], effective_version="v1", schedule="15m", dispatch_id="D1"); want = {"dispatch_id": "D1", "effective_version": "v1", "side": side, "cutoff": p["cutoff"]}
+    HOLD["f"] = lambda: bound(L, want)
     L.evidence("r", "dispatched", ["H1_LAST"], binding=dict(want), receipt_ref=None); return L, want, p
 class Snapshot(unittest.TestCase):
     def test_1_a_transient_permission_is_not_an_approved_receipt_on_both_sides_and_all_three_kinds(self):
@@ -39,7 +47,7 @@ class Snapshot(unittest.TestCase):
     def test_3_the_approver_changing_its_snapshot_during_the_callback_is_held(self):
         L, want, p = build("FW"); state = {"calls": 0}; base = authority(temp_dv)
         def moving(vid):
-            state["calls"] += 1; return dict(base(vid), approved_receipts=SNAP if state["calls"] < 2 else SNAP + ("RC-9",))
+            state["calls"] += 1; return dict(base(vid), approved_receipts=bound(L, want) if state["calls"] < 2 else bound(L, want, (L.approved_entry("r", "acknowledged", "RC-9", want),)))
         L._dva = moving
         c = cr(L.evidence, "r", "acknowledged", ["H1_LAST"], binding=dict(want), receipt_ref="RC-1")
         self.assertEqual(c, "SIM_DAILY_CONSUMER_DELIVERY_APPROVED_SNAPSHOT_CHANGED_DURING_THE_CALLBACK_HELD", c)

@@ -51,10 +51,10 @@ class Upgrade(Base):
             self.assertEqual(cr(D.ConsumerLedger, p, strict=True, receipt_verify=v1, verifier_id="V1", delivery_verify=dv, **kw), P + "CONSUMER_DELIVERY_VERIFIER_ID_AND_VERSION_REQUIRED_HELD", kw)
         self.assertEqual(cr(D.ConsumerLedger, p, strict=False, delivery_verify=dv, delivery_verifier_id="DV", delivery_verifier_version="v"), P + "CONSUMER_DELIVERY_VERIFIER_REQUIRES_STRICT_HELD")
         self.assertEqual(cr(D.ConsumerLedger, p, strict=True, delivery_verifier_id="DV", delivery_verifier_version="v"), P + "CONSUMER_DELIVERY_VERIFIER_ID_AND_VERSION_REQUIRED_HELD", "an id without a verifier")
-        a = ledger(p, ["H1_LAST"], dv=dv).account("r"); self.assertEqual({v for k, v in a["basis"].items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:DV"}); self.assertNotIn("None", "".join(a["basis"].values()))
+        a = ledger(p, ["H1_LAST"], dv=dv).account("r"); self.assertEqual({v for k, v in a["basis"].items() if k != "dispatched"}, {"DELIVERY_VERIFIED_NO_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT:DV"}); self.assertNotIn("None", "".join(a["basis"].values()))
     def test_3_the_real_export_replays_only_with_the_same_approved_verifier_version_and_code(self):
         p = pk(); dv = make_dv(); b = ledger(p, ["H1_LAST"], dv=dv).export_bound(); self.assertEqual((b["delivery_verifier"], b["delivery_verifier_version"], b["delivery_verifier_fp"]), ("DV", "dv-1", D._dv_identity(dv)))
-        dv2 = make_dv(); ok = replay(p, b, delivery_verify=dv2, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(dv2)); self.assertEqual({v for k, v in ok.account("r")["basis"].items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:DV"})
+        dv2 = make_dv(); ok = replay(p, b, delivery_verify=dv2, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(dv2)); self.assertEqual({v for k, v in ok.account("r")["basis"].items() if k != "dispatched"}, {"DELIVERY_VERIFIED_NO_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT:DV"})
         D_ = P + "CONSUMER_REPLAY_DELIVERY_VERIFIER_DIFFERS_OR_NOT_IN_THE_EXPORT_HELD"
         self.assertEqual(cr(replay, p, b, delivery_verify=ALWAYS, delivery_verifier_id="DV", delivery_verifier_version="dv-1", delivery_verifier_authority=approve(ALWAYS)), D_, "another code under the same id")
         self.assertEqual(cr(replay, p, b, delivery_verify=dv2, delivery_verifier_id="DV", delivery_verifier_version="dv-2", delivery_verifier_authority=approve(dv2, "dv-2")), D_, "another version")

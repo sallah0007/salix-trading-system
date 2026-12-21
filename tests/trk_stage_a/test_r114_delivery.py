@@ -35,7 +35,7 @@ class Verifier(unittest.TestCase):
     def test_4_the_delivery_bound_port_sees_the_whole_delivery_and_refuses_a_foreign_one(self):
         p = pk(); calls = CALLS; calls.clear(); good = GOOD; good.clear(); good.update({"RC-1", "RC-2", "RC-3"}); dv = dv4      # R116: the verifier keeps its state at module scope, never in a mutating closure (a closure that changes after approval is a changed verifier)
         L = ledger(p, ["H1_LAST"], dv=dv); a = L.account("r")
-        self.assertEqual({v for k, v in a["basis"].items() if k != "dispatched"}, {"INDEPENDENTLY_VERIFIED:V1"}); self.assertEqual({c[1] for c in calls}, {a["delivery_id"]}); self.assertEqual({c[3] for c in calls}, {"15m"}); self.assertEqual(len(calls), 3)
+        self.assertEqual({v for k, v in a["basis"].items() if k != "dispatched"}, {"DELIVERY_VERIFIED_NO_BOUND_APPROVED_SNAPSHOT_NO_INDEPENDENT_CREDIT:V1"}); self.assertEqual({c[1] for c in calls}, {a["delivery_id"]}); self.assertEqual({c[3] for c in calls}, {"15m"}); self.assertEqual(len(calls), 3)
         good.clear()
         with self.assertRaises(Exception) as cm: ledger(p, ["H1_LAST"], dv=dv)
         self.assertEqual(cm.exception.code, P + "CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD")
