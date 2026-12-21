@@ -612,6 +612,12 @@ _r118(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "T
 _r118(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "plan_shape", "record_declared", "typed_record", "typed_pin")
 _r118(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "ledger_order", "assoc_authority", "idea_origin", "guard_identity")
 
+def _r119(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r119_%s.py" % f for f in files)
+_r119(("F05", "F10", "F11", "B14", "B15", "B16", "B18", "D5", "D18", "TR-08", "TR-11", "F03", "B04", "B06"), "clock_commit")
+_r119(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "worker_identity", "p4_receipt")
+_r119(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "assoc_history", "ledger_snapshot")
+
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)
 
