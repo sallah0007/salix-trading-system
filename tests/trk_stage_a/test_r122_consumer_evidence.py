@@ -15,20 +15,22 @@ def legit(value, sides=("FW", "ML")):
     s = TP.six(); t, v, a = s["H1"].bars[-1]; s["H1"].bars = s["H1"].bars[:-1] + ((t, value, a),)
     return D.build(s, TP.FEATS, TP.cutoff_of(s), demand={x: ["H1_LAST"] for x in sides})
 def world(side_kinds=("FW", "ML")):
-    w = RouteWorld(); w.setUp(); WORLD[0] = w; r, rows = w.go_route((("P1", 110.0, 3.0, 8, 20),)); _N[0] += 1; rid = "REC-%d" % _N[0]; rec = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), rid)
+    w = RouteWorld(); w.setUp(); WORLD[0] = w; r, rows = w.go_route((("P1", 110.0, 3.0, 8, 20),)); _N[0] += 1; rid = "REC-%d" % _N[0]; rec = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), rid, wires=WIRES)
     ids = ("H1_LAST",); install(r, rec); return w, r, rows, rec, ids
 def install(r, rec):
     """wrap the route's deliver port (issue, actual call, RAW observation) and give it the recipient's `leg_committed` port (R124: the stages follow the route's own commit)"""
     stored = r.ports["stored_outcome"]; rq = lambda kind: ("fw-" if kind == "FW" else "ml-") + "a"
     r.ports["deliver"] = rec.wrap_deliver(r.ports["deliver"], stored, rq); r.ports["leg_committed"] = rec.leg_committed_port(stored, rq)
 def new_recipient():
-    _N[0] += 1; return CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), "REC-%d" % _N[0])
+    _N[0] += 1; return CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), "REC-%d" % _N[0], wires=WIRES)
 def ident(w):
     """the identity of the owning result the recipient ASKED for: the world's registry facts for route B (wire feature id, feature version, instrument), not read from any delivered result"""
     from . import test_r53_row_route_delivery as RR
     return {"feature_id": RR.FB.hex(), "feature_version": w.o["B"][0].feature_version, "instrument_id": RR.I.hex(), "timeframe_id": RR.I.hex()}
 def freeze(rec, kind, pkg, ids=("H1_LAST",), identity=None): rec.freeze(("fw-" if kind == "FW" else "ml-") + "a", kind, ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"}, entry_identity=identity or ident(WORLD[0]))
 WORLD = [None]
+MN1_WIRE = {"feature_id": "ff" * 16, "feature_version": "1", "instrument_id": "00" * 16, "timeframe_id": "ee" * 16}
+WIRES = lambda v: {"H1_LAST": ident(WORLD[0]), "MN1_LAST": MN1_WIRE}.get(v)
 class Evidence(unittest.TestCase):
     def test_1_paired_delivery_records_recipient_evidence_and_fw_use_is_withheld_with_the_exact_missing_source(self):
         w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); pkg = legit(float(v)); freeze(rec, "FW", pkg); freeze(rec, "ML", pkg); o = r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="o1")
@@ -52,7 +54,7 @@ class Credit(unittest.TestCase):
         w, r, rec, L, rq, ids, pkg = self.run_side("FW"); self.assertEqual(CE.sync(L, rec, rq, ids), ("dispatched", "acknowledged", "received")); a = L.account(rq)
         self.assertIsNone(a["used"]); self.assertEqual(L._counts(rq)["INDEPENDENTLY_VERIFIED"], 2); self.assertIn(["FW", rq, CE.MISSING_FW_USE], [list(m) for m in rec.missing])
     def test_4_a_ledger_cannot_credit_what_the_recipient_never_recorded_no_self_approval(self):
-        w, r, rec, L, rq, ids, pkg = self.run_side("ML"); rec2 = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "empty.db"), "EMPTY-%d" % _N[0]); L2 = CE.new_ledger(pkg, *rec2.ref); L2.request("ML", rq, list(ids), effective_version="v1", schedule="15m", dispatch_id="D1")
+        w, r, rec, L, rq, ids, pkg = self.run_side("ML"); rec2 = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "empty.db"), "EMPTY-%d" % _N[0], wires=WIRES); L2 = CE.new_ledger(pkg, *rec2.ref); L2.request("ML", rq, list(ids), effective_version="v1", schedule="15m", dispatch_id="D1")
         want = {"dispatch_id": "D1", "effective_version": "v1", "side": "ML", "cutoff": L2.pkg["cutoff"]}; L2.evidence(rq, "dispatched", list(ids), binding=dict(want))
         c = cr(L2.evidence, rq, "acknowledged", list(ids), binding=dict(want), receipt_ref="RCPT-forged"); self.assertEqual(c, P + "CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", c); self.assertEqual(L2._counts(rq)["INDEPENDENTLY_VERIFIED"], 0)
     def test_5_another_requests_recipient_record_or_other_ids_do_not_credit(self):

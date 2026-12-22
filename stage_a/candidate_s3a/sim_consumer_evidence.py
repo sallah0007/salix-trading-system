@@ -78,8 +78,10 @@ class RecipientReader:
 
 class RecipientEvidence(RecipientReader):
     """Separately held recipient-side records. Writable ONLY through `freeze` (before delivery) and `observe` / `observe_standalone` (with the object the owning call returned and the owning store's own stored outcome); everything else is read-only (RecipientReader)."""
-    def __init__(self, path, rid):
+    def __init__(self, path, rid, wires=None):
         super().__init__(path, rid); self._st = DurableObjectStore(path)
+        if wires is not None and not callable(wires): _hold("VARIABLE_WIRE_MAPPING_MALFORMED_HELD", str(rid))
+        self._wires = wires      # R125: the INDEPENDENT approved variable -> owning-result-identity mapping (a callable from the approved registry); the recipient never names the identity itself
     @property
     def ref(self): return (self.path, self.rid)
     def _seq(self): return len(self._all(""))
@@ -91,6 +93,8 @@ class RecipientEvidence(RecipientReader):
         """The recipient FREEZES the request it will be served, BEFORE any delivery: side, ordered ids, version, schedule, dispatch id, extra grants, the package digest and snapshot ids, the value of each requested id and the owning-result projection name that carries it."""
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or type(ids) is not tuple or not ids or type(projection) is not dict or set(projection) != set(ids): _hold("FROZEN_REQUEST_MALFORMED_HELD", str(request_id))
         if type(entry_identity) is not dict or set(entry_identity) != set(ENTRY_IDENTITY_KEYS) or any(type(entry_identity[k]) is not str or not entry_identity[k] for k in ENTRY_IDENTITY_KEYS): _hold("FROZEN_REQUEST_ENTRY_IDENTITY_MISSING_HELD", str(request_id))      # R124: the recipient states WHICH owning result it expects (feature, version, instrument, timeframe), independently of the price
+        if self._wires is None: _hold("VARIABLE_WIRE_MAPPING_NOT_SUPPLIED_HELD", str(request_id))
+        if len(ids) == 1 and self._wires(ids[0]) != entry_identity: _hold("ENTRY_IDENTITY_NOT_THE_APPROVED_WIRE_HELD", str(request_id) + ":" + str(ids[0]))      # R125: a variable resolves to ONE approved owning result; MN1_LAST frozen with the H1 identity is refused at the freeze
         dig, snaps, vals = _pkg_view(pkg, ids)
         ok = self._put("req/" + request_id, {"entry_identity": dict(entry_identity), "side": side, "ids": list(ids), "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id, "extra": dict(extra or {}), "package_digest": dig, "snapshots": [list(x) for x in snaps], "values": vals, "projection": projection, "seq": self._seq()})
         if not ok: _hold("FROZEN_REQUEST_ALREADY_EXISTS_HELD", request_id)
@@ -152,7 +156,7 @@ class RecipientEvidence(RecipientReader):
         if not use: self._miss(kind, request_id, MISSING_FW_USE)      # no FW bind/use evidence exists on this path: `used` is withheld, never inferred from the receive
         pred = _h(iss)
         for st in stages:
-            rec = {"request_id": request_id, "kind": kind, "stage": st, "ids": list(req["ids"]), "outcome": dig, "basis": basis, "values": req["values"], "package_digest": req["package_digest"], "pred": pred, "ref": "RCPT-" + _h(self.rid, request_id, st, dig)[:24]}
+            rec = {"request_id": request_id, "kind": kind, "stage": st, "ids": list(req["ids"]), "outcome": dig, "basis": basis, "values": req["values"], "package_digest": req["package_digest"], "pred": pred, "ref": "RCPT-" + _h(self.rid, request_id, st, dig, _h(req))[:24]}
             if not self._put("obs/%s/%s" % (request_id, st), rec):      # R125: a put_if_absent that loses is an identical retry or a CONFLICT; never silently ignored
                 have = self._stored(request_id, st)
                 if have != rec: self._miss(kind, request_id, "CONFLICTING_STAGE_RECORD:" + st); return ()
@@ -178,6 +182,7 @@ def make_delivery_verifier(path, rid):
     def dv(request_id, kind, ref, dbind, ids):
         rd = RecipientReader(path, rid); r = rd.read(request_id, kind); q = rd.request_of(request_id)
         if r is None or q is None or r["ref"] != ref or r["kind"] != dbind["side"] or tuple(dbind["stage_ids"]) != tuple(r["ids"]) or tuple(r["ids"]) != tuple(ids) or tuple(dbind["requested"]) != tuple(r["ids"]): return False
+        if any(dbind.get(k) != q.get(k) for k in ("dispatch_id", "effective_version", "schedule")) or tuple(sorted((dbind.get("authorised_extra") or ()))) != tuple(sorted((q.get("extra") or {}).items())): return False      # R125: the actual dispatch, version, schedule and extra grants the recipient froze are part of the delivery
         if dbind["package_digest"] != q["package_digest"] or r["package_digest"] != q["package_digest"] or [list(x) for x in dbind["snapshots"]] != q["snapshots"]: return False      # an altered package is another package, even if internally consistent
         return {v[0]: v[9] for v in dbind["values"]} == q["values"] == r["values"]
     dv.settings = lambda: {"policy": "SIM-RECIPIENT-EVIDENCE-V2", "recipient": rid}

@@ -14,7 +14,7 @@ RQ = {"FW": "fw-a", "ML": "ml-a"}
 def mn1(side, close=113.0):
     s = TP.six(); t, v, a = s["MN1"].bars[-1]; s["MN1"].bars = s["MN1"].bars[:-1] + ((t, close, a),)
     return D.build(s, [D.Feature("MN1_LAST", "1", "MN1", 1, "last")], TP.cutoff_of(s), demand={side: ["MN1_LAST"]})
-MN1_ID = {"feature_id": "ff" * 16, "feature_version": "1", "instrument_id": "00" * 16, "timeframe_id": "ee" * 16}
+from .test_r122_consumer_evidence import MN1_WIRE as MN1_ID
 def credited(N, rq): return N._counts(rq)["INDEPENDENTLY_VERIFIED"]
 class Identity(unittest.TestCase):
     def test_1_a_frozen_mn1_request_is_not_credited_by_the_delivery_of_the_h1_result_with_the_same_price(self):
@@ -29,6 +29,8 @@ class Identity(unittest.TestCase):
     def test_3_every_identity_field_changed_alone_removes_the_credit(self):
         for k in CE.ENTRY_IDENTITY_KEYS:
             w, r, rows, rec, ids = world(); d, v, h = rows[0]; pkg = legit(float(v), ("ML",)); bad = dict(ident(w)); bad[k] = bad[k] + "0"
+            with self.assertRaises(Refusal) as cm: rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"}, entry_identity=bad)
+            self.assertIn("ENTRY_IDENTITY_NOT_THE_APPROVED_WIRE_HELD", cm.exception.code); rec._wires = lambda v: bad      # R125: the mapping itself is wrong (a lying registry): the use-time identity compare must still remove the credit
             rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"}, entry_identity=bad); r.use(d, v, 0, h, snapshot=S.snap(w, 28), kinds=("ML",), operation="x")
             N, done = attempt(pkg, rec, "ML", "ml-a", ids); self.assertEqual(credited(N, "ml-a"), 0, k)
     def test_4_a_request_frozen_without_the_owning_result_identity_is_held(self):
