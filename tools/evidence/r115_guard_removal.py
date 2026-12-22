@@ -323,7 +323,7 @@ CASES += [      # R124: each removes ONLY its guard on the isolated copy; the na
 ]
 CASES += [      # R125: each removes ONLY its guard on the isolated copy; the named permanent test must fail by ASSERTION and pass again on restoration
  ('R125 S1-4: a stage is re-proved from the current chain before it is credited', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if not self.chain_ok(request_id, "received"):', 'if False:', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
- ('R125 S1-4: several raw outcomes are never silently resolved to the first', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if len({x["outcome"] for x in raws}) != 1:', 'if False:', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
+ ('R125 S1-4: several raw outcomes are never silently resolved to the first', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if len({x["outcome"] for x in raws}) != 1 or self.raw_coherent(request_id) is None:', 'if False:', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
  ('R125 S1-4: commit(stored=None) selects nothing', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if stored is None: self._miss(', 'if False: self._miss(', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
  ('R125 S1-4: a conflicting put_if_absent is a hold', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if have != rec: self._miss(kind, request_id, "CONFLICTING_STAGE_RECORD:" + st); return ()', 'pass', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
  ('R125 S1-5: the approved wire mapping must resolve the entry identity', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if len(ids) == 1 and self._wires(ids[0]) != entry_identity: _hold(', 'if False: _hold(', 'tests/trk_stage_a/test_r125_wire_binding.py', 1),
