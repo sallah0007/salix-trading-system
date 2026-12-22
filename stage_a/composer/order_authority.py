@@ -71,7 +71,19 @@ def _same_association(p, ctx) -> bool:
     """R118/R119 (item 2): an EXACT retry needs a stored association whose typed context (requester, target, constraints, intent AND the authority it was attached under) equals this request's; OPTIONAL legacy fields (outer requester keys, constraints) may be absent; an entry with another or absent authority is never this request's retry"""
     return association_exact(p, ctx)
 
-def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_binding_hash: str, issued_by: str, valid_until_seq=None, strict_ack=False) -> dict:
+def stream_b_requester_problems(rec, resolver):
+    if not callable(resolver): return ["STREAM_B_REQUESTER_AUTHORITY_NOT_SUPPLIED"]
+    try: a = resolver(rec.get("REQUESTER_ID"))
+    except Exception: return ["STREAM_B_REQUESTER_AUTHORITY_UNREADABLE"]
+    if type(a) is not dict: return ["STREAM_B_REQUESTER_NOT_REGISTERED"]
+    out = []
+    if a.get("status") != "REGISTERED": out.append("STREAM_B_REQUESTER_NOT_REGISTERED:" + str(a.get("status")))
+    if a.get("requester_id") != rec.get("REQUESTER_ID") or a.get("requester_type") != "FORWARD_WALK" or rec.get("REQUESTER_TYPE") != "FORWARD_WALK": out.append("STREAM_B_REQUESTER_NOT_A_REGISTERED_FORWARD_WALK")
+    if a.get("fw_conversion") is not True: out.append("STREAM_B_REQUESTER_HAS_NO_REGISTERED_FW_CONVERSION")
+    for k, f in (("scope", "SCOPE"), ("purpose", "PURPOSE_STATEMENT"), ("hypothesis", "IDEA_BASIS"), ("original_issue", "IDEA_ORIGIN")):
+        if type(rec.get(f)) is not str or a.get(k) != rec.get(f): out.append("STREAM_B_REQUESTER_" + k.upper() + "_NOT_THE_REGISTERED_ONE")
+    return out
+def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_binding_hash: str, issued_by: str, valid_until_seq=None, strict_ack=False, requester_authority=None) -> dict:
     from tracker_component.order import ConstructionOrder
     for n, v in (("subject_key", subject_key), ("source_binding_hash", source_binding_hash), ("issued_by", issued_by)):
         if not (type(v) is str and v): raise Refusal(n, code="ORDER_AUTHORITY_INPUT_MISSING")          # Root269-sweep: EXACT str (a str subclass with a forged __bool__/__len__ could write an empty or forged identity into the one-per-candidate order slot and poison it)
@@ -81,6 +93,9 @@ def issue_order(claims, rec: dict, lookups: dict, *, subject_key: str, source_bi
     except Exception: raise Refusal("request", code="ORDER_AUTHORITY_INPUT_NOT_SNAPSHOTTABLE")
     d = evaluate_intake(rec, "ORDER", lookups)
     if d.disposition != PROCEED: return {"status": d.disposition, "reasons": list(d.reasons), "order_id": None}
+    if rec.get("REQUEST_CLASS") == "STREAM_B_EXPLORATION_REQUEST":      # R125: the requester of a Stream B exploration is resolved INDEPENDENTLY of the record it appears in (a SIM port, no production authority): a registered Forward Walk conversion whose scope, purpose, hypothesis and original issue ARE the record's
+        why = stream_b_requester_problems(rec, requester_authority)
+        if why: return {"status": "REVIEW_REQUIRED", "reasons": why, "order_id": None}
     amb = ambiguous_local(rec)
     if amb: return {"status": "REVIEW_REQUIRED", "reasons": ["CONSUMER_LOCAL_AMBIGUOUS_PLAIN_VS_PREFIXED:" + ",".join(amb)], "order_id": None}
     cons = constraints_of(rec, lookups, d.field_applicability); oid = order_id_for(rec["CANDIDATE_IDENTITY"])

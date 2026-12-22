@@ -30,11 +30,15 @@ class Record(unittest.TestCase):
         for n, r in (("A", a), ("B", b), ("ML", m), ("ML research", mr)): self.assertEqual(RR.check_request_record(r, "ORDER"), "OK", n)
         self.assertEqual(mr["REQUEST_CLASS"], "GOVERNED_INTAKE_REQUEST")
 STRICT = QA.PIN_POLICY_STRICT_SIM
-def run_strict(r):
+def registered(r, **over):
+    """R125: an INDEPENDENT SIM registry entry for the requester of `r` (the values are copied from the record only to build the positive control; the negative controls change one field)"""
+    a = {"status": "REGISTERED", "requester_id": r["REQUESTER_ID"], "requester_type": "FORWARD_WALK", "fw_conversion": True, "scope": r.get("SCOPE"), "purpose": r.get("PURPOSE_STATEMENT"), "hypothesis": r.get("IDEA_BASIS"), "original_issue": r.get("IDEA_ORIGIN")}
+    a.update(over); return (lambda rid, a=a, me=r["REQUESTER_ID"]: a if rid == me else None)
+def run_strict(r, resolver="auto"):
     """the exact TB74 sequence: Rig, admit pk with SIM_CONF, issue(strict_ack=True, subject_key), accept_build_start STRICT with the intent keys, strict pipeline run -> (stage that stopped, code) or ('CONSUMED', None)"""
     rig = Rig(); oid = OA.order_id_for("cand-1"); p = package(order_id=oid, request_record=copy.deepcopy(r))
     sk = admit(p, accepted_fit_generations=rig.fits, conformance=SIM_CONF).subject_key
-    try: got = issue(rig.claims, copy.deepcopy(r), strict_ack=True, subject_key=sk)
+    try: got = issue(rig.claims, copy.deepcopy(r), strict_ack=True, subject_key=sk, requester_authority=(registered(r) if resolver == "auto" else resolver))
     except Refusal as e: return rig, "ISSUE", e.code
     if got["status"] != "ISSUED": return rig, "ISSUE", (got["status"], tuple(got.get("reasons", ())))
     try: abs_(rig.claims, oid, dict(br(REQUEST_SCHEMA_VERSION="1"), **{k: r[k] for k in OA.INTENT_KEYS if k in r}), pin_policy=STRICT)
@@ -51,11 +55,11 @@ class Pipeline(unittest.TestCase):
             rig, stage, why = run_strict(r); self.assertEqual((stage, why), ("CONSUMED", None), n)
     def test_6_a_package_returned_under_another_owner_intent_is_not_built_or_consumed(self):
         r = side_rec("FORWARD_WALK", REQUEST_CONTEXT="RESEARCH_HYPOTHESIS", **STREAM_B); rig = Rig(); oid = OA.order_id_for("cand-1"); sk = admit(package(order_id=oid, request_record=copy.deepcopy(r)), accepted_fit_generations=rig.fits, conformance=SIM_CONF).subject_key
-        self.assertEqual(issue(rig.claims, copy.deepcopy(r), strict_ack=True, subject_key=sk)["status"], "ISSUED"); abs_(rig.claims, oid, dict(br(REQUEST_SCHEMA_VERSION="1"), **{k: r[k] for k in OA.INTENT_KEYS if k in r}), pin_policy=STRICT); rig.pipe.use_order_pin_policy(STRICT)
+        self.assertEqual(issue(rig.claims, copy.deepcopy(r), strict_ack=True, subject_key=sk, requester_authority=registered(r))["status"], "ISSUED"); abs_(rig.claims, oid, dict(br(REQUEST_SCHEMA_VERSION="1"), **{k: r[k] for k in OA.INTENT_KEYS if k in r}), pin_policy=STRICT); rig.pipe.use_order_pin_policy(STRICT)
         for ch in (dict(REQUESTER_TYPE="MACHINE_LEARNING"), dict(TARGET_CONSUMER="MACHINE_LEARNING"), dict(REQUEST_ORIGIN="MACHINE_LEARNING"), dict(REQUEST_CLASS="GOVERNED_INTAKE_REQUEST"), dict(REQUESTER_TYPE="MACHINE_LEARNING", TARGET_CONSUMER="MACHINE_LEARNING", REQUEST_CONTEXT="ML_DATASET_OR_MODEL_NEED")):
             before = dict(rig.raw_store._d); o = rig.pipe.run(pk(oid, dict(copy.deepcopy(r), **ch))); self.assertFalse(o.accepted_ok, ch); self.assertEqual(rig.raw_store._d, before, ch); self.assertIsNone(rig.claims.claim("CLAIM:REQ-1"), ch)
 class Association(unittest.TestCase):
     def test_7_the_reproduced_request_is_not_attached_as_provenance_to_a_legitimate_order_either(self):
-        rig = Rig(); c = rig.claims; first = issue(c, side_rec("FORWARD_WALK", REQUEST_CONTEXT="RESEARCH_HYPOTHESIS", **STREAM_B)); self.assertEqual(first["status"], "ISSUED")
+        rig = Rig(); c = rig.claims; fr = side_rec("FORWARD_WALK", REQUEST_CONTEXT="RESEARCH_HYPOTHESIS", **STREAM_B); first = issue(c, fr, requester_authority=registered(fr)); self.assertEqual(first["status"], "ISSUED")
         got = issue(c, side_rec("MACHINE_LEARNING", REQUEST_ORIGIN="FORWARD_WALK", **STREAM_B)); self.assertEqual(got["status"], "FAIL_CLOSED"); self.assertEqual(len(c.order_provenance(first["order_id"])), 0)
 if __name__ == "__main__": unittest.main()
