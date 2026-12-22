@@ -225,7 +225,7 @@ class Feed:
         """admit -> derive/seal -> evaluate -> commit -> accept -> publish -> recover -> consume FW+ML (strict) -> record -> issue. `stages(label)` is called at every durable boundary (the cut points)"""
         self._check_source_contract(); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._declare_request(); self._plan_begin(); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
-            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
+            self._capture_ticks(bar); w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
             self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); st("committed%d" % i); self._recheck_receipts(i + 1, "ACCEPT"); r.accept(d, v, h); st("accepted%d" % i); self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("FW", "ML")) if self.failed_source is not None else None; r.publish(d, v, h); st("published%d" % i); out.append((d, v, h))
         w.o["B"][1]._gf = lambda proj, c=w.c, rw=w.a.raws["B"]: A._gw(proj, c, rw); w.res = w.o["B"][1].recover_publication(w.o["B"][0]); w.wire("B")
         d, v, h = out[1]; self.d, self.v, self.h = d, v, h; sn = MX.snap(w, SNAP); self.sn = sn
@@ -306,6 +306,18 @@ class Feed:
             t[bar] = tuple(sorted(d.items()))
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
+    def bind_tick_journal(self, journal, ticks_by_bar):
+        """R128 (SIM): the durable native-tick journal on the REAL intake path. `ticks_by_bar` maps a planned step's bar identity to the native ticks `(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags)` observed for it; each step captures its ticks BEFORE the bar is admitted, and a refused, pending or conflicting capture is a typed hold before any admission or downstream effect. A bar with NO mapped ticks is not 'zero ticks': nothing is captured and nothing is inferred."""
+        if not hasattr(journal, "append") or not hasattr(journal, "stats") or type(ticks_by_bar) is not dict: raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
+        self._tj, self._tj_ticks = journal, ticks_by_bar
+    def _capture_ticks(self, bar):
+        j = getattr(self, "_tj", None)
+        if j is None: return
+        for t in self._tj_ticks.get(bar, ()):
+            try: res = j.append(*t)
+            except Refusal as e: raise Refusal("%s: %s" % (bar, e), code="SIM_FEED_TICK_CAPTURE_HELD")
+            if res == "CONFLICT": raise Refusal("%s %s" % (bar, t[:2]), code="SIM_FEED_TICK_CAPTURE_HELD")
+        if j.stats()["pending"]: raise Refusal(bar, code="SIM_FEED_TICK_CAPTURE_HELD")
     def bind_source_receipts(self, receipts, contracts, decision_clock=None):
         self.r.ports["pre_effect"] = self._pre_effect      # R110
         """R108 item 12 OPT-IN (SIM; NOT an appointed source): the independent scoped receipt of every planned observation, {bar: {"contract": (id, version), "raw_digest": sha256 hex of TRK/RAW}}, and the contracts the Core must hold ((id, version, max_staleness), battery passed). At every admission (fresh, resumed, adopted) the Core's own `resolve_contract` over the ACTUAL stored raw and envelope must resolve EXACTLY ONE contract equal to the receipt and the raw digest must equal the receipt's: ZERO_MATCH, MULTI_MATCH, stale or future watermark and a different raw are typed holds before any dependent effect. Contracts are registered once (idempotent by id)."""
@@ -692,7 +704,7 @@ class Feed:
         for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
             prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
             if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): self._verify_admitted(bar, x, y, av); continue                      # fully published already: never re-derived (a later admission would change what it sees); R107: the ADOPTED prefix is re-verified against the plan before it is reused
-            w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
+            self._capture_ticks(bar); w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
             h = r.reattach_row(d, i, v)
             if h is None: self._recheck_receipts(i + 1, "RECORD"); h = r.record(i, d, v); calls["record"] += 1
             self._recheck_receipts(i + 1, "PUBLISH"); self._failed_gate(("FW", "ML")) if self.failed_source is not None else None; r.accept(d, v, h); r.publish(d, v, h); out.append((i, d, v, h))
