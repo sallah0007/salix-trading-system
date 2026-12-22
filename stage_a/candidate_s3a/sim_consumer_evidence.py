@@ -64,12 +64,25 @@ class RecipientReader:
         if stage not in self._STAGES: return False
         req = self.request_of(request_id); iss = [v for k, v in self._all("issued/" + request_id) if k == self.rid + "/issued/" + request_id]
         if req is None or not iss or iss[0].get("request_digest") != _h(req): return False
-        pred = _h(iss[0]); raws = [v for k, v in self._all("raw/" + request_id + "/")]
+        pred = _h(iss[0]); co = self.raw_coherent(request_id)
+        if co is None: return False      # R126: contradictory raw observations (a second outcome or use under one kind and basis, or one filed for another request) make the WHOLE request's later stages history, never current credit
         for st in self._STAGES[:self._STAGES.index(stage) + 1]:
-            rec = self._stored(request_id, st)
-            if rec is None or rec.get("pred") != pred or not any(x.get("kind") == rec["kind"] and x.get("outcome") == rec["outcome"] and x.get("basis") == rec["basis"] for x in raws): return False
+            rec = self._stored(request_id, st); g = None if rec is None else co.get((rec.get("kind"), rec.get("basis")))
+            if rec is None or rec.get("pred") != pred or rec.get("request_id") != request_id or g is None or g[0] != rec.get("outcome"): return False
+            if st == "used" and g[1] is not True: return False      # the raw observation itself must say the use was proven
+            if rec.get("basis") == "STANDALONE_CONSUMER_RECORD":      # the standalone owner's own current claim must still exist and carry this outcome
+                solo = [v for k, v in self._all("solo/" + request_id) if k == self.rid + "/solo/" + request_id]
+                if not solo or solo[0].get("request_id") != request_id or solo[0].get("outcome") != rec.get("outcome"): return False
             pred = _h(rec)
         return True
+    def raw_of(self, request_id): return [v for k, v in self._all("raw/" + request_id + "/")]
+    def raw_coherent(self, request_id):
+        """R126: {(kind, basis): (outcome, use)} when EVERY raw observation of the request names this request and each (kind, basis) group carries ONE (outcome, use); an identical retry is the same group member, a different Gateway vs standalone basis is a different group; anything else -> None"""
+        g = {}
+        for x in self.raw_of(request_id):
+            if x.get("request_id") != request_id or type(x.get("outcome")) is not str or type(x.get("use")) is not bool: return None
+            g.setdefault((x.get("kind"), x.get("basis")), set()).add((x["outcome"], x["use"]))
+        return None if any(len(v) != 1 for v in g.values()) else {k: next(iter(v)) for k, v in g.items()}
     def read(self, request_id, stage):
         r = self._stored(request_id, stage); return r if r is not None and self.chain_ok(request_id, stage) else None
     def records(self): return tuple(v for k, v in self._all("obs/") if self.chain_ok(v["request_id"], v["stage"]))
@@ -129,8 +142,15 @@ class RecipientEvidence(RecipientReader):
             self._miss(kind, request_id, MISSING_ML_ROW if kind == "ML" else "FW_BINDING_NOT_THE_STORED_OUTCOME"); return ()
         pr = self._proven(req, ent.entry)
         if pr: self._miss(kind, request_id, pr[0]); return ()
-        self._put("raw/%s/%06d" % (request_id, self._seq()), {"request_id": request_id, "kind": kind, "outcome": _h(DF.encode(ent)), "basis": "OWNING_GATEWAY_FINAL", "use": kind == "ML"}); return ("raw",)
-    def raw_of(self, request_id): return [v for k, v in self._all("raw/" + request_id + "/")]
+        if not self._raw_put(request_id, {"request_id": request_id, "kind": kind, "outcome": _h(DF.encode(ent)), "basis": "OWNING_GATEWAY_FINAL", "use": kind == "ML"}): return ()
+        return ("raw",)
+    def _raw_put(self, request_id, rec):
+        """R126: a raw observation is written only when it does not CONTRADICT the stored ones of its kind and basis; an identical retry adds nothing, a contradiction is a typed miss and writes nothing"""
+        for x in self.raw_of(request_id):
+            if x.get("kind") == rec["kind"] and x.get("basis") == rec["basis"]:
+                if (x.get("outcome"), x.get("use"), x.get("request_id")) == (rec["outcome"], rec["use"], rec["request_id"]): return True
+                self._miss(rec["kind"], request_id, "CONFLICTING_RAW_OBSERVATION:" + rec["basis"]); return False
+        return self._put("raw/%s/%06d" % (request_id, self._seq()), rec)
     def commit(self, kind, request_id, stored=None):
         """R124: called by the ROUTE only after it committed the leg (strict decision, durable receipt). Each stage is derived from its own committed evidence and the stage before it: dispatched <- the issue record, acknowledged <- the raw observation of the actual call, received <- the route's committed leg for the SAME stored outcome, used (ML) <- the same plus the proven projection. No raw observation or no commit = no stage; an earlier committed sibling is never undone."""
         req = self.request_of(request_id); iss = self.issued(request_id)
@@ -138,7 +158,7 @@ class RecipientEvidence(RecipientReader):
         raws = [x for x in self.raw_of(request_id) if x["kind"] == kind]
         if not raws: self._miss(kind, request_id, MISSING_COMMIT); return ()
         if stored is None: self._miss(kind, request_id, MISSING_COMMIT + ":NO_STORED_OUTCOME"); return ()      # R125: a commit names the owning store's outcome; None selects nothing
-        if len({x["outcome"] for x in raws}) != 1: self._miss(kind, request_id, MISSING_COMMIT + ":MULTIPLE_OUTCOMES"); return ()      # R125: the first raw observation is never silently selected
+        if len({x["outcome"] for x in raws}) != 1 or self.raw_coherent(request_id) is None: self._miss(kind, request_id, MISSING_COMMIT + ":MULTIPLE_OUTCOMES"); return ()      # R125: the first raw observation is never silently selected
         if _h(DF.encode(stored)) != raws[0]["outcome"]: self._miss(kind, request_id, MISSING_COMMIT + ":OUTCOME_DIFFERS"); return ()
         use = raws[0]["use"] and not (kind == "ML" and self.standalone_must_prove_use)      # R125: the Gateway leg alone never proves `used` in the solo ML feed
         if not use and kind == "ML" and raws[0]["use"]: self._miss(kind, request_id, MISSING_STANDALONE + ":USE_NEEDS_THE_STANDALONE_RECORD")
@@ -152,9 +172,11 @@ class RecipientEvidence(RecipientReader):
         pr = self._proven(req, standalone.entry)      # the value the standalone consumer's OWN entry carries
         if pr: self._miss("ML", request_id, pr[0]); return ()
         if type(rd.get("request_sha")) is not str or not rd["request_sha"]: self._miss("ML", request_id, MISSING_STANDALONE + ":REQUEST_DIGEST_MISSING"); return ()
-        dig = _h(standalone._row_digest(), rd["request_sha"], rd.get("key"), rd.get("authority")); self._put("solo/" + request_id, {"request_id": request_id, "kind": "ML", "basis": "STANDALONE_CONSUMER_RECORD", "outcome": dig, "values": req["values"], "package_digest": req["package_digest"]})
+        dig = _h(standalone._row_digest(), rd["request_sha"], rd.get("key"), rd.get("authority")); prev = [v for k, v in self._all("solo/" + request_id) if k == self.rid + "/solo/" + request_id]
+        if prev and prev[0].get("outcome") != dig: self._miss("ML", request_id, "CONFLICTING_SOLO_RECORD"); return ()      # R126: the owner's claim for this request is write-once; a different one is a conflict
+        self._put("solo/" + request_id, {"request_id": request_id, "kind": "ML", "basis": "STANDALONE_CONSUMER_RECORD", "outcome": dig, "values": req["values"], "package_digest": req["package_digest"]})
         if self.issued(request_id) is None: self._miss("ML", request_id, MISSING_ISSUED); return ()
-        self._put("raw/%s/%06d" % (request_id, self._seq()), {"request_id": request_id, "kind": "ML", "outcome": dig, "basis": "STANDALONE_CONSUMER_RECORD", "use": True})      # the standalone consumer's own durable VERIFIED record is itself its commit
+        if not self._raw_put(request_id, {"request_id": request_id, "kind": "ML", "outcome": dig, "basis": "STANDALONE_CONSUMER_RECORD", "use": True}): return ()      # the standalone consumer's own durable VERIFIED record is itself its commit
         rcv = self._stored(request_id, "received")
         if rcv is not None and self._stored(request_id, "used") is None:      # the Gateway leg already committed dispatched / acknowledged / received: the standalone record ADDS `used` to that chain
             if not self.chain_ok(request_id, "received"): self._miss("ML", request_id, MISSING_COMMIT + ":CHAIN_BROKEN"); return ()
