@@ -401,9 +401,14 @@ class Feed:
     def _receipt_match(self, bar, raw, av):
         """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
         rc = self._receipts; ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
-        if rr is None: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_MISSING_HELD")
+        if rr is None: self._quarantine_bar(bar, ft, "SOURCE_RECEIPT_MISSING"); raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_MISSING_HELD")
         res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, int(av))
-        if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]: raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % (res[1] if res[0] != "RESOLVED" else "DIFFERS"))
+        if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]:
+            why = res[1] if res[0] != "RESOLVED" else "DIFFERS"; self._quarantine_bar(bar, ft, "SOURCE_RECEIPT_NOT_MATCHED:" + why); raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % why)
+    def _quarantine_bar(self, bar, ft, reason):
+        """R125: the hold is not only the feed's. The admitted observation is quarantined IN THE CORE (its own `Q_REASON` record, raw preserved, reason recorded) so the same Core can never seal, derive or evaluate it through another path; clearing needs the Core's own reactivation with lineage."""
+        key = self.w.obs.obs_key(A.facts(timeframe=ft["timeframe"], bar_identity=bar, instrument=ft["instrument"]))
+        if key in self.w.obs._replay()["obs"]: self.w.obs.quarantine(key, reason)
     def _recheck_receipts(self, upto, where):
         """R109 (13): every bar already admitted is re-resolved NOW, before the next dependent effect `where`; a later ambiguity or a lost match is a typed hold with no further effect (prior immutable reads stand)"""
         if getattr(self, "_receipts", None) is None: return
