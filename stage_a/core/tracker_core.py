@@ -425,11 +425,15 @@ class TrackerCore:
             if q is None or q["reasons"]: raise Refusal(subject, code="REASONS_STILL_OPEN")
             bad = [u for u in self._closure(st, subject) if not self._reconstructable(st, u)]
             if bad: raise Refusal(",".join(bad), code="NOT_RECONSTRUCTABLE")
-            self._receipt_reproof(st, subject, reproof)
+            self._receipt_reproof(st, subject, reproof, lineage)
             return None, ("Q_REACTIVATE", {"subject": subject, **self._lineage_check(st, subject, lineage)})
         self._commit(decide)
 
-    def _receipt_reproof(self, st, subject, reproof):
+    def bind_reproof_clock(self, clock):
+        """R128 (SIM): an independent `subject -> int` clock the re-proof time must equal."""
+        if not callable(clock): raise Refusal("clock", code="REACTIVATION_PROOF_CLOCK_PORT_INVALID")
+        self._reproof_clock = clock
+    def _receipt_reproof(self, st, subject, reproof, lineage=None):
         """R127: a subject that was EVER quarantined for a source-receipt or decision-clock reason is reactivated only on an INDEPENDENT re-proof: a supplied {envelope, receipt=(contract_ref, raw_digest), now}, checked HERE against the Core's CURRENT selected payload for the subject (exactly one registered contract, battery passed, watermark not future, not stale, receipt digest equal to the current raw digest). Clearing the reason, arbitrary lineage refs or a lineage of None never stand in for it. Without it: typed hold, nothing recorded."""
         hist = st.get("qh", {}).get(subject, set())
         if not any(r.startswith(self.REPROOF_PREFIXES) for r in hist): return
@@ -437,11 +441,19 @@ class TrackerCore:
         if type(reproof) is not dict or set(reproof) != {"envelope", "receipt", "now"}: raise Refusal(subject, code=code)
         env, rc, now = reproof["envelope"], reproof["receipt"], reproof["now"]; cur = st["obs"].get(subject)
         if cur is None or type(env) is not dict or type(rc) not in (tuple, list) or len(rc) != 2 or not _int(now) or now < 0: raise Refusal(subject, code=code)
-        try: raw = bytes.fromhex(cur["payload_hex"])
+        ref = rc[0]      # R128: a malformed contract key (an integer, a short or non-string tuple) is a typed hold, never a TypeError
+        if type(ref) not in (tuple, list) or len(ref) != 2 or not all(type(x) is str and x for x in ref) or type(rc[1]) is not str: raise Refusal(subject, code="REACTIVATION_RECEIPT_MALFORMED")
+        try: raw = bytes.fromhex(cur["payload_hex"]); facts, av = cur["facts"], cur["available_asof"]
         except (KeyError, ValueError, TypeError): raise Refusal(subject, code=code)
-        fp = self.derive_fingerprint(env); hits = [c for c in st["contracts"].values() if c["fingerprint"] == fp]; wm = env.get("watermark")
-        ok = len(hits) == 1 and hits[0]["battery_passed"] and _int(wm) and 0 <= wm <= now and now - wm <= hits[0]["max_staleness"] and (hits[0]["id"], hits[0]["version"]) == tuple(rc[0]) and domain_hash("TRK/RAW", raw) == rc[1] and env.get("payload") == raw.hex()
+        wm = env.get("watermark")
+        if env.get("symbol") != facts.get("instrument") or env.get("timeframe") != facts.get("timeframe"): raise Refusal(subject, code="REACTIVATION_PROOF_SUBJECT_DIFFERS")      # R128: the envelope names the EXACT symbol and timeframe of the subject
+        if not _int(av) or not _int(wm) or wm != av or now < av: raise Refusal(subject, code="REACTIVATION_PROOF_AVAILABILITY_DIFFERS")      # R128: the watermark is the authoritative availability and the clock is not before it (a watermark = now = 0 or 100000 against availability 8 is refused)
+        clk = getattr(self, "_reproof_clock", None)
+        if clk is not None and clk(subject) != now: raise Refusal(subject, code="REACTIVATION_PROOF_CLOCK_NOT_INDEPENDENT")      # R128: when an independent clock port is bound, the supplied time must be ITS time
+        fp = self.derive_fingerprint(env); hits = [c for c in st["contracts"].values() if c["fingerprint"] == fp]
+        ok = len(hits) == 1 and hits[0]["battery_passed"] and 0 <= wm <= now and now - wm <= hits[0]["max_staleness"] and (hits[0]["id"], hits[0]["version"]) == tuple(ref) and domain_hash("TRK/RAW", raw) == rc[1] and env.get("payload") == raw.hex()
         if not ok: raise Refusal(subject, code=code)
+        if getattr(self, "_reproof_needs_lineage", True) and lineage is None: raise Refusal(subject, code="REACTIVATION_LINEAGE_REQUIRED_FOR_REPROOF")      # R128: closure lineage accompanies the proof
     def _lineage_check(self, st, subject, lineage):
         """R56 (Registry p283): reactivation needs complete dependency/source/code/environment/contract lineage for the subject and EVERY recorded closure node. `lineage` is a SUPPLIED callable node -> {dim: non-empty ref}; it is read twice (readback
         agreement) and every node x dimension must be present, else REACTIVATION_LINEAGE_INCOMPLETE (nothing recorded). None => the legacy SIM path is kept and the record says NOT_SUPPLIED_HELD (never a lineage pass). Real build/deploy provenance instances stay held; a supplied ref is never admitted here."""

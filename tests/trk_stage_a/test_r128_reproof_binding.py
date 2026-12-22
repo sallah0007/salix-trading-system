@@ -1,0 +1,33 @@
+"""R128 item 3 (SIM; CODER_AUTHORED_EXECUTION; `qualified` False). Reproduced on 1adc85a9 (TB74 repros re-run): after missing P1 + clear_all + FIVE lineage, a reproof whose envelope names EURUSD/MN1 for a Gold H1 subject, or whose watermark = now = 0 or 100000 against availability 8, was ACCEPTED (reactivate returned OK and the Core derived 113); an integer contract key raised TypeError. Why R127 missed it: its refused control changed only the digest and its accepted control used watermark = availability = now, so symbol, timeframe, availability and key shape were never varied one at a time. Repair: `_receipt_reproof` binds symbol, timeframe, the authoritative availability (watermark must equal it and the clock may not precede it), contract key shape, an optional independent clock port, and requires closure lineage; each is a typed hold BEFORE any write."""
+import unittest
+from .test_r127_reactivation import held, clear_all, reactivate_all, direct, FIVE
+from stage_a.storage.byte_primitives import domain_hash
+NEED = "REACTIVATION_NEEDS_INDEPENDENT_RECEIPT_REPROOF"
+def mk(f, **chg):
+    def rp(subj):
+        o = f.w.obs._replay()["obs"][subj]; cur = bytes.fromhex(o["payload_hex"]); av = o["available_asof"]
+        d = dict(envelope={"symbol": o["facts"]["instrument"], "timeframe": o["facts"]["timeframe"], "payload": cur.hex(), "watermark": av}, receipt=(("SRC-C1", "v1"), domain_hash("TRK/RAW", cur)), now=av)
+        for k, v in chg.items():
+            if k in ("symbol", "timeframe", "watermark"): d["envelope"][k] = v
+            else: d[k] = v
+        return d
+    return rp
+def quiet(kind="fw"):
+    f, c = held(kind); clear_all(f); return f
+class Binding(unittest.TestCase):
+    def test_1_the_exact_subject_availability_and_clock_reactivate_and_the_wrong_one_does_not(self):
+        f = quiet(); self.assertEqual(set(reactivate_all(f, FIVE, mk(f))), {"OK"})
+    def test_2_another_symbol_or_timeframe_is_refused_before_any_write(self):
+        for chg, want in ((dict(symbol="EURUSD"), "REACTIVATION_PROOF_SUBJECT_DIFFERS"), (dict(timeframe="MN1"), "REACTIVATION_PROOF_SUBJECT_DIFFERS"), (dict(symbol="EURUSD", timeframe="MN1"), "REACTIVATION_PROOF_SUBJECT_DIFFERS")):
+            f = quiet(); n = len(f.w.obs._replay()["q"]); got = reactivate_all(f, FIVE, mk(f, **chg)); self.assertEqual(set(got), {want}, (chg, got)); self.assertEqual(direct(f), ("REFUSED", "MEMBER_BLOCKED"), chg)
+    def test_3_a_watermark_and_clock_that_disagree_with_the_authoritative_availability_are_refused(self):
+        for chg in (dict(watermark=0, now=0), dict(watermark=100000, now=100000), dict(watermark=8, now=7), dict(watermark=9, now=9)):
+            f = quiet(); got = reactivate_all(f, FIVE, mk(f, **chg)); self.assertTrue(set(got) <= {"REACTIVATION_PROOF_AVAILABILITY_DIFFERS", NEED}, (chg, got)); self.assertNotIn("OK", got, chg); self.assertEqual(direct(f), ("REFUSED", "MEMBER_BLOCKED"), chg)
+    def test_4_a_malformed_contract_key_is_a_typed_hold_not_a_type_error(self):
+        for bad in (1, (1, 2), ("SRC-C1",), ("SRC-C1", "v1", "x"), (None, "v1"), "SRC-C1"):
+            f = quiet(); got = reactivate_all(f, FIVE, mk(f, receipt=(bad, "0" * 64))); self.assertTrue(set(got) <= {"REACTIVATION_RECEIPT_MALFORMED", NEED}, (bad, got)); self.assertNotIn("OK", got)
+    def test_5_the_proof_without_closure_lineage_is_refused_and_a_bound_independent_clock_must_agree(self):
+        f = quiet(); self.assertEqual(set(reactivate_all(f, None, mk(f))), {"REACTIVATION_LINEAGE_REQUIRED_FOR_REPROOF"})
+        f = quiet(); f.w.obs.bind_reproof_clock(lambda subj: 99); self.assertEqual(set(reactivate_all(f, FIVE, mk(f))), {"REACTIVATION_PROOF_CLOCK_NOT_INDEPENDENT"})
+        f = quiet(); f.w.obs.bind_reproof_clock(lambda subj: f.w.obs._replay()["obs"][subj]["available_asof"]); self.assertEqual(set(reactivate_all(f, FIVE, mk(f))), {"OK"})
+if __name__ == "__main__": unittest.main()
