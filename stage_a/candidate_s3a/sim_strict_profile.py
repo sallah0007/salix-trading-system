@@ -6,7 +6,7 @@ PROFILE_V5 = "SIM_STRICT_CONNECTED_V5"      # R111: V4 + ONE SUPPLIED response g
 PROFILE_V4 = "SIM_STRICT_CONNECTED_V4"      # R110: V3 + the SUPPLIED dependency closure for the failed-subject check (replaces the fixture-only closure; V3 stays valid and isolated)
 PROFILE_V3 = "SIM_STRICT_CONNECTED_V3"      # R109: V2 + ONE shared failed-subject source bound to the feed and to every consumer of its world (V1/V2 stay valid and isolated)
 PROFILE_V2 = "SIM_STRICT_CONNECTED_V2"      # R108: V1 + the independent scoped source receipts (V1 plans stay valid and isolated; V2 is a different durable identity)
-def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, failed_closure=None, response_gate=None, principals=None, settled_parent=None):
+def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, failed_closure=None, response_gate=None, principals=None, settled_parent=None, decision_clock=None):
     if settled_parent is not None:      # R112: the parent-settlement port supplies the gate AND the declared principals; nothing else may also supply them
         if response_gate is not None or principals is not None: raise Refusal("settled_parent", code="SIM_STRICT_PROFILE_V6_SETTLEMENT_PORT_IS_THE_ONLY_SOURCE_HELD")
         response_gate, principals = settled_parent.gate, settled_parent.principals()
@@ -26,11 +26,11 @@ def enter(feed, *, steps, facts, expected_delivery, receipts=None, contracts=Non
         import types; feed.cfg = types.MappingProxyType(dict(feed.cfg, profile=pid, **({"closure_digest": feed.closure_digest(failed_closure)} if failed_closure is not None else {}), **({"principals_digest": feed.principals_digest({k: (v["principal"], tuple(sorted(v["children"]))) for k, v in principals.items()})} if principals is not None else {})))      # R108: a fresh strict feed records the profile in its plan at the first write
     if not callable(expected_delivery): raise Refusal("expected_delivery", code="SIM_STRICT_PROFILE_NEEDS_THE_FULL_EXPECTED_DELIVERY_HELD")
     feed.bind_source_contract(steps); feed.bind_source_facts(facts); feed.r.ports["expected_delivery"] = expected_delivery; feed.r.ports["require_expected_delivery"] = True; feed._profile = pid
-    if receipts is not None: feed.bind_source_receipts(receipts, contracts)
+    if receipts is not None: feed.bind_source_receipts(receipts, contracts, decision_clock)
     if failed_subjects is not None: feed.bind_failed_subjects(failed_subjects, failed_closure)
     if response_gate is not None: feed.bind_response_gate(response_gate)
     if principals is not None: feed.bind_operation_principals(principals)
     if settled_parent is not None: feed.w.settlement = settled_parent
     return feed
-def reopen(cls, images, *, historical, witness_source, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, failed_closure=None, response_gate=None, principals=None, settled_parent=None, **kw):
-    return enter(cls.compose_connected(images, historical=historical, witness_source=witness_source, expect_strict_loss=True, **kw), steps=steps, facts=facts, expected_delivery=expected_delivery, receipts=receipts, contracts=contracts, failed_subjects=failed_subjects, failed_closure=failed_closure, response_gate=response_gate, principals=principals, settled_parent=settled_parent)
+def reopen(cls, images, *, historical, witness_source, steps, facts, expected_delivery, receipts=None, contracts=None, failed_subjects=None, failed_closure=None, response_gate=None, principals=None, settled_parent=None, decision_clock=None, **kw):
+    return enter(cls.compose_connected(images, historical=historical, witness_source=witness_source, expect_strict_loss=True, **kw), steps=steps, facts=facts, expected_delivery=expected_delivery, receipts=receipts, contracts=contracts, failed_subjects=failed_subjects, failed_closure=failed_closure, response_gate=response_gate, principals=principals, settled_parent=settled_parent, decision_clock=decision_clock)

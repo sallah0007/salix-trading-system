@@ -10,6 +10,7 @@ from stage_a.gateway.consumer_request import ManifestRegistry, ConsumerRequestMa
 from stage_a.gateway.response_issue import ResponseIssuer, GOVERNED_EXACT
 from stage_a.storage.object_store import InMemoryObjectStore
 from .test_r106_gateway import A
+from .r126_clock import AV_CLOCK
 from .test_r107_profile import DF, EXPS
 from .test_r109_failed import run
 from . import test_r111_gate as _G111      # module import: a bare `Gate` name here would make this fixture collect the R111 test class
@@ -47,7 +48,7 @@ def sides_for(k, g_of, a):
 def v6(k, sp):
     from .test_r107_source import make
     from .test_r107_facts import table; from .test_r107_profile import ed; from .test_r108_receipts import receipts, CONTRACTS; from .test_r109_failed import FID
-    return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp)
+    return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp)
 from stage_a.coordination import attempt_time as AT
 from stage_a.candidate_s3a import sim_attempt_time as ATM
 from stage_a.schema import objects as O

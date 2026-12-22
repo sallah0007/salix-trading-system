@@ -306,7 +306,7 @@ class Feed:
             t[bar] = tuple(sorted(d.items()))
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
-    def bind_source_receipts(self, receipts, contracts):
+    def bind_source_receipts(self, receipts, contracts, decision_clock=None):
         self.r.ports["pre_effect"] = self._pre_effect      # R110
         """R108 item 12 OPT-IN (SIM; NOT an appointed source): the independent scoped receipt of every planned observation, {bar: {"contract": (id, version), "raw_digest": sha256 hex of TRK/RAW}}, and the contracts the Core must hold ((id, version, max_staleness), battery passed). At every admission (fresh, resumed, adopted) the Core's own `resolve_contract` over the ACTUAL stored raw and envelope must resolve EXACTLY ONE contract equal to the receipt and the raw digest must equal the receipt's: ZERO_MATCH, MULTI_MATCH, stale or future watermark and a different raw are typed holds before any dependent effect. Contracts are registered once (idempotent by id)."""
         if type(receipts) is not dict or not receipts or type(contracts) not in (list, tuple) or not contracts: raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_MALFORMED_HELD")
@@ -319,7 +319,7 @@ class Feed:
         for cid, ver, ms in contracts:
             if (cid, ver) not in reg: self.w.obs.register_contract(cid, ver, fp, ms, True)
         if getattr(self, "_receipts", None) not in (None, t): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
-        self._receipts = t
+        self._receipts = t; self._decision_clock = decision_clock      # R126: the INDEPENDENT governed decision clock (a callable (bar, where) -> int in the watermark's time domain; never the fence sequence and never the bar's own availability)
     def _check_source_contract(self):
         self._integrity()
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
@@ -398,11 +398,23 @@ class Feed:
         """R110 (13 timing): called by the route before EVERY fresh consumer leg and before its receipt: the scoped source receipts are re-resolved and the shared failed-subject source is asked for THIS leg NOW (a completed earlier leg is kept honestly; the next effect is held)"""
         self._integrity(); self._recheck_receipts(len(self.steps), where + "_" + kind); self._recheck_blocked(where + "_" + kind); self._response_check(kind, where)
         if self.failed_source is not None: self._failed_gate((kind,))
-    def _receipt_match(self, bar, raw, av):
+    def _decision_now(self, bar, av, where):
+        """R126: the time at which freshness is decided comes from the independent clock port. Missing, malformed or earlier-than-availability readings are typed holds (a clock before the watermark is a future watermark, never fresh)."""
+        ck = getattr(self, "_decision_clock", None)
+        if not callable(ck): self._quarantine_clock(bar, "DECISION_CLOCK_MISSING"); raise Refusal(bar, code="SIM_FEED_DECISION_CLOCK_MISSING_HELD")
+        try: now = ck(bar, where)
+        except Exception: self._quarantine_clock(bar, "DECISION_CLOCK_UNREADABLE"); raise Refusal(bar, code="SIM_FEED_DECISION_CLOCK_UNREADABLE_HELD")
+        if type(now) is not int or now < 0: self._quarantine_clock(bar, "DECISION_CLOCK_MALFORMED"); raise Refusal(bar, code="SIM_FEED_DECISION_CLOCK_MALFORMED_HELD")
+        if now < int(av): self._quarantine_clock(bar, "DECISION_CLOCK_BEFORE_AVAILABILITY"); raise Refusal(bar, code="SIM_FEED_DECISION_CLOCK_BEFORE_AVAILABILITY_HELD")
+        return now
+    def _quarantine_clock(self, bar, reason):
+        ft = (getattr(self, "_facts_contract", None) or {}).get(bar)
+        if ft is not None: self._quarantine_bar(bar, dict(ft), reason)
+    def _receipt_match(self, bar, raw, av, where="admission"):
         """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
         rc = self._receipts; ft = dict(self._facts_contract[bar]); rr = rc.get(bar)
         if rr is None: self._quarantine_bar(bar, ft, "SOURCE_RECEIPT_MISSING"); raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_MISSING_HELD")
-        res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, int(av))
+        res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, self._decision_now(bar, av, where))
         if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]:
             why = res[1] if res[0] != "RESOLVED" else "DIFFERS"; self._quarantine_bar(bar, ft, "SOURCE_RECEIPT_NOT_MATCHED:" + why); raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % why)
     def _recheck_blocked(self, where):
@@ -423,7 +435,7 @@ class Feed:
         for bar, x, y, av, _f in self.steps[:upto]:
             m = self._obs_extra.get(bar, [])
             if len(m) != 1 or not m[0][2]: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD")
-            try: self._receipt_match(bar, m[0][0], av)
+            try: self._receipt_match(bar, m[0][0], av, where)
             except Refusal as e: raise Refusal(bar, code=e.code + "_BEFORE_" + where) from e
         p4 = self.cfg.get("p4")
         if p4 is not None and "P4" not in self._receipts: raise Refusal("P4", code="SIM_FEED_P4_DECLARED_WITHOUT_AN_INDEPENDENT_RECEIPT_HELD_BEFORE_" + where)      # R120 (item 5, Manager SIM decision; rule version P4_RECEIPT_RULE): a declared / admitted / used optional H4 observation REQUIRES its receipt, including on recovery; no fabricated P4, held before any dependency write
@@ -436,7 +448,7 @@ class Feed:
             if "P4" not in (getattr(self, "_facts_contract", None) or {}): raise Refusal("P4", code="SIM_FEED_SOURCE_RECEIPT_WITHOUT_FACTS_HELD_BEFORE_" + where)
             if len(m) != 1 or not m[0][2]: raise Refusal("P4", code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD_BEFORE_" + where)
             self._p4_declaration(p4, m[0], where)      # R122 (item 6): the FULL typed declaration is compared with the independent stored observation and its stored availability BEFORE the receipt and before any derivation or write; the receipt below then binds the SAME stored bytes
-            try: self._receipt_match("P4", m[0][0], int(p4[2]))
+            try: self._receipt_match("P4", m[0][0], int(p4[2]), where)
             except Refusal as e: raise Refusal("P4", code=e.code + "_BEFORE_" + where) from e
     def _p4_declaration(self, p4, stored, where):
         """R122 (item 6): the declared optional H4 observation (x, y, availability, timeframe label) must EQUAL what the Core role actually stored for P4: the decoded x and y (exact floats, bytes `x=..;y=..;tag`), the stored availability (a stored time altered either way is held, not only a declaration changed) and the stored timeframe fact. A receipt over the stored bytes cannot stand in for the declaration."""

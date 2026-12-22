@@ -3,6 +3,7 @@ import copy, unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_ml_feed as MF, sim_strict_profile as SP, sim_recording as REC
 from .r112_settlement_fixture import Env, legacy_off
+from .r126_clock import AV_CLOCK
 from .test_r107_source import run, code, Stop, anc
 from .test_r107_facts import table
 from .test_r107_profile import ed
@@ -19,7 +20,7 @@ def cut(k, env, label=None):
     return f, sp, box
 def reopen(k, env, box, sp2, **kw):
     cls = F.Feed if k == 'fw' else MF.MlFeed; src = REC.WitnessSource().pin(box['w'])
-    g = SP.reopen(cls, copy.deepcopy(box['img']), historical=box['w'], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp2, **kw)
+    g = SP.reopen(cls, copy.deepcopy(box['img']), historical=box['w'], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure={FID: ()}, settled_parent=sp2, **kw)
     return env.adopt(g)
 def resume(g, k): return g.resume(g.w.auth.evidence()) if k == 'fw' else g.resume(g.w.auth.evidence(), ancestry=anc())
 class Recovery(unittest.TestCase):
@@ -45,7 +46,7 @@ class Recovery(unittest.TestCase):
                 with env.active():
                     f, sp, box = cut(k, env); cls = F.Feed if k == 'fw' else MF.MlFeed
                     src = REC.WitnessSource().pin(box['w'])
-                    with self.assertRaises(Refusal) as cm: SP.reopen(cls, copy.deepcopy(box['img']), historical=box['w'], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, response_gate=lambda *a: True)
+                    with self.assertRaises(Refusal) as cm: SP.reopen(cls, copy.deepcopy(box['img']), historical=box['w'], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure={FID: ()}, response_gate=lambda *a: True)
                     self.assertEqual(cm.exception.code, 'SIM_STRICT_PROFILE_NOT_IN_THE_DURABLE_PLAN_HELD', k)      # a V5 reopen of a V6 plan is a downgrade
                     sp2 = env.sp(); real = sp2.principals
                     def other(real=real):

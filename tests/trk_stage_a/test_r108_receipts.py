@@ -7,6 +7,7 @@ from stage_a.core.tracker_core import TrackerCore
 from stage_a.storage.byte_primitives import domain_hash
 from stage_a.candidate_s3a import sim_feed as F, sim_ml_feed as MF, sim_strict_profile as SP, sim_recording as REC, sim_assembly as A
 from .test_r107_source import make, run, resume, code, Stop
+from .r126_clock import AV_CLOCK
 from .test_r107_facts import table
 from .test_r107_profile import ed
 CONTRACTS = [("SRC-C1", "v1", 10)]
@@ -14,7 +15,7 @@ def receipts(cid=("SRC-C1", "v1"), p4=True):      # R120 (item 5): the optional 
     r = {bar: {"contract": cid, "raw_digest": domain_hash("TRK/RAW", A.payload(x, y, ""))} for bar, x, y, av, _f in F.STEPS}
     if p4: r["P4"] = {"contract": cid, "raw_digest": domain_hash("TRK/RAW", A.payload(1.0, 1.0, ""))}
     return r
-def strict2(kind, rc=None, ct=None): return SP.enter(make(kind), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc or receipts(), contracts=ct or CONTRACTS)
+def strict2(kind, rc=None, ct=None): return SP.enter(make(kind), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc or receipts(), contracts=ct or CONTRACTS, decision_clock=AV_CLOCK)
 def cut2(kind, label):
     f = strict2(kind); box = {}
     def st(l):
@@ -24,7 +25,7 @@ def cut2(kind, label):
     return f, box
 def reopen2(kind, box, rc=None):
     cls = F.Feed if kind == "fw" else MF.MlFeed; src = REC.WitnessSource().pin(box["w"])
-    return SP.reopen(cls, copy.deepcopy(box["img"]), historical=box["w"], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc or receipts(), contracts=CONTRACTS)
+    return SP.reopen(cls, copy.deepcopy(box["img"]), historical=box["w"], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc or receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK)
 def stores(g): return copy.deepcopy({k: dict(v._d) for k, v in g.stores().items()})
 FP = TrackerCore.derive_fingerprint({"symbol": "x", "timeframe": "x", "payload": "x", "watermark": 0})
 class Receipts(unittest.TestCase):
@@ -34,7 +35,7 @@ class Receipts(unittest.TestCase):
     def test_2_zero_match_is_held_before_any_dependent_effect_on_both_feeds(self):
         for kind in ("fw", "ml"):
             f = make(kind); f.w.obs.register_contract("SRC-C1", "v1", "NOT-THE-SHAPE-FINGERPRINT", 10, True)      # a registered contract that does NOT match the envelope shape
-            SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=receipts(), contracts=CONTRACTS)
+            SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK)
             c = code(run, f, kind); self.assertEqual(c, "SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:ZERO_MATCH", kind); self.assertEqual(f.values, [], "no derived value, row, final or receipt")
     def test_3_a_wrong_receipt_digest_or_contract_or_a_missing_receipt_is_held(self):
         for kind in ("fw", "ml"):

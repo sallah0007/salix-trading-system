@@ -3,6 +3,7 @@ import copy, unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_ml_feed as MF, sim_strict_profile as SP, sim_recording as REC
 from . import test_r112_recovery as R
+from .r126_clock import AV_CLOCK
 from .test_r107_source import code as _code
 from .test_r107_facts import table
 from .test_r107_profile import ed, make
@@ -14,7 +15,7 @@ def code(fn, *a, **k):
     except Exception as e: return 'CRASH:' + type(e).__name__      # a non-typed crash is an ASSERTION failure here, never a pass
 HOLD = "SIM_FEED_FAILED_CLOSURE_MALFORMED_HELD"
 BAD = ({FID: ("other",)}, {FID: "x"}, {"k": (b"x",)}, {FID: (1,)}, {}, [FID], "closure", 5)
-def enter(f, closure, **kw): return SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed("fw"), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure=closure, **kw)
+def enter(f, closure, **kw): return SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed("fw"), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure=closure, **kw)
 class Entries(unittest.TestCase):
     def test_1_enter_holds_a_malformed_closure_typed_with_nothing_bound_or_written(self):
         for bad in BAD:
@@ -29,7 +30,7 @@ class Entries(unittest.TestCase):
 class Reopen(unittest.TestCase):
     def reopen(self, k, env, box, closure):
         cls = F.Feed if k == "fw" else MF.MlFeed; src = REC.WitnessSource().pin(box["w"])
-        return SP.reopen(cls, copy.deepcopy(box["img"]), historical=box["w"], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure=closure, settled_parent=env.sp())
+        return SP.reopen(cls, copy.deepcopy(box["img"]), historical=box["w"], witness_source=src, steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure=closure, settled_parent=env.sp())
     def test_4_a_malformed_closure_on_a_v6_reopen_is_typed_and_a_changed_valid_one_keeps_the_plan_mismatch(self):
         for k in ("fw", "ml"):
             with R.legacy_off():

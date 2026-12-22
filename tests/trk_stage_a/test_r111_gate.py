@@ -4,6 +4,7 @@ from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_strict_profile as SP
 from stage_a.storage.object_store import InMemoryObjectStore
 from .test_r107_source import run, code
+from .r126_clock import AV_CLOCK
 from .test_r110_connected import Closure
 from .test_r109_failed import FID
 from .test_r56_step1_batch106_g4_aggregate_issue import Agg, KINDS
@@ -19,7 +20,7 @@ class Gate(unittest.TestCase):
     def v5(self, k, gate):
         c = Closure(); from .test_r107_source import make
         from .test_r107_facts import table; from .test_r107_profile import ed; from .test_r108_receipts import receipts, CONTRACTS
-        return SP.enter(make(k), steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, response_gate=gate)
+        return SP.enter(make(k), steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure={FID: ()}, response_gate=gate)
     def counted(self, f):
         n = {"deliver": 0}; real = f.r.ports["deliver"]
         def dl(*a, **kw): n["deliver"] += 1; return real(*a, **kw)

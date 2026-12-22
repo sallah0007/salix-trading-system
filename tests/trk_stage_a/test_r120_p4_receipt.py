@@ -2,11 +2,12 @@
 import unittest
 from stage_a.candidate_s3a import sim_feed as F
 from .test_r108_receipts import receipts, strict2, code, run
+from .r126_clock import AV_CLOCK
 from .test_r119_p4_receipt import with_p4
 from .test_r108_receipts import SP, MF, table, ed, CONTRACTS
 def undeclared(kind, rc):
     f = F.Feed.new_connected(F.STEPS, config={"p4": None}) if kind == "fw" else MF.MlFeed.new_connected(F.STEPS, config={"p4": None})
-    return SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc, contracts=CONTRACTS)
+    return SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc, contracts=CONTRACTS, decision_clock=AV_CLOCK)
 PREFIX = "SIM_FEED_P4_"
 class P4Required(unittest.TestCase):
     def test_1_a_declared_p4_without_its_receipt_is_held_before_any_effect_on_both_routes_and_the_rule_is_versioned(self):

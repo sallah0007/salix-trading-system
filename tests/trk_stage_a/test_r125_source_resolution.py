@@ -1,6 +1,7 @@
 """R125 S1 (1) (SIM; CODER_AUTHORED_EXECUTION; `qualified` False). TB74 reproduction on ae8b4b5f: with a wrong P2 digest, a missing P2 receipt, zero or multiple matching contracts the feed held immediately (paired and solo), but the SAME Core could then seal at query/fence 20, `derive(20)` and `evaluate` (113 / 993) in all eight cases. Now the held observation is quarantined IN the Core (its own record, raw preserved, reason kept) so seal, derive and evaluate refuse on every path; the clean control still derives."""
 import unittest
 from .test_r107_source import make, run, code
+from .r126_clock import AV_CLOCK
 from .test_r107_facts import table
 from .test_r107_profile import ed
 from .test_r108_receipts import receipts, CONTRACTS, FP
@@ -11,7 +12,7 @@ def build(kind, case):
     if case == "missing": del rc["P2"]
     if case == "zero": f.w.obs.register_contract("SRC-C1", "v1", "NOT-THE-SHAPE", 10, True)
     if case == "multi": f.w.obs.register_contract("SRC-C1", "v1", FP, 10, True); f.w.obs.register_contract("SRC-C2", "v1", FP, 10, True)
-    SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc, contracts=CONTRACTS); return f
+    SP.enter(f, steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=rc, contracts=CONTRACTS, decision_clock=AV_CLOCK); return f
 def direct(f):
     try: d = f.w.derive(20); v, _ = f.w.evaluate(d); return ("DERIVED", v)
     except Exception as e: return ("REFUSED", getattr(e, "code", type(e).__name__))

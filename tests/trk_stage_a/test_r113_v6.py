@@ -3,13 +3,14 @@ import unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_strict_profile as SP, sim_feed as SF
 from .r112_settlement_fixture import trial, legacy_off, Env, v6
+from .r126_clock import AV_CLOCK
 from .test_r109_failed import run, FID
 from .test_r107_source import make, code
 from .test_r107_facts import table
 from .test_r107_profile import ed
 from .test_r108_receipts import receipts, CONTRACTS
 def raw(k, pr, gate=lambda *a: True, **kw):
-    return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=lambda: (), failed_closure={FID: ()}, response_gate=gate, principals=pr, **kw)
+    return SP.enter(make(k), steps=SF.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=lambda: (), failed_closure={FID: ()}, response_gate=gate, principals=pr, **kw)
 class RawGate(unittest.TestCase):
     def test_1_principals_with_empty_children_and_a_raw_true_gate_are_refused_on_both_paths(self):
         for k in ('fw', 'ml'):

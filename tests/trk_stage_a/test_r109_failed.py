@@ -2,12 +2,13 @@
 import unittest
 from stage_a.candidate_s3a import sim_feed as F, sim_ml_feed as MF, sim_strict_profile as SP
 from .test_r107_source import make, run, code
+from .r126_clock import AV_CLOCK
 from .test_r107_facts import table
 from .test_r107_profile import ed
 from .test_r108_receipts import receipts, CONTRACTS
 FID = b"0123456789:;<=>?"
 def strict3(kind, failed):
-    return SP.enter(make(kind), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=receipts(), contracts=CONTRACTS, failed_subjects=failed)
+    return SP.enter(make(kind), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=failed)
 class Failed(unittest.TestCase):
     def test_1_a_failed_subject_in_the_shared_source_holds_both_feeds_before_publication_and_use(self):
         for k in ("fw", "ml"):

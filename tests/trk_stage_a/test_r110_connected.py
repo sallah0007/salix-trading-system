@@ -3,6 +3,7 @@ import unittest
 from stage_a.errors import Refusal
 from stage_a.candidate_s3a import sim_feed as F, sim_strict_profile as SP
 from .test_r107_source import make, run, code
+from .r126_clock import AV_CLOCK
 from .test_r107_facts import table
 from .test_r107_profile import ed
 from .test_r108_receipts import receipts, CONTRACTS, FP
@@ -61,7 +62,7 @@ class Timing(unittest.TestCase):
             f = strict3(k, lambda: (b"other-subject-xx",)); self.assertIsNone(code(run, f, k), k); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED", k)
 class Closure(unittest.TestCase):
     DEP = b"dependency-id-xx"
-    def v4(self, k, fn, closure): return SP.enter(make(k), steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, failed_subjects=fn, failed_closure=closure)
+    def v4(self, k, fn, closure): return SP.enter(make(k), steps=F.STEPS, facts=table(), expected_delivery=ed(k), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_subjects=fn, failed_closure=closure)
     def test_5_a_failed_dependency_in_the_supplied_closure_blocks_and_an_unrelated_one_passes(self):
         for k in ("fw", "ml"):
             c = code(run, self.v4(k, lambda: (self.DEP,), {FID: (self.DEP,), self.DEP: ()}), k); self.assertIsNotNone(c, k)
@@ -73,7 +74,7 @@ class Closure(unittest.TestCase):
         for bad in ({}, {b"x": ()}, {FID: ("str",)}, [FID], {FID: [1]}):
             with self.assertRaises(Refusal) as cm: f.bind_failed_subjects(lambda: (), bad)
             self.assertEqual(cm.exception.code, "SIM_FEED_FAILED_SUBJECT_CLOSURE_MALFORMED_HELD", repr(bad))
-        with self.assertRaises(Refusal) as cm: SP.enter(make("fw"), steps=F.STEPS, facts=table(), expected_delivery=ed("fw"), receipts=receipts(), contracts=CONTRACTS, failed_closure={FID: ()})
+        with self.assertRaises(Refusal) as cm: SP.enter(make("fw"), steps=F.STEPS, facts=table(), expected_delivery=ed("fw"), receipts=receipts(), contracts=CONTRACTS, decision_clock=AV_CLOCK, failed_closure={FID: ()})
         self.assertEqual(cm.exception.code, "SIM_STRICT_PROFILE_V4_NEEDS_THE_FAILED_SUBJECT_SOURCE_HELD")
         f3 = strict3("fw", lambda: ()); self.assertEqual(f3._profile, "SIM_STRICT_CONNECTED_V3")
 if __name__ == "__main__": unittest.main()

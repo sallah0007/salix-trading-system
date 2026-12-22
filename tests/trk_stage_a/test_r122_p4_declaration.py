@@ -1,13 +1,14 @@
 """R122 item 6 (P4; SIM; CODER_AUTHORED_EXECUTION; `qualified` False). FOUND by the Manager on 54afefaa and reproduced here on both routes: with the ACTUAL stored H4 = (1, 1, 5) and the receipt of `test_r119_p4_receipt.with_p4()` UNCHANGED, plans declaring (2, 0, 5), (1.25, 1, 5), (1, .75, 5), (1.25, .75, 5), (1, 1, 4) and (1, 1, 6) all COMPLETED: the receipt was compared with the stored bytes using the DECLARED availability and nothing compared the declaration itself with the stored observation. The full typed declaration (x, y, availability, timeframe) is now compared with the stored observation and its stored availability BEFORE the receipt, any derivation or any write; the reverse (declared (1,1,5), stored time or value altered) is held too."""
 import unittest
 from .test_r108_receipts import strict2, code, run, table, ed, CONTRACTS
+from .r126_clock import AV_CLOCK
 from .test_r119_p4_receipt import with_p4
 from stage_a.candidate_s3a import sim_feed as F, sim_ml_feed as MF, sim_strict_profile as SP
 PLANS = ((2, 0, 5), (1.25, 1, 5), (1, .75, 5), (1.25, .75, 5), (1, 1, 4), (1, 1, 6))
 HOLD = "SIM_FEED_P4_DECLARATION_DIFFERS_FROM_STORED_OBSERVATION_HELD_BEFORE_DERIVE"
 def feed(kind, declared, stored, tf="H4"):
     cls = F.Feed if kind == "fw" else MF.MlFeed
-    f = SP.enter(cls.new_connected(F.STEPS, {"p4": [float(declared[0]), float(declared[1]), declared[2], tf]}), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=with_p4(), contracts=CONTRACTS)
+    f = SP.enter(cls.new_connected(F.STEPS, {"p4": [float(declared[0]), float(declared[1]), declared[2], tf]}), steps=F.STEPS, facts=table(), expected_delivery=ed(kind), receipts=with_p4(), contracts=CONTRACTS, decision_clock=AV_CLOCK)
     f._admit_p4 = lambda: f.w.admit("P4", float(stored[0]), float(stored[1]), stored[2], "H4")      # what the Core role ACTUALLY stores, whatever the plan declares
     return f
 class Declaration(unittest.TestCase):
