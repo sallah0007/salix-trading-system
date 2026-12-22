@@ -1,0 +1,1 @@
+R126 S4: the delivered clock must be the proven clock	ASSERTION_BROKEN		restored=True
