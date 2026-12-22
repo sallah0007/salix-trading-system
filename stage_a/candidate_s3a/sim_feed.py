@@ -327,10 +327,18 @@ class Feed:
             c = d.get("contract") if type(d) is dict else None
             if type(bar) is not str or type(d) is not dict or set(d) != {"contract", "raw_digest"} or type(c) is not tuple or len(c) != 2 or any(type(x) is not str or not x for x in c) or type(d["raw_digest"]) is not str or len(d["raw_digest"]) != 64: raise Refusal(str(bar), code="SIM_FEED_SOURCE_RECEIPTS_MALFORMED_HELD")
             t[bar] = (c, d["raw_digest"])
+        canon = {}      # R128: the WHOLE contract set is validated and canonicalised BEFORE any write; identical repeats collapse, a repeat with another bound is a hold, and a rebound set is refused before it registers anything
+        for x in contracts:
+            if type(x) not in (tuple, list) or len(x) != 3 or type(x[0]) is not str or type(x[1]) is not str or not x[0] or not x[1] or type(x[2]) is not int or isinstance(x[2], bool) or x[2] < 0: raise Refusal(str(x), code="SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD")
+            if canon.setdefault((x[0], x[1]), x[2]) != x[2]: raise Refusal(str(x[:2]), code="SIM_FEED_SOURCE_CONTRACTS_CONTRADICT_HELD")
+        cset = tuple(sorted((k[0], k[1], v) for k, v in canon.items()))
+        if getattr(self, "_receipts", None) not in (None, t) or getattr(self, "_contract_set", None) not in (None, cset): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
+        missing = [c for c in t.values() if c[0] not in canon]
+        if missing: raise Refusal(str(missing[0][0]), code="SIM_FEED_SOURCE_RECEIPT_CONTRACT_NOT_IN_SET_HELD")
         reg = self.w.obs._replay()["contracts"]; fp = TrackerCore.derive_fingerprint({"symbol": "x", "timeframe": "x", "payload": "x", "watermark": 0})
-        for cid, ver, ms in contracts:
+        for (cid, ver), ms in canon.items():
             if (cid, ver) not in reg: self.w.obs.register_contract(cid, ver, fp, ms, True)
-        if getattr(self, "_receipts", None) not in (None, t): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
+        self._contract_set = cset
         self._receipts = t; self._decision_clock = decision_clock      # R126: the INDEPENDENT governed decision clock (a callable (bar, where) -> int in the watermark's time domain; never the fence sequence and never the bar's own availability)
     def _check_source_contract(self):
         self._integrity()

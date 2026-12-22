@@ -30,4 +30,19 @@ class Binding(unittest.TestCase):
         f = quiet(); self.assertEqual(set(reactivate_all(f, None, mk(f))), {"REACTIVATION_LINEAGE_REQUIRED_FOR_REPROOF"})
         f = quiet(); f.w.obs.bind_reproof_clock(lambda subj: 99); self.assertEqual(set(reactivate_all(f, FIVE, mk(f))), {"REACTIVATION_PROOF_CLOCK_NOT_INDEPENDENT"})
         f = quiet(); f.w.obs.bind_reproof_clock(lambda subj: f.w.obs._replay()["obs"][subj]["available_asof"]); self.assertEqual(set(reactivate_all(f, FIVE, mk(f))), {"OK"})
+class ContractSet(unittest.TestCase):
+    """the whole contract set is validated before any write; rebinding with an extra contract or other digests registers NOTHING; identical repeats canonicalise"""
+    def bind(self, f, rc, contracts, **k): return code(f.bind_source_receipts, rc, contracts, **k)
+    def test_6_a_rebound_with_an_added_contract_registers_nothing_and_a_restart_has_no_multi_match(self):
+        from .test_r108_receipts import receipts, CONTRACTS
+        from .test_r107_source import make, code as code_
+        f = make("fw"); rc = receipts(); self.assertIsNone(code_(f.bind_source_receipts, rc, CONTRACTS)); n0 = set(f.w.obs._replay()["contracts"])
+        bad = dict(rc); bad["P2"] = dict(rc["P2"], raw_digest="0" * 64)
+        self.assertEqual(code_(f.bind_source_receipts, bad, list(CONTRACTS) + [("SRC-C2", "v1", 10)]), "SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD"); self.assertEqual(set(f.w.obs._replay()["contracts"]), n0, "C2 was NOT registered")
+    def test_7_malformed_contradicting_or_missing_contracts_hold_before_a_write_and_identical_repeats_collapse(self):
+        from .test_r108_receipts import receipts, CONTRACTS
+        from .test_r107_source import make, code as code_
+        for cs, want in (([("SRC-C1", "v1", 10), ("SRC-C1", "v1", 100)], "SIM_FEED_SOURCE_CONTRACTS_CONTRADICT_HELD"), ([("SRC-C1", "v1", -1)], "SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD"), ([("SRC-C1", 1, 10)], "SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD"), ([("SRC-C9", "v1", 10)], "SIM_FEED_SOURCE_RECEIPT_CONTRACT_NOT_IN_SET_HELD")):
+            f = make("fw"); self.assertEqual(code_(f.bind_source_receipts, receipts(), cs), want, cs); self.assertEqual(set(f.w.obs._replay()["contracts"]), set(), cs)
+        f = make("fw"); self.assertIsNone(code_(f.bind_source_receipts, receipts(), [("SRC-C1", "v1", 10), ("SRC-C1", "v1", 10)])); self.assertEqual(len(f.w.obs._replay()["contracts"]), 1)
 if __name__ == "__main__": unittest.main()
