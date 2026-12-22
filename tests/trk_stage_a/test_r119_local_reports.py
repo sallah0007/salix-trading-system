@@ -2,6 +2,7 @@
 import copy, datetime, unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from stage_a.errors import Refusal
+from .r126_dest import complete
 
 def U(y, m, d, h=0, mi=0): return int(datetime.datetime(y, m, d, h, mi, tzinfo=datetime.timezone.utc).timestamp())
 def code(fn):
@@ -44,11 +45,11 @@ class Composer(unittest.TestCase):
             got = V(dict(GOOD), evidence=dict(EVID), destination=dict(dest, **{k: dest[k] + "x"})); self.assertIn("COMMON_FIELD_DIFFERS:" + k, got["problems"]); self.assertFalse(got["verified_use"], k)
     def test_5_missing_cadence_or_unknown_calendar_or_adapter_withholds_verified_use_and_swapped_unique_keys_are_found(self):
         base = V(dict(GOOD), evidence=dict(EVID))
-        DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+        DEST = complete({"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"})
         self.assertTrue(VU(DEST, expected=DEST, proof=PROOF, cadence_known=True, calendar_known=True, adapter_known=True, base=base)["verified_use"])
         for kw in (dict(cadence_known=False), dict(calendar_known=False), dict(adapter_known=False), dict(cadence_known=None)):
             got = VU(DEST, expected=DEST, proof=PROOF, base=base, **dict(dict(cadence_known=True, calendar_known=True, adapter_known=True), **kw)); self.assertFalse(got["verified_use"], kw); self.assertTrue(got["why"], kw)
-        fw = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}; ml = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v1", "Destination": "ML", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+        fw = complete({"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}); ml = complete({"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v1", "Destination": "ML", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"})
         self.assertEqual(R.swap_findings(fw, ml), [])
         for k in ("Receipt ID", "Package ID", "Use reference"): self.assertEqual(R.swap_findings(dict(fw, **{k: ml[k]}), ml), ["DUPLICATE_ACROSS_SIDES:" + k])
 class Enumeration(unittest.TestCase):

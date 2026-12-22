@@ -105,6 +105,9 @@ def _arith(inputs, sample):
 DEST_KEYS = ("Receipt ID", "Package ID", "Use reference", "Requested by", "Request version", "Destination")
 PLACEHOLDERS = {"n/a", "na", "not available", "missing", "none", "null", "tbd", "x", "-", "unknown", "held", "quarantined", "receipt only", "false", "0"}
 IDENTITY_COLUMNS = ("Instrument", "Exact broker symbol", "Timeframe", "Variable ID", "Check date UTC", "Decision cutoff UTC", "Units", "Value ID and revision", "Calculation run")
+CLOCK_COLUMNS = {"Check date UTC": "check", "Decision cutoff UTC": "cutoff"}      # identity["check"] / ["cutoff"] are epoch seconds UTC
+def _utc_text(n):
+    import datetime; return datetime.datetime.fromtimestamp(n, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 SERIES_COLUMNS = {"Exact broker symbol": 1, "Variable ID": 2, "Timeframe": 3}      # identity["series"] = (recipient, symbol, variable, interval)
 def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base, expected=None, proof=None, identity=None):
     """R121 (item 6): a destination use is VERIFIED only when (1) the row is the EXPECTED delivery and destination: every DEST_KEYS value equals the independent `expected` record for that side and none is a placeholder; (2) the Composer base row verified (typed True); (3) cadence, calendar and adapter typed True; (4) `proof` is the report row for THIS delivery with status proven-use and current CURRENT_PROOF (Missing, Held, Quarantined, Receipt only and absent proof all withhold). Nothing is defaulted."""
@@ -125,13 +128,17 @@ def verified_use(destination_row, *, cadence_known, calendar_known, adapter_know
                     if col not in destination_row or not _s(destination_row.get(col)): why.append("DESTINATION_" + col.upper().replace(" ", "_") + "_MISSING")
                     elif destination_row[col] != want: why.append({"Sample value": "DESTINATION_SAMPLE_VALUE_NOT_THE_PROVEN_SAMPLE", "Status": "DESTINATION_STATUS_NOT_PROVEN_USE"}.get(col, "DESTINATION_" + col.upper().replace(" ", "_") + "_NOT_THE_PROVEN_ONE"))
             if type(expected) is dict and identity.get("receipt") != expected.get("Receipt ID"): why.append("PROOF_NOT_FOR_THIS_DELIVERY:expected_receipt")
-    if type(destination_row) is dict:      # R125 (S3): every identity-bearing column the delivered row CARRIES is compared with the independent `expected` record (and, where the identity names it, with the proven series): Instrument, Exact broker symbol, Timeframe, Variable ID, Check date UTC, Decision cutoff UTC, Units, Value ID and revision, Calculation run. Changing ONE of them alone used to keep `verified_use` True with all 67 columns filled; the display-only column stays ignored
-        ser = identity.get("series") if type(identity) is dict else None
+    if type(destination_row) is dict:      # R126 (S3): a COMPLETE typed delivery. Every identity column must be PRESENT (an omitted column is a hold, never a skipped comparison: a partial legacy display cannot prove use), equal the independent `expected` record and, where the proof identity names it, the proven series, the check / cutoff clocks, the recipient and the route/stream pair. R125: Instrument, Exact broker symbol, Timeframe, Variable ID, Check date UTC, Decision cutoff UTC, Units, Value ID and revision, Calculation run
+        ser = identity.get("series") if type(identity) is dict else None; idn = identity if type(identity) is dict else {}
         for col in IDENTITY_COLUMNS:
-            if col not in destination_row: continue
             tag = "DESTINATION_" + col.upper().replace(" ", "_")
-            if type(expected) is not dict or not _s(expected.get(col)) or destination_row[col] != expected[col]: why.append(tag + "_NOT_THE_EXPECTED_ONE")
-            elif col in SERIES_COLUMNS and type(ser) is tuple and len(ser) == 4 and destination_row[col] != ser[SERIES_COLUMNS[col]]: why.append(tag + "_NOT_THE_PROVEN_SERIES")
+            v = destination_row.get(col)
+            if not _s(v) or v.strip().lower() in PLACEHOLDERS: why.append(tag + "_MISSING"); continue
+            if type(expected) is not dict or not _s(expected.get(col)) or v != expected[col]: why.append(tag + "_NOT_THE_EXPECTED_ONE")
+            elif col in SERIES_COLUMNS and type(ser) is tuple and len(ser) == 4 and v != ser[SERIES_COLUMNS[col]]: why.append(tag + "_NOT_THE_PROVEN_SERIES")
+            elif col in CLOCK_COLUMNS and type(idn.get(CLOCK_COLUMNS[col])) is int and not isinstance(idn.get(CLOCK_COLUMNS[col]), bool) and v != _utc_text(idn[CLOCK_COLUMNS[col]]): why.append(tag + "_NOT_THE_PROVEN_CLOCK")
+        if type(ser) is tuple and len(ser) == 4 and destination_row.get("Destination") != ser[0]: why.append("DESTINATION_NOT_THE_PROVEN_RECIPIENT")
+        if idn.get("route") is not None and idn.get("route") != idn.get("stream"): why.append("DESTINATION_ROUTE_NOT_THE_PROVEN_STREAM")
     why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
     return {"verified_use": not why, "why": why}
 def swap_findings(fw, ml, expected=None):

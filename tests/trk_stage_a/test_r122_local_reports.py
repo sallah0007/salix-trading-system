@@ -3,6 +3,7 @@ import unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from stage_a.errors import Refusal
 from .test_r119_local_reports import GOOD, EVID, SRC, AUTH, IDENT, PROOF, U, RECORDS, Mr10Mr13
+from .r126_dest import complete
 OK = dict(cadence_known=True, calendar_known=True, adapter_known=True)
 def code(f):
     try: f()
@@ -26,7 +27,7 @@ class Candle(unittest.TestCase):
         self.assertEqual(got["problems"], ["CANDLE_CLOSE_AFTER_THE_VALUE_WAS_CREATED"]); self.assertFalse(got["verified_use"])
 class Proof(unittest.TestCase):
     def test_4_a_proven_use_row_of_another_delivery_does_not_verify_this_one(self):
-        base = V(dict(GOOD)); FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+        base = V(dict(GOOD)); FW = complete({"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"})
         self.assertTrue(R.verified_use(FW, expected=FW, proof=PROOF, base=base, identity=IDENT, **OK)["verified_use"])
         ml = dict(PROOF, series=("ML", "EURUSD", "RANGE", "M15"), stream="B", receipt="RC-WRONG"); got = R.verified_use(FW, expected=FW, proof=ml, base=base, identity=IDENT, **OK)
         self.assertFalse(got["verified_use"]); self.assertEqual(sorted(w for w in got["why"] if w.startswith("PROOF_NOT_FOR_THIS_DELIVERY")), ["PROOF_NOT_FOR_THIS_DELIVERY:receipt", "PROOF_NOT_FOR_THIS_DELIVERY:series", "PROOF_NOT_FOR_THIS_DELIVERY:stream"])

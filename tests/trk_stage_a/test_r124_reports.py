@@ -3,8 +3,9 @@ import unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from stage_a.errors import Refusal
 from .test_r119_local_reports import GOOD, EVID, SRC, AUTH, IDENT, PROOF
+from .r126_dest import complete
 OK = dict(cadence_known=True, calendar_known=True, adapter_known=True)
-FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+FW = complete({"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"})
 BASE = R.validate_composer_row(dict(GOOD), evidence=dict(EVID), source_values=SRC, request=AUTH)
 def VU(row, ident=IDENT, proof=PROOF, **k): return R.verified_use(row, expected=k.pop("expected", row), proof=proof, base=BASE, identity=ident, **dict(OK, **k))
 def code(f):

@@ -2,8 +2,9 @@
 import unittest
 from stage_a.candidate_s3a import sim_local_reports as R
 from .test_r119_local_reports import GOOD, EVID, SRC, AUTH, IDENT, PROOF, RECORDS, Mr10Mr13
+from .r126_dest import complete
 OK = dict(cadence_known=True, calendar_known=True, adapter_known=True)
-FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+FW = complete({"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"})
 def V(row, **k): return R.validate_composer_row(row, **dict(dict(evidence=dict(EVID), source_values=SRC, request=AUTH), **k))
 class Identity(unittest.TestCase):
     def test_1_each_authorised_identity_field_changed_alone_is_refused(self):
