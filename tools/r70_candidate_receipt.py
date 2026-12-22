@@ -35,7 +35,7 @@ def parse_collect(collect):
 def _git(*a):
     try: return subprocess.run(["git", "-C", ROOT] + list(a), capture_output=True, check=True).stdout
     except (subprocess.CalledProcessError, FileNotFoundError): return None
-def verify_with_limits(receipt, junit, collect, *, expected_head=None, expected_tree=None, git=True):
+def verify_with_limits(receipt, junit, collect, *, expected_head=None, expected_tree=None, git=True, required=()):
     """-> (problems, limits). `problems` empty = consistent. R83: the executed JUnit testcases must be EXACTLY the collected identities (the R57 loader: unique, status, totals, test-file classnames); the head must be a 40-hex non-zero commit id (and equal `expected_head` when the TRUSTED caller supplies it); when the head object exists locally every covered file's blob at that head must hash to the receipt's digest and the tree must equal `expected_tree` when supplied; when the object is missing the check is reported in `limits` (offline), never silently passed."""
     out, limits = [], []
     if receipt.get("kind") != "R70_CANDIDATE_RECEIPT": out.append("kind")
@@ -44,7 +44,7 @@ def verify_with_limits(receipt, junit, collect, *, expected_head=None, expected_
             if sha(p) != h: out.append("digest differs: " + p)
         except FileNotFoundError: out.append("missing: " + p)
     if set(receipt["files"]) != set(files()): out.append("file set differs from the current candidate file set")
-    for rf in REQUIRED_TEST_FILES:
+    for rf in required:
         if not any(i.startswith(rf + "::") for i in receipt.get("collected", ())): out.append("required test file not collected: " + rf)
     if sha(junit) != receipt["junit_sha256"]: out.append("junit digest")
     if sha(collect) != receipt["collect_sha256"]: out.append("collect digest")
@@ -72,6 +72,7 @@ def verify_with_limits(receipt, junit, collect, *, expected_head=None, expected_
             if expected_tree is not None and (_git("rev-parse", head + "^{tree}") or b"").decode().strip() != expected_tree: out.append("tree at head differs from the trusted expected tree")
     return out, limits
 def verify(receipt, junit, collect, **kw): return verify_with_limits(receipt, junit, collect, **kw)[0]
+def verify_candidate(receipt, junit, collect, **kw): return verify_with_limits(receipt, junit, collect, required=REQUIRED_TEST_FILES, **kw)[0]      # R127: the full-candidate path with the INDEPENDENT required test files
 
 # ---- R84 STRICT path: every expectation comes from OUTSIDE the receipt ------------------------------------------------------------------------------------------------
 VERIFIED, INCOMPLETE, FAILED = "VERIFIED", "INCOMPLETE_OFFLINE", "FAILED"
@@ -129,6 +130,8 @@ def verify_strict(receipt, junit, collect, *, expected):
 
 if __name__ == "__main__":
     if sys.argv[1] == "build": print(json.dumps(build(sys.argv[2], sys.argv[3], sys.argv[4]), indent=1, sort_keys=True))
+    elif sys.argv[1] == "verify-full":      # R127: the full-candidate verification with the independent required test files
+        probs, limits = verify_with_limits(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4], required=REQUIRED_TEST_FILES); print(json.dumps({"problems": probs, "limits": limits}, sort_keys=True)); sys.exit(1 if probs else 0)
     elif sys.argv[1] == "verify-strict":                                                       # verify-strict <receipt.json> <junit.xml> <collect.txt> <expected.json>
         res = verify_strict(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4], expected=json.load(open(sys.argv[5]))); print(json.dumps(res, sort_keys=True)); sys.exit(res["exit"])
     else:                                                                                      # historical, explicit: prints problems AND limits; exit 1 on problems, 3 when only limits (offline) remain
