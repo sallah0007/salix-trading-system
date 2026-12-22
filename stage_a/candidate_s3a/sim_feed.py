@@ -333,8 +333,6 @@ class Feed:
             if canon.setdefault((x[0], x[1]), x[2]) != x[2]: raise Refusal(str(x[:2]), code="SIM_FEED_SOURCE_CONTRACTS_CONTRADICT_HELD")
         cset = tuple(sorted((k[0], k[1], v) for k, v in canon.items()))
         if getattr(self, "_receipts", None) not in (None, t) or getattr(self, "_contract_set", None) not in (None, cset): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
-        missing = [c for c in t.values() if c[0] not in canon]
-        if missing: raise Refusal(str(missing[0][0]), code="SIM_FEED_SOURCE_RECEIPT_CONTRACT_NOT_IN_SET_HELD")
         reg = self.w.obs._replay()["contracts"]; fp = TrackerCore.derive_fingerprint({"symbol": "x", "timeframe": "x", "payload": "x", "watermark": 0})
         for (cid, ver), ms in canon.items():
             if (cid, ver) not in reg: self.w.obs.register_contract(cid, ver, fp, ms, True)

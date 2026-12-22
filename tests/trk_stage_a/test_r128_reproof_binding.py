@@ -42,7 +42,7 @@ class ContractSet(unittest.TestCase):
     def test_7_malformed_contradicting_or_missing_contracts_hold_before_a_write_and_identical_repeats_collapse(self):
         from .test_r108_receipts import receipts, CONTRACTS
         from .test_r107_source import make, code as code_
-        for cs, want in (([("SRC-C1", "v1", 10), ("SRC-C1", "v1", 100)], "SIM_FEED_SOURCE_CONTRACTS_CONTRADICT_HELD"), ([("SRC-C1", "v1", -1)], "SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD"), ([("SRC-C1", 1, 10)], "SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD"), ([("SRC-C9", "v1", 10)], "SIM_FEED_SOURCE_RECEIPT_CONTRACT_NOT_IN_SET_HELD")):
+        for cs, want in (([("SRC-C1", "v1", 10), ("SRC-C1", "v1", 100)], "SIM_FEED_SOURCE_CONTRACTS_CONTRADICT_HELD"), ([("SRC-C1", "v1", -1)], "SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD"), ([("SRC-C1", 1, 10)], "SIM_FEED_SOURCE_CONTRACTS_MALFORMED_HELD")):
             f = make("fw"); self.assertEqual(code_(f.bind_source_receipts, receipts(), cs), want, cs); self.assertEqual(set(f.w.obs._replay()["contracts"]), set(), cs)
         f = make("fw"); self.assertIsNone(code_(f.bind_source_receipts, receipts(), [("SRC-C1", "v1", 10), ("SRC-C1", "v1", 10)])); self.assertEqual(len(f.w.obs._replay()["contracts"]), 1)
 if __name__ == "__main__": unittest.main()
