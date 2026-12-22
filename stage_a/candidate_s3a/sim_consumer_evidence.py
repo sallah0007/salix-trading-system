@@ -56,9 +56,23 @@ class RecipientReader:
         finally: c.close()
     def request_of(self, request_id):
         r = self._all("req/" + request_id); r = [v for k, v in r if k == self.rid + "/req/" + request_id]; return r[0] if r else None
-    def read(self, request_id, stage):
+    _STAGES = ("dispatched", "acknowledged", "received", "used")
+    def _stored(self, request_id, stage):
         r = [v for k, v in self._all("obs/" + request_id + "/" + stage) if k == self.rid + "/obs/" + request_id + "/" + stage]; return r[0] if r else None
-    def records(self): return tuple(v for k, v in self._all("obs/"))
+    def chain_ok(self, request_id, stage):
+        """R125: a stage is current evidence only when EVERY predecessor is still present and linked (`pred` chain from the ISSUED record, whose digest must still be the frozen request's), and a RAW observation with the same kind, outcome and basis is still present. A removed issued / raw / predecessor record makes the later stages history, never current credit."""
+        if stage not in self._STAGES: return False
+        req = self.request_of(request_id); iss = [v for k, v in self._all("issued/" + request_id) if k == self.rid + "/issued/" + request_id]
+        if req is None or not iss or iss[0].get("request_digest") != _h(req): return False
+        pred = _h(iss[0]); raws = [v for k, v in self._all("raw/" + request_id + "/")]
+        for st in self._STAGES[:self._STAGES.index(stage) + 1]:
+            rec = self._stored(request_id, st)
+            if rec is None or rec.get("pred") != pred or not any(x.get("kind") == rec["kind"] and x.get("outcome") == rec["outcome"] and x.get("basis") == rec["basis"] for x in raws): return False
+            pred = _h(rec)
+        return True
+    def read(self, request_id, stage):
+        r = self._stored(request_id, stage); return r if r is not None and self.chain_ok(request_id, stage) else None
+    def records(self): return tuple(v for k, v in self._all("obs/") if self.chain_ok(v["request_id"], v["stage"]))
     @property
     def missing(self): return [tuple(v) for k, v in self._all("missing/")]
 
@@ -117,7 +131,9 @@ class RecipientEvidence(RecipientReader):
         if req is None or iss is None or req["side"] != kind: self._miss(kind, request_id, MISSING_ISSUED); return ()
         raws = [x for x in self.raw_of(request_id) if x["kind"] == kind]
         if not raws: self._miss(kind, request_id, MISSING_COMMIT); return ()
-        if stored is not None and _h(DF.encode(stored)) not in [x["outcome"] for x in raws]: self._miss(kind, request_id, MISSING_COMMIT + ":OUTCOME_DIFFERS"); return ()
+        if stored is None: self._miss(kind, request_id, MISSING_COMMIT + ":NO_STORED_OUTCOME"); return ()      # R125: a commit names the owning store's outcome; None selects nothing
+        if len({x["outcome"] for x in raws}) != 1: self._miss(kind, request_id, MISSING_COMMIT + ":MULTIPLE_OUTCOMES"); return ()      # R125: the first raw observation is never silently selected
+        if _h(DF.encode(stored)) != raws[0]["outcome"]: self._miss(kind, request_id, MISSING_COMMIT + ":OUTCOME_DIFFERS"); return ()
         return self._write(kind, request_id, req, raws[0]["outcome"], raws[0]["basis"], raws[0]["use"], iss)
     def observe_standalone(self, request_id, standalone):
         """SOLO ML (`sim_ml_feed` -> `sim_ml_standalone.consume`): the standalone consumer's OWN durable record, read back through its read-only `read()`; credited only when it is VERIFIED and the request was frozen first. The row digest of that record is the outcome binding."""
@@ -137,7 +153,10 @@ class RecipientEvidence(RecipientReader):
         pred = _h(iss)
         for st in stages:
             rec = {"request_id": request_id, "kind": kind, "stage": st, "ids": list(req["ids"]), "outcome": dig, "basis": basis, "values": req["values"], "package_digest": req["package_digest"], "pred": pred, "ref": "RCPT-" + _h(self.rid, request_id, st, dig)[:24]}
-            self._put("obs/%s/%s" % (request_id, st), rec); pred = _h(rec)
+            if not self._put("obs/%s/%s" % (request_id, st), rec):      # R125: a put_if_absent that loses is an identical retry or a CONFLICT; never silently ignored
+                have = self._stored(request_id, st)
+                if have != rec: self._miss(kind, request_id, "CONFLICTING_STAGE_RECORD:" + st); return ()
+            pred = _h(rec)
         return tuple(stages)
     def wrap_deliver(self, deliver, lookup, request_of):
         """The route `deliver` port wrapped: the request is ISSUED first (only a frozen request can be), the ACTUAL owning call runs, and the recipient records its RAW observation of the result. The stages are written only by `commit` (see `leg_committed_port`)."""
