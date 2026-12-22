@@ -104,6 +104,8 @@ def _arith(inputs, sample):
     return None
 DEST_KEYS = ("Receipt ID", "Package ID", "Use reference", "Requested by", "Request version", "Destination")
 PLACEHOLDERS = {"n/a", "na", "not available", "missing", "none", "null", "tbd", "x", "-", "unknown", "held", "quarantined", "receipt only", "false", "0"}
+IDENTITY_COLUMNS = ("Instrument", "Exact broker symbol", "Timeframe", "Variable ID", "Check date UTC", "Decision cutoff UTC", "Units", "Value ID and revision", "Calculation run")
+SERIES_COLUMNS = {"Exact broker symbol": 1, "Variable ID": 2, "Timeframe": 3}      # identity["series"] = (recipient, symbol, variable, interval)
 def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base, expected=None, proof=None, identity=None):
     """R121 (item 6): a destination use is VERIFIED only when (1) the row is the EXPECTED delivery and destination: every DEST_KEYS value equals the independent `expected` record for that side and none is a placeholder; (2) the Composer base row verified (typed True); (3) cadence, calendar and adapter typed True; (4) `proof` is the report row for THIS delivery with status proven-use and current CURRENT_PROOF (Missing, Held, Quarantined, Receipt only and absent proof all withhold). Nothing is defaulted."""
     why = []
@@ -123,6 +125,13 @@ def verified_use(destination_row, *, cadence_known, calendar_known, adapter_know
                     if col not in destination_row or not _s(destination_row.get(col)): why.append("DESTINATION_" + col.upper().replace(" ", "_") + "_MISSING")
                     elif destination_row[col] != want: why.append({"Sample value": "DESTINATION_SAMPLE_VALUE_NOT_THE_PROVEN_SAMPLE", "Status": "DESTINATION_STATUS_NOT_PROVEN_USE"}.get(col, "DESTINATION_" + col.upper().replace(" ", "_") + "_NOT_THE_PROVEN_ONE"))
             if type(expected) is dict and identity.get("receipt") != expected.get("Receipt ID"): why.append("PROOF_NOT_FOR_THIS_DELIVERY:expected_receipt")
+    if type(destination_row) is dict:      # R125 (S3): every identity-bearing column the delivered row CARRIES is compared with the independent `expected` record (and, where the identity names it, with the proven series): Instrument, Exact broker symbol, Timeframe, Variable ID, Check date UTC, Decision cutoff UTC, Units, Value ID and revision, Calculation run. Changing ONE of them alone used to keep `verified_use` True with all 67 columns filled; the display-only column stays ignored
+        ser = identity.get("series") if type(identity) is dict else None
+        for col in IDENTITY_COLUMNS:
+            if col not in destination_row: continue
+            tag = "DESTINATION_" + col.upper().replace(" ", "_")
+            if type(expected) is not dict or not _s(expected.get(col)) or destination_row[col] != expected[col]: why.append(tag + "_NOT_THE_EXPECTED_ONE")
+            elif col in SERIES_COLUMNS and type(ser) is tuple and len(ser) == 4 and destination_row[col] != ser[SERIES_COLUMNS[col]]: why.append(tag + "_NOT_THE_PROVEN_SERIES")
     why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
     return {"verified_use": not why, "why": why}
 def swap_findings(fw, ml, expected=None):
@@ -238,11 +247,16 @@ def current_eligibility(status, evidence):
 def ckey(c): return (c["series"], c["check"], c["stream"], c["revision"], c["cutoff"])
 def report(checks, evidence_by_check, now):
     """one row per check IDENTITY = (series, tick, stream, revision, cutoff); evidence is looked up by that full key only (R121: evidence for r1 / cutoff 0 is never borrowed by r2 / cutoff 50, nor across streams). The same identity twice is an idempotent repeat listed under `duplicates`; the same series/tick/stream with another revision or cutoff is a `conflicts` entry and BOTH rows stay. A check after `now` is `due`, never `missing`; late responses are flagged, never merged."""
+    try: checks = list(checks)      # R125: a one-shot iterator was consumed by the receipt-reuse pass and the row pass then saw nothing (zero rows, silently)
+    except TypeError: _hold("CHECKS_NOT_ITERABLE")
     rows = []; seen = {}; dup = []; conflicts = []; slots = {}
     users = {}      # R124: ONE receipt can prove ONE delivery identity; a receipt reference carried by evidence of several different checks is not current proof for any of them
     for c in checks:
         r_ = (evidence_by_check.get(ckey(c)) or {}).get("receipt")
         if _real_ref(r_): users.setdefault(r_, set()).add(ckey(c))
+    for k_, e_ in (evidence_by_check.items() if type(evidence_by_check) is dict else ()):      # R125: the receipt is counted across ALL the evidence supplied, not only the checks listed (filtering the report to one of two checks that share a receipt hid the reuse)
+        r_ = e_.get("receipt") if type(e_) is dict else None
+        if _real_ref(r_): users.setdefault(r_, set()).add(k_)
     for c in checks:
         k = ckey(c)
         if k in seen: dup.append(k); continue
@@ -253,7 +267,7 @@ def report(checks, evidence_by_check, now):
         if _real_ref(ev.get("receipt")) and len(users.get(ev["receipt"], ())) > 1 and cur == "CURRENT_PROOF": cur = "NOT_CURRENT:RECEIPT_REUSED_ACROSS_CHECKS"
         if st == "missing" and c["check"] > now: st = "due"
         if c["check"] > now and (_rec(ev) or ev.get("use_confirmed") is True or ev.get("display_confirmed") is True): st = "held"; cur = "NOT_CURRENT:EVIDENCE_FOR_A_CHECK_AFTER_NOW"      # R122: a check that has not happened yet cannot have been received, displayed or used
-        rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "current": cur, "receipt": ev.get("receipt") if _real_ref(ev.get("receipt")) else None, "sample": ev.get("sample") if _s(ev.get("sample")) else None, "revision": c["revision"], "cutoff": c["cutoff"], "late": ev.get("late") is True})
+        rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "current": cur, "receipt": ev.get("receipt") if _real_ref(ev.get("receipt")) else None, "sample": ev.get("sample") if _s(ev.get("sample")) else None, "revision": c["revision"], "cutoff": c["cutoff"], "route": c["stream"], "cadence": (str(c["interval_minutes"]) if type(c.get("interval_minutes")) is int and not isinstance(c.get("interval_minutes"), bool) else None), "late": ev.get("late") is True})      # R125: the row carries the route and the dispatch cadence of its check, so the proof the report itself produces can be verified (it used to omit them and fail its own verifier)
     return {"rows": rows, "duplicates": dup, "conflicts": conflicts}
 def _first_for(firsts, row, key):
     """R122: the first excluded check shown for a row is the one of an exclusion EPISODE carried by THIS row's revision; a reactivated later revision never borrows an earlier revision's exclusion. A plain dict (no episodes) keeps the former lookup."""
