@@ -28,7 +28,7 @@ class Producer(unittest.TestCase):
         return R.report(checks, ev, now=2000)["rows"]
     def test_6_the_real_report_row_carries_route_and_cadence_and_its_own_proof_verifies(self):
         ev = {R.ckey(self.CHECK): {"receipt": "RC-F", "use_confirmed": True, "sample": "11.25"}}
-        row = self.rows([self.CHECK], ev)[0]; self.assertEqual((row["route"], row["cadence"]), ("A", "15"))
+        row = self.rows([self.CHECK], ev)[0]; self.assertEqual((row.get("route"), row.get("cadence")), ("A", "15"))
         proof = {k: row[k] for k in ("series", "stream", "receipt", "sample", "check", "revision", "cutoff", "route", "cadence")}; proof.update(status=row["status"], current=row["current"]); ident = dict(proof); ident.pop("status"); ident.pop("current")
         got = R.verified_use(dict(FW), expected=dict(FW), proof=proof, base=__import__("tests.trk_stage_a.test_r124_reports", fromlist=["BASE"]).BASE, identity=ident, cadence_known=True, calendar_known=True, adapter_known=True); self.assertTrue(got["verified_use"], got)
     def test_7_an_iterator_is_listed_once_and_gives_the_same_rows_a_non_iterable_is_a_typed_hold(self):

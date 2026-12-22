@@ -12,9 +12,13 @@ class ByName(unittest.TestCase):
         s = streams(12); c = TP.cutoff_of(s)
         for bad in (None, "V1", 5, {"V1"}):
             m = man(); m["ML"]["required"] = bad
-            got = D.build_by_side(s, feats(), c, manifest=m)
+            try: got = D.build_by_side(s, feats(), c, manifest=m)
+            except Exception as e: self.fail("an untyped %s escaped for %r" % (type(e).__name__, bad))
             self.assertEqual(sorted(got), ["FW", "ML"], bad); self.assertEqual(got["ML"]["held"], P + "MANIFEST_MALFORMED_HELD", bad); self.assertIsNone(got["FW"]["held"], "the other side is built from its own manifest"); self.assertIsNotNone(got["FW"]["package"])
-        m = man(); m["FW"]["optional"] = None; got = D.build_by_side(s, feats(), c, manifest=m); self.assertEqual((got["FW"]["held"], got["ML"]["held"] is None), (P + "MANIFEST_MALFORMED_HELD", True))
+        m = man(); m["FW"]["optional"] = None
+        try: got = D.build_by_side(s, feats(), c, manifest=m)
+        except Exception as e: self.fail("an untyped %s escaped" % type(e).__name__)
+        self.assertEqual((got["FW"]["held"], got["ML"]["held"] is None), (P + "MANIFEST_MALFORMED_HELD", True))
     def test_2_shared_and_per_side_dependencies_keep_each_missing_reason(self):
         s = streams(11); c = TP.cutoff_of(s); got = D.build_by_side(s, feats(), c, manifest=man())      # MN1 has eleven closes: only ML needs the tenth
         self.assertIsNone(got["FW"]["held"]); self.assertEqual(got["ML"]["held"], P + "REQUIRED_VARIABLE_NOT_ISSUED_PACKAGE_HELD")
@@ -25,10 +29,11 @@ class Strict(unittest.TestCase):
         d = tempfile.mkdtemp(); rec = CE.RecipientEvidence(d + "/r.db", "R1", wires=lambda v: {k: "x" for k in CE.ENTRY_IDENTITY_KEYS})
         try: rec.freeze("RQ-1", side, ids, "v1", "S", "D1", pkg, {i: "p" for i in ids}, entry_identity={k: "x" for k in CE.ENTRY_IDENTITY_KEYS}); return None
         except Refusal as e: return e.code
+        except Exception as e: return "CRASH:" + type(e).__name__      # a guard removed must show as an assertion failure, not as a crash of the helper
     def test_3_a_package_without_the_effective_manifest_is_not_served_by_the_strict_recipient(self):
         s = TP.six(); c = TP.cutoff_of(s); fs = [D.Feature("H1_LAST", "1", "H1", 1, "last")]
         legacy = D.build(s, fs, c, demand={"ML": ["H1_LAST"]})
-        self.assertIn("PACKAGE_NOT_BUILT_FROM_THE_EFFECTIVE_MANIFEST_HELD", self.freeze(legacy))
+        self.assertIn("PACKAGE_NOT_BUILT_FROM_THE_EFFECTIVE_MANIFEST_HELD", str(self.freeze(legacy)))
         good = D.build(s, fs, c, manifest={"ML": {"required": ["H1_LAST"], "optional": []}}); self.assertNotIn("PACKAGE_NOT_BUILT", str(self.freeze(good)))
         self.assertIn("REQUESTED_ID_OUTSIDE_THE_EFFECTIVE_MANIFEST", str(self.freeze(good, ids=("H4_LAST",))), "an id the manifest does not name is not served")
 class Intervals(unittest.TestCase):

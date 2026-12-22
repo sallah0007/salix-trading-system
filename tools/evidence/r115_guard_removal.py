@@ -321,6 +321,24 @@ CASES += [      # R124: each removes ONLY its guard on the isolated copy; the na
  ("R124 S3: Stream B settings are Forward Walk only", "stage_a/candidate_s3a/sim_local_reports.py", 'if x["stream"] == "B" and x.get("recipient") != "FW": return False', 'pass', "tests/trk_stage_a/test_r124_reports.py", 1),
  ("R124 S3: a demand time is an int", "stage_a/candidate_s3a/sim_local_reports.py", 'if any(type(t) is not int for t in x.get("demands", ())): return False', 'pass', "tests/trk_stage_a/test_r124_reports.py", 1),
 ]
+CASES += [      # R125: each removes ONLY its guard on the isolated copy; the named permanent test must fail by ASSERTION and pass again on restoration
+ ('R125 S1-4: a stage is re-proved from the current chain before it is credited', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if not self.chain_ok(request_id, "received"):', 'if False:', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
+ ('R125 S1-4: several raw outcomes are never silently resolved to the first', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if len({x["outcome"] for x in raws}) != 1:', 'if False:', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
+ ('R125 S1-4: commit(stored=None) selects nothing', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if stored is None: self._miss(', 'if False: self._miss(', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
+ ('R125 S1-4: a conflicting put_if_absent is a hold', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if have != rec: self._miss(kind, request_id, "CONFLICTING_STAGE_RECORD:" + st); return ()', 'pass', 'tests/trk_stage_a/test_r125_evidence_chain.py', 1),
+ ('R125 S1-5: the approved wire mapping must resolve the entry identity', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if len(ids) == 1 and self._wires(ids[0]) != entry_identity: _hold(', 'if False: _hold(', 'tests/trk_stage_a/test_r125_wire_binding.py', 1),
+ ('R125 S1-3: the solo ML feed must prove use from the standalone record', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'use = raws[0]["use"] and not (kind == "ML" and self.standalone_must_prove_use)', 'use = raws[0]["use"]', 'tests/trk_stage_a/test_r125_settlement_effects.py', 1),
+ ('R125 S1-1: the Core state is re-read before every effect', 'stage_a/candidate_s3a/sim_feed.py', 'self._recheck_receipts(len(self.steps), where); self._recheck_blocked(where)', 'self._recheck_receipts(len(self.steps), where)', 'tests/trk_stage_a/test_r125_settlement_effects.py', 1),
+ ('R125 S1-1: the Core state is re-read before every dependent effect (each kind)', 'stage_a/candidate_s3a/sim_feed.py', 'self._recheck_blocked(where + "_" + kind)', 'None', 'tests/trk_stage_a/test_r125_settlement_effects.py', 1),
+ ('R125 S2: a Stream B requester is resolved before the order is issued', 'stage_a/composer/order_authority.py', 'if why: return {"status": "REVIEW_REQUIRED", "reasons": why, "order_id": None}', 'pass', 'tests/trk_stage_a/test_r125_requester_authority.py', 1),
+ ('R125 S2: the strict recipient serves only manifest-built packages', 'stage_a/candidate_s3a/sim_consumer_evidence.py', '_hold("PACKAGE_NOT_BUILT_FROM_THE_EFFECTIVE_MANIFEST_HELD", str(request_id))', 'None', 'tests/trk_stage_a/test_r125_manifest.py', 1),
+ ('R125 S2: a non-list obligation is a typed per-side hold', 'stage_a/candidate_s3a/sim_daily_package.py', ' or any(type(m[k]) not in (list, tuple) or any(type(i) is not str or not i for i in m[k]) for k in m): _hold("MANIFEST_MALFORMED_HELD")      # R125', ': _hold("MANIFEST_MALFORMED_HELD")      # R125', 'tests/trk_stage_a/test_r125_manifest.py', 1),
+ ('R125 S3: the identity columns are compared with the expected record', 'stage_a/candidate_s3a/sim_local_reports.py', 'for col in IDENTITY_COLUMNS:', 'for col in ():', 'tests/trk_stage_a/test_r125_reports.py', 1),
+ ('R125 S3: the report lists a one-shot iterator once', 'stage_a/candidate_s3a/sim_local_reports.py', 'try: checks = list(checks)', 'try: pass', 'tests/trk_stage_a/test_r125_reports.py', 1),
+ ('R125 S3: receipt reuse counts all supplied evidence', 'stage_a/candidate_s3a/sim_local_reports.py', 'for k_, e_ in (evidence_by_check.items() if type(evidence_by_check) is dict else ()):', 'for k_, e_ in ():', 'tests/trk_stage_a/test_r125_reports.py', 1),
+ ('R125 S3: the report row carries the route', 'stage_a/candidate_s3a/sim_local_reports.py', '"route": c["stream"], "cadence"', '"cadence"', 'tests/trk_stage_a/test_r125_reports.py', 1),
+]
+
 def _main(only=None):
     import contextlib
     with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)

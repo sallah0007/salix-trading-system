@@ -47,9 +47,13 @@ class Commit(unittest.TestCase):
     def test_5_commit_without_a_stored_outcome_selects_nothing(self):
         w, r, rows, rec, ids = world(); d, v, h = rows[0]; pkg = legit(float(v), ("ML",)); freeze(rec, "ML", pkg); rec.issue("ML", "ml-a")
         self.assertEqual(rec.commit("ML", "ml-a", None), ()); self.assertIn(CE.MISSING_COMMIT, [m[2] for m in rec.missing]); self.assertEqual(rec.records(), ())
+        w, r, rec, ids, pkg, _ = made("ML"); self.assertTrue(rec.raw_of("ml-a"), "the raw observation exists, so only the stored-outcome guard can stop this one"); self.assertEqual(rec.commit("ML", "ml-a", None), ()); self.assertIn(CE.MISSING_COMMIT + ":NO_STORED_OUTCOME", [m[2] for m in rec.missing])
     def test_6_several_raw_outcomes_are_held_and_a_conflicting_stage_put_is_not_ignored(self):
         w, r, rec, ids, pkg, _ = made("ML"); first = rec.raw_of("ml-a")[0]
-        rec._put("raw/ml-a/%06d" % rec._seq(), dict(first, outcome="0" * 64)); self.assertEqual(rec.commit("ML", "ml-a", object()), ()); self.assertTrue(any(m[2].startswith(CE.MISSING_COMMIT) for m in rec.missing))
+        rec._put("raw/ml-a/%06d" % rec._seq(), dict(first, outcome="0" * 64))
+        try: got = rec.commit("ML", "ml-a", object())
+        except Refusal as e: got = e.code
+        self.assertEqual(got, ()); self.assertIn(CE.MISSING_COMMIT + ":MULTIPLE_OUTCOMES", [m[2] for m in rec.missing])
         w, r, rec, ids, pkg, _ = made("ML"); st = rec._stored("ml-a", "dispatched"); self.assertEqual(rec._write("ML", "ml-a", rec.request_of("ml-a"), "f" * 64, first["basis"], True, rec.issued("ml-a")), ())
         self.assertIn("CONFLICTING_STAGE_RECORD:dispatched", [m[2] for m in rec.missing]); self.assertEqual(rec._stored("ml-a", "dispatched"), st)
 if __name__ == "__main__": unittest.main()
