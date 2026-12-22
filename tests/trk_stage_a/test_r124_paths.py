@@ -16,8 +16,8 @@ from . import test_r107_daily_package as TP
 def profile_pkg(profile, value, side):
     sx = six_streams() if profile == SIX else {n: s for n, s in six_streams().items() if n in D.PROFILES[THREE]}
     h = sx["H1"]; t, v, a = h.bars[-1]; h.bars = h.bars[:-1] + ((t, value, a),); feats = [D.Feature("H1_LAST", "1", "H1", 1, "last")]
-    if profile == SIX: return D.build(sx, feats, cut(sx), profile=SIX, coverage_window=WIN6, due_schedule=DUE6, demand={side: ["H1_LAST"]})
-    return D.build(sx, feats, cut(sx), profile=THREE, demand={side: ["H1_LAST"]})
+    if profile == SIX: return D.build(sx, feats, cut(sx), profile=SIX, coverage_window=WIN6, due_schedule=DUE6, manifest={side: {"required": ["H1_LAST"], "optional": []}})
+    return D.build(sx, feats, cut(sx), profile=THREE, manifest={side: {"required": ["H1_LAST"], "optional": []}})
 class Delivery(unittest.TestCase):
     def test_1_both_profiles_deliver_through_the_route_credit_two_fw_three_ml_and_replay_cold(self):
         for profile in (THREE, SIX):

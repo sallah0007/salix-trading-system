@@ -13,7 +13,7 @@ from .test_r122_consumer_evidence import world, legit, freeze, ident
 RQ = {"FW": "fw-a", "ML": "ml-a"}
 def mn1(side, close=113.0):
     s = TP.six(); t, v, a = s["MN1"].bars[-1]; s["MN1"].bars = s["MN1"].bars[:-1] + ((t, close, a),)
-    return D.build(s, [D.Feature("MN1_LAST", "1", "MN1", 1, "last")], TP.cutoff_of(s), demand={side: ["MN1_LAST"]})
+    return D.build(s, [D.Feature("MN1_LAST", "1", "MN1", 1, "last")], TP.cutoff_of(s), manifest={side: {"required": ["MN1_LAST"], "optional": []}})
 from .test_r122_consumer_evidence import MN1_WIRE as MN1_ID
 def credited(N, rq): return N._counts(rq)["INDEPENDENTLY_VERIFIED"]
 class Identity(unittest.TestCase):

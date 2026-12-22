@@ -26,7 +26,7 @@ class Values(unittest.TestCase):
     def test_3_an_altered_but_internally_consistent_package_is_refused(self):
         w, r, rec, L, rq, ids, pkg = CEV.Credit().run_side("ML"); base = float([x["value"] for x in pkg["features"] if x["variable_definition_id"] == "H1_LAST"][0])
         s = TP.six(); t, v, a = s["H1"].bars[-1]; s["H1"].bars = s["H1"].bars[:-1] + ((t, base, a),); s["MN1"].bars = tuple((t_, v_ + 1.0, a_) for t_, v_, a_ in s["MN1"].bars)      # H1_LAST is IDENTICAL; another stream differs, so the package digest and snapshots differ
-        p = D.build(s, TP.FEATS, TP.cutoff_of(s), demand={"ML": ["H1_LAST"]}); self.assertEqual([x["value"] for x in p["features"] if x["variable_definition_id"] == "H1_LAST"][0], base); N, done = attempt(p, rec, "ML", rq, ids)
+        p = D.build(s, TP.FEATS, TP.cutoff_of(s), manifest={"ML": {"required": ["H1_LAST"], "optional": []}}); self.assertEqual([x["value"] for x in p["features"] if x["variable_definition_id"] == "H1_LAST"][0], base); N, done = attempt(p, rec, "ML", rq, ids)
         self.assertEqual(N._counts(rq)["INDEPENDENTLY_VERIFIED"], 0, done)
 class Frozen(unittest.TestCase):
     def test_4_a_request_frozen_after_the_delivery_or_never_is_not_observed(self):

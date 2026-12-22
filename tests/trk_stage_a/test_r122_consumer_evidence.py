@@ -13,7 +13,7 @@ _N = [0]
 def legit(value, sides=("FW", "ML")):
     """a daily package whose H1_LAST is `value` (the H1 close of the last bar)"""
     s = TP.six(); t, v, a = s["H1"].bars[-1]; s["H1"].bars = s["H1"].bars[:-1] + ((t, value, a),)
-    return D.build(s, TP.FEATS, TP.cutoff_of(s), demand={x: ["H1_LAST"] for x in sides})
+    return D.build(s, TP.FEATS, TP.cutoff_of(s), manifest={x: {"required": ["H1_LAST"], "optional": []} for x in sides})
 def world(side_kinds=("FW", "ML")):
     w = RouteWorld(); w.setUp(); WORLD[0] = w; r, rows = w.go_route((("P1", 110.0, 3.0, 8, 20),)); _N[0] += 1; rid = "REC-%d" % _N[0]; rec = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), rid, wires=WIRES)
     ids = ("H1_LAST",); install(r, rec); return w, r, rows, rec, ids
@@ -60,7 +60,7 @@ class Credit(unittest.TestCase):
     def test_5_another_requests_recipient_record_or_other_ids_do_not_credit(self):
         w, r, rec, L, rq, ids, pkg = self.run_side("ML"); rec_r = rec.read(rq, "acknowledged"); L.evidence(rq, "dispatched", list(ids), binding={"dispatch_id": "D1", "effective_version": "v1", "side": "ML", "cutoff": L.pkg["cutoff"]})
         want = {"dispatch_id": "D1", "effective_version": "v1", "side": "ML", "cutoff": L.pkg["cutoff"]}
-        c = cr(L.evidence, rq, "acknowledged", list(ids), binding=dict(want), receipt_ref=rec_r["ref"][:-1] + "0"); self.assertEqual(c, P + "CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", c)
+        c = cr(L.evidence, rq, "acknowledged", list(ids), binding=dict(want), receipt_ref=rec_r["ref"][:-1] + ("1" if rec_r["ref"][-1] == "0" else "0")); self.assertEqual(c, P + "CONSUMER_EVIDENCE_RECEIPT_NOT_VERIFIED_HELD", c)
         self.assertEqual(CE.sync(L, rec, rq, ids), ("dispatched", "acknowledged", "received", "used"))
     def test_6_withdrawing_the_recipient_record_removes_current_credit(self):
         w, r, rec, L, rq, ids, pkg = self.run_side("ML"); CE.sync(L, rec, rq, ids); self.assertEqual(L._counts(rq)["INDEPENDENTLY_VERIFIED"], 3)

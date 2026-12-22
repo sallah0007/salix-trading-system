@@ -165,10 +165,10 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
 def build_by_side(streams, features, cutoff, *, manifest, **kw):
     """R124 (S1-4): ONE package per side, built from that side's own manifest and ONLY its own variables (no data of the other side is present), so a hold for one side never stops the other. -> {side: {"package": pkg | None, "held": code | None}}. A failure of something SHARED (a stream, the cutoff, the manifest itself) holds every side with the same code; a failure of a side's own variable holds only that side."""
     if type(manifest) is not dict or not manifest or set(manifest) - {"FW", "ML"}: _hold("MANIFEST_MALFORMED_HELD")
-    feats = tuple(features); out = {}
+    feats = tuple(features); out = {}      # R125: a side whose own entry is malformed holds with its own reason; the other side is still built from its own manifest (no silent partial: both sides are always present in the result)
     for side, m in manifest.items():
         try:
-            if type(m) is not dict or set(m) != {"required", "optional"}: _hold("MANIFEST_MALFORMED_HELD")
+            if type(m) is not dict or set(m) != {"required", "optional"} or any(type(m[k]) not in (list, tuple) or any(type(i) is not str or not i for i in m[k]) for k in m): _hold("MANIFEST_MALFORMED_HELD")      # R125: a None / non-list obligation is a typed per-side hold (it was a TypeError that escaped and stopped the other side too)
             mine = set(m["required"]) | set(m["optional"]); fs = [f for f in feats if f.fid in mine]
             out[side] = {"package": build(streams, fs, cutoff, manifest={side: m}, **kw), "held": None}
         except Refusal as e: out[side] = {"package": None, "held": e.code}
