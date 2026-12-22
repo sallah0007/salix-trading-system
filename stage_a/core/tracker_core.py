@@ -94,7 +94,7 @@ class TrackerCore:
             elif k == "OWNER": st["owner"].setdefault(b["subject"], b["nonce"])          # R57 amendment 11: the FIRST durable owner nonce wins
             elif k == "L2_BASIS": st["l2app"].setdefault(b["subject"], (b["scope_ref"], b["contract_ref"]))          # R57 amendment 10: the FIRST durable applicability basis wins; a later different one never replaces it
             elif k == "SCOPE_KEYS": st["scopekeys"].setdefault(b["subject"], set()).update(b["keys"])
-            elif k == "Q_REASON": st["q"].setdefault(b["subject"], {"reasons": set(), "status": "QUARANTINED"})["reasons"].add(b["reason"]); st["q"][b["subject"]]["status"] = "QUARANTINED"
+            elif k == "Q_REASON": st["q"].setdefault(b["subject"], {"reasons": set(), "status": "QUARANTINED"})["reasons"].add(b["reason"]); st["q"][b["subject"]]["status"] = "QUARANTINED"; st.setdefault("qh", {}).setdefault(b["subject"], set()).add(b["reason"])      # R127: the reason history is kept apart from the open set
             elif k == "Q_REASON_WITH_REVIEW":
                 st["q"].setdefault(b["subject"], {"reasons": set(), "status": "QUARANTINED"})["reasons"].add(b["reason"]); st["q"][b["subject"]]["status"] = "QUARANTINED"; st["reviews"].setdefault(b["subject"], []).append(b["review"])
             elif k == "Q_CLEAR": st["q"][b["subject"]]["reasons"].discard(b["reason"])
@@ -415,7 +415,8 @@ class TrackerCore:
         return bool(ups) and all(self._reconstructable(st, u, _seen | {up}) for u in ups)
 
     LINEAGE_DIMS = ("DEPENDENCY", "SOURCE", "CODE", "ENVIRONMENT", "CONTRACT")      # Registry p283 (CURRENT) names these five lineages for reactivation; they are dictionary KEYS of SUPPLIED evidence, not a wire/hash layout
-    def reactivate(self, subject: str, lineage=None):
+    REPROOF_PREFIXES = ("SOURCE_RECEIPT", "DECISION_CLOCK")
+    def reactivate(self, subject: str, lineage=None, reproof=None):
         """The closure is the RECORDED dependency closure (the caller supplies no list). Dependency identity recorded != dependency reconstructable: every ancestor must reproduce from persisted
         material. Current source/code/environment/contract/raw reconstruction PROOF has no bound source, so a QUALIFIED core holds reactivation."""
         if not self.simulation: raise Refusal("reconstruction proof binding unbound", code="RECONSTRUCTION_PROOF_BINDING_UNBOUND_HELD")
@@ -424,9 +425,23 @@ class TrackerCore:
             if q is None or q["reasons"]: raise Refusal(subject, code="REASONS_STILL_OPEN")
             bad = [u for u in self._closure(st, subject) if not self._reconstructable(st, u)]
             if bad: raise Refusal(",".join(bad), code="NOT_RECONSTRUCTABLE")
+            self._receipt_reproof(st, subject, reproof)
             return None, ("Q_REACTIVATE", {"subject": subject, **self._lineage_check(st, subject, lineage)})
         self._commit(decide)
 
+    def _receipt_reproof(self, st, subject, reproof):
+        """R127: a subject that was EVER quarantined for a source-receipt or decision-clock reason is reactivated only on an INDEPENDENT re-proof: a supplied {envelope, receipt=(contract_ref, raw_digest), now}, checked HERE against the Core's CURRENT selected payload for the subject (exactly one registered contract, battery passed, watermark not future, not stale, receipt digest equal to the current raw digest). Clearing the reason, arbitrary lineage refs or a lineage of None never stand in for it. Without it: typed hold, nothing recorded."""
+        hist = st.get("qh", {}).get(subject, set())
+        if not any(r.startswith(self.REPROOF_PREFIXES) for r in hist): return
+        code = "REACTIVATION_NEEDS_INDEPENDENT_RECEIPT_REPROOF"
+        if type(reproof) is not dict or set(reproof) != {"envelope", "receipt", "now"}: raise Refusal(subject, code=code)
+        env, rc, now = reproof["envelope"], reproof["receipt"], reproof["now"]; cur = st["obs"].get(subject)
+        if cur is None or type(env) is not dict or type(rc) not in (tuple, list) or len(rc) != 2 or not _int(now) or now < 0: raise Refusal(subject, code=code)
+        try: raw = bytes.fromhex(cur["payload_hex"])
+        except (KeyError, ValueError, TypeError): raise Refusal(subject, code=code)
+        fp = self.derive_fingerprint(env); hits = [c for c in st["contracts"].values() if c["fingerprint"] == fp]; wm = env.get("watermark")
+        ok = len(hits) == 1 and hits[0]["battery_passed"] and _int(wm) and 0 <= wm <= now and now - wm <= hits[0]["max_staleness"] and (hits[0]["id"], hits[0]["version"]) == tuple(rc[0]) and domain_hash("TRK/RAW", raw) == rc[1] and env.get("payload") == raw.hex()
+        if not ok: raise Refusal(subject, code=code)
     def _lineage_check(self, st, subject, lineage):
         """R56 (Registry p283): reactivation needs complete dependency/source/code/environment/contract lineage for the subject and EVERY recorded closure node. `lineage` is a SUPPLIED callable node -> {dim: non-empty ref}; it is read twice (readback
         agreement) and every node x dimension must be present, else REACTIVATION_LINEAGE_INCOMPLETE (nothing recorded). None => the legacy SIM path is kept and the record says NOT_SUPPLIED_HELD (never a lineage pass). Real build/deploy provenance instances stay held; a supplied ref is never admitted here."""
