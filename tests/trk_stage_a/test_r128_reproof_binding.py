@@ -2,6 +2,7 @@
 import unittest
 from .test_r127_reactivation import held, clear_all, reactivate_all, direct, FIVE
 from stage_a.storage.byte_primitives import domain_hash
+from stage_a.errors import Refusal
 NEED = "REACTIVATION_NEEDS_INDEPENDENT_RECEIPT_REPROOF"
 def mk(f, **chg):
     def rp(subj):
@@ -25,7 +26,13 @@ class Binding(unittest.TestCase):
             f = quiet(); got = reactivate_all(f, FIVE, mk(f, **chg)); self.assertTrue(set(got) <= {"REACTIVATION_PROOF_AVAILABILITY_DIFFERS", NEED}, (chg, got)); self.assertNotIn("OK", got, chg); self.assertEqual(direct(f), ("REFUSED", "MEMBER_BLOCKED"), chg)
     def test_4_a_malformed_contract_key_is_a_typed_hold_not_a_type_error(self):
         for bad in (1, (1, 2), ("SRC-C1",), ("SRC-C1", "v1", "x"), (None, "v1"), "SRC-C1"):
-            f = quiet(); got = reactivate_all(f, FIVE, mk(f, receipt=(bad, "0" * 64))); self.assertTrue(set(got) <= {"REACTIVATION_RECEIPT_MALFORMED", NEED}, (bad, got)); self.assertNotIn("OK", got)
+            f = quiet(); rp = mk(f, receipt=(bad, "0" * 64)); outs = []
+            for subj in list(f.w.obs._replay()["q"]):
+                try: f.w.obs.reactivate(subj, FIVE, rp(subj)); outs.append("OK")
+                except Refusal as e: outs.append(e.code)
+                except Exception as e: outs.append("EXCEPTION:" + type(e).__name__)
+            self.assertTrue(outs and set(outs) <= {"REACTIVATION_RECEIPT_MALFORMED", NEED}, (bad, outs)); self.assertNotIn("EXCEPTION", " ".join(outs))
+            if not (type(bad) in (tuple, list) and len(bad) == 2 and all(type(x) is str for x in bad)): self.assertEqual(set(outs), {"REACTIVATION_RECEIPT_MALFORMED"}, (bad, outs))
     def test_5_the_proof_without_closure_lineage_is_refused_and_a_bound_independent_clock_must_agree(self):
         f = quiet(); self.assertEqual(set(reactivate_all(f, None, mk(f))), {"REACTIVATION_LINEAGE_REQUIRED_FOR_REPROOF"})
         f = quiet(); f.w.obs.bind_reproof_clock(lambda subj: 99); self.assertEqual(set(reactivate_all(f, FIVE, mk(f))), {"REACTIVATION_PROOF_CLOCK_NOT_INDEPENDENT"})

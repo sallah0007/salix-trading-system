@@ -23,7 +23,7 @@ class Population(unittest.TestCase):
         for name, drop in (("news", lambda i: "test_r126_news_scenario" in i or "test_r126_wire" in i), ("backup", lambda i: i.endswith("::test_8_a_backup_carries_the_digest_and_two_fresh_processes_agree") or "test_8_" in i and "tick_journal" in i)):
             ids = [i for i in self.full if not drop(i)]; self.assertLess(len(ids), len(self.full), name); r, j, c = self.evidence(ids, name)
             self.assertEqual([p for p in self.probs(r, j, c) if "population" in p or "collect file" in p], [], name + ": the old generic path accepted the subset (the blind spot)")
-            got = self.probs(r, j, c, exact=True); self.assertTrue(any("independently collected" in p for p in got), (name, got))
+            got = self.probs(r, j, c, exact=True); self.assertTrue(any(p.startswith("receipt population differs from the independently collected") for p in got), (name, got)); self.assertTrue(any(p.startswith("collect file differs from the independently collected") for p in got), (name, got))
     def test_3_an_extra_identity_or_a_junit_that_differs_from_the_collection_is_refused(self):
         r, j, c = self.evidence(self.full + ["tests/trk_stage_a/test_r999_ghost.py::Ghost::test_1"], "extra"); self.assertTrue(any("independently collected" in p for p in self.probs(r, j, c, exact=True)))
     def test_4_the_build_command_refuses_a_collect_file_that_is_not_the_independent_population(self):

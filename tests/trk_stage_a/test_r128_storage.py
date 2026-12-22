@@ -90,6 +90,9 @@ class Recovery(unittest.TestCase):
                 if mutate == "cut": open(db, "wb").write(keep)
             if name == "rollback": self.assertIsNone(c, "an older generation is a valid generation but is NOT the anchored one: it recovers the OLDER state and the digest differs from the anchored one"); self.assertNotEqual(TickJournal(t2, create=False).digest(), a2["digest"])
             else: self.assertTrue(c is not None and c.startswith("SIM_TICK_JOURNAL_"), (name, c)); self.assertFalse(os.path.exists(t2), name + ": nothing created")
+        t3 = os.path.join(tmp(), "y.db"); db = os.path.join(d, "gen-%d.db" % a2["generation"]); keep = open(db, "rb").read(); c = sqlite3.connect(db); c.execute("DELETE FROM conflicts"); c.commit(); c.close()
+        try: self.assertEqual(code(TickJournal.recover, d, a2, t3), "SIM_TICK_JOURNAL_DATABASE_NOT_THE_MANIFESTED_ONE", "a readable database whose conflict history differs from its manifest (ticks digest unchanged)"); self.assertFalse(os.path.exists(t3))
+        finally: open(db, "wb").write(keep)
         self.assertEqual(code(TickJournal.recover, d, a2, t), "SIM_TICK_JOURNAL_TARGET_EXISTS")
         self.assertEqual(code(j.publish, d), "SIM_TICK_JOURNAL_GENERATION_ALREADY_PUBLISHED")
     def test_14_two_fresh_processes_recover_and_read_the_same_window(self):
