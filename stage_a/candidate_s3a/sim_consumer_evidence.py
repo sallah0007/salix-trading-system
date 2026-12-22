@@ -149,7 +149,8 @@ class RecipientEvidence(RecipientReader):
         if rd.get("status") != "VERIFIED" or rd.get("effects") != 1: self._miss("ML", request_id, MISSING_STANDALONE); return ()
         pr = self._proven(req, standalone.entry)      # the value the standalone consumer's OWN entry carries
         if pr: self._miss("ML", request_id, pr[0]); return ()
-        dig = _h(standalone._row_digest()); self._put("solo/" + request_id, {"request_id": request_id, "kind": "ML", "basis": "STANDALONE_CONSUMER_RECORD", "outcome": dig, "values": req["values"], "package_digest": req["package_digest"]})
+        if type(rd.get("request_sha")) is not str or not rd["request_sha"]: self._miss("ML", request_id, MISSING_STANDALONE + ":REQUEST_DIGEST_MISSING"); return ()
+        dig = _h(standalone._row_digest(), rd["request_sha"], rd.get("key"), rd.get("authority")); self._put("solo/" + request_id, {"request_id": request_id, "kind": "ML", "basis": "STANDALONE_CONSUMER_RECORD", "outcome": dig, "values": req["values"], "package_digest": req["package_digest"]})
         if self.issued(request_id) is None: self._miss("ML", request_id, MISSING_ISSUED); return ()
         self._put("raw/%s/%06d" % (request_id, self._seq()), {"request_id": request_id, "kind": "ML", "outcome": dig, "basis": "STANDALONE_CONSUMER_RECORD", "use": True})      # the standalone consumer's own durable VERIFIED record is itself its commit
         rcv = self._stored(request_id, "received")
