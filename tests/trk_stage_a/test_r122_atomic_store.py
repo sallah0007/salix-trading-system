@@ -99,7 +99,10 @@ class Faults(unittest.TestCase):
             st = make(); j = mk(st); h = j.head(); inner = getattr(st, "_i", st); inner.drop_next_write = True
             with self.assertRaises(UnknownCommit): j.append_atomic(h, "K", {"a": 1}, PR(b"P1"))
             self.assertEqual((j.head(), st.get(PK)[0]), (h, b"P0"), name)
-            inner.lose_ack_on_next_write = True; rec, how = j.append_atomic(h, "K", {"a": 1}, PR(b"P1")); self.assertEqual((how, j.head().seq, st.get(PK)[0]), ("OBSERVED", 1, b"P1"), name)
+            inner.lose_ack_on_next_write = True
+            try: rec, how = j.append_atomic(h, "K", {"a": 1}, PR(b"P1"))
+            except UnknownCommit: how = "RAISED_UNKNOWN_COMMIT"      # R124: an unread lost acknowledgement is an ASSERTION failure here, never a crash
+            self.assertEqual((how, j.head().seq, st.get(PK)[0]), ("OBSERVED", 1, b"P1"), name)
     def test_7_a_lost_acknowledgement_is_read_back_from_the_chain_even_after_a_later_winner(self):
         for name, make in stores().items():
             st = make(); j = mk(st); h = j.head(); inner = getattr(st, "_i", st); real = st.txn

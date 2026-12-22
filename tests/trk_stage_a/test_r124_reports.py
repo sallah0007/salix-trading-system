@@ -44,4 +44,11 @@ class Csv(unittest.TestCase):
             self.assertIsNotNone(cols); self.assertEqual(len(cols), n); self.assertEqual(len(set(cols)), n); row = {c: "v" + str(i) for i, c in enumerate(cols)}; text = R.export_rows(cols, [row])
             self.assertEqual(R.import_rows(cols, "\ufeff" + text), [row]); self.assertEqual(R.import_rows(cols, text), [row]); self.assertEqual(code(lambda: R.import_rows(cols, "\ufeff\ufeff" + text)), "SIM_LOCAL_REPORT_IMPORT_HEADER_NOT_THE_EXACT_COLUMNS")
             sw = list(cols); sw[0], sw[1] = sw[1], sw[0]; self.assertEqual(code(lambda: R.import_rows(sw, text)), "SIM_LOCAL_REPORT_IMPORT_HEADER_NOT_THE_EXACT_COLUMNS")
+class Distinct(unittest.TestCase):
+    def test_9_calculation_order_and_return_must_be_pairwise_distinct_each_pair_alone(self):
+        ret = GOOD["Return ID"]; order = GOOD["Tracker order ID"]
+        for name, mut in (("calc_eq_return", {"Calculation run": ret}), ("calc_eq_order", {"Calculation run": order}), ("order_eq_return", {"Return ID": order})):
+            got = R.validate_composer_row(dict(GOOD, **mut), evidence=dict(EVID, **({"return_id": order} if name == "order_eq_return" else {})), source_values=SRC, request=AUTH)
+            self.assertIn("CALCULATION_ORDER_RETURN_NOT_DISTINCT", got["problems"], name); self.assertFalse(got["verified_use"], name)
+        self.assertTrue(R.validate_composer_row(dict(GOOD), evidence=dict(EVID), source_values=SRC, request=AUTH)["verified_use"])
 if __name__ == "__main__": unittest.main()
