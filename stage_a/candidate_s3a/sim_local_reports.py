@@ -111,7 +111,7 @@ def _utc_text(n):
     try: return datetime.datetime.fromtimestamp(n, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     except (OverflowError, OSError, ValueError): return None      # R127: an unrepresentable instant is a typed hold, never an exception out of the verifier
 SERIES_COLUMNS = {"Exact broker symbol": 1, "Variable ID": 2, "Timeframe": 3}      # identity["series"] = (recipient, symbol, variable, interval)
-def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base, expected=None, proof=None, identity=None):
+def verified_use(destination_row, *, cadence_known, calendar_known, adapter_known, base, expected=None, proof=None, identity=None, producer=None, producer_required=False):
     """R121 (item 6): a destination use is VERIFIED only when (1) the row is the EXPECTED delivery and destination: every DEST_KEYS value equals the independent `expected` record for that side and none is a placeholder; (2) the Composer base row verified (typed True); (3) cadence, calendar and adapter typed True; (4) `proof` is the report row for THIS delivery with status proven-use and current CURRENT_PROOF (Missing, Held, Quarantined, Receipt only and absent proof all withhold). Nothing is defaulted."""
     why = []
     if type(destination_row) is not dict or any(not _s(destination_row.get(k)) or destination_row[k].strip().lower() in PLACEHOLDERS for k in DEST_KEYS): why.append("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER")
@@ -143,8 +143,22 @@ def verified_use(destination_row, *, cadence_known, calendar_known, adapter_know
             elif col in CLOCK_COLUMNS and type(idn.get(CLOCK_COLUMNS[col])) is int and not isinstance(idn.get(CLOCK_COLUMNS[col]), bool) and (_utc_text(idn[CLOCK_COLUMNS[col]]) is None or v != _utc_text(idn[CLOCK_COLUMNS[col]])): why.append(tag + "_NOT_THE_PROVEN_CLOCK")
         if type(ser) is tuple and len(ser) == 4 and destination_row.get("Destination") != ser[0]: why.append("DESTINATION_NOT_THE_PROVEN_RECIPIENT")
         if idn.get("route") is not None and idn.get("route") != idn.get("stream"): why.append("DESTINATION_ROUTE_NOT_THE_PROVEN_STREAM")
+    prod = "NOT_SUPPLIED"
+    if producer is not None or producer_required:      # R128: a row, its expected record, the identity and the proof can be rewritten TOGETHER (11.25 -> 109). The INDEPENDENTLY STORED producer record of the receipt (one per Receipt ID, written by the producer before delivery and never by the verifier's caller) is the only thing that does not move with them: the delivered row, the expected record, the identity and the proof must ALL equal it
+        if type(producer) is not dict or type(identity) is not dict or type(destination_row) is not dict or not _s(destination_row.get("Receipt ID")): why.append("PRODUCER_RECORD_NOT_SUPPLIED_OR_MALFORMED"); prod = "HELD"
+        else:
+            rec = producer.get(destination_row["Receipt ID"])
+            if type(rec) is not dict or set(rec) != {"row", "identity"}: why.append("PRODUCER_RECORD_NOT_FOUND_FOR_RECEIPT"); prod = "HELD"
+            else:
+                bad = [k for k in sorted(set(rec["identity"]) | set(identity)) if rec["identity"].get(k) != identity.get(k) or type(rec["identity"].get(k)) is not type(identity.get(k))]
+                if bad: why.append("IDENTITY_NOT_THE_PRODUCED_ONE:" + ",".join(str(b) for b in bad))
+                if type(proof) is dict and any(proof.get(k) != rec["identity"].get(k) for k in rec["identity"]): why.append("PROOF_NOT_THE_PRODUCED_ONE")
+                badc = [k for k in sorted(set(rec["row"]) | set(destination_row)) if rec["row"].get(k) != destination_row.get(k)]
+                if badc: why.append("DESTINATION_ROW_NOT_THE_PRODUCED_ONE:" + ",".join(badc))
+                if type(expected) is dict and any(expected.get(k) != rec["row"].get(k) for k in rec["row"]): why.append("EXPECTED_NOT_THE_PRODUCED_ONE")
+                prod = "HELD" if any(w.startswith(("IDENTITY_NOT_THE_PRODUCED", "PROOF_NOT_THE_PRODUCED", "DESTINATION_ROW_NOT_THE_PRODUCED", "EXPECTED_NOT_THE_PRODUCED")) for w in why) else "EQUAL"
     why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
-    return {"verified_use": not why, "why": why}
+    return {"verified_use": not why, "why": why, "producer_record": prod}
 def swap_findings(fw, ml, expected=None):
     """FW vs ML destination rows. Without independent records: a missing field, a duplicate receipt / package / use reference across sides, and a row whose requester or destination names the OTHER side. With `expected` = {"FW": {...six fields}, "ML": {...}} from independent records: EACH of the six fields is compared per side and an exchange of any one field between FW and ML is reported separately as SWAPPED:<field>; a value that matches neither record is WRONG_FOR_SIDE (R120: the R119 version detected none of the six exchanges)."""
     out = []
