@@ -39,5 +39,5 @@ class Scenario(unittest.TestCase):
         j = ticks(); n0 = j.stats()["captured"]; ivs = D.INTERVALS; N.resolve_context("REQUIRED", daily(ISSUED_AT=at(10, 0)), [news()], at(10, 30), None, "DECISION_CUTOFF")
         self.assertEqual((j.stats()["captured"], D.INTERVALS), (n0, ivs)); self.assertNotIn("M20", D.INTERVALS)
     def test_8_a_simultaneous_instrument_with_no_tick_reads_empty_not_fabricated(self):
-        j = ticks(); j.append("EURUSD", 0, at(10, 15) * 1000, 1.1, 1.1001, 0.0, 1.0); self.assertEqual(j.read_second("EURUSD", at(10, 17, 10)), []); self.assertEqual(j.summary("EURUSD", at(10, 17) * 1000, at(10, 18) * 1000), {"tick_count": 0, "volume": 0})
+        j = ticks(); j.append("EURUSD", 0, at(10, 15) * 1000, 1.1, 1.1001, 0.0, 1.0); self.assertEqual(j.read_second("EURUSD", at(10, 17, 10)), []); self.assertEqual(j.summary("EURUSD", at(10, 17) * 1000, at(10, 18) * 1000)["tick_count"], 0); self.assertEqual(j.window("EURUSD", at(10, 17) * 1000, at(10, 18) * 1000)["coverage"], "UNKNOWN", "an empty window with nothing declared is UNKNOWN coverage, never proof of zero")
 if __name__ == "__main__": unittest.main()

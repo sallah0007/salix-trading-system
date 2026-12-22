@@ -23,8 +23,8 @@ class Journal(unittest.TestCase):
         for i, ms in enumerate((59_999, 60_000, 60_999, 61_000, 119_999, 120_000)): j.append("XAUUSD", i, ms, 1.0, 2.0, 0.0, 1.0)
         self.assertEqual([x["time_msc"] for x in j.read_second("XAUUSD", 60)], [60_000, 60_999]); self.assertEqual([x["time_msc"] for x in j.read_minute("XAUUSD", 1)], [60_000, 60_999, 61_000, 119_999])
     def test_5_tick_count_and_actual_volume_are_two_different_numbers(self):
-        j = J(); [j.append("XAUUSD", i, 1000 + i, 1.0, 2.0, 0.0, v) for i, v in enumerate((0.0, 2.5, 0.0, 10.0))]
-        self.assertEqual(j.summary("XAUUSD", 0, 10 ** 6), {"tick_count": 4, "volume": 12.5})
+        j = J(); [j.append("XAUUSD", i, 1000 + i, 1.0, 2.0, 0.0, v, 24) for i, v in enumerate((0.0, 2.5, 0.0, 10.0))]      # R128: trade ticks carry LAST|VOLUME
+        self.assertEqual(j.summary("XAUUSD", 0, 10 ** 6), {"tick_count": 4, "volume": 12.5, "trade_ticks": 4, "non_trade_ticks": 0})
     def test_6_gaps_are_listed_and_a_backfill_fills_them_in_time_order(self):
         j = J()
         for i in (0, 1, 4, 5): j.append("XAUUSD", i, 1000 + i * 10, 1.0, 2.0, 0.0, 1.0)
