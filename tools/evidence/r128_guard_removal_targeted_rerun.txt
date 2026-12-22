@@ -1,0 +1,9 @@
+R128 S5: recovery checks the database equals its manifest	ASSERTION_BROKEN		restored=True
+R128 S7: a malformed contract key is a typed hold	ASSERTION_BROKEN		restored=True
+R128 S9: the produced identity must equal the delivered identity	ASSERTION_BROKEN		restored=True
+R128 S9: the produced row must equal the delivered row	ASSERTION_BROKEN		restored=True
+R128 S10: the receipt population must equal the independently collected one	ASSERTION_BROKEN		restored=True
+R127 S3: stored tick fields are re-derived before a retry is credited	ASSERTION_BROKEN		restored=True
+R127 S3: every read re-derives the row digest before use	ASSERTION_BROKEN		restored=True
+R127 S3: non-finite numbers are typed holds	ASSERTION_BROKEN		restored=True
+R127 S3: times beyond the representable bound are typed holds	ASSERTION_BROKEN		restored=True
