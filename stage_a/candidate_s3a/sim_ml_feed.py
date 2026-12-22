@@ -111,6 +111,7 @@ class MlFeed(F.Feed):
         pl = self.plan()
         if pl is None or _graph_digests(ancestry) != pl["ancestry"]: raise Refusal(self.op, code="SIM_MLFEED_ANCESTRY_NOT_THE_PLANNED_ONE_HELD")      # R96: the plan is verified immediately before the effect
         self._adopt_final()
+        if getattr(self, "recipient", None) is not None: self.recipient.issue("ML", S.REQ_ML)      # R124: the dispatch is recorded BEFORE the standalone consumer runs
         res = self._sa().consume(ancestry=ancestry, row_id=self.cfg["row_id"]); self.receipt_result = res
         if not res["blockers"] and getattr(self, "recipient", None) is not None: self.recipient.observe_standalone(S.REQ_ML, self._sa())      # R123 (SIM, optional): the SOLO ML consumer's own durable record is observed by the separate recipient store
         if res["blockers"]: raise Refusal(self.op, code="SIM_MLFEED_CONSUMER_BLOCKED_HELD:" + ",".join(map(str, res["blockers"]))[:160])

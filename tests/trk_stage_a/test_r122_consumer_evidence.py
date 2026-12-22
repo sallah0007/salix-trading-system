@@ -15,11 +15,20 @@ def legit(value, sides=("FW", "ML")):
     s = TP.six(); t, v, a = s["H1"].bars[-1]; s["H1"].bars = s["H1"].bars[:-1] + ((t, value, a),)
     return D.build(s, TP.FEATS, TP.cutoff_of(s), demand={x: ["H1_LAST"] for x in sides})
 def world(side_kinds=("FW", "ML")):
-    w = RouteWorld(); w.setUp(); r, rows = w.go_route((("P1", 110.0, 3.0, 8, 20),)); _N[0] += 1; rid = "REC-%d" % _N[0]; rec = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), rid)
-    ids = ("H1_LAST",); orig = r.ports["deliver"]
-    stored = r.ports["stored_outcome"]; r.ports["deliver"] = rec.wrap_deliver(orig, stored, lambda kind: ("fw-" if kind == "FW" else "ml-") + "a")
-    return w, r, rows, rec, ids
-def freeze(rec, kind, pkg, ids=("H1_LAST",)): rec.freeze(("fw-" if kind == "FW" else "ml-") + "a", kind, ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"})
+    w = RouteWorld(); w.setUp(); WORLD[0] = w; r, rows = w.go_route((("P1", 110.0, 3.0, 8, 20),)); _N[0] += 1; rid = "REC-%d" % _N[0]; rec = CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), rid)
+    ids = ("H1_LAST",); install(r, rec); return w, r, rows, rec, ids
+def install(r, rec):
+    """wrap the route's deliver port (issue, actual call, RAW observation) and give it the recipient's `leg_committed` port (R124: the stages follow the route's own commit)"""
+    stored = r.ports["stored_outcome"]; rq = lambda kind: ("fw-" if kind == "FW" else "ml-") + "a"
+    r.ports["deliver"] = rec.wrap_deliver(r.ports["deliver"], stored, rq); r.ports["leg_committed"] = rec.leg_committed_port(stored, rq)
+def new_recipient():
+    _N[0] += 1; return CE.RecipientEvidence(os.path.join(tempfile.mkdtemp(), "recipient.db"), "REC-%d" % _N[0])
+def ident(w):
+    """the identity of the owning result the recipient ASKED for: the world's registry facts for route B (wire feature id, feature version, instrument), not read from any delivered result"""
+    from . import test_r53_row_route_delivery as RR
+    return {"feature_id": RR.FB.hex(), "feature_version": w.o["B"][0].feature_version, "instrument_id": RR.I.hex(), "timeframe_id": RR.I.hex()}
+def freeze(rec, kind, pkg, ids=("H1_LAST",), identity=None): rec.freeze(("fw-" if kind == "FW" else "ml-") + "a", kind, ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"}, entry_identity=identity or ident(WORLD[0]))
+WORLD = [None]
 class Evidence(unittest.TestCase):
     def test_1_paired_delivery_records_recipient_evidence_and_fw_use_is_withheld_with_the_exact_missing_source(self):
         w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); pkg = legit(float(v)); freeze(rec, "FW", pkg); freeze(rec, "ML", pkg); o = r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="o1")
@@ -28,7 +37,7 @@ class Evidence(unittest.TestCase):
         self.assertIn(["FW", "fw-a", CE.MISSING_FW_USE], [list(m) for m in rec.missing]); self.assertNotIn("used", fw)
 class Observe(unittest.TestCase):
     def test_1b_an_object_that_is_not_the_stored_outcome_is_not_observed(self):
-        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); pkg = legit(float(v)); freeze(rec, "ML", pkg); rec.freeze("ml-b", "ML", ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"}); o = r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="o2"); before = rec.records()
+        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); pkg = legit(float(v)); freeze(rec, "ML", pkg); rec.freeze("ml-b", "ML", ids, "v1", "15m", "D1", pkg, {"H1_LAST": "acc"}, entry_identity=ident(WORLD[0])); o = r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="o2"); before = rec.records(); self.assertTrue(rec.issue("ML", "ml-b"))      # R124: an alias is observed only if it was issued
         self.assertEqual(rec.observe("ML", "ml-b", o["ML"], None), (), "no stored outcome"); self.assertEqual(rec.observe("ML", "ml-b", o["ML"], o["FW"]), (), "another consumer's stored outcome")
         self.assertEqual(rec.records(), before); self.assertEqual([m for m in rec.missing if m[1] == "ml-b"], [("ML", "ml-b", CE.MISSING_ML_ROW)] * 2)
 class Credit(unittest.TestCase):

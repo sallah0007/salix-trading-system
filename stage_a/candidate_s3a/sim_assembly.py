@@ -219,9 +219,11 @@ class RouteWorld(Chain):
         def published(h):
             pub = co._path.published_row_for(h); auth, _ = rp.authoritative_inputs(fk, h, visible_at=50, published_projection_hash=RH, data_vintage_mode="ORIGINAL_AS_OBSERVED", source_or_causal_policy_ref=R("pol")); return pub, auth, self.rows.load(h)
         def deliver(kind, d, v, snapshot, intent=None):
+            rq = ("fw-" if kind == "FW" else "ml-") + n
+            if self.recipient is not None: self.recipient.issue(kind, rq)      # R124: the dispatch is recorded BEFORE the owning call; only a frozen, issued request can be observed
             o = self.consume(tag, n, intent.step, snapshot=snapshot, which=(kind.lower(),), pending=pending, intent=intent)[kind.lower()]
             if isinstance(o, Exception): raise o
-            if self.recipient is not None: self.recipient.observe(kind, ("fw-" if kind == "FW" else "ml-") + n, o, stored_outcome(kind))      # R123: the recipient observes the object the owning call RETURNED, against the owning Gateway store's own stored outcome
+            if self.recipient is not None: self.recipient.observe(kind, rq, o, stored_outcome(kind))      # RAW and provisional; the stages come from `leg_committed` after the route's own decision      # R123: the recipient observes the object the owning call RETURNED, against the owning Gateway store's own stored outcome
             return o
         def receipt(kind, d, o):
             rid = ("fw-" if kind == "FW" else "ml-") + n; fs = co.gateway.final_store; e = o.entry if kind == "FW" else o.bindings[0].entry
@@ -241,7 +243,7 @@ class RouteWorld(Chain):
             self.ph = h; self.hashes.append(h)
         def replay(kind, d, v, snapshot): return self.consume(tag, n, step, snapshot=snapshot, which=(kind.lower(),), pending=False)[kind.lower()]
         self.ledger = SR.PinLedger(ledger_store or SimulationStore(InMemoryObjectStore()))
-        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay, intent_fields=intent_fields, row_projection=row_projection, stored_outcome=stored_outcome, pending_rows=pending_rows, adopt_row=adopt_row))
+        return SR.SimStrictRoute(ch, self.ledger, dict(commit_row=commit, accept_row=lambda h: self.accept(h), publish_row=lambda h: self.publish(tag, self.hashes.index(h)), published=published, deliver=deliver, receipt=receipt, replay=replay, leg_committed=(lambda kind, receipt, o: None if self.recipient is None else self.recipient.commit(kind, ("fw-" if kind == "FW" else "ml-") + n, stored_outcome(kind))), intent_fields=intent_fields, row_projection=row_projection, stored_outcome=stored_outcome, pending_rows=pending_rows, adopt_row=adopt_row))
     def go_route(self, steps=((("P1", 110.0, 3.0, 8, 20)),), tag="B"):
         """supplied raw observations -> Core (admit) -> route.derive -> evaluate -> record -> accept -> publish; leaves the world ready for route.use"""
         r = self.make(tag); out = []

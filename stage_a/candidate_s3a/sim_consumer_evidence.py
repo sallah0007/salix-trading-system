@@ -27,6 +27,14 @@ MISSING_ML_ROW = "ML_ROW_NOT_INCLUDED_OR_NOT_THE_STORED_OUTCOME"
 MISSING_FROZEN = "REQUEST_NOT_FROZEN_BEFORE_THE_DELIVERY"
 MISSING_VALUE = "PACKAGE_VALUE_NOT_CARRIED_BY_THE_OWNING_RESULT"
 MISSING_STANDALONE = "STANDALONE_ML_RECORD_NOT_VERIFIED"
+MISSING_ISSUED = "REQUEST_NOT_ISSUED_BEFORE_THE_DELIVERY"
+MISSING_IDENTITY = "OWNING_RESULT_IDENTITY_NOT_THE_FROZEN_ONE"
+MISSING_COMMIT = "LEG_NOT_COMMITTED_BY_THE_ROUTE"
+ENTRY_IDENTITY_KEYS = ("feature_id", "feature_version", "instrument_id", "timeframe_id")
+def entry_identity_of(entry):
+    """the identity the OWNING result carries (hex of the byte ids), the same shape `freeze` records"""
+    f = lambda v: v.hex() if isinstance(v, (bytes, bytearray)) else str(v)
+    return {k: f(getattr(entry, k, None)) for k in ENTRY_IDENTITY_KEYS}
 def _pkg_view(pkg, ids):
     """(package digest, ordered snapshot ids, {id: repr(value)}) of a package, computed by the SAME ledger code the delivery binding uses"""
     q = D.ConsumerLedger(pkg); rows = {x["variable_definition_id"]: x for x in pkg["features"]}
@@ -65,24 +73,35 @@ class RecipientEvidence(RecipientReader):
         if not self._st.put_if_absent(self.rid + "/" + key, _j(obj)): return False
         return True
     def _miss(self, kind, request_id, why): self._put("missing/%06d" % self._seq(), [kind, request_id, why])
-    def freeze(self, request_id, side, ids, effective_version, schedule, dispatch_id, pkg, projection, extra=None):
+    def freeze(self, request_id, side, ids, effective_version, schedule, dispatch_id, pkg, projection, extra=None, entry_identity=None):
         """The recipient FREEZES the request it will be served, BEFORE any delivery: side, ordered ids, version, schedule, dispatch id, extra grants, the package digest and snapshot ids, the value of each requested id and the owning-result projection name that carries it."""
         if side not in ("FW", "ML") or type(request_id) is not str or not request_id or type(ids) is not tuple or not ids or type(projection) is not dict or set(projection) != set(ids): _hold("FROZEN_REQUEST_MALFORMED_HELD", str(request_id))
+        if type(entry_identity) is not dict or set(entry_identity) != set(ENTRY_IDENTITY_KEYS) or any(type(entry_identity[k]) is not str or not entry_identity[k] for k in ENTRY_IDENTITY_KEYS): _hold("FROZEN_REQUEST_ENTRY_IDENTITY_MISSING_HELD", str(request_id))      # R124: the recipient states WHICH owning result it expects (feature, version, instrument, timeframe), independently of the price
         dig, snaps, vals = _pkg_view(pkg, ids)
-        ok = self._put("req/" + request_id, {"side": side, "ids": list(ids), "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id, "extra": dict(extra or {}), "package_digest": dig, "snapshots": [list(x) for x in snaps], "values": vals, "projection": projection, "seq": self._seq()})
+        ok = self._put("req/" + request_id, {"entry_identity": dict(entry_identity), "side": side, "ids": list(ids), "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id, "extra": dict(extra or {}), "package_digest": dig, "snapshots": [list(x) for x in snaps], "values": vals, "projection": projection, "seq": self._seq()})
         if not ok: _hold("FROZEN_REQUEST_ALREADY_EXISTS_HELD", request_id)
     def _proven(self, req, ent):
         """the value the OWNING RESULT carries for each requested id vs the frozen value; -> problems"""
         if len(req["ids"]) != 1: return ["ONE_ENTRY_CARRIES_ONE_PROJECTION"]
+        if entry_identity_of(ent) != req.get("entry_identity"): return [MISSING_IDENTITY + ":" + req["ids"][0]]      # R124: mapping plus an equal price is NOT enough, the owning result must be the feature/instrument/timeframe the recipient asked for
         i = req["ids"][0]; bits = getattr(ent, "published_projection_bits", None)
         if getattr(ent, "published_projection_name", None) != req["projection"][i] or type(bits) is not bytes or len(bits) != 8: return [MISSING_VALUE + ":" + i]
         if repr(struct.unpack(">d", bits)[0]) != req["values"][i]: return [MISSING_VALUE + ":" + i + ":VALUE_DIFFERS"]
         return []
+    def issue(self, kind, request_id):
+        """R124: written BEFORE the owning call runs, and only for a request frozen EARLIER for this side: the ONLY request ids a delivery can ever be credited to are the ones actually dispatched. -> True when issued."""
+        if kind not in ("FW", "ML") or type(request_id) is not str or not request_id: _hold("OBSERVATION_MALFORMED_HELD", str(request_id))
+        req = self.request_of(request_id)
+        if req is None or req["side"] != kind: self._miss(kind, request_id, MISSING_FROZEN); return False
+        self._put("issued/" + request_id, {"request_id": request_id, "kind": kind, "request_digest": _h(req)}); return True
+    def issued(self, request_id):
+        r = [v for k, v in self._all("issued/" + request_id) if k == self.rid + "/issued/" + request_id]; return r[0] if r else None
     def observe(self, kind, request_id, obj, stored):
-        """kind FW|ML; obj = what deliver/deliver_ml returned; stored = the owning Gateway final store's durable outcome for the SAME window (read-only lookup). Records nothing unless the request was frozen first, the object IS the stored outcome and the owning result carries the frozen value."""
+        """RAW, PROVISIONAL observation (R124): preserved, never a stage. kind FW|ML; obj = what deliver/deliver_ml returned; stored = the owning Gateway final store's durable outcome for the SAME window. Recorded only for an ISSUED request whose frozen request names this very owning result (identity) and value; the stages are derived later by `commit`, from the route's own committed leg."""
         if kind not in ("FW", "ML") or type(request_id) is not str or not request_id: _hold("OBSERVATION_MALFORMED_HELD", str(request_id))
         req = self.request_of(request_id)
         if req is None or req["side"] != kind: self._miss(kind, request_id, MISSING_FROZEN); return ()
+        if self.issued(request_id) is None: self._miss(kind, request_id, MISSING_ISSUED); return ()
         ent = None
         if kind == "FW" and type(obj).__name__ == "Binding": ent = obj
         elif kind == "ML" and getattr(obj, "included", False) and len(getattr(obj, "bindings", ())) == 1: ent = obj.bindings[0]
@@ -90,7 +109,16 @@ class RecipientEvidence(RecipientReader):
             self._miss(kind, request_id, MISSING_ML_ROW if kind == "ML" else "FW_BINDING_NOT_THE_STORED_OUTCOME"); return ()
         pr = self._proven(req, ent.entry)
         if pr: self._miss(kind, request_id, pr[0]); return ()
-        return self._write(kind, request_id, req, _h(DF.encode(ent)), "OWNING_GATEWAY_FINAL", kind == "ML")
+        self._put("raw/%s/%06d" % (request_id, self._seq()), {"request_id": request_id, "kind": kind, "outcome": _h(DF.encode(ent)), "basis": "OWNING_GATEWAY_FINAL", "use": kind == "ML"}); return ("raw",)
+    def raw_of(self, request_id): return [v for k, v in self._all("raw/" + request_id + "/")]
+    def commit(self, kind, request_id, stored=None):
+        """R124: called by the ROUTE only after it committed the leg (strict decision, durable receipt). Each stage is derived from its own committed evidence and the stage before it: dispatched <- the issue record, acknowledged <- the raw observation of the actual call, received <- the route's committed leg for the SAME stored outcome, used (ML) <- the same plus the proven projection. No raw observation or no commit = no stage; an earlier committed sibling is never undone."""
+        req = self.request_of(request_id); iss = self.issued(request_id)
+        if req is None or iss is None or req["side"] != kind: self._miss(kind, request_id, MISSING_ISSUED); return ()
+        raws = [x for x in self.raw_of(request_id) if x["kind"] == kind]
+        if not raws: self._miss(kind, request_id, MISSING_COMMIT); return ()
+        if stored is not None and _h(DF.encode(stored)) not in [x["outcome"] for x in raws]: self._miss(kind, request_id, MISSING_COMMIT + ":OUTCOME_DIFFERS"); return ()
+        return self._write(kind, request_id, req, raws[0]["outcome"], raws[0]["basis"], raws[0]["use"], iss)
     def observe_standalone(self, request_id, standalone):
         """SOLO ML (`sim_ml_feed` -> `sim_ml_standalone.consume`): the standalone consumer's OWN durable record, read back through its read-only `read()`; credited only when it is VERIFIED and the request was frozen first. The row digest of that record is the outcome binding."""
         req = self.request_of(request_id)
@@ -100,16 +128,25 @@ class RecipientEvidence(RecipientReader):
         pr = self._proven(req, standalone.entry)      # the value the standalone consumer's OWN entry carries
         if pr: self._miss("ML", request_id, pr[0]); return ()
         dig = _h(standalone._row_digest()); self._put("solo/" + request_id, {"request_id": request_id, "kind": "ML", "basis": "STANDALONE_CONSUMER_RECORD", "outcome": dig, "values": req["values"], "package_digest": req["package_digest"]})
-        return self._write("ML", request_id, req, dig, "STANDALONE_CONSUMER_RECORD", True)
-    def _write(self, kind, request_id, req, dig, basis, use):
+        if self.issued(request_id) is None: self._miss("ML", request_id, MISSING_ISSUED); return ()
+        self._put("raw/%s/%06d" % (request_id, self._seq()), {"request_id": request_id, "kind": "ML", "outcome": dig, "basis": "STANDALONE_CONSUMER_RECORD", "use": True})      # the standalone consumer's own durable VERIFIED record is itself its commit
+        return self._write("ML", request_id, req, dig, "STANDALONE_CONSUMER_RECORD", True, self.issued(request_id))
+    def _write(self, kind, request_id, req, dig, basis, use, iss=None):
         stages = ["dispatched", "acknowledged", "received"] + (["used"] if use else [])
         if not use: self._miss(kind, request_id, MISSING_FW_USE)      # no FW bind/use evidence exists on this path: `used` is withheld, never inferred from the receive
-        for st in stages: self._put("obs/%s/%s" % (request_id, st), {"request_id": request_id, "kind": kind, "stage": st, "ids": list(req["ids"]), "outcome": dig, "basis": basis, "values": req["values"], "package_digest": req["package_digest"], "ref": "RCPT-" + _h(self.rid, request_id, st, dig)[:24]})
+        pred = _h(iss)
+        for st in stages:
+            rec = {"request_id": request_id, "kind": kind, "stage": st, "ids": list(req["ids"]), "outcome": dig, "basis": basis, "values": req["values"], "package_digest": req["package_digest"], "pred": pred, "ref": "RCPT-" + _h(self.rid, request_id, st, dig)[:24]}
+            self._put("obs/%s/%s" % (request_id, st), rec); pred = _h(rec)
         return tuple(stages)
     def wrap_deliver(self, deliver, lookup, request_of):
-        """The route `deliver` port wrapped: the ACTUAL owning call runs first; the recipient observes its result. `lookup(kind)` -> the Gateway final store's stored outcome (read-only), `request_of(kind)` -> the request id."""
+        """The route `deliver` port wrapped: the request is ISSUED first (only a frozen request can be), the ACTUAL owning call runs, and the recipient records its RAW observation of the result. The stages are written only by `commit` (see `leg_committed_port`)."""
         def port(kind, d, v, snapshot, intent=None):
-            o = deliver(kind, d, v, snapshot, intent); self.observe(kind, request_of(kind), o, lookup(kind)); return o
+            rid = request_of(kind); self.issue(kind, rid); o = deliver(kind, d, v, snapshot, intent); self.observe(kind, rid, o, lookup(kind)); return o
+        return port
+    def leg_committed_port(self, lookup, request_of):
+        """the route's optional `leg_committed` port: called with (kind, receipt, object) right after the route durably committed the leg"""
+        def port(kind, receipt, o): return self.commit(kind, request_of(kind), lookup(kind))
         return port
 def make_receipt_verifier(path, rid):
     """V1 port (plain closure data only): the receipt ref must be the recipient's own record for this request and stage."""

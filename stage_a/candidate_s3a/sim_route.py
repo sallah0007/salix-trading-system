@@ -299,7 +299,9 @@ class SimStrictRoute:
                 stored = self._stored(k)
                 if stored is None or _receipt_id(k, sel, stored, leg.get("detail")) != leg["receipt"]: raise Refusal(k, code="SIM_REPLAY_RECEIPT_MISSING_OR_DIFFERENT_HELD")      # nothing is exposed
                 self.status[k] = "NON_DELIVERY" if leg["state"] == "NON_DELIVERY" else ("REPLAY_CURRENT" if fresh_err is None else "REPLAY_STALE")
-                if leg["state"] == "DONE": out[k] = stored
+                if leg["state"] == "DONE":
+                    out[k] = stored; lc = self.ports.get("leg_committed")
+                    if callable(lc): lc(k, leg["receipt"], stored)      # R124: idempotent; covers a crash between the committed leg and the recipient's commit
                 continue
             try: pub_now = self._leg_checks(d, value, step, row_hash, snapshot)[1]          # instant: immediately before THIS leg
             except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
@@ -327,6 +329,8 @@ class SimStrictRoute:
             if pe is not None: pe(k, "RECEIPT")
             rp = self.ports.get("receipt")
             if not callable(rp) or rp(k, d, o) is not True: raise Refusal(k, code="SIM_LEG_DURABLE_RECEIPT_MISSING_HELD")                                  # additional owning receipt port (must be exactly True); never sufficient alone
-            old = self.ledger.op_leg(opid, k, "DONE", _receipt_id(k, sel, stored)); out[k] = o; self.status[k] = "FRESH" if pre is None else ("REPLAY_CURRENT")      # a final that already existed is a replay of the saved decision, not a fresh one
+            old = self.ledger.op_leg(opid, k, "DONE", _receipt_id(k, sel, stored)); out[k] = o; lc = self.ports.get("leg_committed")
+            if callable(lc): lc(k, old["legs"][k]["receipt"], stored)      # R124 (optional port): the recipient derives its stages only AFTER the route committed this leg
+            self.status[k] = "FRESH" if pre is None else ("REPLAY_CURRENT")      # a final that already existed is a replay of the saved decision, not a fresh one
         if old["complete"]: self.ledger.decided(key)
         return out

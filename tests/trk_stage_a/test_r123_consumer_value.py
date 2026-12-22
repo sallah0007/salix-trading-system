@@ -33,13 +33,13 @@ class Frozen(unittest.TestCase):
         w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); r.use(d, v, 0, h, snapshot=sn, kinds=("ML",), operation="late"); self.assertEqual(rec.records(), ())
         self.assertIn(["ML", "ml-a", CE.MISSING_FROZEN], [list(m) for m in rec.missing]); freeze(rec, "ML", legit(float(v), ("ML",))); self.assertEqual(rec.records(), (), "freezing AFTER the delivery does not back-fill an observation")
     def test_5_a_frozen_value_the_owning_result_does_not_carry_or_an_absent_mapping_gets_no_credit(self):
-        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(102.0, ("ML",)), {"H1_LAST": "acc"}); r.use(d, v, 0, h, snapshot=sn, kinds=("ML",), operation="m1")
+        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(102.0, ("ML",)), {"H1_LAST": "acc"}, entry_identity=CEV.ident(CEV.WORLD[0])); r.use(d, v, 0, h, snapshot=sn, kinds=("ML",), operation="m1")
         self.assertEqual(rec.records(), ()); self.assertTrue(any("VALUE_DIFFERS" in m[2] for m in rec.missing))
-        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(float(v), ("ML",)), {"H1_LAST": "no-such-projection"}); r.use(d, v, 0, h, snapshot=sn, kinds=("ML",), operation="m2")
+        w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(float(v), ("ML",)), {"H1_LAST": "no-such-projection"}, entry_identity=CEV.ident(CEV.WORLD[0])); r.use(d, v, 0, h, snapshot=sn, kinds=("ML",), operation="m2")
         self.assertEqual(rec.records(), ()); self.assertTrue(any(m[2].startswith(CE.MISSING_VALUE) for m in rec.missing))
     def test_6_a_legitimate_partial_survives_one_side_credited_and_the_other_withheld(self):
         w, r, rows, rec, ids = world(); d, v, h = rows[0]; sn = S.snap(w, 28); good = legit(float(v)); bad = legit(float(v) + 7)
-        rec.freeze("fw-a", "FW", ids, "v1", "15m", "D1", good, {"H1_LAST": "acc"}); rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", bad, {"H1_LAST": "acc"}); r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="p1")
+        rec.freeze("fw-a", "FW", ids, "v1", "15m", "D1", good, {"H1_LAST": "acc"}, entry_identity=CEV.ident(CEV.WORLD[0])); rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", bad, {"H1_LAST": "acc"}, entry_identity=CEV.ident(CEV.WORLD[0])); r.use(d, v, 0, h, snapshot=sn, kinds=("FW", "ML"), operation="p1")
         self.assertEqual(sorted({x["kind"] for x in rec.records()}), ["FW"]); N, done = attempt(good, rec, "FW", "fw-a", ids); self.assertEqual(N._counts("fw-a")["INDEPENDENTLY_VERIFIED"], 2)
         N2, done2 = attempt(bad, rec, "ML", "ml-a", ids); self.assertEqual(N2._counts("ml-a")["INDEPENDENTLY_VERIFIED"], 0, done2)
 class Process(unittest.TestCase):
@@ -57,6 +57,6 @@ class Process(unittest.TestCase):
         with self.assertRaises(sqlite3.OperationalError): c = rd._c(); c.execute("DELETE FROM kv"); c.close()
         self.assertFalse(hasattr(CE, "_REG")); self.assertEqual(rd.records(), rec.records())
     def test_9_a_request_frozen_for_one_side_is_not_observed_as_the_other_side(self):
-        w, r, rows, rec, ids = world(); d, v, h = rows[0]; rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(float(v), ("ML",)), {"H1_LAST": "acc"})
+        w, r, rows, rec, ids = world(); d, v, h = rows[0]; rec.freeze("ml-a", "ML", ids, "v1", "15m", "D1", legit(float(v), ("ML",)), {"H1_LAST": "acc"}, entry_identity=CEV.ident(CEV.WORLD[0]))
         self.assertEqual(rec.observe("FW", "ml-a", object(), None), ()); self.assertIn(["FW", "ml-a", CE.MISSING_FROZEN], [list(m) for m in rec.missing]); self.assertEqual(rec.records(), ())
 if __name__ == "__main__": unittest.main()
