@@ -81,7 +81,7 @@ class RecipientEvidence(RecipientReader):
     def __init__(self, path, rid, wires=None):
         super().__init__(path, rid); self._st = DurableObjectStore(path)
         if wires is not None and not callable(wires): _hold("VARIABLE_WIRE_MAPPING_MALFORMED_HELD", str(rid))
-        self._wires = wires      # R125: the INDEPENDENT approved variable -> owning-result-identity mapping (a callable from the approved registry); the recipient never names the identity itself
+        self.standalone_must_prove_use = False; self._wires = wires      # R125: the INDEPENDENT approved variable -> owning-result-identity mapping (a callable from the approved registry); the recipient never names the identity itself
     @property
     def ref(self): return (self.path, self.rid)
     def _seq(self): return len(self._all(""))
@@ -138,7 +138,9 @@ class RecipientEvidence(RecipientReader):
         if stored is None: self._miss(kind, request_id, MISSING_COMMIT + ":NO_STORED_OUTCOME"); return ()      # R125: a commit names the owning store's outcome; None selects nothing
         if len({x["outcome"] for x in raws}) != 1: self._miss(kind, request_id, MISSING_COMMIT + ":MULTIPLE_OUTCOMES"); return ()      # R125: the first raw observation is never silently selected
         if _h(DF.encode(stored)) != raws[0]["outcome"]: self._miss(kind, request_id, MISSING_COMMIT + ":OUTCOME_DIFFERS"); return ()
-        return self._write(kind, request_id, req, raws[0]["outcome"], raws[0]["basis"], raws[0]["use"], iss)
+        use = raws[0]["use"] and not (kind == "ML" and self.standalone_must_prove_use)      # R125: the Gateway leg alone never proves `used` in the solo ML feed
+        if not use and kind == "ML" and raws[0]["use"]: self._miss(kind, request_id, MISSING_STANDALONE + ":USE_NEEDS_THE_STANDALONE_RECORD")
+        return self._write(kind, request_id, req, raws[0]["outcome"], raws[0]["basis"], use, iss)
     def observe_standalone(self, request_id, standalone):
         """SOLO ML (`sim_ml_feed` -> `sim_ml_standalone.consume`): the standalone consumer's OWN durable record, read back through its read-only `read()`; credited only when it is VERIFIED and the request was frozen first. The row digest of that record is the outcome binding."""
         req = self.request_of(request_id)
@@ -150,6 +152,11 @@ class RecipientEvidence(RecipientReader):
         dig = _h(standalone._row_digest()); self._put("solo/" + request_id, {"request_id": request_id, "kind": "ML", "basis": "STANDALONE_CONSUMER_RECORD", "outcome": dig, "values": req["values"], "package_digest": req["package_digest"]})
         if self.issued(request_id) is None: self._miss("ML", request_id, MISSING_ISSUED); return ()
         self._put("raw/%s/%06d" % (request_id, self._seq()), {"request_id": request_id, "kind": "ML", "outcome": dig, "basis": "STANDALONE_CONSUMER_RECORD", "use": True})      # the standalone consumer's own durable VERIFIED record is itself its commit
+        rcv = self._stored(request_id, "received")
+        if rcv is not None and self._stored(request_id, "used") is None:      # the Gateway leg already committed dispatched / acknowledged / received: the standalone record ADDS `used` to that chain
+            if not self.chain_ok(request_id, "received"): self._miss("ML", request_id, MISSING_COMMIT + ":CHAIN_BROKEN"); return ()
+            rec = {"request_id": request_id, "kind": "ML", "stage": "used", "ids": list(req["ids"]), "outcome": dig, "basis": "STANDALONE_CONSUMER_RECORD", "values": req["values"], "package_digest": req["package_digest"], "pred": _h(rcv), "ref": "RCPT-" + _h(self.rid, request_id, "used", dig, _h(req))[:24]}
+            self._put("obs/%s/used" % request_id, rec); return ("used",)
         return self._write("ML", request_id, req, dig, "STANDALONE_CONSUMER_RECORD", True, self.issued(request_id))
     def _write(self, kind, request_id, req, dig, basis, use, iss=None):
         stages = ["dispatched", "acknowledged", "received"] + (["used"] if use else [])

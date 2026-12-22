@@ -391,12 +391,12 @@ class Feed:
         HW.failed_gate(self.failed_source, self.w.o["B"][4], kinds, "SIM_FEED", self.failed_closure)
     GATE_KINDS = ("FW", "ML")
     def _pre_effect_all(self, where):
-        self._integrity(); self._recheck_receipts(len(self.steps), where)
+        self._integrity(); self._recheck_receipts(len(self.steps), where); self._recheck_blocked(where)
         for k in self.GATE_KINDS: self._response_check(k, where)
         if self.failed_source is not None: self._failed_gate(self.GATE_KINDS)
     def _pre_effect(self, kind, where):
         """R110 (13 timing): called by the route before EVERY fresh consumer leg and before its receipt: the scoped source receipts are re-resolved and the shared failed-subject source is asked for THIS leg NOW (a completed earlier leg is kept honestly; the next effect is held)"""
-        self._integrity(); self._recheck_receipts(len(self.steps), where + "_" + kind); self._response_check(kind, where)
+        self._integrity(); self._recheck_receipts(len(self.steps), where + "_" + kind); self._recheck_blocked(where + "_" + kind); self._response_check(kind, where)
         if self.failed_source is not None: self._failed_gate((kind,))
     def _receipt_match(self, bar, raw, av):
         """R108/R109: the Core's OWN contract resolution over the ACTUAL stored raw must name exactly the independent receipt, and the raw digest must be the receipt's. R109 (13): repeated BEFORE every later dependent effect (a contract registered AFTER admission makes the same envelope MULTI_MATCH; the admission-time answer is not current authority)"""
@@ -405,6 +405,14 @@ class Feed:
         res = self.w.obs.resolve_contract({"symbol": ft["instrument"], "timeframe": ft["timeframe"], "payload": raw.hex(), "watermark": int(av)}, raw, int(av))
         if res != ("RESOLVED", rr[0]) or domain_hash("TRK/RAW", raw) != rr[1]:
             why = res[1] if res[0] != "RESOLVED" else "DIFFERS"; self._quarantine_bar(bar, ft, "SOURCE_RECEIPT_NOT_MATCHED:" + why); raise Refusal(bar, code="SIM_FEED_SOURCE_RECEIPT_NOT_MATCHED_HELD:%s" % why)
+    def _recheck_blocked(self, where):
+        """R125: immediately before EVERY consumer-dependent effect the Core's own state of each admitted observation is re-read: a quarantine, epoch invalidation, ambiguity or blocked ancestor recorded AFTER admission (even after an earlier leg completed) holds the next effect. The earlier completed leg stays as history; no later leg is credited."""
+        fc = getattr(self, "_facts_contract", None)
+        if not fc: return
+        for bar in [x[0] for x in self.steps] + (["P4"] if self.cfg.get("p4") is not None and "P4" in fc else []):
+            ft = dict(fc[bar]); key = self.w.obs.obs_key(A.facts(timeframe=ft["timeframe"], bar_identity=bar, instrument=ft["instrument"]))
+            b = self.w.obs.blocked(key)
+            if b: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_BLOCKED_HELD_BEFORE_" + where + ":" + ",".join(b))
     def _quarantine_bar(self, bar, ft, reason):
         """R125: the hold is not only the feed's. The admitted observation is quarantined IN THE CORE (its own `Q_REASON` record, raw preserved, reason recorded) so the same Core can never seal, derive or evaluate it through another path; clearing needs the Core's own reactivation with lineage."""
         key = self.w.obs.obs_key(A.facts(timeframe=ft["timeframe"], bar_identity=bar, instrument=ft["instrument"]))

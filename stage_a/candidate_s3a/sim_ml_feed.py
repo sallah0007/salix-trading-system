@@ -127,6 +127,7 @@ class MlFeed(F.Feed):
     # ---- run ----
     def run(self, ancestry=None, stages=None):
         """admit -> derive -> evaluate -> commit -> accept -> publish -> recover -> RECORD (approved) -> Gateway ML final (`use(kinds=("ML",))`) -> consumer path receipt. `stages(label)` is called at every durable boundary"""
+        if getattr(self, "recipient", None) is not None: self.recipient.standalone_must_prove_use = True      # R125: in the SOLO feed `used` needs the standalone consumer's OWN record; the Gateway leg proves delivery only
         ancestry = _freeze(ancestry); self._check_source_contract(); anc = self._pre_check(ancestry); w, r = self.w, self.r; st = stages or (lambda label: None); out = []; self._declare_request(); self._plan_begin(anc); self._ev_seen = self.w.auth.evidence(); st("planned")
         for i, (bar, x, y, av, fence) in enumerate(self.steps):
             w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); st("admitted%d" % i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); st("derived%d" % i); v, _ = r.evaluate(d); self.values.append(v)
@@ -260,6 +261,7 @@ class MlFeed(F.Feed):
     # ---- resume ----
     def resume(self, current_authority, ancestry=None):
         """RECOVERY (separate from the pure read): completes ONLY what is not durable, by exact durable identity, after FRESH authority evidence AND the same ancestry the plan recorded. Missing/conflicting evidence makes no new effect."""
+        if getattr(self, "recipient", None) is not None: self.recipient.standalone_must_prove_use = True
         self._require_recovery(); self._check_source_contract(); self._require_time_source(); AU.require_current(self.w.auth.evidence(), current_authority); self._ev_seen = current_authority; ancestry = _freeze(ancestry)      # R104: a connected world resumes only on a current strict basis
         plan = self.plan(); calls = {"use": 0, "record": 0, "receive": 0, "derive": 0, "pipeline": 0, "progress": 0}; pw0 = getattr(self, "_pw", 0); r = self.r
         if plan is None: raise Refusal(self.op, code="SIM_MLFEED_NO_PLAN_TO_RESUME_HELD")
