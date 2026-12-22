@@ -435,7 +435,8 @@ class Feed:
         for bar, x, y, av, _f in self.steps[:upto]:
             m = self._obs_extra.get(bar, [])
             if len(m) != 1 or not m[0][2]: raise Refusal(bar, code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD")
-            try: self._receipt_match(bar, m[0][0], av, where)
+            raw, cav = self._current_selection(bar, m[0][0], av)      # R127: the receipt is compared with the Core's CURRENT selected version (a later resolved candidate included), never with the bytes seen at admission
+            try: self._receipt_match(bar, raw, cav, where)
             except Refusal as e: raise Refusal(bar, code=e.code + "_BEFORE_" + where) from e
         p4 = self.cfg.get("p4")
         if p4 is not None and "P4" not in self._receipts: raise Refusal("P4", code="SIM_FEED_P4_DECLARED_WITHOUT_AN_INDEPENDENT_RECEIPT_HELD_BEFORE_" + where)      # R120 (item 5, Manager SIM decision; rule version P4_RECEIPT_RULE): a declared / admitted / used optional H4 observation REQUIRES its receipt, including on recovery; no fabricated P4, held before any dependency write
@@ -448,8 +449,17 @@ class Feed:
             if "P4" not in (getattr(self, "_facts_contract", None) or {}): raise Refusal("P4", code="SIM_FEED_SOURCE_RECEIPT_WITHOUT_FACTS_HELD_BEFORE_" + where)
             if len(m) != 1 or not m[0][2]: raise Refusal("P4", code="SIM_FEED_ADMITTED_OBSERVATION_CARDINALITY_DIFFERS_FROM_PLAN_HELD_BEFORE_" + where)
             self._p4_declaration(p4, m[0], where)      # R122 (item 6): the FULL typed declaration is compared with the independent stored observation and its stored availability BEFORE the receipt and before any derivation or write; the receipt below then binds the SAME stored bytes
-            try: self._receipt_match("P4", m[0][0], int(p4[2]), where)
+            raw4, av4 = self._current_selection("P4", m[0][0], int(p4[2]))
+            try: self._receipt_match("P4", raw4, av4, where)
             except Refusal as e: raise Refusal("P4", code=e.code + "_BEFORE_" + where) from e
+    def _current_selection(self, bar, raw, av):
+        """R127: the bytes and availability the Core CURRENTLY selects for the bar (obs.get through the owning observation key). A selection that is missing, ambiguous or blocked is a typed hold; a read that cannot be made falls back to NOTHING (never to the admission bytes)."""
+        ft = dict((getattr(self, "_facts_contract", None) or {}).get(bar) or ())
+        if not ft: return raw, av
+        key = self.w.obs.obs_key(A.facts(timeframe=ft["timeframe"], bar_identity=bar, instrument=ft["instrument"])); cur = self.w.obs._replay()["obs"].get(key)
+        if cur is None: raise Refusal(bar, code="SIM_FEED_CURRENT_SELECTION_MISSING_HELD")
+        try: return bytes.fromhex(cur["payload_hex"]), int(cur["available_asof"])
+        except (KeyError, ValueError, TypeError): raise Refusal(bar, code="SIM_FEED_CURRENT_SELECTION_MALFORMED_HELD")
     def _p4_declaration(self, p4, stored, where):
         """R122 (item 6): the declared optional H4 observation (x, y, availability, timeframe label) must EQUAL what the Core role actually stored for P4: the decoded x and y (exact floats, bytes `x=..;y=..;tag`), the stored availability (a stored time altered either way is held, not only a declaration changed) and the stored timeframe fact. A receipt over the stored bytes cannot stand in for the declaration."""
         raw, av, ok = stored; bad = "SIM_FEED_P4_DECLARATION_DIFFERS_FROM_STORED_OBSERVATION_HELD_BEFORE_" + where
