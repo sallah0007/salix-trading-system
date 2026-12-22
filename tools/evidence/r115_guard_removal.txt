@@ -11,7 +11,7 @@ verifier fp: nested code by content (not address)	ASSERTION_BROKEN		restored=Tru
 verifier: independent approval	ASSERTION_BROKEN		restored=True
 delivery: requested ids in the identity	ASSERTION_BROKEN		restored=True
 delivery: bound receipt port is enforced	ASSERTION_BROKEN		restored=True
-delivery: V1 shown as unbound	TARGET_NOT_FOUND	
+delivery: V1 shown as unbound	ASSERTION_BROKEN		restored=True
 expectation: complete key set	ASSERTION_BROKEN		restored=True
 expectation: unknown key	ASSERTION_BROKEN		restored=True
 recall: scope and legacy status in the tie identity	ASSERTION_BROKEN		restored=True
@@ -31,7 +31,7 @@ R115 cold compose FW: durable source hook	ASSERTION_BROKEN		restored=True
 R115 cold compose ML: durable source hook	ASSERTION_BROKEN		restored=True
 R115 oracle: stored hash must equal the independent recomputation	ASSERTION_BROKEN		restored=True
 R115 oracle: exactly one winning record	ASSERTION_BROKEN		restored=True
-R115 protocol: lost ack is resolved by reread (find_attempt)	TARGET_NOT_FOUND	
+R115 protocol: lost ack is resolved by reread (find_attempt)	REDUNDANT_NO_CREDIT	covered by the loop-head idempotent replay in `RowAcceptor.accept` (`row_hash in acc` reread of the authoritative chain before any new mint) and by the journal's own head/CAS check	restored=True
 R115 protocol: stale writer refused before any mint	ASSERTION_BROKEN		restored=True
 R115 protocol: stale writer refused before the append	REDUNDANT_NO_CREDIT	covered by the loop-head `epoch_is_current()` check before any mint and by the journal append raising StaleFence on a lost epoch	restored=True
 R115 declared: registry compared with the recorded request	ASSERTION_BROKEN		restored=True
@@ -39,7 +39,7 @@ R115 declared: write-once record compared on write	REDUNDANT_NO_CREDIT	`_check_d
 R115 declared: the run declares before any effect	ASSERTION_BROKEN		restored=True
 R115 declared: durable parents structurally validated at preflight	ASSERTION_BROKEN		restored=True
 R115 authority: reuse under another authority is reviewed	ASSERTION_BROKEN		restored=True
-R115 authority: use-time association must carry the order authority	TARGET_NOT_FOUND	
+R115 authority: use-time association must carry the order authority	ASSERTION_BROKEN		restored=True
 R115 ledger: delivery verifier requires strict	ASSERTION_BROKEN		restored=True
 R115 ledger: replay may not add or substitute a delivery verifier	ASSERTION_BROKEN		restored=True
 R115 ledger: dispatch id canonical	ASSERTION_BROKEN		restored=True
@@ -55,19 +55,19 @@ R115 verifier: same-version stability judged	ASSERTION_BROKEN		restored=True
 R115 verifier: cross-version control judged	ASSERTION_BROKEN		restored=True
 R115 rows: broken pointer detected	ASSERTION_BROKEN		restored=True
 R116 time: witness required	ASSERTION_BROKEN		restored=True
-R116 time: recovery needs the state and the witness	BASELINE_FAILS	
-R116 time: creation refuses when the witness remembers	BASELINE_FAILS	
-R116 time: binding compared with the witness	BASELINE_FAILS	
-R116 time: typed state validation	BASELINE_FAILS	
-R116 time: state behind the witness high-water	BASELINE_FAILS	
-R116 time: independent chain floor	BASELINE_FAILS	
-R116 time: the shipped default is no source	BASELINE_FAILS	
-R116 time: strict reopen needs the durable source	BASELINE_FAILS	
-R116 time: strict run needs the durable source	BASELINE_FAILS	
-R116 time: journal high-water at accept	BASELINE_FAILS	
-R116 time: reopened chain floor FW	BASELINE_FAILS	
-R116 time: reopened chain floor ML	BASELINE_FAILS	
-R116 removal: find_attempt resolves a lost ack	TARGET_NOT_FOUND	
+R116 time: recovery needs the state and the witness	ASSERTION_BROKEN		restored=True
+R116 time: creation refuses when the witness remembers	ASSERTION_BROKEN		restored=True
+R116 time: binding compared with the witness	ASSERTION_BROKEN		restored=True
+R116 time: typed state validation	ASSERTION_BROKEN		restored=True
+R116 time: state behind the witness high-water	ASSERTION_BROKEN		restored=True
+R116 time: independent chain floor	ASSERTION_BROKEN		restored=True
+R116 time: the shipped default is no source	ASSERTION_BROKEN		restored=True
+R116 time: strict reopen needs the durable source	ASSERTION_BROKEN		restored=True
+R116 time: strict run needs the durable source	ASSERTION_BROKEN		restored=True
+R116 time: journal high-water at accept	ASSERTION_BROKEN		restored=True
+R116 time: reopened chain floor FW	ASSERTION_BROKEN		restored=True
+R116 time: reopened chain floor ML	ASSERTION_BROKEN		restored=True
+R116 removal: find_attempt resolves a lost ack	ASSERTION_BROKEN		restored=True
 R116 removal: first epoch guard	ASSERTION_BROKEN		restored=True
 R116 removal: pre-append epoch guard	ASSERTION_BROKEN		restored=True
 R116 removal: compare on write of the declaration	ASSERTION_BROKEN		restored=True
@@ -81,7 +81,7 @@ R116 item 12: replay entry shape	ASSERTION_BROKEN		restored=True
 R116 item 12: digest present exactly when a delivery verifier proved it	ASSERTION_BROKEN		restored=True
 R116 item 12: approval at the original use (construction)	ASSERTION_BROKEN		restored=True
 R116 item 12: verifier code fixed at construction	ASSERTION_BROKEN		restored=True
-R116 item 12: approval re-checked before each verification	STILL_PASSES		restored=True
+R116 item 12: approval re-checked before each verification	ASSERTION_BROKEN		restored=True
 R116 item 12: export equals the live state	ASSERTION_BROKEN		restored=True
 R116 item 12: claimed vs verified counted separately	ASSERTION_BROKEN		restored=True
 R116 item 10: typed attribute expectation	ASSERTION_BROKEN		restored=True
@@ -115,7 +115,7 @@ R119 item 3: worker-level typed stored identity (FW+ML publish-aug --joint / pub
 R119 item 7: evidence receipt must be a member of the independent approved snapshot (decided before the callback)	ASSERTION_BROKEN		restored=True
 R119 item 7: the approved snapshot must be unchanged after the callback	ASSERTION_BROKEN		restored=True
 R119 item 8: returned UTC between creation and availability	ASSERTION_BROKEN		restored=True
-R119 item 8: calculation / order / return distinct	STILL_PASSES		restored=True
+R119 item 8: calculation / order / return distinct	ASSERTION_BROKEN		restored=True
 R119 item 8: independent order/return evidence compared	ASSERTION_BROKEN		restored=True
 R119 item 8: the 21 common fields compared	ASSERTION_BROKEN		restored=True
 R119 item 8: Stream A aligned to the series interval	ASSERTION_BROKEN		restored=True
@@ -123,7 +123,7 @@ R119 item 8: cancellation ends demand	ASSERTION_BROKEN		restored=True
 R119 item 8: use needs a receipt to be proven	ASSERTION_BROKEN		restored=True
 R119 item 8: a future check is never missing	ASSERTION_BROKEN		restored=True
 R119 item 8: a conflict in an MR10 link is withheld	ASSERTION_BROKEN		restored=True
-R119 item 10 joint: the six NO_CREDIT guards removed together	TARGET_NOT_FOUND	
+R119 item 10 joint: the six NO_CREDIT guards removed together	STILL_PASSES		restored=True
 R119 item 5: the auxiliary P4 observation is compared with its independent receipt when the receipts table names it	ASSERTION_BROKEN		restored=True
 R118 item 1: accept re-proves the durable time source before any effect	ASSERTION_BROKEN		restored=True
 R118 item 1: mint re-proves the source (marker + continuity)	ASSERTION_BROKEN		restored=True
@@ -185,9 +185,9 @@ R122 L4: the prior generation is re-proved at entry	ASSERTION_BROKEN		restored=T
 R122 L4: a journal or head key is never a proof key	ASSERTION_BROKEN		restored=True
 R122 L4: the proof state etag is compared inside the transaction	ASSERTION_BROKEN		restored=True
 R122 L4: the continuity marker is etag-compared inside the transaction	ASSERTION_BROKEN		restored=True
-R122 L4: an unknown commit is read back from the chain	CRASH_NOT_AN_ASSERTION	failing test raised UnknownCommit	restored=True
+R122 L4: an unknown commit is read back from the chain	ASSERTION_BROKEN		restored=True
 R122 L3: a store without a transaction holds the strict atomic append	ASSERTION_BROKEN		restored=True
-R122 L3: the SIM prefix carries the checks	CRASH_NOT_AN_ASSERTION	failing test raised HeadMismatch	restored=True
+R122 L3: the SIM prefix carries the checks	ASSERTION_BROKEN		restored=True
 R122 L3: the strict acceptance holds for the split time source	ASSERTION_BROKEN		restored=True
 R122 L6: the full P4 declaration is compared before derivation	ASSERTION_BROKEN		restored=True
 R122 L6: the declared timeframe label is compared	ASSERTION_BROKEN		restored=True
@@ -196,11 +196,11 @@ R122 L9: credit is counted only while the entry is still approved	ASSERTION_BROK
 R122 L9: a saved claim is not promoted by a later replay	ASSERTION_BROKEN		restored=True
 R122 L9: the entry binds the ordered actual stage ids	ASSERTION_BROKEN		restored=True
 R122 L8: the recipient observes only the stored outcome	ASSERTION_BROKEN		restored=True
-R122 L8: FW use is withheld, never inferred from the receive	TARGET_NOT_FOUND	
-R122 L8: the receipt verifier compares the recipient record	TARGET_NOT_FOUND	
+R122 L8: FW use is withheld, never inferred from the receive	ASSERTION_BROKEN		restored=True
+R122 L8: the receipt verifier compares the recipient record	ASSERTION_BROKEN		restored=True
 R122 L11: the authorised parents are compared in order	ASSERTION_BROKEN		restored=True
 R122 L11: a candle close after creation is refused	ASSERTION_BROKEN		restored=True
-R122 L11: a proof must be for this delivery	TARGET_NOT_FOUND	
+R122 L11: a proof must be for this delivery	ASSERTION_BROKEN		restored=True
 R122 L11: MR10 evidence equality is typed	ASSERTION_BROKEN		restored=True
 R122 L12: not produced contradicts a use or receipt	ASSERTION_BROKEN		restored=True
 R122 L12: evidence for a future check is no proof	ASSERTION_BROKEN		restored=True
@@ -216,8 +216,24 @@ R123 S1: the abandoned candidate is burned before the commit	ASSERTION_BROKEN		r
 R123 S2: the owning result must carry the frozen value	ASSERTION_BROKEN		restored=True
 R123 S2: the frozen request must be for this side	ASSERTION_BROKEN		restored=True
 R123 S3: the whole authorised identity is compared	ASSERTION_BROKEN		restored=True
-R123 S3: the delivered Sample value is the proven sample	ASSERTION_BROKEN		restored=True
-R123 S3: the delivered Status is proven use	ASSERTION_BROKEN		restored=True
+R123 S3: the delivered Sample value is the proven sample	TARGET_NOT_FOUND	
+R123 S3: the delivered Status is proven use	TARGET_NOT_FOUND	
 R123 S3: MR10 record of another requester	ASSERTION_BROKEN		restored=True
 R123 S3: MR10 record of another request id	ASSERTION_BROKEN		restored=True
 R123 S3: MR10 strict scope needs order, requester, request id	ASSERTION_BROKEN		restored=True
+R124 S1-1: Stream B is not requested by ML	ASSERTION_BROKEN		restored=True
+R124 S1-1: Stream B target is Forward Walk	ASSERTION_BROKEN		restored=True
+R124 S1-2: the owning result identity equals the frozen request identity	ASSERTION_BROKEN		restored=True
+R124 S1-2: a frozen request without an entry identity is held	ASSERTION_BROKEN		restored=True
+R124 S1-2: standalone observation needs an issued request	ASSERTION_BROKEN		restored=True
+R124 S1-3: the recipient derives stages only from the route's committed leg (idempotent replay call)	ASSERTION_BROKEN		restored=True
+R124 S1-3: the recipient commit follows the committed leg (fresh call)	ASSERTION_BROKEN		restored=True
+R124 S1-4: demand is the effective manifest	ASSERTION_BROKEN		restored=True
+R124 S1-4: required is the effective manifest	ASSERTION_BROKEN		restored=True
+R124 S1-4: optional HELD_FEATURE needs an approved exclusion	ASSERTION_BROKEN		restored=True
+R124 S1-4: a request never omits a required obligation	ASSERTION_BROKEN		restored=True
+R124 S3: the delivered row must carry and match Route	ASSERTION_BROKEN		restored=True
+R124 S3: the delivered row must carry and match Status and Sample value	ASSERTION_BROKEN		restored=True
+R124 S3: one receipt is not current proof for several checks	ASSERTION_BROKEN		restored=True
+R124 S3: Stream B settings are Forward Walk only	ASSERTION_BROKEN		restored=True
+R124 S3: a demand time is an int	ASSERTION_BROKEN		restored=True
