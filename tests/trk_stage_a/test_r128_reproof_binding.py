@@ -39,6 +39,7 @@ class ContractSet(unittest.TestCase):
         f = make("fw"); rc = receipts(); self.assertIsNone(code_(f.bind_source_receipts, rc, CONTRACTS)); n0 = set(f.w.obs._replay()["contracts"])
         bad = dict(rc); bad["P2"] = dict(rc["P2"], raw_digest="0" * 64)
         self.assertEqual(code_(f.bind_source_receipts, bad, list(CONTRACTS) + [("SRC-C2", "v1", 10)]), "SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD"); self.assertEqual(set(f.w.obs._replay()["contracts"]), n0, "C2 was NOT registered")
+        self.assertEqual(code_(f.bind_source_receipts, rc, list(CONTRACTS) + [("SRC-C2", "v1", 10)]), "SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD", "the same receipts with an added contract is a rebound too"); self.assertEqual(set(f.w.obs._replay()["contracts"]), n0)
     def test_7_malformed_contradicting_or_missing_contracts_hold_before_a_write_and_identical_repeats_collapse(self):
         from .test_r108_receipts import receipts, CONTRACTS
         from .test_r107_source import make, code as code_

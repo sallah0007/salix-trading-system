@@ -24,4 +24,7 @@ class Intake(unittest.TestCase):
         j = jr(); j.append("XAUUSD", 1, 1000, 9.0, 104.1, 0.0, 0.0, 6); self.assertEqual(code(self.feed(j).run), "SIM_FEED_TICK_CAPTURE_HELD")
     def test_4_malformed_binding_is_refused_and_an_unbound_feed_is_unchanged(self):
         f = Feed.new_connected(); self.assertEqual(code(f.bind_tick_journal, object(), {}), "SIM_FEED_TICK_JOURNAL_MALFORMED"); self.assertEqual(code(f.bind_tick_journal, jr(), []), "SIM_FEED_TICK_JOURNAL_MALFORMED")
+    def test_5_an_earlier_pending_offer_holds_the_feed_even_when_the_new_ticks_would_fit(self):
+        j = jr(capacity=1); j.append("XAUUSD", 9, 900, 1.0, 2.0, 0.0, 0.0, 6); self.assertEqual(code(j.append, "XAUUSD", 10, 901, 1.0, 2.0, 0.0, 0.0, 6), "SIM_TICK_JOURNAL_CAPACITY_HELD"); j.capacity = 100
+        self.assertEqual(code(self.feed(j, {"P1": [("XAUUSD", 20, 1000, 1.0, 2.0, 0.0, 0.0, 6)]}).run), "SIM_FEED_TICK_CAPTURE_HELD"); self.assertEqual(j.stats()["pending"], 1)
 if __name__ == "__main__": unittest.main()
