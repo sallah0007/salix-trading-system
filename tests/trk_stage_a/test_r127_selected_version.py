@@ -43,6 +43,14 @@ class Probe(unittest.TestCase):
         def st(l):
             if l == "admitted1" and not box: box["k"] = winner(f, "P2", 991.0, 2.0, 10)
         code(run, f, "fw", stages=st); self.assertEqual(len(f.w.obs.candidates(box["k"])), 2)
+    def test_6_a_resolved_later_p4_selection_is_held_by_its_receipt_at_every_later_effect(self):
+        for kind, lab, want in (("fw", "admitted1", "BEFORE_DERIVE"), ("ml", "admitted1", "BEFORE_DERIVE"), ("fw", "derived1", "BEFORE_RECORD"), ("ml", "derived1", "BEFORE_RECORD")):
+            f = build(kind, "clean"); box = {}
+            def st(l):
+                if l != lab or box: return
+                box["x"] = 1; r, k = f.w.admit("P4", 2.0, 2.0, 5, tf="H4"); core = f.w.obs; cands = core.candidates(k); self.assertEqual(r, "CONFLICT_QUARANTINED")
+                win = [c for c, rr in cands.items() if bytes.fromhex(rr["payload_hex"]).startswith(b"x=2.0;y=2.0;")]; self.assertEqual(len(win), 1); core.resolve_ambiguity(k, win[0], "test-maker", "test-check")
+            c = code(run, f, kind, stages=st); self.assertTrue(c is not None and "SOURCE_RECEIPT_NOT_MATCHED_HELD:DIFFERS" in c and want in c, (kind, lab, c)); self.assertNotEqual(f.read()["status"], "COMPLETE_VERIFIED")
 def trial(k, label, bar, x, y, av):
     out = {}
     with legacy_off():

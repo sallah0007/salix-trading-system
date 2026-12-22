@@ -355,6 +355,19 @@ CASES += [      # R126: each removes ONLY its guard on the isolated copy; the na
  ('R126 S2: a full journal is an explicit hold', 'stage_a/candidate_s3a/sim_tick_journal.py', 'if self.capacity is not None and c.execute("SELECT COUNT(*) FROM ticks").fetchone()[0] >= self.capacity:', 'if False:', 'tests/trk_stage_a/test_r126_tick_journal.py', 1),
 ]
 
+CASES += [      # R127: each removes ONLY its guard on the isolated copy; the named permanent test must fail by ASSERTION and pass again on restoration
+ ('R127 S1: receipt recheck reads the Core current selection (admitted bars)', 'stage_a/candidate_s3a/sim_feed.py', 'raw, cav = self._current_selection(bar, m[0][0], av)', 'raw, cav = m[0][0], av', 'tests/trk_stage_a/test_r127_selected_version.py', 1),
+ ('R127 S1: receipt recheck reads the Core current selection (P4)', 'stage_a/candidate_s3a/sim_feed.py', 'raw4, av4 = self._current_selection("P4", m[0][0], int(p4[2]))', 'raw4, av4 = m[0][0], int(p4[2])', 'tests/trk_stage_a/test_r127_selected_version.py', 1),
+ ('R127 S2: receipt/clock reason history requires an independent reproof', 'stage_a/core/tracker_core.py', 'if not any(r.startswith(self.REPROOF_PREFIXES) for r in hist): return', 'return', 'tests/trk_stage_a/test_r127_reactivation.py', 1),
+ ('R127 S2: the reproof must match the current payload digest and contract', 'stage_a/core/tracker_core.py', 'if not ok: raise Refusal(subject, code=code)', 'pass', 'tests/trk_stage_a/test_r127_reactivation.py', 1),
+ ('R127 S3: stored tick fields are re-derived before a retry is credited', 'stage_a/candidate_s3a/sim_tick_journal.py', 'if _eid_of(instrument, src_seq, *row[1:7]) != row[0]: self._bump(c, "quarantined"); c.execute("COMMIT"); _hold("ROW_DIGEST_MISMATCH", instrument)', 'pass', 'tests/trk_stage_a/test_r127_tick_recovery.py', 1),
+ ('R127 S3: every read re-derives the row digest before use', 'stage_a/candidate_s3a/sim_tick_journal.py', 'if _eid_of(instrument, r[0], *r[1:7]) != r[8]: _hold("ROW_DIGEST_MISMATCH", "%s:%d" % (instrument, r[0]))', 'pass', 'tests/trk_stage_a/test_r127_tick_recovery.py', 1),
+ ('R127 S3: non-finite numbers are typed holds', 'stage_a/candidate_s3a/sim_tick_journal.py', 'or (type(v) is float and not math.isfinite(v))', '', 'tests/trk_stage_a/test_r127_tick_recovery.py', 1),
+ ('R127 S3: times beyond the representable bound are typed holds', 'stage_a/candidate_s3a/sim_tick_journal.py', 'or not 0 <= time_msc < MAX_MSC', '', 'tests/trk_stage_a/test_r127_tick_recovery.py', 1),
+ ('R127 S7: the expected record must equal the proven identity', 'stage_a/candidate_s3a/sim_local_reports.py', 'if type(expected) is dict and expected.get(col) != want: why.append("DESTINATION_" + col.upper().replace(" ", "_") + "_EXPECTED_NOT_THE_PROVEN_ONE")', 'pass', 'tests/trk_stage_a/test_r127_reports.py', 1),
+ ('R127 S7: an unrepresentable instant is a typed hold', 'stage_a/candidate_s3a/sim_local_reports.py', 'except (OverflowError, OSError, ValueError): return None', 'except (OverflowError, OSError, ValueError): return "1970-01-01T00:00:00Z"', 'tests/trk_stage_a/test_r127_reports.py', 1),
+]
+
 def _main(only=None):
     import contextlib
     with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)
