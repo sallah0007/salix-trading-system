@@ -56,4 +56,13 @@ class Standalone(unittest.TestCase):
         rec = both(); second_raw(rec, "ml-a", outcome="0" * 64, basis="STANDALONE_CONSUMER_RECORD"); self.assertEqual(stages(rec), [], "contradictory second raw")
     def test_7_a_solo_claim_with_another_outcome_is_not_current_and_a_second_solo_claim_is_a_conflict(self):
         rec = both(); edit(rec, "solo/", lambda v: dict(v, outcome="0" * 64)); self.assertEqual(stages(rec), [x for x in FULLML if x[1] != "used"])
+        class Stub:      # a standalone consumer whose own read() carries ANOTHER request digest than the stored claim
+            entry = None
+            def __init__(self, sha): self.sha = sha
+            def read(self): return {"status": "VERIFIED", "effects": 1, "request_sha": self.sha, "key": "k", "authority": "a"}
+            def _row_digest(self): return "row"
+        rec = both(); rec._proven = lambda req, entry: None; n = len(rec.missing)
+        solo0 = [v for k, v in rec._all("solo/ml-a")][0]
+        rec.observe_standalone("ml-a", Stub("sha-other")); self.assertIn("CONFLICTING_SOLO_RECORD", [m[2] for m in rec.missing][n:])
+        self.assertEqual([v for k, v in rec._all("solo/ml-a")][0], solo0, "the owner's claim is write-once")
 if __name__ == "__main__": unittest.main()

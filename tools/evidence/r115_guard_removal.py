@@ -339,6 +339,22 @@ CASES += [      # R125: each removes ONLY its guard on the isolated copy; the na
  ('R125 S3: the report row carries the route', 'stage_a/candidate_s3a/sim_local_reports.py', '"route": c["stream"], "cadence"', '"cadence"', 'tests/trk_stage_a/test_r125_reports.py', 1),
 ]
 
+CASES += [      # R126: each removes ONLY its guard on the isolated copy; the named permanent test must fail by ASSERTION and pass again on restoration
+ ('R126 S1: a clock earlier than the availability is a held decision, never fresh', 'stage_a/candidate_s3a/sim_feed.py', 'if now < int(av): self._quarantine_clock(bar, "DECISION_CLOCK_BEFORE_AVAILABILITY")', 'if False: self._quarantine_clock(bar, "DECISION_CLOCK_BEFORE_AVAILABILITY")', 'tests/trk_stage_a/test_r126_decision_clock.py', 1),
+ ('R126 S1: a malformed decision clock is held', 'stage_a/candidate_s3a/sim_feed.py', 'if type(now) is not int or now < 0: self._quarantine_clock(bar, "DECISION_CLOCK_MALFORMED"); raise Refusal(bar, code="SIM_FEED_DECISION_CLOCK_MALFORMED_HELD")', 'now = int(now) if type(now) in (str, bool) else now', 'tests/trk_stage_a/test_r126_decision_clock.py', 1),
+ ('R126 S1: a missing decision clock is held', 'stage_a/candidate_s3a/sim_feed.py', 'if not callable(ck): self._quarantine_clock(bar, "DECISION_CLOCK_MISSING")', 'if False: self._quarantine_clock(bar, "DECISION_CLOCK_MISSING")', 'tests/trk_stage_a/test_r126_decision_clock.py', 1),
+ ('R126 S3: contradictory raw observations remove current credit', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'return None if any(len(v) != 1 for v in g.values()) else {k: next(iter(v)) for k, v in g.items()}', 'return {k: sorted(v)[0] for k, v in g.items()}', 'tests/trk_stage_a/test_r126_replay_conflicts.py', 1),
+ ('R126 S3: a used stage needs the raw use proof', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if st == "used" and g[1] is not True: return False', 'if False: return False', 'tests/trk_stage_a/test_r126_replay_conflicts.py', 1),
+ ('R126 S3: the standalone owner claim must still exist', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if not solo or solo[0].get("request_id") != request_id or solo[0].get("outcome") != rec.get("outcome"): return False', 'pass', 'tests/trk_stage_a/test_r126_replay_conflicts.py', 1),
+ ('R126 S3: a conflicting solo record is a hold', 'stage_a/candidate_s3a/sim_consumer_evidence.py', 'if prev and prev[0].get("outcome") != dig: self._miss("ML", request_id, "CONFLICTING_SOLO_RECORD"); return ()', 'pass', 'tests/trk_stage_a/test_r126_replay_conflicts.py', 1),
+ ('R126 S4: an omitted identity column is a hold', 'stage_a/candidate_s3a/sim_local_reports.py', 'if not _s(v) or v.strip().lower() in PLACEHOLDERS: why.append(tag + "_MISSING"); continue', 'if not _s(v) or v.strip().lower() in PLACEHOLDERS: continue', 'tests/trk_stage_a/test_r126_reports.py', 1),
+ ('R126 S4: the delivered clock must be the proven clock', 'stage_a/candidate_s3a/sim_local_reports.py', 'and v != _utc_text(idn[CLOCK_COLUMNS[col]]): why.append(tag + "_NOT_THE_PROVEN_CLOCK")', 'and False: why.append(tag + "_NOT_THE_PROVEN_CLOCK")', 'tests/trk_stage_a/test_r126_reports.py', 1),
+ ('R126 S4: the delivered series must be the proven series', 'stage_a/candidate_s3a/sim_local_reports.py', 'and v != ser[SERIES_COLUMNS[col]]: why.append(tag + "_NOT_THE_PROVEN_SERIES")', 'and False: why.append(tag + "_NOT_THE_PROVEN_SERIES")', 'tests/trk_stage_a/test_r126_reports.py', 1),
+ ('R126 S4: the destination must be the proven recipient', 'stage_a/candidate_s3a/sim_local_reports.py', 'if type(ser) is tuple and len(ser) == 4 and destination_row.get("Destination") != ser[0]: why.append("DESTINATION_NOT_THE_PROVEN_RECIPIENT")', 'pass', 'tests/trk_stage_a/test_r126_reports.py', 1),
+ ('R126 S2: a conflicting tick under one source sequence is recorded, not stored', 'stage_a/candidate_s3a/sim_tick_journal.py', 'c.execute("INSERT INTO conflicts(instrument, src_seq, kept, offered) VALUES(?,?,?,?)", (instrument, src_seq, row[0], eid)); self._bump(c, "conflicts"); c.execute("COMMIT"); return "CONFLICT"', 'self._bump(c, "retries"); c.execute("COMMIT"); return "RETRY"', 'tests/trk_stage_a/test_r126_tick_journal.py', 1),
+ ('R126 S2: a full journal is an explicit hold', 'stage_a/candidate_s3a/sim_tick_journal.py', 'if self.capacity is not None and c.execute("SELECT COUNT(*) FROM ticks").fetchone()[0] >= self.capacity:', 'if False:', 'tests/trk_stage_a/test_r126_tick_journal.py', 1),
+]
+
 def _main(only=None):
     import contextlib
     with contextlib.redirect_stdout(_Lines(sys.stdout)): H.main(only)
