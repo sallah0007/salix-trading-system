@@ -114,13 +114,14 @@ def verified_use(destination_row, *, cadence_known, calendar_known, adapter_know
     if type(proof) is not dict: why.append("PROOF_NOT_SUPPLIED")
     elif proof.get("status") != "proven-use" or proof.get("current") != "CURRENT_PROOF": why.append("PROOF_NOT_CURRENT_PROVEN_USE:" + str(proof.get("status")) + "/" + str(proof.get("current")))
     if type(proof) is dict:      # R122 (L11): the proof row must be for THIS delivery: series (recipient, symbol, variable, interval), stream, receipt and sample are compared with the independent identity; a proven-use row of another delivery proves nothing here
-        if type(identity) is not dict or set(identity) != {"series", "stream", "receipt", "sample", "check", "revision", "cutoff"}: why.append("PROOF_IDENTITY_NOT_SUPPLIED")
+        if type(identity) is not dict or set(identity) != {"series", "stream", "receipt", "sample", "check", "revision", "cutoff", "route", "cadence"}: why.append("PROOF_IDENTITY_NOT_SUPPLIED")
         else:
-            for k in ("series", "stream", "receipt", "sample", "check", "revision", "cutoff"):      # R123: the check, the effective row revision and the cutoff are part of the delivery identity (the same receipt at check 1000 and 2000, or at an OLD revision, is not this delivery)
+            for k in ("series", "stream", "receipt", "sample", "check", "revision", "cutoff", "route", "cadence"):      # R124: the route and the dispatch cadence are part of the delivery identity too; R123: the check, the effective row revision and the cutoff are part of the delivery identity (the same receipt at check 1000 and 2000, or at an OLD revision, is not this delivery)
                 if type(proof.get(k)) is not type(identity[k]) or proof.get(k) != identity[k] or (k in ("stream", "receipt", "sample", "revision") and not _s(identity[k])) or (k in ("check", "cutoff") and (type(identity[k]) is not int or isinstance(identity[k], bool))) or (k == "series" and (type(identity[k]) is not tuple or len(identity[k]) != 4)): why.append("PROOF_NOT_FOR_THIS_DELIVERY:" + k)
-            if type(destination_row) is dict:      # R123: the destination row's own Sample value / Status, when it carries them, must be the identity's sample and a proven-use status (a Sample value 109 or Status Quarantined on the delivered row is a contradiction)
-                if "Sample value" in destination_row and destination_row["Sample value"] != identity["sample"]: why.append("DESTINATION_SAMPLE_VALUE_NOT_THE_PROVEN_SAMPLE")
-                if "Status" in destination_row and destination_row["Status"] != "proven-use": why.append("DESTINATION_STATUS_NOT_PROVEN_USE")
+            if type(destination_row) is dict:      # R124: the typed FULL destination. Status, Sample value, Route, Dispatch cadence and Selection revision are REQUIRED on the delivered row (an absent column is a hold, never a pass) and each must equal the independent identity: the same receipt and sample on another route, cadence or selection revision is not this delivery
+                for col, want in (("Status", "proven-use"), ("Sample value", identity["sample"]), ("Route", identity["route"]), ("Dispatch cadence", identity["cadence"]), ("Selection revision", identity["revision"])):
+                    if col not in destination_row or not _s(destination_row.get(col)): why.append("DESTINATION_" + col.upper().replace(" ", "_") + "_MISSING")
+                    elif destination_row[col] != want: why.append({"Sample value": "DESTINATION_SAMPLE_VALUE_NOT_THE_PROVEN_SAMPLE", "Status": "DESTINATION_STATUS_NOT_PROVEN_USE"}.get(col, "DESTINATION_" + col.upper().replace(" ", "_") + "_NOT_THE_PROVEN_ONE"))
             if type(expected) is dict and identity.get("receipt") != expected.get("Receipt ID"): why.append("PROOF_NOT_FOR_THIS_DELIVERY:expected_receipt")
     why += [n for n, k in (("DISPATCH_CADENCE_MISSING", cadence_known), ("CALENDAR_UNKNOWN", calendar_known), ("FEED_ADAPTER_UNKNOWN", adapter_known)) if k is not True]
     return {"verified_use": not why, "why": why}
@@ -150,6 +151,8 @@ def swap_findings(fw, ml, expected=None):
 def _setting_ok(x):
     if type(x) is not dict or x.get("stream") not in ("A", "B") or x.get("interval_minutes") not in INTERVALS: return False
     if type(x.get("included")) is not bool or type(x.get("effective_from")) is not int: return False
+    if x["stream"] == "B" and x.get("recipient") != "FW": return False      # R124: Stream B exploration belongs to Forward Walk only; an ML Stream B setting is malformed, never scheduled
+    if any(type(t) is not int for t in x.get("demands", ())): return False      # R124: a demand time is an int (True is not 1)
     if x["stream"] == "A" and x["interval_minutes"] != 15 and not (type(x.get("anchor")) is int and x["anchor"] % 900 == 0 and _s(x.get("calendar"))): return False      # a longer cadence needs an explicit effective ANCHOR and CALENDAR, never an assumed midnight
     return True
 class _Firsts(dict):
@@ -236,6 +239,10 @@ def ckey(c): return (c["series"], c["check"], c["stream"], c["revision"], c["cut
 def report(checks, evidence_by_check, now):
     """one row per check IDENTITY = (series, tick, stream, revision, cutoff); evidence is looked up by that full key only (R121: evidence for r1 / cutoff 0 is never borrowed by r2 / cutoff 50, nor across streams). The same identity twice is an idempotent repeat listed under `duplicates`; the same series/tick/stream with another revision or cutoff is a `conflicts` entry and BOTH rows stay. A check after `now` is `due`, never `missing`; late responses are flagged, never merged."""
     rows = []; seen = {}; dup = []; conflicts = []; slots = {}
+    users = {}      # R124: ONE receipt can prove ONE delivery identity; a receipt reference carried by evidence of several different checks is not current proof for any of them
+    for c in checks:
+        r_ = (evidence_by_check.get(ckey(c)) or {}).get("receipt")
+        if _real_ref(r_): users.setdefault(r_, set()).add(ckey(c))
     for c in checks:
         k = ckey(c)
         if k in seen: dup.append(k); continue
@@ -243,6 +250,7 @@ def report(checks, evidence_by_check, now):
         if slot in slots: conflicts.append((slots[slot], k[3:]))
         slots.setdefault(slot, k[3:])
         ev = dict(evidence_by_check.get(k) or {}); st = classify(c, ev); cur = current_eligibility(st, ev)
+        if _real_ref(ev.get("receipt")) and len(users.get(ev["receipt"], ())) > 1 and cur == "CURRENT_PROOF": cur = "NOT_CURRENT:RECEIPT_REUSED_ACROSS_CHECKS"
         if st == "missing" and c["check"] > now: st = "due"
         if c["check"] > now and (_rec(ev) or ev.get("use_confirmed") is True or ev.get("display_confirmed") is True): st = "held"; cur = "NOT_CURRENT:EVIDENCE_FOR_A_CHECK_AFTER_NOW"      # R122: a check that has not happened yet cannot have been received, displayed or used
         rows.append({"check": c["check"], "series": c["series"], "stream": c["stream"], "status": st, "current": cur, "receipt": ev.get("receipt") if _real_ref(ev.get("receipt")) else None, "sample": ev.get("sample") if _s(ev.get("sample")) else None, "revision": c["revision"], "cutoff": c["cutoff"], "late": ev.get("late") is True})

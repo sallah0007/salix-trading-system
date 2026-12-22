@@ -26,7 +26,7 @@ class Candle(unittest.TestCase):
         self.assertEqual(got["problems"], ["CANDLE_CLOSE_AFTER_THE_VALUE_WAS_CREATED"]); self.assertFalse(got["verified_use"])
 class Proof(unittest.TestCase):
     def test_4_a_proven_use_row_of_another_delivery_does_not_verify_this_one(self):
-        base = V(dict(GOOD)); FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
+        base = V(dict(GOOD)); FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
         self.assertTrue(R.verified_use(FW, expected=FW, proof=PROOF, base=base, identity=IDENT, **OK)["verified_use"])
         ml = dict(PROOF, series=("ML", "EURUSD", "RANGE", "M15"), stream="B", receipt="RC-WRONG"); got = R.verified_use(FW, expected=FW, proof=ml, base=base, identity=IDENT, **OK)
         self.assertFalse(got["verified_use"]); self.assertEqual(sorted(w for w in got["why"] if w.startswith("PROOF_NOT_FOR_THIS_DELIVERY")), ["PROOF_NOT_FOR_THIS_DELIVERY:receipt", "PROOF_NOT_FOR_THIS_DELIVERY:series", "PROOF_NOT_FOR_THIS_DELIVERY:stream"])

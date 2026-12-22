@@ -54,8 +54,8 @@ class Status(unittest.TestCase):
     def test_10_a_missed_drilldown_keeps_recipient_stream_revision_instrument_and_timeframe(self):
         row = R.report([self.C], {}, now=2000)["rows"][0]; d = R.drill_down(row, {}, [], {}); self.assertEqual((d["recipient"], d["stream"], d["settings"]["revision"], d["instrument"], d["timeframe"]), ("FW", "A", "r1", "X", "H1"))
 class Composer(unittest.TestCase):
-    DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
-    ML = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v2", "Destination": "ML"}
+    DEST = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+    ML = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v2", "Destination": "ML", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
     def test_11_a_verified_use_needs_a_real_destination_and_typed_true_flags(self):
         base = V(dict(GOOD), evidence=dict(EVID)); ok = dict(cadence_known=True, calendar_known=True, adapter_known=True)
         self.assertFalse(VU({}, expected=self.DEST, proof=PROOF, base=base, **ok)["verified_use"]); self.assertIn("DESTINATION_ROW_MISSING_INCOMPLETE_OR_PLACEHOLDER", VU({}, expected=self.DEST, proof=PROOF, base=base, **ok)["why"])

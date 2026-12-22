@@ -5,8 +5,8 @@ from stage_a.errors import Refusal
 from .test_r119_local_reports import GOOD, EVID, SRC, V, J, PROOF, RECORDS, VU, Mr10Mr13 as _M, U
 CH = _M.CH
 OK = dict(cadence_known=True, calendar_known=True, adapter_known=True)
-FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW"}
-ML = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v2", "Destination": "ML"}
+FW = {"Receipt ID": "RC-F", "Package ID": "PK-F", "Use reference": "U-F", "Requested by": "FW", "Request version": "v1", "Destination": "FW", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
+ML = {"Receipt ID": "RC-M", "Package ID": "PK-M", "Use reference": "U-M", "Requested by": "ML", "Request version": "v2", "Destination": "ML", "Route": "A", "Dispatch cadence": "15", "Selection revision": "r1", "Status": "proven-use", "Sample value": "11.25"}
 def code(f):
     try: f()
     except Refusal as e: return e.code
