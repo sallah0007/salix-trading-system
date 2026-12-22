@@ -63,7 +63,7 @@ def _check_feature(f, seen):
     if type(f.fid) is not str or not f.fid or type(f.version) is not str or not f.version or f.fid in seen: _hold("FEATURE_IDENTITY_MALFORMED_OR_DUPLICATE_HELD", str(f.fid))
     if type(f.n) is not int or not 1 <= f.n <= 10**4: _hold("LOOKBACK_INVALID_HELD", f.fid)
     seen.add(f.fid)
-def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None, due_schedule=None, profile=None):
+def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, max_lag=None, required=None, coverage_window=None, definitions=None, due_schedule=None, profile=None, manifest=None):
     if profile is not None and profile not in PROFILES: _hold("PROFILE_UNKNOWN_HELD", str(profile))      # R116 (item 13): the Owner's default is the ORIGINAL three native exports; the six-interval package is a SEPARATE, explicitly versioned opt-in profile; no profile = the legacy unlabelled six (named, not a pass)
     ivs = INTERVALS if profile is None else PROFILES[profile]
     if type(cutoff) is not int or isinstance(cutoff, bool): _hold("CUTOFF_MALFORMED_HELD")
@@ -130,6 +130,16 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         elif f.optional and type(f.permission) is str and f.permission: rec.update(status="EXCLUDED_OPTIONAL", value=None, value_id=None, reasons=[reason, "PERMISSION:" + f.permission])
         else: rec.update(status="HELD_FEATURE", value=None, value_id=None, reasons=[reason])
         out.append(rec)
+    obligations = None
+    if manifest is not None:      # R124 (S1-4): the obligations come from an INDEPENDENT effective manifest {side: {"required": ids, "optional": ids}}; the caller's `demand` / `required` can no longer shrink them (omitting `required` used to let ML run with nine of ten)
+        if type(manifest) is not dict or not manifest or set(manifest) - {"FW", "ML"} or any(type(m) is not dict or set(m) != {"required", "optional"} or any(type(m[k]) not in (list, tuple) or any(type(i) is not str or not i for i in m[k]) for k in m) or len(set(m["required"]) | set(m["optional"])) != len(m["required"]) + len(m["optional"]) or not m["required"] for m in manifest.values()): _hold("MANIFEST_MALFORMED_HELD")
+        want = {side: tuple(m["required"]) + tuple(m["optional"]) for side, m in manifest.items()}
+        if demand is not None and (type(demand) is not dict or {k: tuple(v) for k, v in demand.items() if type(v) in (list, tuple)} != want or set(demand) != set(want)): _hold("DEMAND_NOT_THE_EFFECTIVE_MANIFEST_HELD")
+        if required is not None and (type(required) is not dict or {k: tuple(v) for k, v in required.items() if type(v) in (list, tuple)} != {k: tuple(m["required"]) for k, m in manifest.items()}): _hold("REQUIRED_NOT_THE_EFFECTIVE_MANIFEST_HELD")
+        demand = want; required = {side: tuple(m["required"]) for side, m in manifest.items()}; obligations = {side: tuple(m["required"]) for side, m in manifest.items()}
+        for side, m in manifest.items():
+            for r_ in out:
+                if r_["variable_definition_id"] in m["optional"] and r_["status"] == "HELD_FEATURE": _hold("OPTIONAL_VARIABLE_HELD_WITHOUT_APPROVED_EXCLUSION_HELD", side + ":" + r_["variable_definition_id"])      # an optional variable may be left out only by an approved exclusion (permission), never silently
     dm = {} if demand is None else demand
     if type(dm) is not dict or set(dm) - {"FW", "ML"}: _hold("DEMAND_TYPE_UNSUPPORTED_HELD")      # R113 (3): normalise ONCE, or refuse out-of-contract types: a side's demand is the string "unknown", a list or a tuple of ids; None, a generator, a str or a set is refused
     for side, v in dm.items():
@@ -148,9 +158,21 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if any(r["status"] != "ISSUED" for r in out if r["variable_definition_id"] in need): _hold("REQUIRED_VARIABLE_NOT_ISSUED_PACKAGE_HELD", side)
     pkg = {"version": VERSION, "cutoff": cutoff, "snapshots": snaps, "features": out, "coverage_scope": scope, "demand": dem, "requested": {k: (None if v is None else tuple(v)) for k, v in dem.items()}, "available": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "issued": tuple(r["variable_definition_id"] for r in out if r["status"] == "ISSUED"), "received": None, "used": None, "eligible_for_request": eligible, "excluded": excl, "qualified": False}
     if profile is not None: pkg["profile"] = profile
+    if obligations is not None: pkg["obligations"] = obligations; pkg["manifest_digest"] = _h("MANIFEST", tuple(sorted((k, tuple(m["required"]), tuple(m["optional"])) for k, m in manifest.items())))
     if cov: pkg["coverage_digests"] = dict(cov); pkg["coverage_basis"] = dict(basis)      # R115: only a package built under a coverage window carries (and is identified by) the window content
-    pkg["digest"] = _h(*(((pkg["profile"],) if profile is not None else ()) + (pkg["version"],)), {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out] + ([("COVERAGE", tuple(sorted(cov.items())))] if cov else [])); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
+    pkg["digest"] = _h(*(((pkg["profile"],) if profile is not None else ()) + (pkg["version"],)), {k: v["snapshot_id"] for k, v in snaps.items()}, [(r["variable_definition_id"], r["status"], r["value_id"]) for r in out] + ([("COVERAGE", tuple(sorted(cov.items())))] if cov else []) + ([("MANIFEST", pkg["manifest_digest"])] if obligations is not None else [])); pkg["downstream_ref"] = "PKG:" + pkg["digest"][:16]
     return pkg
+def build_by_side(streams, features, cutoff, *, manifest, **kw):
+    """R124 (S1-4): ONE package per side, built from that side's own manifest and ONLY its own variables (no data of the other side is present), so a hold for one side never stops the other. -> {side: {"package": pkg | None, "held": code | None}}. A failure of something SHARED (a stream, the cutoff, the manifest itself) holds every side with the same code; a failure of a side's own variable holds only that side."""
+    if type(manifest) is not dict or not manifest or set(manifest) - {"FW", "ML"}: _hold("MANIFEST_MALFORMED_HELD")
+    feats = tuple(features); out = {}
+    for side, m in manifest.items():
+        try:
+            if type(m) is not dict or set(m) != {"required", "optional"}: _hold("MANIFEST_MALFORMED_HELD")
+            mine = set(m["required"]) | set(m["optional"]); fs = [f for f in feats if f.fid in mine]
+            out[side] = {"package": build(streams, fs, cutoff, manifest={side: m}, **kw), "held": None}
+        except Refusal as e: out[side] = {"package": None, "held": e.code}
+    return out
 def _coverage_complete(s, cutoff):
     """independent coverage: every expected close up to the cutoff has a bar in the RAW stream at all (available or not yet): the raw source is complete although some closes are not yet eligible"""
     have = set(b[0] for b in s.bars); return all(c in have for c in s.calendar if c <= cutoff)
@@ -193,6 +215,8 @@ class ConsumerLedger:
         ae = {} if authorised_extra is None else authorised_extra
         if type(ae) is not dict or any(type(k) is not str or not _plain_id(v) for k, v in ae.items()) or set(ae) - set(extra): _hold("CONSUMER_REQUEST_EXTRA_AUTHORITY_MALFORMED_HELD", request_id)
         if set(extra) - set(ae): _hold("CONSUMER_REQUEST_OUTSIDE_THE_DECLARED_DEMAND_HELD", request_id + ":" + ",".join(sorted(set(extra) - set(ae))))      # an extra variable needs its OWN separate binding; the side's declared demand never widens by a request
+        ob = (self.pkg.get("obligations") or {}).get(side)
+        if ob is not None and any(i not in ids for i in ob): _hold("CONSUMER_REQUEST_OMITS_REQUIRED_HELD", request_id + ":" + ",".join(i for i in ob if i not in ids))      # R124: a request is never a silent shrink of the effective manifest's obligations
         if dispatch_id is not None: self._dids[dispatch_id] = request_id
         self._req[request_id] = {"side": side, "ids": ids, "effective_version": effective_version, "schedule": schedule, "dispatch_id": dispatch_id, "extra": dict(ae)}; self._log.append(("request", side, request_id, ids, effective_version, schedule, dispatch_id, dict(ae))); return request_id
     def evidence(self, request_id, kind, ids=None, *, binding=None, receipt_ref=None, recorded_delivery=None, _replaying=False, _recorded=None):
@@ -332,6 +356,14 @@ class ConsumerLedger:
         return c
     def _delivery_id(self, request_id):
         r = self._req[request_id]; return _h("DELIVERY", self.pkg["digest"], request_id, r["side"], r["effective_version"], r["schedule"], r["dispatch_id"], tuple(r["ids"]), tuple(sorted(r["extra"].items())))      # R114 (15); R115: the exact extra grants too: the REQUESTED ids are part of the delivery identity (H1_LAST and MN1_MEAN12 under one package/side/rid/dispatch/version/schedule are two deliveries)
+    def account_by_id(self, request_id):
+        """R124: per requested id: requested / issued / dispatched / received / used and, when it is not issued, why (missing, held, late or excluded) - nothing is merged into counts. Ids the side's obligations name but the request does not carry are listed too (`requested` False)."""
+        r = self._req[request_id]; rows = {x["variable_definition_id"]: x for x in self.pkg["features"]}; ob = (self.pkg.get("obligations") or {}).get(r["side"], ()); out = []
+        for i in tuple(r["ids"]) + tuple(x for x in ob if x not in r["ids"]):
+            x = rows.get(i); st = None if x is None else x["status"]; rs = () if x is None else tuple(x["reasons"])
+            state = "UNKNOWN" if x is None else ("ISSUED" if st == "ISSUED" else ("EXCLUDED" if st == "EXCLUDED_OPTIONAL" else ("LATE" if any(z.startswith("INPUT_CLOSES_MISSING") for z in rs) else "MISSING")))
+            out.append({"id": i, "requested": i in r["ids"], "required": i in ob, "state": state, "reasons": rs, **{k: (None if self._ev.get((request_id, k)) is None else i in self._ev.get((request_id, k))) for k in self.ORDER}})
+        return out
     def account(self, request_id):
         r = self._req[request_id]; issued = tuple(i for i in r["ids"] if any(x["variable_definition_id"] == i and x["status"] == "ISSUED" for x in self.pkg["features"]))
         excl = tuple((x["variable_definition_id"], tuple(x["reasons"])) for x in self.pkg["features"] if x["variable_definition_id"] in r["ids"] and x["status"] != "ISSUED")
