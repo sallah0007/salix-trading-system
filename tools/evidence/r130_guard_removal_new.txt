@@ -14,3 +14,4 @@ R130 S4: the daily source set limits the window inventory	ASSERTION_BROKEN		rest
 R130 S4: one event id from two contributors is an ambiguity hold	ASSERTION_BROKEN		restored=True
 R130 S4: a named event outside the daily source set holds	STILL_PASSES		restored=True
 R130 S4: a strict caller can require the scope	ASSERTION_BROKEN		restored=True
+R130 S5: the journal identity row is not an incident and not in the content digest	ASSERTION_BROKEN		restored=True

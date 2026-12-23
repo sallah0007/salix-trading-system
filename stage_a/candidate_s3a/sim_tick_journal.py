@@ -302,7 +302,7 @@ class TickJournal:
             conflicts = [list(r) for r in c.execute("SELECT instrument, src_seq, kept, offered, offered_payload, offered_provenance FROM conflicts ORDER BY n")]
             pending = [list(r) for r in c.execute("SELECT instrument, src_seq, eid, payload, backfill, provider, server, epoch FROM pending ORDER BY n")]
             retries = [list(r) for r in c.execute("SELECT instrument, src_seq, eid, backfill, provider, server, epoch, against FROM retry_log ORDER BY n")]
-            incidents = [list(r) for r in c.execute("SELECT kind, instrument, src_seq, detail FROM incidents ORDER BY n")]
+            incidents = [list(r) for r in c.execute("SELECT kind, instrument, src_seq, detail FROM incidents WHERE kind != 'JOURNAL_ID' ORDER BY n")]  # R130: the anchor row is identity, not an incident, and not part of the content digest
             expected = [list(r) for r in c.execute("SELECT instrument, first_seq, last_seq, scope FROM expected ORDER BY n")]
             k = dict(c.execute("SELECT k, v FROM counters")); n = c.execute("SELECT COUNT(*) FROM ticks").fetchone()[0]
             gaps = {}

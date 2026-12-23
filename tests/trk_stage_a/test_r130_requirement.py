@@ -48,4 +48,9 @@ class Requirement(unittest.TestCase):
         for k in BOTH:
             f = make(k); j = J(); f.bind_tick_journal(j, TICKS, ("XAUUSD",)); g = make(k); self.assertIsNone(code(g.bind_tick_journal, j, TICKS, ("XAUUSD",)), "another operation object binds the same journal")
             h = make(k); h.ledger_store = f.ledger_store; self.assertEqual(code(h.bind_tick_journal, j, TICKS, ("EURUSD", "XAUUSD")), "SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD", k)
+    def test_9_the_anchor_row_is_identity_not_an_incident_and_not_part_of_the_content_digest(self):
+        a, b = J(), J()
+        self.assertIsNotNone(a.anchor()); self.assertNotEqual(a.anchor(), b.anchor(), "two journals have different identities")
+        self.assertEqual(a.stats()["incidents"], 0, "the anchor row is not counted as an incident")
+        self.assertEqual(a.digest(), b.digest(), "two empty journals with the same content have the same digest whatever their identity")
 if __name__ == "__main__": unittest.main()
