@@ -1,0 +1,1 @@
+R126 S2: a conflicting tick under one source sequence is recorded, not stored	ASSERTION_BROKEN		restored=True
