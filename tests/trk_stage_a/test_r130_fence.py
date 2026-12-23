@@ -17,12 +17,12 @@ class Race(unittest.TestCase):
             j = J(); seen = {}; real = F.Feed._tick_verify_effect
             def spy(self_):
                 if getattr(self_._tj._TL, "held", None) and "p" not in seen:
-                    seen["p"] = child(j, "XAUUSD", 1, 109.0); time.sleep(0.6); seen["blocked"] = seen["p"].poll() is None; seen["conflicts_inside"] = j.stats()["conflicts"]; seen["q"] = child(j, "EURUSD", 9, 1.3); seen["other"] = done(seen["q"], 15)
+                    seen["p"] = child(j, "XAUUSD", 1, 109.0); time.sleep(0.6); seen["blocked"] = seen["p"].poll() is None; seen["conflicts_inside"] = j.stats()["conflicts"]; seen["q"] = child(j, "EURUSD", 9, 1.3); seen["t0"] = time.monotonic(); seen["other"] = done(seen["q"], 90); seen["other_s"] = round(time.monotonic() - seen["t0"], 2)
                 return real(self_)
             F.Feed._tick_verify_effect = spy
             try: o = trial(k, j)
             finally: F.Feed._tick_verify_effect = real
-            self.assertTrue(seen.get("blocked"), (k, mode, "the append of the depended-on instrument waits while the effect holds the fence")); self.assertEqual(seen["conflicts_inside"], 0, (k, mode)); self.assertEqual((seen["other"] or "").split()[-1:], ["STORED"], "an unrelated instrument is never delayed")
+            self.assertTrue(seen.get("blocked"), (k, mode, "the append of the depended-on instrument waits while the effect holds the fence")); self.assertEqual(seen["conflicts_inside"], 0, (k, mode)); self.assertEqual((seen["other"] or "").split()[-1:], ["STORED"], ("an unrelated instrument is never delayed", seen["other"], seen.get("other_s")))
             self.assertEqual((done(seen["p"], 20) or "").split()[-1:], ["CONFLICT"], (k, mode, "it lands AFTER the effect as a recorded conflict")); self.assertEqual(j.stats()["conflicts"], 1)
     def test_2_a_conflict_committed_before_the_fence_holds_the_write_with_zero_physical_effect_on_both_routes(self):
         for k in ("fw", "ml"):
