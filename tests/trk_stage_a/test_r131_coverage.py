@@ -25,6 +25,10 @@ class Required(unittest.TestCase):
     def test_4_a_foreign_row_above_the_authenticated_top_does_not_widen_the_gap_test_either(self):
         for k in BOTH:
             j = J(); seed(j, 4, provider="OTHER"); o = trial(k, j, expect=[("XAUUSD", 1, 4)]); self.assertIn("SIM_FEED_TICK_COVERAGE_GAP_HELD", o["code"] or "", (k, "seq 4 exists only as another stream's row: the declared range is NOT covered")); self.assertNotEqual(o["status"], "COMPLETE_VERIFIED")
+    def test_8_a_second_stream_re_offering_a_stored_key_inside_the_declared_range_but_outside_the_offers_holds(self):
+        for k in BOTH:
+            j = J(); seed(j, 3); self.assertEqual(j.append("XAUUSD", 3, 1000, 105.0, 140.0, 100.0, 20.0, 2, False, **dict(KW, provider="OTHER")), "RETRY", "the same key and bytes from another provider is a recorded second claim"); o = trial(k, j, ticks=P2_NONE, expect=[("XAUUSD", 1, 3)])
+            self.assertEqual(o["code"] and o["code"].startswith("SIM_FEED_TICK"), True, (k, o["code"])); self.assertNotEqual(o["status"], "COMPLETE_VERIFIED", k)
 class Window(unittest.TestCase):
     def test_5_two_from_a_and_three_from_b_is_never_complete_and_the_streams_stay_separate(self):
         j = J(); j.declare_expected("XAUUSD", 1, 5)

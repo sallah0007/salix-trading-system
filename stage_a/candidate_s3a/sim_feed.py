@@ -335,7 +335,7 @@ class Feed:
         if not dep: raise Refusal(self.op, code="SIM_FEED_TICK_DEPENDENCY_UNKNOWN_HELD")      # nothing offered and nothing declared: unknown is not empty
         empty = dict(proven_empty or {})
         for i_, ev in empty.items():      # R131: an empty claim is a structured, scoped record {"basis": sha256 hex, "range": [lo, hi]}, not a bare string; it is re-checked against the journal at bind and at every effect
-            if type(i_) is not str or not i_ or type(ev) is not dict or set(ev) != {"basis", "range"} or type(ev["basis"]) is not str or len(ev["basis"]) != 64 or any(ch not in "0123456789abcdef" for ev_b in (ev["basis"],) for ch in ev_b) or type(ev["range"]) not in (list, tuple) or len(ev["range"]) != 2 or any(type(x) is not int or isinstance(x, bool) for x in ev["range"]) or ev["range"][0] > ev["range"][1]: raise Refusal(str(i_), code="SIM_FEED_TICK_PROVEN_EMPTY_EVIDENCE_HELD")
+            if type(i_) is not str or not i_ or type(ev) is not dict or set(ev) != {"basis", "range"} or type(ev.get("basis")) is not str or len(ev.get("basis")) != 64 or any(ch not in "0123456789abcdef" for ev_b in (ev.get("basis"),) for ch in ev_b) or type(ev.get("range")) not in (list, tuple) or len(ev.get("range")) != 2 or any(type(x) is not int or isinstance(x, bool) for x in ev.get("range")) or ev.get("range")[0] > ev.get("range")[1]: raise Refusal(str(i_), code="SIM_FEED_TICK_PROVEN_EMPTY_EVIDENCE_HELD")
             empty[i_] = {"basis": ev["basis"], "range": [ev["range"][0], ev["range"][1]]}
             if journal.any_rows(i_, ev["range"][0], ev["range"][1]): raise Refusal(i_, code="SIM_FEED_TICK_PROVEN_EMPTY_VIOLATED_HELD")
         noff = [i for i in dep if i not in offered and i not in empty]

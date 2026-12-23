@@ -319,10 +319,10 @@ def resolve_context_from_store(store, requirement: str, daily_ident, event_ident
     if window is not None: r["used_event_refs"] = sorted(got[id(e)] for e in r["events"])      # R129: with an inventory the pin names the EXACT stored revision selected (its identity), never the logical event id that two revisions share
     return r
 
-def contributor(f): return (f.get("SOURCE_PROVIDER_ID") or f.get("PROVIDER_ID"), f.get("SOURCE_ID"))
+def contributor(f): return (f.get("SOURCE_PROVIDER_ID") or f.get("PROVIDER_ID"), f.get("SOURCE_ID"), f.get("DATASET_ID"))      # R131: the dataset is part of the contributor (two datasets of one source are two stored claims)
 def in_source_set(f, source_set):
     """R130 (SIM assumption, source-owned): a daily record whose SOURCE_SET is a LIST admits an event whose provider id, or provider/source-id pair, is a member; any other SOURCE_SET value is not judged here."""
-    p, sid = contributor(f); return p in source_set or ("%s/%s" % (p, sid)) in source_set
+    p, sid = contributor(f)[:2]; return p in source_set or ("%s/%s" % (p, sid)) in source_set
 def window_inventory(store, scope, window, cutoff, cutoff_kind, source_set=None):
     """R129: the INDEPENDENT window inventory, enumerated from the store itself (never from the caller's names): every visible event fact in `scope` whose scheduled time lies in [window[0], window[1]]. An in-scope event with an unreadable scheduled time is a hold (it cannot be placed in or out of the window). An original is dropped from the inventory only when a visible correction in scope is consumable at the cutoff; a correction not yet consumable (e.g. at the fence) leaves the original in and is itself listed with its reason. Source, class, map, version and governed-day selection stay with the governed inventory source: this is the SIM derivation from what the store holds."""
     ids, why = [], {}; evs = {}
