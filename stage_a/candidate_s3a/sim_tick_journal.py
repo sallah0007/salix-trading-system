@@ -1,6 +1,6 @@
 """R126/R128 (SIM ONLY; CODER_AUTHORED; SYNTHETIC ticks only; `qualified` False; NOT broker data, NOT a rights or volume authority, NOT an appointed capture source): an append-only durable SQLite journal of ORIGINAL native ticks per instrument, independent of any 15-minute delivery.
 Kept per tick: instrument (exact symbol/suffix), source sequence (never invented), raw time seconds (optional) and time_msc, bid/ask/last (each optional), integer volume (optional: unknown is NULL) and volume_real, flags; capture provenance (provider, server, epoch, backfill) is kept APART from the event identity (the first capture stays the record). Same-ms distinct events are kept; a true retry is a no-op; the same source sequence with other content is a CONFLICT that stores BOTH payloads. A full journal (capacity) writes the offered tick to a durable PENDING table and an incident BEFORE the explicit hold is raised (nothing is dropped; `drain_pending` stores it later exactly once in either arrival order). Tick COUNT, trade volume (only ticks flagged LAST and VOLUME) and ticks whose volume is unknown/unflagged are three separate numbers; absence is never inferred as zero (`window` says UNKNOWN coverage unless an upstream expected range was declared). Every read verifies the instrument's WHOLE row set before filtering; manifests are taken in ONE read transaction; backups are published as immutable generations with a caller-held trust anchor and are restored only after full verification (separate creation and recovery)."""
-import contextlib, fcntl, hashlib, itertools, json, math, os, sqlite3, threading, time
+import contextlib, tempfile, fcntl, hashlib, itertools, json, math, os, sqlite3, threading, time
 from stage_a.errors import Refusal
 def _hold(code, why=""): raise Refusal(str(why), code="SIM_TICK_JOURNAL_" + code)
 def _h(*p): return hashlib.sha256(json.dumps(p, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -31,6 +31,16 @@ LAYOUT = _layout()
 _SEQ = itertools.count()
 class TickJournal:
     def __init__(self, path, capacity=None, create=True):
+        self._id0 = None; self._init(path, capacity, create); self._ident()      # R131: the OPEN storage identity (device, inode) is pinned at open
+    def _ident(self):
+        """R131: the lock and every effect are bound to the OPEN STORAGE (device, inode), not to a path string: a symlink or a hard link to the same file is the same journal, a file replaced behind the path is another one and is a typed hold, never the old lock."""
+        try: st = os.stat(self.path)
+        except OSError: _hold("SOURCE_MISSING", self.path)
+        cur = (st.st_dev, st.st_ino)
+        if self._id0 is None: self._id0 = cur
+        elif self._id0 != cur: _hold("STORAGE_REPLACED_BEHIND_THE_PATH", self.path)
+        return cur
+    def _init(self, path, capacity=None, create=True):
         if type(path) is not str or not path or (capacity is not None and (type(capacity) is not int or capacity < 1)) or type(create) is not bool: _hold("MALFORMED")
         self.path, self.capacity = path, capacity
         if not os.path.exists(path):
@@ -57,12 +67,19 @@ class TickJournal:
     def anchor(self):
         """R130: the journal's own identity, minted once at creation and carried by every published copy (copy-first publish keeps the incident row); a journal rebuilt from scratch has another one. None = a journal made before R130 (no identity: it cannot be required by an operation)."""
         c = self._c()
-        try:
-            r = c.execute("SELECT instrument FROM incidents WHERE kind='JOURNAL_ID' ORDER BY n LIMIT 1").fetchone(); return None if r is None else r[0]
+        try: return self._one_id(c)
         finally: c.close()
+    @staticmethod
+    def _one_id(c):
+        """R131: EXACTLY ONE identity row (or none for a pre-R130 journal); a duplicate is a typed hold, never "the first one"."""
+        ids = [r[0] for r in c.execute("SELECT instrument FROM incidents WHERE kind='JOURNAL_ID' ORDER BY n")]
+        if len(ids) > 1: _hold("JOURNAL_IDENTITY_NOT_UNIQUE", len(ids))
+        return ids[0] if ids else None
     # ---- R130 per-instrument cross-process fence (advisory flock: released by the OS when a holder dies, no clock, no lease) ----
     _TL = threading.local()
-    def _lockfile(self, instrument): return "%s.fence.%s" % (self.path, hashlib.sha256(instrument.encode()).hexdigest()[:16])
+    def _lockfile(self, instrument):
+        dev, ino = self._ident(); d = os.path.join(tempfile.gettempdir(), ".salix-tickfence-%d" % os.getuid()); os.makedirs(d, mode=0o700, exist_ok=True)
+        return os.path.join(d, "%x-%x-%s" % (dev, ino, hashlib.sha256(instrument.encode()).hexdigest()[:16]))
     @contextlib.contextmanager
     def _flock(self, instruments, mode):
         held = []; names = sorted(set(instruments))
@@ -273,13 +290,33 @@ class TickJournal:
         try: s = [r[0] for r in c.execute("SELECT src_seq FROM ticks WHERE instrument=? ORDER BY src_seq", (instrument,))]
         finally: c.close()
         return [(a + 1, b - 1) for a, b in zip(s, s[1:]) if b - a > 1]
-    def window(self, instrument, start_msc, end_msc):
-        """ticks of a window plus the coverage verdict: GAPS (interior or declared head/tail missing, or pending captures), COMPLETE (a declared range fully stored) or UNKNOWN (nothing declared: an empty window is NOT zero ticks)."""
+    def any_rows(self, instrument, lo, hi):
+        """R131: True when ANY stream holds a stored row, retry, pending capture or conflict of `instrument` with a source sequence in [lo, hi], or an expected range is declared for it (an instrument proven empty is none of these)."""
+        c = self._c()
+        try:
+            for q in ("SELECT 1 FROM ticks WHERE instrument=? AND src_seq BETWEEN ? AND ?", "SELECT 1 FROM retry_log WHERE instrument=? AND src_seq BETWEEN ? AND ?", "SELECT 1 FROM pending WHERE instrument=? AND src_seq BETWEEN ? AND ?", "SELECT 1 FROM conflicts WHERE instrument=? AND src_seq BETWEEN ? AND ?"):
+                if c.execute(q + " LIMIT 1", (instrument, lo, hi)).fetchone(): return True
+            return c.execute("SELECT 1 FROM expected WHERE instrument=? LIMIT 1", (instrument,)).fetchone() is not None
+        finally: c.close()
+    def expected_hull(self, instrument):
+        """R131: (min first_seq, max last_seq) over every declared expected range of `instrument`, or None: part of the REQUIRED inventory of an effect, whatever the offers cover."""
+        c = self._c()
+        try:
+            r = c.execute("SELECT MIN(first_seq), MAX(last_seq) FROM expected WHERE instrument=?", (instrument,)).fetchone()
+            return None if r[0] is None else (r[0], r[1])
+        finally: c.close()
+    def window(self, instrument, start_msc, end_msc, source=None):
+        """ticks of a window plus the coverage verdict: GAPS (interior or declared head/tail missing, or pending captures), COMPLETE (a declared range fully stored), UNKNOWN (nothing declared: an empty window is NOT zero ticks) or MIXED_SOURCES (R131: rows or pending captures of more than one (provider, server, epoch) stream: two streams never add up to one complete history). `source=(provider, server, epoch)` reads ONE stream only: another stream's rows and pending captures neither fill its gaps nor count in it. `sources` lists every stream present."""
         c = self._c()
         try:
             c.execute("BEGIN"); rows = self._rows(c, instrument); exp = c.execute("SELECT MIN(first_seq), MAX(last_seq) FROM expected WHERE instrument=?", (instrument,)).fetchone(); exp = None if exp[0] is None else exp
-            pend = [r[0] for r in c.execute("SELECT src_seq FROM pending WHERE instrument=? ORDER BY src_seq", (instrument,))]; c.execute("COMMIT")
+            prov = {r[0]: (r[1], r[2], r[3]) for r in c.execute("SELECT src_seq, provider, server, epoch FROM ticks WHERE instrument=?", (instrument,))}
+            pend = [(r[0], (r[1], r[2], r[3])) for r in c.execute("SELECT src_seq, provider, server, epoch FROM pending WHERE instrument=? ORDER BY src_seq", (instrument,))]; c.execute("COMMIT")
         finally: c.close()
+        sources = sorted(set(prov.values()) | {p for _, p in pend})
+        if source is not None:
+            source = tuple(source); rows = [r for r in rows if prov.get(r["src_seq"]) == source]; pend = [x for x in pend if x[1] == source]
+        pend = [x[0] for x in pend]
         seqs = sorted(r["src_seq"] for r in rows); miss = [(a + 1, b - 1) for a, b in zip(seqs, seqs[1:]) if b - a > 1]
         if exp is not None:
             if not seqs: miss.append((exp[0], exp[1]))
@@ -287,8 +324,9 @@ class TickJournal:
                 if seqs[0] > exp[0]: miss.append((exp[0], seqs[0] - 1))
                 if seqs[-1] < exp[1]: miss.append((seqs[-1] + 1, exp[1]))
         cov = "UNKNOWN" if exp is None and not miss and not pend else ("GAPS" if miss or pend else "COMPLETE")
+        if source is None and len(sources) > 1 and cov != "GAPS": cov = "MIXED_SOURCES"
         t = [r for r in rows if start_msc <= r["time_msc"] < end_msc]
-        return {"ticks": t, "tick_count": len(t), "coverage": cov, "missing": sorted(miss), "pending": pend}
+        return {"ticks": t, "tick_count": len(t), "coverage": cov, "missing": sorted(miss), "pending": pend, "sources": sources}
     def _snapshot(self):
         """EVERY number of the manifest from ONE read transaction (events, conflicts with both payloads, counters, pending, incidents, expected ranges, provenance, generation)."""
         c = self._c()
@@ -302,7 +340,8 @@ class TickJournal:
             conflicts = [list(r) for r in c.execute("SELECT instrument, src_seq, kept, offered, offered_payload, offered_provenance FROM conflicts ORDER BY n")]
             pending = [list(r) for r in c.execute("SELECT instrument, src_seq, eid, payload, backfill, provider, server, epoch FROM pending ORDER BY n")]
             retries = [list(r) for r in c.execute("SELECT instrument, src_seq, eid, backfill, provider, server, epoch, against FROM retry_log ORDER BY n")]
-            incidents = [list(r) for r in c.execute("SELECT kind, instrument, src_seq, detail FROM incidents WHERE kind != 'JOURNAL_ID' ORDER BY n")]  # R130: the anchor row is identity, not an incident, and not part of the content digest
+            incidents = [list(r) for r in c.execute("SELECT kind, instrument, src_seq, detail FROM incidents WHERE kind != 'JOURNAL_ID' ORDER BY n")]
+            jid = self._one_id(c)      # R131: the identity is part of the MANIFEST (so a published generation names its journal and another journal with the same bytes cannot be recovered under it), not of the economic digest  # R130: the anchor row is identity, not an incident, and not part of the content digest
             expected = [list(r) for r in c.execute("SELECT instrument, first_seq, last_seq, scope FROM expected ORDER BY n")]
             k = dict(c.execute("SELECT k, v FROM counters")); n = c.execute("SELECT COUNT(*) FROM ticks").fetchone()[0]
             gaps = {}
@@ -311,7 +350,7 @@ class TickJournal:
             c.execute("COMMIT")
         finally: c.close()
         stats = {"captured": k.get("captured", 0), "retries": k.get("retries", 0), "conflicts": k.get("conflicts", 0), "quarantined": k.get("quarantined", 0), "provenance_differs": k.get("provenance_differs", 0), "stored": n, "pending": len(pending), "incidents": len(incidents), "audit_capacity": self.capacity, "dropped": 0}
-        return {"digest": h.hexdigest(), "stats": stats, "gaps": gaps, "generation": k.get("generation", 0), "conflicts": _h(conflicts), "pending": _h(pending), "incidents": _h(incidents), "expected": _h(expected), "retries": _h(retries), "row_mismatches": bad}
+        return {"digest": h.hexdigest(), "journal_id": jid, "stats": stats, "gaps": gaps, "generation": k.get("generation", 0), "conflicts": _h(conflicts), "pending": _h(pending), "incidents": _h(incidents), "expected": _h(expected), "retries": _h(retries), "row_mismatches": bad}
     def stats(self): return self._snapshot()["stats"]
     def digest(self): return self._snapshot()["digest"]
     def manifest(self): return self._snapshot()
@@ -322,7 +361,25 @@ class TickJournal:
     # ---- publication and recovery (R128) ----
     def publish(self, directory):
         """publish an IMMUTABLE generation `gen-<n>` (db + manifest sidecar). R129: the snapshot is COPIED first (one sqlite backup = one consistent state) and the manifest is computed from the COPY, so the published pair is always self-consistent whatever a concurrent writer does after the copy; the copy is sealed read-only; the database is linked into place exclusively, the sidecar (the commit marker) last and exclusively, so two publishers, a cut before the sidecar, or an existing generation never overwrite or destroy the last good one. Returns the trust ANCHOR the caller must hold elsewhere."""
-        os.makedirs(directory, exist_ok=True); tag = "%d.%d.%d" % (os.getpid(), threading.get_ident(), next(_SEQ)); tmp = os.path.join(directory, ".tmp-" + tag + ".db")
+        os.makedirs(directory, exist_ok=True)
+        with self._dirlock(directory): return self._publish(directory)      # R131: ONE publisher per directory from the first link to the marker: a second publisher never removes another's in-progress database
+    @staticmethod
+    @contextlib.contextmanager
+    def _dirlock(directory):
+        fd = os.open(os.path.join(directory, ".publish.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            deadline = time.monotonic() + 30
+            while True:
+                try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); break
+                except OSError:
+                    if time.monotonic() > deadline: _hold("PUBLISH_LOCK_TIMEOUT", directory)
+                    time.sleep(0.002)
+            yield
+        finally:
+            try: fcntl.flock(fd, fcntl.LOCK_UN)
+            finally: os.close(fd)
+    def _publish(self, directory):
+        tag = "%d.%d.%d" % (os.getpid(), threading.get_ident(), next(_SEQ)); tmp = os.path.join(directory, ".tmp-" + tag + ".db")
         for x in (tmp, tmp + ".side"):
             if os.path.exists(x): os.remove(x)
         src = self._c(); dst = sqlite3.connect(tmp)

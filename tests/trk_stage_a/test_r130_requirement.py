@@ -40,7 +40,7 @@ class Requirement(unittest.TestCase):
             f = make(k); self.assertEqual(code(f.bind_tick_journal, J(), {"P1": [], "P2": []}, ("XAUUSD",)), "SIM_FEED_TICK_DEPENDED_ON_INSTRUMENT_NOT_OFFERED_HELD", k)
             f = make(k); self.assertEqual(code(f.bind_tick_journal, J(), {"P1": [tk("EURUSD", 1, 1.1)], "P2": []}, ("XAUUSD",)), "SIM_FEED_TICK_DEPENDED_ON_INSTRUMENT_NOT_OFFERED_HELD", k)
             f = make(k); self.assertEqual(code(f.bind_tick_journal, J(), {"P1": [], "P2": []}), "SIM_FEED_TICK_DEPENDENCY_UNKNOWN_HELD", k)
-            f = make(k); j = J(); self.assertIsNone(code(f.bind_tick_journal, j, {"P1": [], "P2": []}, ("XAUUSD",), proven_empty={"XAUUSD": "BASIS-1"})); self.assertIsNone(code(run, f, k)); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED"); self.assertIn("BASIS-1", f.ledger_store.get(f.TICKREQ + f.op)[0].decode())
+            f = make(k); j = J(); self.assertIsNone(code(f.bind_tick_journal, j, {"P1": [], "P2": []}, ("XAUUSD",), proven_empty={"XAUUSD": {"basis": "b" * 64, "range": [1, 3]}})); self.assertIsNone(code(run, f, k)); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED"); self.assertIn("b" * 64, f.ledger_store.get(f.TICKREQ + f.op)[0].decode())
     def test_7_a_feed_that_never_bound_a_journal_stays_the_historical_unbound_feed(self):
         for k in BOTH:
             f = make(k); self.assertIsNone(code(run, f, k)); self.assertEqual(f.read()["status"], "COMPLETE_VERIFIED"); self.assertIsNone(f.ledger_store.get(f.TICKREQ + f.op))

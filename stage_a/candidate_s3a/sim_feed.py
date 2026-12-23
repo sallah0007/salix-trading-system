@@ -307,12 +307,17 @@ class Feed:
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
     TICKREQ = "sim-feed/tickreq/"
+    TICKINT = "sim-feed/tickint/"
     def bind_tick_journal(self, journal, ticks_by_bar, depends_on=None, proven_empty=None):
         """R128/R129/R130 (SIM): the durable native-tick journal on the REAL intake path of BOTH feeds. `ticks_by_bar` maps EVERY planned bar's identity to the native ticks `(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags[, backfill][, {append kwargs}])` offered for it (an explicit empty tuple is recorded as NO_TICKS_OFFERED, never as zero ticks; a planned bar missing from the map is a hold). EVERY offer is made and independently read back; only a problem on a DEPENDED-ON instrument holds this feed's effects.
         R130: the requirement is part of the OPERATION, not of the replaceable journal or the caller's objects: the offers are copied to private immutable tuples at bind (a later change of the caller's lists or dicts changes nothing), and ONE requirement record {offers digest, depended-on instruments, journal identity, instruments proven empty} is written once to the operation's own ledger store (put_if_absent). A run or resume of an operation that has this record and no journal bound, a journal with another identity, another map, or another dependency scope is a typed hold; a feed that never bound a journal stays the historical unbound feed. A depended-on instrument must have at least one offer in the map or be named in `proven_empty` ({instrument: basis reference}; a recorded caller claim, never an authority): unknown is not empty. `depends_on` None = every instrument offered (an empty map with no proven-empty instrument is unknown, a hold)."""
-        if not all(hasattr(journal, a) for a in ("append", "stats", "disposition", "offer_eid", "note", "bind_feed", "window", "anchor", "fence", "verify_offer")) or type(ticks_by_bar) is not dict or (depends_on is not None and (type(depends_on) not in (set, frozenset, tuple, list) or not depends_on or not all(type(x) is str and x for x in depends_on))) or (proven_empty is not None and (type(proven_empty) is not dict or not all(type(k) is str and k and type(v) is str and v for k, v in proven_empty.items()))): raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
+        st0 = self.ledger_store      # R131: the INTENT to require a tick journal is persisted BEFORE any validation: a first bind that is rejected (malformed, unknown dependency, unplanned bar, bad empty proof) and swallowed by the caller leaves the operation requiring a valid journal, it never reverts to the legacy unbound feed
+        if st0 is not None and hasattr(st0, "put_if_absent"): st0.put_if_absent(self.TICKINT + self.op, _dump({"v": 1, "op": self.op, "intent": "TICK_JOURNAL_REQUIRED"}))
+        if not all(hasattr(journal, a) for a in ("append", "stats", "disposition", "offer_eid", "note", "bind_feed", "window", "anchor", "fence", "verify_offer")) or type(ticks_by_bar) is not dict or (depends_on is not None and (type(depends_on) not in (set, frozenset, tuple, list) or not depends_on or not all(type(x) is str and x for x in depends_on))) or (proven_empty is not None and (type(proven_empty) is not dict or not all(type(k) is str and k for k in proven_empty))): raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
         missing = [b for b, *_ in self.steps if b not in ticks_by_bar]
         if missing: raise Refusal(str(missing[0]), code="SIM_FEED_TICK_CAPTURE_UNBOUND_BAR_HELD")
+        planned = {b for b, *_ in self.steps}; extra = sorted(str(b) for b in ticks_by_bar if b not in planned)
+        if extra: raise Refusal(extra[0], code="SIM_FEED_TICK_CAPTURE_UNPLANNED_BAR_HELD")      # R131: the map's keys are EXACTLY the planned bars: offers filed under another key would be required of no effect
         for b, ts in ticks_by_bar.items():
             if type(ts) not in (tuple, list) or any(type(t) not in (tuple, list) or not 8 <= len(t) <= 10 for t in ts): raise Refusal(str(b), code="SIM_FEED_TICK_JOURNAL_MALFORMED")
         frozen = {b: tuple((tuple(t[:-1]) + (dict(t[-1]),)) if type(t[-1]) is dict else tuple(t) for t in ts) for b, ts in ticks_by_bar.items()}
@@ -328,14 +333,19 @@ class Feed:
         rng = {i: (min(t[1] for ts in frozen.values() for t in ts if t[0] == i), max(t[1] for ts in frozen.values() for t in ts if t[0] == i)) for i in src}
         dep = sorted(set(depends_on)) if depends_on is not None else offered
         if not dep: raise Refusal(self.op, code="SIM_FEED_TICK_DEPENDENCY_UNKNOWN_HELD")      # nothing offered and nothing declared: unknown is not empty
-        empty = dict(proven_empty or {}); noff = [i for i in dep if i not in offered and i not in empty]
+        empty = dict(proven_empty or {})
+        for i_, ev in empty.items():      # R131: an empty claim is a structured, scoped record {"basis": sha256 hex, "range": [lo, hi]}, not a bare string; it is re-checked against the journal at bind and at every effect
+            if type(i_) is not str or not i_ or type(ev) is not dict or set(ev) != {"basis", "range"} or type(ev["basis"]) is not str or len(ev["basis"]) != 64 or any(ch not in "0123456789abcdef" for ev_b in (ev["basis"],) for ch in ev_b) or type(ev["range"]) not in (list, tuple) or len(ev["range"]) != 2 or any(type(x) is not int or isinstance(x, bool) for x in ev["range"]) or ev["range"][0] > ev["range"][1]: raise Refusal(str(i_), code="SIM_FEED_TICK_PROVEN_EMPTY_EVIDENCE_HELD")
+            empty[i_] = {"basis": ev["basis"], "range": [ev["range"][0], ev["range"][1]]}
+            if journal.any_rows(i_, ev["range"][0], ev["range"][1]): raise Refusal(i_, code="SIM_FEED_TICK_PROVEN_EMPTY_VIOLATED_HELD")
+        noff = [i for i in dep if i not in offered and i not in empty]
         if noff: raise Refusal(noff[0], code="SIM_FEED_TICK_DEPENDED_ON_INSTRUMENT_NOT_OFFERED_HELD")      # missing is not proven empty
         req = {"v": 1, "op": self.op, "digest": dig, "dep": dep, "anchor": journal.anchor(), "empty": {k: empty[k] for k in sorted(empty)}}
         raw = _dump(req); st = self.ledger_store; key = self.TICKREQ + self.op
         if not st.put_if_absent(key, raw):
             got = st.get(key)
             if got is None or got[0] != raw: raise Refusal(self.op, code="SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD")
-        journal.bind_feed(self.op, dig); self._tj, self._tj_ticks, self._tj_dep = journal, frozen, frozenset(dep); self._tj_report = {}; self._tj_req = raw; self._tj_src, self._tj_rng = {i: next(iter(v)) for i, v in src.items()}, rng
+        journal.bind_feed(self.op, dig); self._tj, self._tj_ticks, self._tj_dep = journal, frozen, frozenset(dep); self._tj_report = {}; self._tj_req = raw; self._tj_src, self._tj_rng = {i: next(iter(v)) for i, v in src.items()}, rng; self._tj_empty = {i: tuple(v["range"]) for i, v in empty.items()}
         self.r.ports["tick_check"] = self._tick_verify_effect; self.w.auth.add_fence(self._tick_fence_cm)
         if getattr(self, "_receipts", None) is None: self.r.ports["pre_effect"] = self._pre_effect_ticks
     def _tick_entry(self):
@@ -343,7 +353,9 @@ class Feed:
         st = getattr(self, "ledger_store", None)
         if st is None or not hasattr(st, "get"): return
         got = st.get(self.TICKREQ + self.op)
-        if got is None: return
+        if got is None:
+            if st.get(self.TICKINT + self.op) is not None: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REQUIRED_NOT_BOUND_HELD")      # R131: a rejected first bind is still a requirement
+            return
         if getattr(self, "_tj", None) is None: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REQUIRED_NOT_BOUND_HELD")
         if got[0] != getattr(self, "_tj_req", None): raise Refusal(self.op, code="SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD")
         if getattr(self, "_tj", None) is None or self._tj.anchor() != json.loads(got[0])["anchor"]: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REPLACED_HELD")
@@ -363,8 +375,12 @@ class Feed:
                 if not self._tick_dep(core[0]): continue
                 why = j.verify_offer(*core, **kw)
                 if why: raise Refusal("%s: %s %s %s" % (bar, core[0], core[1], why), code="SIM_FEED_TICK_CAPTURE_HELD_AT_EFFECT")
+        for ins, (lo, hi) in sorted(getattr(self, "_tj_empty", {}).items()):
+            if j.any_rows(ins, lo, hi): raise Refusal(ins, code="SIM_FEED_TICK_PROVEN_EMPTY_VIOLATED_HELD")      # R131: an instrument proven empty for a range stays empty at the effect (any stream)
         for ins in sorted(self._tj_dep & set(self._tj_src)):
-            lo, hi = self._tj_rng[ins]; fr = j.foreign_rows(ins, lo, hi, {self._tj_src[ins]})
+            lo, hi = self._tj_rng[ins]; eh = j.expected_hull(ins)      # R131: the REQUIRED range is the hull of the offers AND the declared expected range
+            if eh is not None: lo, hi = min(lo, eh[0]), max(hi, eh[1])
+            fr = j.foreign_rows(ins, lo, hi, {self._tj_src[ins]})
             if fr: raise Refusal("%s %s" % (ins, fr[0]), code="SIM_FEED_TICK_FOREIGN_SOURCE_ROW_HELD")      # a row of another stream inside this operation's range is never merged in
         self._tick_coverage(self.steps[-1][0], True, "EFFECT")
     @staticmethod
@@ -398,7 +414,7 @@ class Feed:
     def _tick_coverage(self, bar, last, where):
         j = self._tj
         for ins in sorted({t[0] for ts in self._tj_ticks.values() for t in ts if type(t[0]) is str and self._tick_dep(t[0])} | (set(self._tj_dep) if self._tj_dep else set())):
-            w = j.window(ins, 0, 1 << 53)
+            w = j.window(ins, 0, 1 << 53, source=getattr(self, "_tj_src", {}).get(ins))      # R131: the AUTHENTICATED stream only; another stream's rows neither fill a gap nor set the top
             if w["pending"]: raise Refusal("%s: %s pending" % (bar, ins), code="SIM_FEED_TICK_CAPTURE_HELD" + ("" if where == "INTAKE" else "_BEFORE_" + where))
             top = max([r["src_seq"] for r in w["ticks"]] or [-1]); gaps = [m for m in w["missing"] if last or m[1] < top]
             if gaps: raise Refusal("%s: %s %s" % (bar, ins, gaps[0]), code="SIM_FEED_TICK_COVERAGE_GAP_HELD" + ("" if where == "INTAKE" else "_BEFORE_" + where))
