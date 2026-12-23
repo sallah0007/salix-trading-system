@@ -59,4 +59,9 @@ class Both(unittest.TestCase):
         j = J(); trial("fw", j); o = trial("fw", j, ticks={"P1": TICKS["P1"][:2], "P2": TICKS["P2"]}); self.assertEqual(o["bind"], "SIM_TICK_JOURNAL_FEED_BINDING_DIFFERS")
         j = J(); bad = dict(TICKS, P2=[("XAUUSD", 3, 2000, -0.0, 140.0, 100.0, 20.0, 2, False, dict(KW))]); o = trial("fw", j, ticks=bad); self.assertIn("SIM_FEED_TICK_CAPTURE_HELD", o["code"] or ""); self.assertTrue(any(r["disposition"].startswith("REFUSED:") for r in o["report"]["P2"]))
         self.assertIn(("OFFER_REFUSED",), list(__import__("sqlite3").connect(j.path).execute("SELECT kind FROM incidents")))
+    def test_9_a_resume_offers_the_ticks_of_an_adopted_published_bar_instead_of_skipping_its_intake(self):
+        from .test_r107_source import cut_at, reopen, resume
+        for k in ("fw", "ml"):
+            f, box = cut_at(k, "published0"); g = reopen(k, box); j = J(); g.bind_tick_journal(j, TICKS, ("XAUUSD",)); c = code(resume, g, k)
+            self.assertIsNone(c, (k, c)); self.assertEqual(j.stats()["stored"], 4, k); self.assertEqual(disp({"report": g.tick_capture_report()}, "P1", "XAUUSD"), ["STORED", "STORED"], "P1 was already published: its offers are still made and read back")
 if __name__ == "__main__": unittest.main()

@@ -658,6 +658,11 @@ def _r128(rows, *files):
     for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r128_%s.py" % f for f in files)
 _r128(("F01", "F02", "F03", "F04", "F06", "B11", "B12", "B13", "D1", "D2"), "storage", "intake", "reproof_binding", "old_controls")
 _r128(("F08", "F09", "B21", "B23", "TR-07", "TR-13", "TR-14", "TR-15", "D10", "D11"), "report_producer", "evidence_population")
+def _r129(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r129_%s.py" % f for f in files)
+_r129(("F01", "F02", "F03", "F04", "F06", "B05", "B11", "B12", "B13", "B17", "B18", "D1", "D2", "D5", "TR-11"), "journal", "intake")
+_r129(("B01", "B02", "B03", "B04", "B08", "B10", "B14", "B19", "D7", "D14", "D16", "TR-10", "TR-15"), "selection")
+_r129(("B20", "D17", "TR-12"), "news")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

@@ -107,4 +107,8 @@ class Events(unittest.TestCase):
     def test_17_109_versus_110_and_original_precision_keep_both_payloads_and_exact_identity(self):
         j = J(); tick(j, "XAUUSD", 1, bid=0.1 + 0.2); self.assertEqual(tick(j, "XAUUSD", 1, bid=0.30000000000000004), "RETRY"); self.assertEqual(tick(j, "XAUUSD", 1, bid=0.3), "CONFLICT")
         k = J(); tick(k, "XAUUSD", 1, bid=109.0); self.assertEqual(tick(k, "XAUUSD", 1, bid=110.0), "CONFLICT"); r = sqlite3.connect(k.path).execute("SELECT kept, offered, offered_payload FROM conflicts").fetchone(); self.assertNotEqual(r[0], r[1]); self.assertIn(float(110.0).hex(), r[2])
+    def test_18_a_source_row_that_no_longer_matches_its_identity_refuses_publication_and_leaves_the_last_good_generation(self):
+        d = tmp(); j = J(); tick(j, "XAUUSD", 1); good = j.publish(d); tick(j, "XAUUSD", 2); c = sqlite3.connect(j.path); c.execute("UPDATE ticks SET bid=999.0 WHERE src_seq=1"); c.commit(); c.close()
+        with self.assertRaises(Refusal) as e: j.publish(d)
+        self.assertEqual(e.exception.code, "SIM_TICK_JOURNAL_PUBLISH_REFUSED_SOURCE_INTEGRITY"); self.assertEqual(T.committed_generations(d), [good["generation"]], "no half generation, last good untouched")
 if __name__ == "__main__": unittest.main()
