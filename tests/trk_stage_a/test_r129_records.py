@@ -6,7 +6,7 @@ DOC = ROOT / "docs/closeout/TRK-STAGE-A-R68-MANAGER-RECORDS.md"
 R128_ROW_JSON = "75af375e8097094d7e00b2a262fe55c6f71530562e32af214667c934c875f3af"
 TRACKER_IDENTITY_TREE = "f7a639d7670b177531e48b13bc55ec9ee5769f3b"
 PIPELINE_BLOB = "48327c9c74945f7489ed211a93fd5d82ae36f3d8"
-CHANGED = ('stage_a/candidate_s3a/sim_feed.py', 'stage_a/candidate_s3a/sim_ml_feed.py', 'stage_a/candidate_s3a/sim_tick_journal.py', 'stage_a/candidate_s3a/adapter.py', 'stage_a/context/event_context_store.py', 'stage_a/context/news_hub_v2.py', 'stage_a/gateway/context_delivery.py', 'stage_a/ops/context_delivery_wiring.py')
+CHANGED = ('stage_a/candidate_s3a/sim_feed.py', 'stage_a/candidate_s3a/sim_ml_feed.py', 'stage_a/candidate_s3a/sim_tick_journal.py', 'stage_a/candidate_s3a/adapter.py')
 def r129_section():
     t = DOC.read_text(); c = t.split("### 4.1 ", 1)[1].split("#### 4.1-R97", 1)[0]
     return c.split("#### 4.1-R129 ", 1)[1].split("#### 4.1-R128 ", 1)[0] if "#### 4.1-R129 " in c else None
