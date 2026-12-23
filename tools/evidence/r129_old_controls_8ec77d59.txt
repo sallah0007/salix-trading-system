@@ -1,0 +1,35 @@
+E       AssertionError: 0 != 4 : {'captured': 0, 'retries': 0, 'conflicts': 0, 'quarantined': 0, 'provenance_differs': 0, 'stored': 0, 'pending': 0, 'incidents': 0, 'audit_capacity': None, 'dropped': 0}
+E       AssertionError: 2 != 3 : {'captured': 1, 'retries': 0, 'conflicts': 0, 'quarantined': 0, 'provenance_differs': 0, 'stored': 1, 'pending': 1, 'incidents': 1, 'audit_capacity': 1, 'dropped': 0}
+E       AssertionError: 'RAN' != 'REFUSED'
+E       AssertionError: 'RAN' != 'REFUSED'
+E       AssertionError: 'RAN' != 'REFUSED'
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldIntake::test_10_the_solo_feed_offers_its_ticks_to_the_journal_at_all
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldIntake::test_11_a_full_journal_accounts_for_every_offer_not_only_the_first_held_one
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldIntake::test_12_a_late_conflict_at_the_consumed_cut_is_not_ignored
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldIntake::test_13_a_declared_upstream_range_that_was_not_fully_offered_does_not_finish
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldIntake::test_9_the_solo_feed_reads_a_conflict_preseeded_journal
+5 failed, 8 deselected in 4.62s
+E           AssertionError: Tuples differ: ('', '', '', 1) != ('P', 'SRVP', 'epP', 0)
+E       AssertionError: [(1, 'EURUSD', 2, '35ef7ea9c757f1899483d2f6b4a67c6159377af13ec3e1c21381499e699a525a', '["EURUSD", 2, 1000, 1, "0x1.a000000000000p+6", "0x1.1800000000000p+7", "0x1.9000000000000
+E       KeyError: 'retries'
+E       AssertionError: Tuples differ: (1, 0, 1) != (1, 1, 1)
+E           AssertionError: None != 'SIM_TICK_JOURNAL_SCHEMA_UNSUPPORTED_NO_MIGRATION' : older
+E       AssertionError: None != 'DECLARED'
+E       AssertionError: None != 'SIM_TICK_JOURNAL_EXPECTED_RANGE_NARROWED'
+E       AssertionError: None != 'SIM_TICK_JOURNAL_SEALED_READ_ONLY'
+E       TypeError: TickJournal.recover() takes from 4 to 5 positional arguments but 6 were given
+E       AssertionError: [] is not true : the late writer really ran
+E       AssertionError: OSError not raised by publish
+FAILED tests/trk_stage_a/test_r129_journal.py::Provenance::test_1_the_exact_offered_provenance_and_backfill_survive_pending_drain_publish_recover_and_two_fresh_reads
+FAILED tests/trk_stage_a/test_r129_journal.py::Provenance::test_2_two_pending_offers_that_differ_only_in_provenance_do_not_have_identical_dumps
+FAILED tests/trk_stage_a/test_r129_journal.py::Provenance::test_3_a_conflicting_offer_keeps_its_provenance_with_its_payload
+FAILED tests/trk_stage_a/test_r129_journal.py::Provenance::test_4_which_event_was_retried_and_from_where_is_visible_in_the_manifest
+FAILED tests/trk_stage_a/test_r129_journal.py::Provenance::test_5_a_retry_against_a_pending_offer_with_another_source_is_counted_and_logged
+FAILED tests/trk_stage_a/test_r129_journal.py::Preflight::test_6_older_empty_wrong_and_foreign_files_are_held_read_only_with_no_write_and_no_migration
+FAILED tests/trk_stage_a/test_r129_journal.py::Declaration::test_8_a_declaration_is_immutable_history_and_a_narrower_one_is_held_and_widening_moves_the_generation
+FAILED tests/trk_stage_a/test_r129_journal.py::Declaration::test_9_the_anchored_generation_and_the_live_journal_agree_on_coverage
+FAILED tests/trk_stage_a/test_r129_journal.py::Generations::test_11_a_published_generation_and_a_historical_restore_are_sealed_and_refuse_a_writer_from_another_process
+FAILED tests/trk_stage_a/test_r129_journal.py::Generations::test_12_an_older_anchor_restores_history_but_never_a_current_writer
+FAILED tests/trk_stage_a/test_r129_journal.py::Generations::test_13_a_write_between_the_snapshot_and_the_publication_cannot_make_the_published_pair_inconsistent
+FAILED tests/trk_stage_a/test_r129_journal.py::Generations::test_14_a_cut_before_the_commit_marker_keeps_the_last_good_and_does_not_block_the_next_publication
+12 failed, 5 passed, 3 warnings in 1.42s

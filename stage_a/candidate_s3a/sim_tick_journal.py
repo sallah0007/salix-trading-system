@@ -95,6 +95,48 @@ class TickJournal:
             c.execute("INSERT INTO retry_log(instrument, src_seq, eid, backfill, provider, server, epoch, against) VALUES(?,?,?,?,?,?,?,?)", (instrument, src_seq, eid, 1 if backfill else 0, provider, server, epoch, where))      # R129: WHICH event was retried, and from which source, is recorded (not only a total)
             c.execute("COMMIT"); return "RETRY"
         c.execute("INSERT INTO conflicts(instrument, src_seq, kept, offered, offered_payload, offered_provenance) VALUES(?,?,?,?,?,?)", (instrument, src_seq, have, eid, payload, json.dumps([1 if backfill else 0, provider, server, epoch]))); self._bump(c, "conflicts"); self._bump(c, "generation"); c.execute("COMMIT"); return "CONFLICT"
+    @classmethod
+    def offer_eid(cls, instrument, src_seq, time_msc, bid, ask, last, volume_real, flags=0, backfill=False, *, volume=None, time_s=None, provider="", server="", epoch=""):
+        """R129: the economic identity an offer WOULD have, computed from the offer itself (never from what `append` returned)."""
+        cls._clean(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags, backfill, volume, time_s, provider, server, epoch)
+        return _eid_of(instrument, src_seq, time_msc, time_s, bid, ask, last, volume, volume_real, flags)
+    def disposition(self, instrument, src_seq, eid):
+        """R129: INDEPENDENT read-back of one offer from the stored state: STORED (same event stored), PENDING (durably pending), CONFLICT (another event holds the key and this offer is on file as a conflict), NOT_ON_FILE."""
+        c = self._c()
+        try:
+            r = c.execute("SELECT eid FROM ticks WHERE instrument=? AND src_seq=?", (instrument, src_seq)).fetchone()
+            if r is not None and r[0] == eid:
+                if c.execute("SELECT 1 FROM conflicts WHERE instrument=? AND src_seq=?", (instrument, src_seq)).fetchone(): return "STORED_CONTESTED"      # another event was offered under the same key: the stored one is not uncontested evidence
+                return "STORED"
+            if c.execute("SELECT 1 FROM pending WHERE instrument=? AND src_seq=? AND eid=?", (instrument, src_seq, eid)).fetchone(): return "PENDING"
+            if c.execute("SELECT 1 FROM conflicts WHERE instrument=? AND src_seq=? AND offered=?", (instrument, src_seq, eid)).fetchone(): return "CONFLICT"
+            return "NOT_ON_FILE"
+        finally: c.close()
+    def note(self, kind, instrument, src_seq, detail):
+        """R129: an explicit, durable incident for an offer or a batch that cannot be stored (a malformed offer, an empty offered batch): nothing is dropped silently and no zero is inferred."""
+        c = self._c()
+        try:
+            c.execute("BEGIN IMMEDIATE"); self._sealed(c); c.execute("INSERT INTO incidents(kind, instrument, src_seq, detail) VALUES(?,?,?,?)", (str(kind), str(instrument), src_seq if type(src_seq) is int else -1, str(detail)[:300])); self._bump(c, "generation"); c.execute("COMMIT")
+        except sqlite3.Error:
+            try: c.execute("ROLLBACK")
+            except sqlite3.Error: pass
+            raise
+        finally: c.close()
+    def bind_feed(self, op, digest):
+        """R129: the plan's offered-tick map is bound ONCE per operation; a restart with another map is a typed hold."""
+        c = self._c()
+        try:
+            c.execute("BEGIN IMMEDIATE"); self._sealed(c); r = c.execute("SELECT detail FROM incidents WHERE kind='FEED_BINDING' AND instrument=?", (op,)).fetchone()
+            if r is not None:
+                c.execute("COMMIT")
+                if r[0] != digest: _hold("FEED_BINDING_DIFFERS", op)
+                return "RETRY"
+            c.execute("INSERT INTO incidents(kind, instrument, src_seq, detail) VALUES('FEED_BINDING', ?, -1, ?)", (op, digest)); self._bump(c, "generation"); c.execute("COMMIT"); return "BOUND"
+        except sqlite3.Error:
+            try: c.execute("ROLLBACK")
+            except sqlite3.Error: pass
+            raise
+        finally: c.close()
     def drain_pending(self, capacity=None):
         """store pending ticks in arrival order while room remains (optionally after an operator raises the capacity); each is stored exactly once; a live append of the same event before or after the drain is a RETRY."""
         if capacity is not None:

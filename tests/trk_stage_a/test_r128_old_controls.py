@@ -40,4 +40,33 @@ class OldJournal(unittest.TestCase):
     def test_8_reusing_a_backup_destination_after_moving_the_source_aside_creates_no_empty_source_and_keeps_the_good_copy(self):
         j = self.j(); [j.append("XAUUSD", i, 1000 + i, 1.0, 2.0, 0.0, 1.0) for i in (1, 2)]; dest = os.path.join(tempfile.mkdtemp(), "b.db"); j.backup(dest); good = open(dest, "rb").read(); os.rename(j.path, j.path + ".aside")
         r = outcome(j.backup, dest); self.assertEqual(r[0], "REFUSED", r); self.assertEqual(open(dest, "rb").read(), good, "the good copy was overwritten"); self.assertFalse(os.path.exists(j.path), "an empty source was created")
+class OldIntake(unittest.TestCase):
+    """R129: controls for the R128 intake on 8ec77d59 (only calls that exist there): the outcome of every run is captured as a value"""
+    TICKS = {"P1": [("XAUUSD", 1, 1000, 104.0, 140.0, 100.0, 20.0, 2), ("XAUUSD", 2, 1000, 130.0, 140.0, 100.0, 20.0, 2), ("EURUSD", 1, 1000, 1.1, 140.0, 100.0, 20.0, 2)], "P2": [("XAUUSD", 3, 1000, 105.0, 140.0, 100.0, 20.0, 2)]}
+    def run_kind(self, k, j, ticks=None, label=None, hook=None):
+        from .r112_settlement_fixture import Env, legacy_off, v6
+        from .test_r107_source import run
+        with legacy_off():
+            env = Env(k)
+            with env.active():
+                f = env.adopt(v6(k, env.sp())); f.bind_tick_journal(j, ticks or self.TICKS)
+                def st(l):
+                    if hook is not None and l == label: hook(j)
+                try: run(f, k, stages=st); res = ("RAN", f.read()["status"])
+                except Refusal as e: res = ("REFUSED", e.code)
+                except Exception as e: res = ("EXCEPTION", type(e).__name__)
+                return res
+    def jr(self, **k):
+        from stage_a.candidate_s3a.sim_tick_journal import TickJournal
+        return TickJournal(os.path.join(tempfile.mkdtemp(), "t.db"), **k)
+    def test_9_the_solo_feed_reads_a_conflict_preseeded_journal(self):
+        j = self.jr(); j.append("XAUUSD", 1, 1000, 109.0, 140.0, 100.0, 20.0, 2); r = self.run_kind("ml", j); self.assertEqual(r[0], "REFUSED", r)
+    def test_10_the_solo_feed_offers_its_ticks_to_the_journal_at_all(self):
+        j = self.jr(); self.run_kind("ml", j); self.assertEqual(j.stats()["stored"], 4, j.stats())
+    def test_11_a_full_journal_accounts_for_every_offer_not_only_the_first_held_one(self):
+        j = self.jr(capacity=1); self.run_kind("fw", j); s = j.stats(); self.assertEqual(s["stored"] + s["pending"], 3, s)
+    def test_12_a_late_conflict_at_the_consumed_cut_is_not_ignored(self):
+        j = self.jr(); r = self.run_kind("ml", j, label="consumed", hook=lambda jj: jj.append("XAUUSD", 2, 1000, 131.0, 140.0, 100.0, 20.0, 2)); self.assertEqual(r[0], "REFUSED", r)
+    def test_13_a_declared_upstream_range_that_was_not_fully_offered_does_not_finish(self):
+        j = self.jr(); j.declare_expected("XAUUSD", 1, 4); r = self.run_kind("fw", j); self.assertEqual(r[0], "REFUSED", r)
 if __name__ == "__main__": unittest.main()

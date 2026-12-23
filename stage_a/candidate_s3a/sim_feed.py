@@ -306,18 +306,63 @@ class Feed:
             t[bar] = tuple(sorted(d.items()))
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
-    def bind_tick_journal(self, journal, ticks_by_bar):
-        """R128 (SIM): the durable native-tick journal on the REAL intake path. `ticks_by_bar` maps a planned step's bar identity to the native ticks `(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags)` observed for it; each step captures its ticks BEFORE the bar is admitted, and a refused, pending or conflicting capture is a typed hold before any admission or downstream effect. A bar with NO mapped ticks is not 'zero ticks': nothing is captured and nothing is inferred."""
-        if not hasattr(journal, "append") or not hasattr(journal, "stats") or type(ticks_by_bar) is not dict: raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
-        self._tj, self._tj_ticks = journal, ticks_by_bar
+    def bind_tick_journal(self, journal, ticks_by_bar, depends_on=None):
+        """R128/R129 (SIM): the durable native-tick journal on the REAL intake path of BOTH feeds. `ticks_by_bar` maps EVERY planned bar's identity to the native ticks `(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags[, backfill][, {append kwargs}])` offered for it (an explicit empty tuple is recorded as NO_TICKS_OFFERED, never as zero ticks; a planned bar missing from the map is a hold, an absent map is never read as absence). `depends_on` names the exact instruments the planned bars' derivation depends on (default: every instrument offered, fail closed). EVERY offer of the bar is made and independently read back (`TickJournal.disposition`), also after the first problem; only a problem on a DEPENDED-ON instrument holds this feed's effects, other instruments are dispositioned and reported (`tick_capture_report`). The map is digest-bound once per operation in the journal."""
+        if not all(hasattr(journal, a) for a in ("append", "stats", "disposition", "offer_eid", "note", "bind_feed", "window")) or type(ticks_by_bar) is not dict or (depends_on is not None and (type(depends_on) not in (set, frozenset, tuple, list) or not depends_on or not all(type(x) is str and x for x in depends_on))): raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
+        missing = [b for b, *_ in self.steps if b not in ticks_by_bar]
+        if missing: raise Refusal(str(missing[0]), code="SIM_FEED_TICK_CAPTURE_UNBOUND_BAR_HELD")
+        for b, ts in ticks_by_bar.items():
+            if type(ts) not in (tuple, list) or any(type(t) not in (tuple, list) or not 8 <= len(t) <= 10 for t in ts): raise Refusal(str(b), code="SIM_FEED_TICK_JOURNAL_MALFORMED")
+        import hashlib as _h, json as _j
+        dig = _h.sha256(_j.dumps({b: [list(t) for t in ts] for b, ts in sorted(ticks_by_bar.items())}, sort_keys=True, default=str).encode()).hexdigest()
+        journal.bind_feed(self.op, dig); self._tj, self._tj_ticks, self._tj_dep = journal, ticks_by_bar, (None if depends_on is None else frozenset(depends_on)); self._tj_report = {}
+        if getattr(self, "_receipts", None) is None: self.r.ports["pre_effect"] = self._pre_effect_ticks
+    @staticmethod
+    def _split_offer(t):
+        kw = t[-1] if type(t[-1]) is dict else {}; core = tuple(t[:-1] if type(t[-1]) is dict else t); return core, kw
+    def tick_capture_report(self): return {b: [dict(x) for x in v] for b, v in getattr(self, "_tj_report", {}).items()}
     def _capture_ticks(self, bar):
+        """every offer of this bar is made (a problem never stops the rest of the batch), each is read back independently, and only a problem on a depended-on instrument holds the dependent effects; coverage declared upstream is judged for the depended-on instruments (the tail only after the LAST planned bar)."""
         j = getattr(self, "_tj", None)
         if j is None: return
-        for t in self._tj_ticks.get(bar, ()):
-            try: res = j.append(*t)
-            except Refusal as e: raise Refusal("%s: %s" % (bar, e), code="SIM_FEED_TICK_CAPTURE_HELD")
-            if res == "CONFLICT": raise Refusal("%s %s" % (bar, t[:2]), code="SIM_FEED_TICK_CAPTURE_HELD")
-        if j.stats()["pending"]: raise Refusal(bar, code="SIM_FEED_TICK_CAPTURE_HELD")
+        offers = self._tj_ticks.get(bar)
+        if offers is None: raise Refusal(str(bar), code="SIM_FEED_TICK_CAPTURE_UNBOUND_BAR_HELD")
+        rep, bad = [], []
+        if not offers: j.note("NO_TICKS_OFFERED", str(bar), None, "explicitly offered no ticks; not zero ticks")
+        for t in offers:
+            core, kw = self._split_offer(t); ins = core[0] if core and type(core[0]) is str else "?"; seq = core[1] if len(core) > 1 and type(core[1]) is int else None
+            try: eid = j.offer_eid(*core, **kw)
+            except Refusal as e: j.note("OFFER_REFUSED", ins, seq, e.code); disp = "REFUSED:" + e.code
+            else:
+                why = None
+                try: j.append(*core, **kw)
+                except Refusal as e: why = e.code      # a capacity hold is durable (pending); the read-back below decides what actually happened to the offer
+                disp = j.disposition(ins, seq, eid)
+                if disp == "NOT_ON_FILE": disp = "REFUSED:" + (why or "NOT_ON_FILE")
+            rep.append({"instrument": ins, "src_seq": seq, "disposition": disp})
+            if disp != "STORED" and (self._tj_dep is None or ins in self._tj_dep or ins == "?"): bad.append((ins, seq, disp))
+        self._tj_report[bar] = rep
+        if bad: raise Refusal("%s: %s" % (bar, bad[0]), code="SIM_FEED_TICK_CAPTURE_HELD")
+        self._tick_coverage(bar, bar == self.steps[-1][0], "INTAKE")
+    def _tick_dep(self, ins): return self._tj_dep is None or ins in self._tj_dep
+    def _tick_coverage(self, bar, last, where):
+        j = self._tj
+        for ins in sorted({t[0] for ts in self._tj_ticks.values() for t in ts if type(t[0]) is str and self._tick_dep(t[0])} | (set(self._tj_dep) if self._tj_dep else set())):
+            w = j.window(ins, 0, 1 << 53)
+            if w["pending"]: raise Refusal("%s: %s pending" % (bar, ins), code="SIM_FEED_TICK_CAPTURE_HELD" + ("" if where == "INTAKE" else "_BEFORE_" + where))
+            top = max([r["src_seq"] for r in w["ticks"]] or [-1]); gaps = [m for m in w["missing"] if last or m[1] < top]
+            if gaps: raise Refusal("%s: %s %s" % (bar, ins, gaps[0]), code="SIM_FEED_TICK_COVERAGE_GAP_HELD" + ("" if where == "INTAKE" else "_BEFORE_" + where))
+    def _tick_recheck(self, upto, where):
+        """R129: BEFORE every dependent effect the offers of every admitted bar are read back again (a later conflict, a lost row or a pending offer for a depended-on instrument holds the effect; other instruments never do)."""
+        j = getattr(self, "_tj", None)
+        if j is None: return
+        for bar, *_ in self.steps[:upto]:
+            for t in self._tj_ticks.get(bar, ()):
+                core, kw = self._split_offer(t)
+                if not self._tick_dep(core[0]): continue
+                if j.disposition(core[0], core[1], j.offer_eid(*core, **kw)) != "STORED": raise Refusal("%s: %s %s" % (bar, core[0], core[1]), code="SIM_FEED_TICK_CAPTURE_HELD_BEFORE_" + where)
+        self._tick_coverage(self.steps[min(upto, len(self.steps)) - 1][0], upto >= len(self.steps), where)
+    def _pre_effect_ticks(self, kind, where): self._tick_recheck(len(self.steps), where + "_" + kind)
     def bind_source_receipts(self, receipts, contracts, decision_clock=None):
         self.r.ports["pre_effect"] = self._pre_effect      # R110
         """R108 item 12 OPT-IN (SIM; NOT an appointed source): the independent scoped receipt of every planned observation, {bar: {"contract": (id, version), "raw_digest": sha256 hex of TRK/RAW}}, and the contracts the Core must hold ((id, version, max_staleness), battery passed). At every admission (fresh, resumed, adopted) the Core's own `resolve_contract` over the ACTUAL stored raw and envelope must resolve EXACTLY ONE contract equal to the receipt and the raw digest must equal the receipt's: ZERO_MATCH, MULTI_MATCH, stale or future watermark and a different raw are typed holds before any dependent effect. Contracts are registered once (idempotent by id)."""
@@ -449,6 +494,7 @@ class Feed:
         if key in self.w.obs._replay()["obs"]: self.w.obs.quarantine(key, reason)
     def _recheck_receipts(self, upto, where):
         """R109 (13): every bar already admitted is re-resolved NOW, before the next dependent effect `where`; a later ambiguity or a lost match is a typed hold with no further effect (prior immutable reads stand)"""
+        self._tick_recheck(upto, where)
         if getattr(self, "_receipts", None) is None: return
         for bar, x, y, av, _f in self.steps[:upto]:
             m = self._obs_extra.get(bar, [])
@@ -709,6 +755,7 @@ class Feed:
         w, r = self.w, self.r; calls["pipeline"] += 1; out = []
         for i, (bar, x, y, av, fence) in enumerate(plan["steps"]):
             prow = sorted(r.ports["pending_rows"](), key=lambda p: p[1].event_time)
+            self._capture_ticks(bar)      # R129: an adopted (already published) bar's offers are still made (idempotent RETRY) and read back: a resume never skips the intake
             if i < len(prow) and r.adopt_published_prefix(i, prow[i][0]): self._verify_admitted(bar, x, y, av); continue                      # fully published already: never re-derived (a later admission would change what it sees); R107: the ADOPTED prefix is re-verified against the plan before it is reused
             self._capture_ticks(bar); w.admit(bar, x, y, av); self._verify_admitted(bar, x, y, av); self._admit_p4(); self._extras(i); self._recheck_receipts(i + 1, "DERIVE"); d = r.derive(fence); self._selected(d, bar, av); calls["derive"] += 1; v, _ = r.evaluate(d); self.values.append(v)
             h = r.reattach_row(d, i, v)
