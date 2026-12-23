@@ -1,0 +1,17 @@
+E       AssertionError: False is not true : ('SCOPE_PARAMETER_ABSENT', 'SCOPE_PARAMETER_ABSENT')
+E       AssertionError: 'SCOPE_PARAMETER_ABSENT' != 'CONTEXT_DAILY_SCOPE_DIFFERS_FROM_REQUEST_HELD'
+E       AssertionError: 'SCOPE_PARAMETER_ABSENT' != 'CONTEXT_NAMED_EVENTS_DIFFER_FROM_WINDOW_INVENTORY_HELD'
+E       AssertionError: False is not true : scheduled outside 1..9: not in this window's inventory
+E       TypeError: resolve_context_from_store() got an unexpected keyword argument 'scope'. Did you mean 'store'?
+E       AssertionError: 'SCOPE_PARAMETER_ABSENT' != 'CONTEXT_NAMED_EVENTS_DIFFER_FROM_WINDOW_INVENTORY_HELD'
+E       TypeError: string indices must be integers, not 'str'
+E       AssertionError: 'SCOPE_PARAMETER_ABSENT' != 'CONTEXT_NAMED_EVENTS_DIFFER_FROM_WINDOW_INVENTORY_HELD'
+FAILED tests/trk_stage_a/test_r129_news.py::Scope::test_1_the_gold_control_binds_on_both_lanes_with_the_same_pin_and_a_proven_inventory
+FAILED tests/trk_stage_a/test_r129_news.py::Scope::test_2_changing_only_the_daily_scope_or_the_event_instrument_to_eurusd_no_longer_binds_gold_context
+FAILED tests/trk_stage_a/test_r129_news.py::Omission::test_3_omitting_a_stored_event_is_held_under_both_presence_claims_and_a_real_quiet_day_still_binds
+FAILED tests/trk_stage_a/test_r129_news.py::Omission::test_4_an_event_outside_the_window_is_not_required_and_an_unreadable_scheduled_time_is_held
+FAILED tests/trk_stage_a/test_r129_news.py::Omission::test_5_the_result_says_whether_completeness_was_proven_or_only_named
+FAILED tests/trk_stage_a/test_r129_news.py::Corrections::test_6_both_revisions_named_hold_and_either_alone_no_longer_binds_the_same_pin
+FAILED tests/trk_stage_a/test_r129_news.py::Corrections::test_7_the_corrected_pin_is_the_same_after_two_fresh_restarts
+FAILED tests/trk_stage_a/test_r129_news.py::Corrections::test_8_a_correction_available_only_at_the_fence_is_withheld_with_its_reason_and_the_original_stays_current
+8 failed in 0.19s

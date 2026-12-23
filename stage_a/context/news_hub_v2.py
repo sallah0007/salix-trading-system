@@ -194,7 +194,11 @@ def event_consumable(ev: dict, cutoff: int, cutoff_kind=None):
                 return False, stamp + "_AFTER_CUTOFF"
     return True, ""
 
-def resolve_context(requirement: str, daily_record, event_records, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None) -> dict:
+def event_scope(ev):
+    for n in ("INSTRUMENT", "MARKET", "CONTEXT_SCOPE"):
+        if ev.get(n) is not None: return ev[n]
+    return None
+def resolve_context(requirement: str, daily_record, event_records, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None, *, scope=None) -> dict:
     """Deterministic view of context at a decision cutoff. Never infers a quiet day: a missing or not-yet-issued daily record is UNKNOWN, and for REQUIRED it refuses.
     The supplied daily record and every event record are VALIDATED here (check_daily_record / event_consumable -> check_event_record), not trusted to the caller.
     Revisions: News Hub V2 gives no revision-selection rule; the frozen Tracker architecture (sec 7A, raw DOCX 15mPi14mG5MAOerZTnhbWfWXwcOIpzWsA) says that when several causally
@@ -223,6 +227,12 @@ def resolve_context(requirement: str, daily_record, event_records, decision_cuto
     check_dimensions(requirement, daily_record["SOURCE_AVAILABILITY_STATE"], daily_record["COVERAGE_STATE"], daily_record["EVENT_PRESENCE_STATE"],
                      daily_record.get("COVERAGE_BASIS"), daily_record.get("OPTIONAL_DEGRADED_POLICY_REF"),
                      daily_record.get("PRIOR_COVERAGE_OBJECT_REF") is not None, daily_record.get("PRIOR_COVERAGE_ISSUED_AT"), decision_cutoff, cutoff_kind)
+    if scope is not None:      # R129: the daily record and every named event must belong to the REQUESTED scope; a record for another instrument is a hold, never bound as this instrument's context
+        if type(scope) is not str or not scope: raise Refusal(str(scope), code="CONTEXT_SCOPE_INVALID")
+        if daily_record["GOVERNED_SCOPE"] != scope: raise Refusal("%s!=%s" % (daily_record["GOVERNED_SCOPE"], scope), code="CONTEXT_DAILY_SCOPE_DIFFERS_FROM_REQUEST_HELD")
+        for ev in event_records:
+            check_event_record(ev)
+            if event_scope(ev) != scope: raise Refusal("%s!=%s" % (event_scope(ev), scope), code="CONTEXT_EVENT_SCOPE_DIFFERS_FROM_REQUEST_HELD")
     by_id = {}
     for ev in event_records:
         check_event_record(ev)
@@ -266,7 +276,7 @@ def resolve_context(requirement: str, daily_record, event_records, decision_cuto
             "events": used, "withheld": withheld, "multiple_candidates": multi, "selection_rule": governed_revision_rule, "selection_rule_verified": False,
             "admission": ADMISSION_STATE}
 
-def resolve_context_from_store(store, requirement: str, daily_ident, event_idents, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None) -> dict:
+def resolve_context_from_store(store, requirement: str, daily_ident, event_idents, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None, *, scope=None, window=None) -> dict:
     """R55 (integrated caller): the OWNING route from stored Event/Context facts to the resolver. Every fact is read ONLY through `EventContextStore.get_for_semantic_use` (pinned raw bytes, detached validation, exact-None success): there is NO raw `get` fallback here.
     Fail-closed: store not an EventContextStore -> CONTEXT_STORE_NOT_SUPPLIED; semantic port unbound -> EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT (checked BEFORE any read, so an unbound port cannot be bypassed by naming no fact); a NAMED fact that is absent/hidden-pending -> CONTEXT_NAMED_FACT_ABSENT (not 'no daily record'); a non-dict decoded fact -> CONTEXT_FACT_NOT_A_RECORD.
     NOT_REQUESTED touches the store not at all (the independent context route is preserved). Raw/history/forensic reads (`get`, `corrections_of`, `source`) are unchanged. Declared-edge / cutoff / currentness / late-actual / coverage rules are `resolve_context`'s, unchanged.
@@ -282,10 +292,40 @@ def resolve_context_from_store(store, requirement: str, daily_ident, event_ident
         if not isinstance(f, dict): raise Refusal(i, code="CONTEXT_FACT_NOT_A_RECORD")
         return f
     daily = None if daily_ident is None else one(daily_ident)
-    r = resolve_context(requirement, daily, [one(i) for i in event_idents], decision_cutoff, governed_revision_rule, cutoff_kind)
+    if scope is not None and daily is not None and daily.get("GOVERNED_SCOPE") != scope: raise Refusal("%s!=%s" % (daily.get("GOVERNED_SCOPE"), scope), code="CONTEXT_DAILY_SCOPE_DIFFERS_FROM_REQUEST_HELD")      # R129: the daily record's scope is judged before the inventory, so a swapped scope is named as such
+    got = {}
+    def one_ev(i): f = one(i); got[id(f)] = i; return f
+    inv = None
+    if window is not None:
+        if scope is None or type(window) not in (tuple, list) or len(window) != 2 or not all(_is_ts(x) for x in window) or window[0] > window[1]: raise Refusal("window", code="CONTEXT_INVENTORY_WINDOW_INVALID")
+        inv = window_inventory(store, scope, window, decision_cutoff, cutoff_kind)
+        if set(event_idents) != set(inv["identities"]):
+            miss = sorted(set(inv["identities"]) - set(event_idents)); extra = sorted(set(event_idents) - set(inv["identities"]))
+            raise Refusal("not named %s; named but not in the inventory %s" % (miss, extra), code="CONTEXT_NAMED_EVENTS_DIFFER_FROM_WINDOW_INVENTORY_HELD")
+        if daily is not None and daily.get("EVENT_PRESENCE_STATE") == "EVENTS_PRESENT" and not inv["identities"]: raise Refusal("EVENTS_PRESENT", code="DAILY_PRESENCE_CONTRADICTS_WINDOW_INVENTORY_HELD")
+    r = resolve_context(requirement, daily, [one_ev(i) for i in event_idents], decision_cutoff, governed_revision_rule, cutoff_kind, scope=scope)
+    if inv is not None: r["inventory"] = inv      # without a requested window no key is added (the result stays equal to the direct resolver's); the binder types the missing basis
     r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
     r["daily_context"] = None if daily is None else {k: daily.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")}
-    r["used_event_refs"] = sorted(str(e.get("EVENT_ID") or e.get("EVENT_RECORD_ID")) for e in r["events"]); return r
+    r["used_event_refs"] = sorted(str(e.get("EVENT_ID") or e.get("EVENT_RECORD_ID")) for e in r["events"])
+    if window is not None: r["used_event_refs"] = sorted(got[id(e)] for e in r["events"])      # R129: with an inventory the pin names the EXACT stored revision selected (its identity), never the logical event id that two revisions share
+    return r
+
+def window_inventory(store, scope, window, cutoff, cutoff_kind):
+    """R129: the INDEPENDENT window inventory, enumerated from the store itself (never from the caller's names): every visible event fact in `scope` whose scheduled time lies in [window[0], window[1]]. An in-scope event with an unreadable scheduled time is a hold (it cannot be placed in or out of the window). An original is dropped from the inventory only when a visible correction in scope is consumable at the cutoff; a correction not yet consumable (e.g. at the fence) leaves the original in and is itself listed with its reason. Source, class, map, version and governed-day selection stay with the governed inventory source: this is the SIM derivation from what the store holds."""
+    ids, why = [], {}; evs = {}
+    for ident in store.visible_identities():
+        f = store.get(ident)
+        if not isinstance(f, dict) or f.get("DAILY_EVENT_STATE_ID") is not None or not (f.get("EVENT_ID") or f.get("EVENT_RECORD_ID")): continue
+        if event_scope(f) != scope: continue
+        t = f.get("EVENT_SCHEDULED_AT")
+        if not _is_ts(t): raise Refusal(ident, code="CONTEXT_INVENTORY_EVENT_TIME_UNKNOWN_HELD")
+        if window[0] <= t <= window[1]: evs[ident] = f
+    for ident, f in evs.items():
+        sup = [c for c in store.corrections_of(ident) if c in evs and event_consumable(evs[c], cutoff, cutoff_kind)[0]]
+        if sup: why[ident] = "SUPERSEDED_BY:" + ",".join(sup)
+        else: ids.append(ident)
+    return {"basis": "STORE_ENUMERATION_IN_SCOPE_AND_WINDOW", "identities": sorted(ids), "superseded": why, "scope": scope, "window": list(window)}
 
 ADMISSION_STATE = "STRUCTURAL_ONLY_NOT_PROVIDER_OR_SOURCE_ADMITTED"
 

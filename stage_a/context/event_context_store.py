@@ -63,6 +63,17 @@ class EventContextStore:
         f = self._d(got[0])
         if self._i(f) != ident or self._e(f) != got[0]: raise IntegrityFailure("stored event context does not match its identity key")
         return f
+    def visible_identities(self):
+        """R129: every VISIBLE stored fact identity, enumerated from the store itself (hidden pending corrections excluded), independent of any identities a caller names: the basis of a window inventory. Read-only; each row is re-derived from its bytes and must match its key."""
+        out = []
+        for k in sorted(self._s.list_prefix(FACT)):
+            if self._hidden(k): continue
+            got = self._s.get(k)
+            if got is None: raise IntegrityFailure("listed event context unreadable")
+            f = self._d(got[0]); ident = self._i(f)
+            if k != _k(FACT, ident) or self._e(f) != got[0]: raise IntegrityFailure("stored event context does not match its identity key")
+            out.append(ident)
+        return out
     def corrections_of(self, ident):
         """identities that declare they correct `ident` (lineage only; no 'current' pick is made here)."""
         out = []

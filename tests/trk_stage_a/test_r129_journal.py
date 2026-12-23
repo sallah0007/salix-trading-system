@@ -30,7 +30,7 @@ class Provenance(unittest.TestCase):
         r = sqlite3.connect(j.path).execute("SELECT offered_payload, offered_provenance FROM conflicts").fetchone(); self.assertIn('"B"', r[1]); self.assertIn("SRVB", r[1]); self.assertEqual(j.stats()["conflicts"], 1)
     def test_4_which_event_was_retried_and_from_where_is_visible_in_the_manifest(self):
         def run(which, **kw):
-            j = J(); tick(j, "XAUUSD", 1); tick(j, "EURUSD", 2 if False else 1); tick(j, "XAUUSD", 2); ins, seq = which; self.assertEqual(tick(j, ins, seq, **kw), "RETRY"); return j.manifest()
+            j = J(); tick(j, "XAUUSD", 1); tick(j, "EURUSD", 1); tick(j, "XAUUSD", 2); ins, seq = which; self.assertEqual(tick(j, ins, seq, **kw), "RETRY"); return j.manifest()
         ms = [run(("XAUUSD", 1), backfill=True), run(("EURUSD", 1), backfill=True), run(("XAUUSD", 2), backfill=True)]
         self.assertEqual(len({m["retries"] for m in ms}), 3, "three different retries give three different manifests"); self.assertEqual({m["stats"]["retries"] for m in ms}, {1}); self.assertEqual({m["stats"]["provenance_differs"] for m in ms}, {1})
     def test_5_a_retry_against_a_pending_offer_with_another_source_is_counted_and_logged(self):

@@ -3,6 +3,6 @@ The resolver reads ONLY through `EventContextStore.get_for_semantic_use` (no raw
 from functools import partial
 from ..context import news_hub_v2 as N
 def store_resolver(store):
-    def resolver(requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind):
-        return N.resolve_context_from_store(store, requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind)
+    def resolver(requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind, **kw):
+        return N.resolve_context_from_store(store, requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind, **kw)
     return resolver

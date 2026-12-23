@@ -128,7 +128,8 @@ class CandidatePlane:
         v["APPLICABILITY_MAP_ID"], v["APPLICABILITY_MAP_VERSION"] = cb["APPLICABILITY_MAP_ID"], cb["APPLICABILITY_MAP_VERSION"]
         if daily["SOURCE_AVAILABILITY_STATE"] == "UNAVAILABLE" and daily["COVERAGE_STATE"] == "COMPLETE": v["PRIOR_COVERAGE_ISSUED_AT"] = self.verify_prior_coverage(daily)
         return v
-    def resolver(self, requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind):
+    def resolver(self, requirement, daily_ident, event_idents, decision_cutoff, governed_revision_rule, cutoff_kind, scope=None, window=None):
+        if window is not None: _bad("window", "CAND_WINDOW_INVENTORY_NOT_BUILT_HELD")      # R129: the independent window inventory is built over the EventContextStore route only; this candidate store has no enumerator, so a requested inventory is held, never answered from the caller's names
         if requirement == "NOT_REQUESTED": return N.resolve_context(requirement, None, [], decision_cutoff, governed_revision_rule, cutoff_kind)
         if not self.store.semantic_port_bound: _bad("semantic port", "EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT")
         if not isinstance(event_idents, (list, tuple)) or any(not (isinstance(i, str) and i) for i in event_idents) or len(set(event_idents)) != len(event_idents) or not (isinstance(daily_ident, str) and daily_ident):
@@ -143,7 +144,7 @@ class CandidatePlane:
         if any(not _is_event(e) for e in events): _bad("events", "CONTEXT_FACT_NOT_AN_EVENT_RECORD")
         for e in events: self.verify_event_lineage(e)
         view = self._daily_view(daily)
-        r = N.resolve_context(requirement, view, events, decision_cutoff, governed_revision_rule, cutoff_kind)
+        r = N.resolve_context(requirement, view, events, decision_cutoff, governed_revision_rule, cutoff_kind, scope=scope)
         r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
         r["daily_context"] = C.freeze({k: view.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")})
         # R71 (M3): the binder's references are the EXACT stored records selected at the cutoff (EVENT_RECORD_HASH), never the logical id (revisions share EVENT_RECORD_ID); the existing default resolver is unchanged
