@@ -306,17 +306,66 @@ class Feed:
             t[bar] = tuple(sorted(d.items()))
         if getattr(self, "_facts_contract", None) not in (None, t): raise Refusal("facts", code="SIM_FEED_SOURCE_FACTS_REBOUND_HELD")
         self._facts_contract = t
-    def bind_tick_journal(self, journal, ticks_by_bar, depends_on=None):
-        """R128/R129 (SIM): the durable native-tick journal on the REAL intake path of BOTH feeds. `ticks_by_bar` maps EVERY planned bar's identity to the native ticks `(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags[, backfill][, {append kwargs}])` offered for it (an explicit empty tuple is recorded as NO_TICKS_OFFERED, never as zero ticks; a planned bar missing from the map is a hold, an absent map is never read as absence). `depends_on` names the exact instruments the planned bars' derivation depends on (default: every instrument offered, fail closed). EVERY offer of the bar is made and independently read back (`TickJournal.disposition`), also after the first problem; only a problem on a DEPENDED-ON instrument holds this feed's effects, other instruments are dispositioned and reported (`tick_capture_report`). The map is digest-bound once per operation in the journal."""
-        if not all(hasattr(journal, a) for a in ("append", "stats", "disposition", "offer_eid", "note", "bind_feed", "window")) or type(ticks_by_bar) is not dict or (depends_on is not None and (type(depends_on) not in (set, frozenset, tuple, list) or not depends_on or not all(type(x) is str and x for x in depends_on))): raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
+    TICKREQ = "sim-feed/tickreq/"
+    def bind_tick_journal(self, journal, ticks_by_bar, depends_on=None, proven_empty=None):
+        """R128/R129/R130 (SIM): the durable native-tick journal on the REAL intake path of BOTH feeds. `ticks_by_bar` maps EVERY planned bar's identity to the native ticks `(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags[, backfill][, {append kwargs}])` offered for it (an explicit empty tuple is recorded as NO_TICKS_OFFERED, never as zero ticks; a planned bar missing from the map is a hold). EVERY offer is made and independently read back; only a problem on a DEPENDED-ON instrument holds this feed's effects.
+        R130: the requirement is part of the OPERATION, not of the replaceable journal or the caller's objects: the offers are copied to private immutable tuples at bind (a later change of the caller's lists or dicts changes nothing), and ONE requirement record {offers digest, depended-on instruments, journal identity, instruments proven empty} is written once to the operation's own ledger store (put_if_absent). A run or resume of an operation that has this record and no journal bound, a journal with another identity, another map, or another dependency scope is a typed hold; a feed that never bound a journal stays the historical unbound feed. A depended-on instrument must have at least one offer in the map or be named in `proven_empty` ({instrument: basis reference}; a recorded caller claim, never an authority): unknown is not empty. `depends_on` None = every instrument offered (an empty map with no proven-empty instrument is unknown, a hold)."""
+        if not all(hasattr(journal, a) for a in ("append", "stats", "disposition", "offer_eid", "note", "bind_feed", "window", "anchor", "fence", "verify_offer")) or type(ticks_by_bar) is not dict or (depends_on is not None and (type(depends_on) not in (set, frozenset, tuple, list) or not depends_on or not all(type(x) is str and x for x in depends_on))) or (proven_empty is not None and (type(proven_empty) is not dict or not all(type(k) is str and k and type(v) is str and v for k, v in proven_empty.items()))): raise Refusal("tick journal", code="SIM_FEED_TICK_JOURNAL_MALFORMED")
         missing = [b for b, *_ in self.steps if b not in ticks_by_bar]
         if missing: raise Refusal(str(missing[0]), code="SIM_FEED_TICK_CAPTURE_UNBOUND_BAR_HELD")
         for b, ts in ticks_by_bar.items():
             if type(ts) not in (tuple, list) or any(type(t) not in (tuple, list) or not 8 <= len(t) <= 10 for t in ts): raise Refusal(str(b), code="SIM_FEED_TICK_JOURNAL_MALFORMED")
+        frozen = {b: tuple((tuple(t[:-1]) + (dict(t[-1]),)) if type(t[-1]) is dict else tuple(t) for t in ts) for b, ts in ticks_by_bar.items()}
         import hashlib as _h, json as _j
-        dig = _h.sha256(_j.dumps({b: [list(t) for t in ts] for b, ts in sorted(ticks_by_bar.items())}, sort_keys=True, default=str).encode()).hexdigest()
-        journal.bind_feed(self.op, dig); self._tj, self._tj_ticks, self._tj_dep = journal, ticks_by_bar, (None if depends_on is None else frozenset(depends_on)); self._tj_report = {}
+        dig = _h.sha256(_j.dumps({b: [list(t) for t in ts] for b, ts in sorted(frozen.items())}, sort_keys=True, default=str).encode()).hexdigest()
+        offered = sorted({t[0] for ts in frozen.values() for t in ts if type(t[0]) is str})
+        src = {}
+        for ts in frozen.values():
+            for t in ts:
+                kw = t[-1] if type(t[-1]) is dict else {}; src.setdefault(t[0], set()).add((kw.get("provider", ""), kw.get("server", ""), kw.get("epoch", "")))
+        multi = sorted(i for i, v in src.items() if len(v) > 1)
+        if multi: raise Refusal(multi[0], code="SIM_FEED_TICK_MULTIPLE_SOURCES_FOR_ONE_INSTRUMENT_HELD")      # R130: one authenticated stream per instrument: no merged totals across providers or epochs
+        rng = {i: (min(t[1] for ts in frozen.values() for t in ts if t[0] == i), max(t[1] for ts in frozen.values() for t in ts if t[0] == i)) for i in src}
+        dep = sorted(set(depends_on)) if depends_on is not None else offered
+        if not dep: raise Refusal(self.op, code="SIM_FEED_TICK_DEPENDENCY_UNKNOWN_HELD")      # nothing offered and nothing declared: unknown is not empty
+        empty = dict(proven_empty or {}); noff = [i for i in dep if i not in offered and i not in empty]
+        if noff: raise Refusal(noff[0], code="SIM_FEED_TICK_DEPENDED_ON_INSTRUMENT_NOT_OFFERED_HELD")      # missing is not proven empty
+        req = {"v": 1, "op": self.op, "digest": dig, "dep": dep, "anchor": journal.anchor(), "empty": {k: empty[k] for k in sorted(empty)}}
+        raw = _dump(req); st = self.ledger_store; key = self.TICKREQ + self.op
+        if not st.put_if_absent(key, raw):
+            got = st.get(key)
+            if got is None or got[0] != raw: raise Refusal(self.op, code="SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD")
+        journal.bind_feed(self.op, dig); self._tj, self._tj_ticks, self._tj_dep = journal, frozen, frozenset(dep); self._tj_report = {}; self._tj_req = raw; self._tj_src, self._tj_rng = {i: next(iter(v)) for i, v in src.items()}, rng
+        self.r.ports["tick_fence"] = self._tick_fence; self.r.ports["tick_check"] = self._tick_verify_effect
         if getattr(self, "_receipts", None) is None: self.r.ports["pre_effect"] = self._pre_effect_ticks
+    def _tick_entry(self):
+        """R130: an operation whose own ledger carries a tick requirement is never run or resumed without that journal bound (the binding is not feed memory)."""
+        st = getattr(self, "ledger_store", None)
+        if st is None or not hasattr(st, "get"): return
+        got = st.get(self.TICKREQ + self.op)
+        if got is None: return
+        if getattr(self, "_tj", None) is None: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REQUIRED_NOT_BOUND_HELD")
+        if got[0] != getattr(self, "_tj_req", None): raise Refusal(self.op, code="SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD")
+        if getattr(self, "_tj", None) is None or self._tj.anchor() != json.loads(got[0])["anchor"]: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REPLACED_HELD")
+    def _tick_fence(self):
+        """R130: held across {the verification, the durable effect} (a context manager): appenders of the depended-on instruments wait, every other instrument is unaffected."""
+        j = getattr(self, "_tj", None)
+        return __import__("contextlib").nullcontext() if j is None else j.fence(self._tj_dep)
+    def _tick_verify_effect(self):
+        """R130: the offers of EVERY planned bar are compared field by field with the stored rows at the effect instant (under the fence when called from it); a contested, missing or different row for a depended-on instrument holds."""
+        j = getattr(self, "_tj", None)
+        if j is None: return
+        self._tick_entry()
+        for bar, *_ in self.steps:
+            for t in self._tj_ticks.get(bar, ()):
+                core, kw = self._split_offer(t)
+                if not self._tick_dep(core[0]): continue
+                why = j.verify_offer(*core, **kw)
+                if why: raise Refusal("%s: %s %s %s" % (bar, core[0], core[1], why), code="SIM_FEED_TICK_CAPTURE_HELD_AT_EFFECT")
+        for ins in sorted(self._tj_dep & set(self._tj_src)):
+            lo, hi = self._tj_rng[ins]; fr = j.foreign_rows(ins, lo, hi, {self._tj_src[ins]})
+            if fr: raise Refusal("%s %s" % (ins, fr[0]), code="SIM_FEED_TICK_FOREIGN_SOURCE_ROW_HELD")      # a row of another stream inside this operation's range is never merged in
+        self._tick_coverage(self.steps[-1][0], True, "EFFECT")
     @staticmethod
     def _split_offer(t):
         kw = t[-1] if type(t[-1]) is dict else {}; core = tuple(t[:-1] if type(t[-1]) is dict else t); return core, kw
@@ -387,7 +436,7 @@ class Feed:
         self._contract_set = cset
         self._receipts = t; self._decision_clock = decision_clock      # R126: the INDEPENDENT governed decision clock (a callable (bar, where) -> int in the watermark's time domain; never the fence sequence and never the bar's own availability)
     def _check_source_contract(self):
-        self._integrity()
+        self._integrity(); self._tick_entry()
         pf = getattr(self, "_profile", None); cp = self.cfg.get("profile")
         if cp != pf: raise Refusal("profile", code="SIM_STRICT_PROFILE_PERSISTED_PLAN_DIFFERS_FROM_ENTERED_HELD:%s/%s" % (cp, pf))      # R108: the profile is part of the DURABLE plan: a plan that records it cannot be resumed or run without it, and a profile that the plan does not record is never entered midstream (no stripping, no downgrade, no late upgrade)
         if pf is not None:      # R107 decision 1 (inline, no new call edge): in the versioned strict connected profile EVERY required port must be present at EVERY run and resume; nothing is optional and nothing downgrades
@@ -595,12 +644,12 @@ class Feed:
         self._ev_seen = ev
     def _effect(self, name, fn):
         """R88: a NEW external effect (recording, issuance) runs under the route's serialization with the JOINT authority state (program, ceiling, rights) checked at the effect instant and again after it; a move between the two (ABA included: the epoch is non-repeating) is a typed hold. The pure read never calls this."""
-        with self.r.chain.hold():
+        with self.r.chain.hold(), self._tick_fence():
             ev, problems = self.w.auth.effect_state()
             if problems: raise Refusal(name, code=problems[0])
             self._moved(name, ev)
             if self.failed_source is not None or getattr(self, "_receipts", None) is not None or self._gate_port is not None: self._pre_effect_all("EFFECT_" + name.upper())      # R111 (15): the ACTUAL record / issue effect is gated at its own instant (also on resume and inside callbacks); trace-neutral without a strict profile
-            out = fn()
+            self._tick_verify_effect(); out = fn()
             if self.w.auth.evidence() != ev: raise Refusal(name, code="SIM_EFFECT_AUTHORITY_MOVED_DURING_EFFECT_HELD")
             return out
     def plan(self):
@@ -727,7 +776,7 @@ class Feed:
         d = r.pinned_view(op["key"]); h = op["row"]; v = r.rehydrate(d, h, 1, self.op); sn = MX.snap(self.w, SNAP); b = copy.deepcopy(self.images()["outcomes"])
         for k in need:
             basis, pub = r._leg_checks(d, v, 1, h, sn); sel = r._port("intent_fields")(k)
-            r.ports["deliver"](k, d, v, sn, SI.SimIntent(k, 1, pub, sel, lambda: r._leg_checks(d, v, 1, h, sn), hold=r.chain.hold))
+            r.ports["deliver"](k, d, v, sn, SI.SimIntent(k, 1, pub, sel, r.live_ticks(lambda: r._leg_checks(d, v, 1, h, sn)), hold=r.eff_hold))
         if self.images()["outcomes"] != b: raise Refusal(self.op, code="SIM_FEED_FINAL_ADOPTION_CHANGED_THE_STORE_HELD")
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""

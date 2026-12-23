@@ -152,6 +152,15 @@ class SimStrictRoute:
         import struct
         if type(value) is not float: raise Refusal("value", code="SIM_VALUE_NOT_FLOAT")
         return struct.pack(">d", value).hex()
+    def eff_hold(self):
+        """R130: the coordinator, and (when a tick journal is bound) the cross-process fence of its depended-on instruments, for the instant {live check, durable write}"""
+        f = self.ports.get("tick_fence")
+        if f is None: return self.chain.hold()
+        import contextlib
+        st = contextlib.ExitStack(); st.enter_context(self.chain.hold()); st.enter_context(f()); return st
+    def live_ticks(self, fn):
+        tc = self.ports.get("tick_check")
+        return fn if tc is None else (lambda: (fn(), tc())[0])
     def hold(self):
         """R86: the SIM serialization coordinator (see `SimJointAuthority.hold`): effects that must be ordered against a revocation run under it"""
         return self.chain.hold()
@@ -307,7 +316,7 @@ class SimStrictRoute:
             except Refusal as e: raise Refusal(e.args[0] if e.args else key, code="SIM_STRICT_FRESH_EFFECT_HELD:" + e.code) from e
             if pe is not None: pe(k, "LEG")
             pre = self._stored(k); pre_digest = None if pre is None else _h(_dump(_jx(DF.encode(pre))))
-            intent = SI.SimIntent(k, step, pub_now, sel, lambda: self._leg_checks(d, value, step, row_hash, snapshot), hold=self.chain.hold)      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
+            intent = SI.SimIntent(k, step, pub_now, sel, self.live_ticks(lambda: self._leg_checks(d, value, step, row_hash, snapshot)), hold=self.eff_hold)      # frozen ONCE for this leg and enforced INSIDE the Gateway writer
             try: o = self.ports["deliver"](k, d, value, snapshot, intent)
             except Refusal as e:
                 if e.code != "NON_DELIVERY": raise                                         # anything else: the leg stays PENDING, a retry may complete it

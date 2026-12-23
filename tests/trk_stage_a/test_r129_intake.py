@@ -24,7 +24,7 @@ def trial(k, j, ticks=TICKS, dep=("XAUUSD",), label=None, hook=None, expect=None
             bound = code(f.bind_tick_journal, j, ticks, dep); out["bind"] = bound
             def stages(l):
                 if hook is not None and l == label: hook(j)
-            out["code"] = code(run, f, k, stages=stages); out["status"] = f.read()["status"]; out["stages"] = sorted((x["kind"], x["stage"]) for x in rec.records()); out["report"] = f.tick_capture_report()
+            out["code"] = code(run, f, k, stages=stages); out["status"] = f.read()["status"]; out["stages"] = sorted((x["kind"], x["stage"]) for x in rec.records()); out["report"] = f.tick_capture_report(); out["solo"] = len(rec._all("solo/")); out["finals"] = [kk for kk in ("FW", "ML") if f.r._stored(kk) is not None]
     return out
 def disp(o, bar, ins): return [r["disposition"] for r in o["report"].get(bar, []) if r["instrument"] == ins]
 class Both(unittest.TestCase):

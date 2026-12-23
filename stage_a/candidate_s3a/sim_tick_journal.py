@@ -1,6 +1,6 @@
 """R126/R128 (SIM ONLY; CODER_AUTHORED; SYNTHETIC ticks only; `qualified` False; NOT broker data, NOT a rights or volume authority, NOT an appointed capture source): an append-only durable SQLite journal of ORIGINAL native ticks per instrument, independent of any 15-minute delivery.
 Kept per tick: instrument (exact symbol/suffix), source sequence (never invented), raw time seconds (optional) and time_msc, bid/ask/last (each optional), integer volume (optional: unknown is NULL) and volume_real, flags; capture provenance (provider, server, epoch, backfill) is kept APART from the event identity (the first capture stays the record). Same-ms distinct events are kept; a true retry is a no-op; the same source sequence with other content is a CONFLICT that stores BOTH payloads. A full journal (capacity) writes the offered tick to a durable PENDING table and an incident BEFORE the explicit hold is raised (nothing is dropped; `drain_pending` stores it later exactly once in either arrival order). Tick COUNT, trade volume (only ticks flagged LAST and VOLUME) and ticks whose volume is unknown/unflagged are three separate numbers; absence is never inferred as zero (`window` says UNKNOWN coverage unless an upstream expected range was declared). Every read verifies the instrument's WHOLE row set before filtering; manifests are taken in ONE read transaction; backups are published as immutable generations with a caller-held trust anchor and are restored only after full verification (separate creation and recovery)."""
-import hashlib, itertools, json, math, os, sqlite3, threading
+import contextlib, fcntl, hashlib, itertools, json, math, os, sqlite3, threading, time
 from stage_a.errors import Refusal
 def _hold(code, why=""): raise Refusal(str(why), code="SIM_TICK_JOURNAL_" + code)
 def _h(*p): return hashlib.sha256(json.dumps(p, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -35,7 +35,7 @@ class TickJournal:
         self.path, self.capacity = path, capacity
         if not os.path.exists(path):
             if not create: _hold("SOURCE_MISSING", path)      # R128: recovery and reading never create an empty source
-            c = self._c(create=True); c.executescript(SCHEMA); c.commit(); c.close(); return
+            c = self._c(create=True); c.executescript(SCHEMA); self._mint_id(c); c.commit(); c.close(); return
         self._preflight(create)
     def _preflight(self, create):
         """R129: an EXISTING file is checked READ-ONLY before any write: an unreadable/foreign file, an empty file opened with create=False, or a file whose tables or columns are not exactly this layout (an R126/R127/R128 journal, a mixed or wrong feed) is a typed hold with NO write and no migration; only an EMPTY file may be initialised, and only with create=True."""
@@ -46,11 +46,79 @@ class TickJournal:
         except sqlite3.Error: _hold("SOURCE_UNREADABLE", self.path)
         if not have:
             if not create: _hold("SOURCE_EMPTY", self.path)
-            c = self._c(create=True); c.executescript(SCHEMA); c.commit(); c.close(); return
+            c = self._c(create=True); c.executescript(SCHEMA); self._mint_id(c); c.commit(); c.close(); return
         if have != LAYOUT: _hold("SCHEMA_UNSUPPORTED_NO_MIGRATION", ",".join(sorted(set(have) ^ set(LAYOUT)) or sorted(t for t in LAYOUT if have.get(t) != LAYOUT[t])))
     def _c(self, create=False):
         if not create and not os.path.exists(self.path): _hold("SOURCE_MISSING", self.path)
         return sqlite3.connect(self.path, timeout=30, isolation_level=None)
+
+    @staticmethod
+    def _mint_id(c): c.execute("INSERT INTO incidents(kind, instrument, src_seq, detail) VALUES('JOURNAL_ID', ?, -1, 'created')", (os.urandom(16).hex(),))
+    def anchor(self):
+        """R130: the journal's own identity, minted once at creation and carried by every published copy (copy-first publish keeps the incident row); a journal rebuilt from scratch has another one. None = a journal made before R130 (no identity: it cannot be required by an operation)."""
+        c = self._c()
+        try:
+            r = c.execute("SELECT instrument FROM incidents WHERE kind='JOURNAL_ID' ORDER BY n LIMIT 1").fetchone(); return None if r is None else r[0]
+        finally: c.close()
+    # ---- R130 per-instrument cross-process fence (advisory flock: released by the OS when a holder dies, no clock, no lease) ----
+    _TL = threading.local()
+    def _lockfile(self, instrument): return "%s.fence.%s" % (self.path, hashlib.sha256(instrument.encode()).hexdigest()[:16])
+    @contextlib.contextmanager
+    def _flock(self, instruments, mode):
+        held = []; names = sorted(set(instruments))
+        try:
+            for ins in names:
+                fd = os.open(self._lockfile(ins), os.O_CREAT | os.O_RDWR, 0o600); held.append(fd); deadline = time.monotonic() + 30
+                while True:
+                    try: fcntl.flock(fd, mode | fcntl.LOCK_NB); break
+                    except OSError:
+                        if time.monotonic() > deadline: _hold("FENCE_WAIT_TIMEOUT", ins)
+                        time.sleep(0.002)
+            yield
+        finally:
+            for fd in reversed(held):
+                try: fcntl.flock(fd, fcntl.LOCK_UN)
+                finally: os.close(fd)
+    @contextlib.contextmanager
+    def fence(self, instruments):
+        """R130: EXCLUSIVE hold on the named depended-on instruments for the whole of {verify, durable effect}: an appender of THESE instruments (any process using this class) waits until release and then lands AFTER the effect (a later fact, ordered after it); appenders of other instruments are never blocked. Same-thread appends during the hold are refused (no self-deadlock)."""
+        if type(instruments) not in (set, frozenset, tuple, list) or not instruments or not all(type(x) is str and x for x in instruments): _hold("MALFORMED", "fence")
+        h = getattr(self._TL, "held", None)
+        if h:
+            if set(instruments) <= h: yield self; return      # the same thread already holds these instruments: nested effects share the one hold
+            _hold("FENCE_WIDENED_REFUSED", self.path)
+        with self._flock(instruments, fcntl.LOCK_EX):
+            self._TL.held = set(instruments)
+            try: yield self
+            finally: self._TL.held = None
+    @contextlib.contextmanager
+    def _appending(self, instruments):
+        h = getattr(self._TL, "held", None)
+        if h and set(instruments) & h: _hold("FENCED_BY_EFFECT_SAME_THREAD", ",".join(sorted(h)))      # the tick is NOT stored and NOT lost: the caller still holds it and offers it again after the effect
+        with self._flock(instruments, fcntl.LOCK_SH): yield
+    def foreign_rows(self, instrument, lo, hi, allowed):
+        """R130: stored rows of `instrument` with a source sequence in [lo, hi] whose (provider, server, epoch) is not in `allowed`: one authenticated stream per instrument is read, a second stream's rows are never merged into it."""
+        c = self._c()
+        try:
+            a = [(r[0], r[1], r[2], r[3]) for r in c.execute("SELECT src_seq, provider, server, epoch FROM ticks WHERE instrument=? AND src_seq BETWEEN ? AND ? ORDER BY src_seq", (instrument, lo, hi)) if (r[1], r[2], r[3]) not in allowed]
+            b = [(r[0], r[1], r[2], r[3]) for r in c.execute("SELECT src_seq, provider, server, epoch FROM retry_log WHERE instrument=? AND src_seq BETWEEN ? AND ? ORDER BY n", (instrument, lo, hi)) if (r[1], r[2], r[3]) not in allowed]      # a foreign stream that re-offered the same key is a second claim on it
+            return a + b
+        finally: c.close()
+    def verify_offer(self, instrument, src_seq, time_msc, bid, ask, last, volume_real, flags=0, backfill=False, *, volume=None, time_s=None, provider="", server="", epoch=""):
+        """R130: the stored row is compared FIELD BY FIELD with the offer (and its own digest recomputed from the stored fields), never by the stored eid alone; a recorded conflict for the key makes the row contested. Returns "" when the offer is exactly and uncontestedly stored, else a short reason."""
+        self._clean(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags, backfill, volume, time_s, provider, server, epoch)
+        c = self._c()
+        try:
+            r = c.execute("SELECT eid, " + COLS + ", backfill, provider, server, epoch FROM ticks WHERE instrument=? AND src_seq=?", (instrument, src_seq)).fetchone()
+            if r is None: return "NOT_STORED"
+            r, prov = r[:-4], r[-4:]
+            if _eid_of(*r[1:]) != r[0]: return "ROW_DIGEST_MISMATCH"
+            want = (instrument, src_seq, time_msc, time_s, None if bid is None else float(bid), None if ask is None else float(ask), None if last is None else float(last), volume, float(volume_real), flags)
+            if tuple(r[1:]) != want: return "FIELDS_DIFFER"
+            if (bool(prov[0]), prov[1], prov[2], prov[3]) != (bool(backfill), provider, server, epoch): return "CAPTURE_PROVENANCE_DIFFERS"      # R130: the same bytes first captured from another provider, server, epoch or as a backfill are another source's evidence, not this operation's
+            if c.execute("SELECT 1 FROM conflicts WHERE instrument=? AND src_seq=?", (instrument, src_seq)).fetchone(): return "CONTESTED"
+            return ""
+        finally: c.close()
     def _sealed(self, c):
         if c.execute("SELECT v FROM counters WHERE k='sealed'").fetchone(): _hold("SEALED_READ_ONLY", self.path)      # R129: a published generation (and a historical restore) is never a writer
     def _bump(self, c, k, n=1): c.execute("INSERT INTO counters(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = v + ?", (k, n, n))
@@ -64,6 +132,9 @@ class TickJournal:
         _num(bid, "bid", True); _num(ask, "ask", True); _num(last, "last", True); _num(volume_real, "volume_real", False)
         if volume_real < 0: _hold("TICK_MALFORMED", "volume_real")
     def append(self, instrument, src_seq, time_msc, bid, ask, last, volume_real, flags=0, backfill=False, *, volume=None, time_s=None, provider="", server="", epoch=""):
+        self._clean(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags, backfill, volume, time_s, provider, server, epoch)
+        with self._appending((instrument,)): return self._append(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags, backfill, volume=volume, time_s=time_s, provider=provider, server=server, epoch=epoch)
+    def _append(self, instrument, src_seq, time_msc, bid, ask, last, volume_real, flags=0, backfill=False, *, volume=None, time_s=None, provider="", server="", epoch=""):
         self._clean(instrument, src_seq, time_msc, bid, ask, last, volume_real, flags, backfill, volume, time_s, provider, server, epoch)
         eid = _eid_of(instrument, src_seq, time_msc, time_s, bid, ask, last, volume, volume_real, flags); c = self._c()
         payload = json.dumps([instrument, src_seq, time_msc, time_s, _hx(bid), _hx(ask), _hx(last), volume, float(volume_real).hex(), flags])
@@ -138,6 +209,11 @@ class TickJournal:
             raise
         finally: c.close()
     def drain_pending(self, capacity=None):
+        c = self._c()
+        try: ins = [r[0] for r in c.execute("SELECT DISTINCT instrument FROM pending")]
+        finally: c.close()
+        with self._appending(ins) if ins else contextlib.nullcontext(): return self._drain(capacity)
+    def _drain(self, capacity=None):
         """store pending ticks in arrival order while room remains (optionally after an operator raises the capacity); each is stored exactly once; a live append of the same event before or after the drain is a RETRY."""
         if capacity is not None:
             if type(capacity) is not int or capacity < 1: _hold("MALFORMED")
@@ -158,6 +234,8 @@ class TickJournal:
             raise
         finally: c.close()
     def declare_expected(self, instrument, first_seq, last_seq, scope="UPSTREAM_DECLARED"):
+        with self._appending((instrument,) if type(instrument) is str and instrument else ()) if type(instrument) is str and instrument else contextlib.nullcontext(): return self._declare(instrument, first_seq, last_seq, scope)
+    def _declare(self, instrument, first_seq, last_seq, scope="UPSTREAM_DECLARED"):
         """the UPSTREAM-declared source-sequence range for an instrument (never inferred from the stored rows). R129: declarations are an IMMUTABLE, scoped history: an identical repeat is a no-op, a wider range is appended (and counts as a mutation: the generation moves), a NARROWER or disjoint range is a typed hold; coverage is judged against the union of the history."""
         if type(instrument) is not str or not instrument or type(scope) is not str or not scope or type(first_seq) is not int or type(last_seq) is not int or isinstance(first_seq, bool) or isinstance(last_seq, bool) or first_seq < 0 or last_seq < first_seq: _hold("MALFORMED")
         c = self._c()

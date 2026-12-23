@@ -6,7 +6,8 @@ from ..errors import Refusal
 from . import v038 as V
 def _ts(x): return isinstance(x, int) and not isinstance(x, bool) and x >= 0
 FENCE_KIND = "SNAPSHOT_FENCE"      # the Gateway uses ONLY the frozen half-open snapshot fence (D14); the inclusive decision-cutoff comparator never feeds Gateway inclusion, so it is not a parameter here
-def bind_event_context(resolver, h1: dict, *, requirement: str, daily_ident, event_idents, window_start: int, window_end: int, decision_cutoff=None, governed_revision_rule=None, scope=None) -> dict:
+def bind_event_context(resolver, h1: dict, *, requirement: str, daily_ident, event_idents, window_start: int, window_end: int, decision_cutoff=None, governed_revision_rule=None, scope=None, scope_required=False) -> dict:
+    if scope_required is True and requirement != "NOT_REQUESTED" and scope is None: raise Refusal("scope", code="CONTEXT_SCOPE_AUTHORITY_MISSING_HELD")      # R130: a strict caller never receives an unscoped, unproven inventory
     if not callable(resolver): raise Refusal("resolver", code="H2_CONTEXT_RESOLVER_PORT_UNBOUND_HELD")
     V.check_h1(h1)
     if requirement == "NOT_REQUESTED":

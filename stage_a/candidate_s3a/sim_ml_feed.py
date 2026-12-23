@@ -122,7 +122,7 @@ class MlFeed(F.Feed):
         if gw.outcome(S.REQ_ML, "ML") is not None: return
         r = self.r; op = r.ledger.op_get(self.op); d = r.pinned_view(op["key"]); h = op["row"]; v = r.rehydrate(d, h, 1, self.op); sn = MX.snap(self.w, F.SNAP); b = copy.deepcopy(self.images()["outcomes"])
         basis, pub = r._leg_checks(d, v, 1, h, sn); sel = r._port("intent_fields")("ML")      # the SAME leg checks and frozen intent `use` applies before a leg (they append the route's own read evidence to the Core role; the final itself is only re-read)
-        r.ports["deliver"]("ML", d, v, sn, SI.SimIntent("ML", 1, pub, sel, lambda: r._leg_checks(d, v, 1, h, sn), hold=r.chain.hold))
+        r.ports["deliver"]("ML", d, v, sn, SI.SimIntent("ML", 1, pub, sel, r.live_ticks(lambda: r._leg_checks(d, v, 1, h, sn)), hold=r.eff_hold))
         if self.images()["outcomes"] != b or gw.outcome(S.REQ_ML, "ML") is None: raise Refusal(self.op, code="SIM_MLFEED_FINAL_ADOPTION_CHANGED_THE_STORE_OR_FAILED_HELD")
     # ---- run ----
     def run(self, ancestry=None, stages=None):
