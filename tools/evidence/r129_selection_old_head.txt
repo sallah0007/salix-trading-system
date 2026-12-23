@@ -1,0 +1,9 @@
+E               AssertionError: None != 'SIM_FEED_SOURCE_CONTRACT_TERMS_DIFFER_FROM_PERSISTED_HELD' : ('fw', 10, 0)
+E           AssertionError: unexpectedly None : fw
+E               AssertionError: 'SELECTED_AVAILABILITY_DIFFERS' not found in '' : ('fw', 9, 'ORIGINAL_AS_OBSERVED')
+E               AssertionError: unexpectedly None : ('fw', 'admitted0')
+FAILED tests/trk_stage_a/test_r129_selection.py::Terms::test_1_an_entered_bound_that_differs_from_the_persisted_one_holds_before_any_write_both_ways_on_both_feeds
+FAILED tests/trk_stage_a/test_r129_selection.py::Terms::test_4_a_cold_reopen_with_another_bound_is_held_and_with_the_same_bound_resumes
+FAILED tests/trk_stage_a/test_r129_selection.py::Selection::test_2_an_earlier_availability_or_another_vintage_of_the_same_bytes_is_held_before_the_next_effect
+FAILED tests/trk_stage_a/test_r129_selection.py::Selection::test_4_the_h4_auxiliary_changed_5_to_4_is_held_at_admitted0_and_admitted1_on_both_routes
+4 failed, 4 passed in 16.04s

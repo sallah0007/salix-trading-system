@@ -364,7 +364,6 @@ class Feed:
         self._tick_coverage(self.steps[min(upto, len(self.steps)) - 1][0], upto >= len(self.steps), where)
     def _pre_effect_ticks(self, kind, where): self._tick_recheck(len(self.steps), where + "_" + kind)
     def bind_source_receipts(self, receipts, contracts, decision_clock=None):
-        self.r.ports["pre_effect"] = self._pre_effect      # R110
         """R108 item 12 OPT-IN (SIM; NOT an appointed source): the independent scoped receipt of every planned observation, {bar: {"contract": (id, version), "raw_digest": sha256 hex of TRK/RAW}}, and the contracts the Core must hold ((id, version, max_staleness), battery passed). At every admission (fresh, resumed, adopted) the Core's own `resolve_contract` over the ACTUAL stored raw and envelope must resolve EXACTLY ONE contract equal to the receipt and the raw digest must equal the receipt's: ZERO_MATCH, MULTI_MATCH, stale or future watermark and a different raw are typed holds before any dependent effect. Contracts are registered once (idempotent by id)."""
         if type(receipts) is not dict or not receipts or type(contracts) not in (list, tuple) or not contracts: raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_MALFORMED_HELD")
         t = {}
@@ -379,6 +378,10 @@ class Feed:
         cset = tuple(sorted((k[0], k[1], v) for k, v in canon.items()))
         if getattr(self, "_receipts", None) not in (None, t) or getattr(self, "_contract_set", None) not in (None, cset): raise Refusal("receipts", code="SIM_FEED_SOURCE_RECEIPTS_REBOUND_HELD")
         reg = self.w.obs._replay()["contracts"]; fp = TrackerCore.derive_fingerprint({"symbol": "x", "timeframe": "x", "payload": "x", "watermark": 0})
+        for (cid, ver), ms in canon.items():      # R129: an already persisted contract is compared on every term the entered contract states (staleness bound, battery result; the shape fingerprint stays with the typed ZERO_MATCH hold at resolution, which fires before any dependent effect) BEFORE any registration, port or state write; an entered bound that differs is a hold, never silently replaced by the persisted one (a persisted 10 had made an entered 0 complete)
+            have = reg.get((cid, ver))
+            if have is not None and (have.get("max_staleness"), have.get("battery_passed")) != (ms, True): raise Refusal("%s/%s" % (cid, ver), code="SIM_FEED_SOURCE_CONTRACT_TERMS_DIFFER_FROM_PERSISTED_HELD")
+        self.r.ports["pre_effect"] = self._pre_effect      # R110 (now after every check)
         for (cid, ver), ms in canon.items():
             if (cid, ver) not in reg: self.w.obs.register_contract(cid, ver, fp, ms, True)
         self._contract_set = cset
@@ -493,8 +496,19 @@ class Feed:
         key = self.w.obs.obs_key(A.facts(timeframe=ft["timeframe"], bar_identity=bar, instrument=ft["instrument"]))
         if key in self.w.obs._replay()["obs"]: self.w.obs.quarantine(key, reason)
     def _recheck_receipts(self, upto, where):
+        self._tick_recheck(upto, where); self._recheck_receipts_bound(upto, where); self._selection_identity(upto, where)
+    def _selection_identity(self, upto, where):
+        """R129: the version the Core CURRENTLY selects for every admitted bar (and the declared P4) must carry the availability and the vintage the plan admitted, with or without bound receipts: a receipt covers bytes, not availability or vintage, so a later resolved candidate with the same bytes at another availability (10 -> 9) or another vintage (REVISED) had completed both lanes. Checked before every dependent effect; the earlier typed holds (receipt, clock) keep their codes because they run first."""
+        fc = getattr(self, "_facts_contract", None)
+        if not fc: return
+        p4 = self.cfg.get("p4"); want = [(bar, int(av)) for bar, _x, _y, av, _f in self.steps[:upto]] + ([("P4", int(p4[2]))] if p4 is not None and "P4" in fc else [])
+        for bar, av in want:
+            ft = dict(fc[bar]); cur = self.w.obs._replay()["obs"].get(self.w.obs.obs_key(A.facts(timeframe=ft["timeframe"], bar_identity=bar, instrument=ft["instrument"])))
+            if cur is None: continue      # absence is judged by the cardinality and declaration checks, not here
+            if int(cur["available_asof"]) != av: raise Refusal(bar, code="SIM_FEED_SELECTED_AVAILABILITY_DIFFERS_FROM_ADMITTED_HELD_BEFORE_" + where)
+            if cur.get("vintage") != "ORIGINAL_AS_OBSERVED": raise Refusal(bar, code="SIM_FEED_SELECTED_VINTAGE_DIFFERS_FROM_ADMITTED_HELD_BEFORE_" + where)
+    def _recheck_receipts_bound(self, upto, where):
         """R109 (13): every bar already admitted is re-resolved NOW, before the next dependent effect `where`; a later ambiguity or a lost match is a typed hold with no further effect (prior immutable reads stand)"""
-        self._tick_recheck(upto, where)
         if getattr(self, "_receipts", None) is None: return
         for bar, x, y, av, _f in self.steps[:upto]:
             m = self._obs_extra.get(bar, [])
