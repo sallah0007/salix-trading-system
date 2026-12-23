@@ -336,7 +336,7 @@ class Feed:
             got = st.get(key)
             if got is None or got[0] != raw: raise Refusal(self.op, code="SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD")
         journal.bind_feed(self.op, dig); self._tj, self._tj_ticks, self._tj_dep = journal, frozen, frozenset(dep); self._tj_report = {}; self._tj_req = raw; self._tj_src, self._tj_rng = {i: next(iter(v)) for i, v in src.items()}, rng
-        self.r.ports["tick_fence"] = self._tick_fence; self.r.ports["tick_check"] = self._tick_verify_effect
+        self.r.ports["tick_check"] = self._tick_verify_effect; self.w.auth.add_fence(self._tick_fence_cm)
         if getattr(self, "_receipts", None) is None: self.r.ports["pre_effect"] = self._pre_effect_ticks
     def _tick_entry(self):
         """R130: an operation whose own ledger carries a tick requirement is never run or resumed without that journal bound (the binding is not feed memory)."""
@@ -347,6 +347,7 @@ class Feed:
         if getattr(self, "_tj", None) is None: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REQUIRED_NOT_BOUND_HELD")
         if got[0] != getattr(self, "_tj_req", None): raise Refusal(self.op, code="SIM_FEED_TICK_REQUIREMENT_DIFFERS_FROM_PERSISTED_HELD")
         if getattr(self, "_tj", None) is None or self._tj.anchor() != json.loads(got[0])["anchor"]: raise Refusal(self.op, code="SIM_FEED_TICK_JOURNAL_REPLACED_HELD")
+    def _tick_fence_cm(self): return self._tick_fence()
     def _tick_fence(self):
         """R130: held across {the verification, the durable effect} (a context manager): appenders of the depended-on instruments wait, every other instrument is unaffected."""
         j = getattr(self, "_tj", None)
@@ -644,7 +645,7 @@ class Feed:
         self._ev_seen = ev
     def _effect(self, name, fn):
         """R88: a NEW external effect (recording, issuance) runs under the route's serialization with the JOINT authority state (program, ceiling, rights) checked at the effect instant and again after it; a move between the two (ABA included: the epoch is non-repeating) is a typed hold. The pure read never calls this."""
-        with self.r.chain.hold(), self._tick_fence():
+        with self.r.chain.hold():
             ev, problems = self.w.auth.effect_state()
             if problems: raise Refusal(name, code=problems[0])
             self._moved(name, ev)
@@ -776,7 +777,7 @@ class Feed:
         d = r.pinned_view(op["key"]); h = op["row"]; v = r.rehydrate(d, h, 1, self.op); sn = MX.snap(self.w, SNAP); b = copy.deepcopy(self.images()["outcomes"])
         for k in need:
             basis, pub = r._leg_checks(d, v, 1, h, sn); sel = r._port("intent_fields")(k)
-            r.ports["deliver"](k, d, v, sn, SI.SimIntent(k, 1, pub, sel, r.live_ticks(lambda: r._leg_checks(d, v, 1, h, sn)), hold=r.eff_hold))
+            r.ports["deliver"](k, d, v, sn, SI.SimIntent(k, 1, pub, sel, r.live_ticks(lambda: r._leg_checks(d, v, 1, h, sn)), hold=r.chain.hold))
         if self.images()["outcomes"] != b: raise Refusal(self.op, code="SIM_FEED_FINAL_ADOPTION_CHANGED_THE_STORE_HELD")
     def resume(self, current_authority):
         """RECOVERY (explicitly separate from the pure read): completes ONLY what is not durable, by EXACT durable identity, and only after FRESH authority evidence. `current_authority` is the live authority source's head supplied from OUTSIDE the image (never read from the image); absent/older/different evidence is HELD before any effect. A leg whose final is stored is never re-decided; with the operation complete nothing is evaluated, no snapshot is taken and no key is written. -> dict of call counters"""

@@ -198,7 +198,7 @@ class SimMlStandalone(PQ.ConnectedMixin):
             self._hw = None; ev = self._gate(); _hook("before_consume"); z = self._consume(row_id)
             if z.blockers: return {"blockers": tuple(z.blockers), "replayed": False, "writes": 0, "basis": "FRESH_EFFECT_UNDER_CURRENT_AUTHORITY", "qualified": False}
             rec = {"schema": SCHEMA, "key": ident, "identity": body, "request": {"row_id": row_id, "ancestry": req_anc}, "request_sha": _d(_dump({"row_id": row_id, "ancestry": req_anc}).decode()), "authority": [ev.epoch, ev.digest], "h1_sha": _d(_dump(self.h1).decode()), "row": self._row_digest(), "qualified": False}
-            with self.r.eff_hold():
+            with self.r.chain.hold():
                 tc = self.r.ports.get("tick_check")
                 if tc is not None: tc()      # R130: the SAME offers re-verified field by field INSIDE the fence, immediately before the guard and the put
                 _hook("before_write")      # the harness seam: ANY activity up to the guard below

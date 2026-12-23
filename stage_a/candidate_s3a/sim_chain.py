@@ -17,19 +17,36 @@ def evaluate(derived, *, recheck=None, program_bytes, meta, decl, ceiling_ref, c
 _TL = threading.local()
 class _Section:
     """context manager over the coordinator lock that marks THIS thread as inside the critical section (R87)"""
-    def __init__(self, lock): self._l = lock
-    def __enter__(self): self._l.acquire(); _TL.depth = getattr(_TL, "depth", 0) + 1; return self
-    def __exit__(self, *a): _TL.depth -= 1; self._l.release(); return False
+    def __init__(self, lock, fences=None): self._l = lock; self._f = fences
+    def __enter__(self):
+        self._l.acquire(); _TL.depth = getattr(_TL, "depth", 0) + 1
+        if self._f:      # R130: the cross-process tick fence of a bound journal is part of EVERY critical section of this coordinator (lock order: coordinator, then fence)
+            import contextlib
+            self._st = contextlib.ExitStack()
+            try:
+                for f in list(self._f): self._st.enter_context(f())
+            except BaseException:
+                _TL.depth -= 1; self._l.release(); raise
+        return self
+    def __exit__(self, *a):
+        st = getattr(self, "_st", None); self._st = None
+        try:
+            if st is not None: st.close()
+        finally: _TL.depth -= 1; self._l.release()
+        return False
     def acquire(self, *a, **k): return self._l.acquire(*a, **k)
     def release(self): return self._l.release()
 
 class SimJointAuthority:
     """DETERMINISTIC SIMULATION joint source (no adopted source exists; Manager 72 decision). ONE in-memory store under ONE lock: `put_*` DETACH (deep copy) what the caller passed, so a later change to the caller's object cannot change the stored artifact; `resolve` returns detached copies of program, ceiling and the sequence read TOGETHER under the lock; the joint version is a hash over the FULL content of both artifacts plus the sequence, so two answers with different content never share a version. Labelled SELF-ASSERTED: nothing here proves the answer true and no cross-authority guarantee is claimed."""
-    def __init__(self): self._p, self._c, self._seq, self._lock = {}, {}, 0, threading.RLock()
+    def __init__(self): self._p, self._c, self._seq, self._lock = {}, {}, 0, threading.RLock(); self._fences = []
+    def add_fence(self, f):
+        """R130: register a context-manager factory entered inside every `hold()` (idempotent per object)"""
+        if f not in self._fences: self._fences.append(f)
     def _bump(self): self._seq += 1
     def hold(self):
         """R86 the ONE SIM serialization coordinator: every mutation of this authority (program, ceiling, and any rights change routed through `serialized`) takes this same re-entrant lock, so a conditional effect executed under `hold()` is totally ordered against them: the mutation lands entirely BEFORE the effect (the effect's own re-check then refuses, no new effect) or entirely AFTER it (the commit wins; the history is retained and means 'valid at the commit instant'). SCOPE: this process, this authority object, and mutators that use it; an independent production authority is not covered"""
-        return _Section(self._lock)
+        return _Section(self._lock, self._fences)
     def _guard_mutation(self):
         """R87: a mutation attempted by the SAME thread while it is inside the coordinator's critical section (an irrevocable commit: the final store's identity put, the recording save, any callback they run) is REJECTED, not applied re-entrantly: otherwise the commit would land and then read back as REPLAY_STALE (Manager R86 reproduction: revoking inside `final_store._put('/id/')` still gave FRESH). A mutation from ANOTHER thread simply blocks on the lock until the section ends (ordered after the commit)."""
         if getattr(_TL, "depth", 0) > 0: raise Refusal("authority mutation inside an irrevocable commit", code="SIM_AUTHORITY_MUTATION_DURING_IRREVOCABLE_COMMIT_HELD")
