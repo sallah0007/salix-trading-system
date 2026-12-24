@@ -1,0 +1,16 @@
+R132 T1: the fact UTC must equal the rule result for the wall label	ASSERTION_BROKEN		restored=True
+R132 T2: the fact rule version must be the revision that produced it	ASSERTION_BROKEN		restored=True
+R132 T3: a repeated local hour is ambiguous	ASSERTION_BROKEN		restored=True
+R132 T4: overlapping entries are held	ASSERTION_BROKEN		restored=True
+R132 T5: the feed binds the facts to the registry	CRASH_NOT_AN_ASSERTION	failing test raised AttributeError	restored=True
+R132 D1: the lookback suffix is compared with the independent schedule	ASSERTION_BROKEN		restored=True
+R132 D2: a schedule shorter than the lookback holds the feature (second guard also catches)	STILL_PASSES		restored=True
+R132 D3: the schedule is materialised once	ASSERTION_BROKEN		restored=True
+R132 C1: only the successor of the current parent may publish	ASSERTION_BROKEN		restored=True
+R132 C2: a writer clone records its exact parent	CRASH_NOT_AN_ASSERTION	failing test raised Refusal	restored=True
+R132 C3: the publisher records itself as the new parent	CRASH_NOT_AN_ASSERTION	failing test raised Refusal	restored=True
+R132 N1: a policy-resolved set is exact triples	ASSERTION_BROKEN		restored=True
+R132 N2: an empty or blank SOURCE_SET list holds	ASSERTION_BROKEN		restored=True
+R132 N3: a quiet day needs member coverage	ASSERTION_BROKEN		restored=True
+R132 N4: a whitespace basis is no basis	ASSERTION_BROKEN		restored=True
+R132 B1: a degenerate empty basis is not evidence	ASSERTION_BROKEN		restored=True
