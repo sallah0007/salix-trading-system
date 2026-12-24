@@ -672,6 +672,10 @@ def _r131(rows, *files):
     for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r131_%s.py" % f for f in files)
 _r131(("F01", "F02", "F03", "F04", "F06", "B04", "B05", "B11", "B12", "B13", "B17", "B18", "D1", "D2", "D5", "TR-11", "TR-15"), "coverage", "requirement", "identity")
 _r131(("B20", "D17", "TR-12"), "news")
+def _r132(rows, *files):
+    for _b in rows: EXTRA_PATHS.setdefault(_b, []).extend("tests/trk_stage_a/test_r132_%s.py" % f for f in files)
+_r132(("F01", "F02", "F03", "F04", "F06", "B04", "B05", "B11", "B12", "B13", "B17", "B18", "D1", "D2", "D5", "TR-11", "TR-15"), "timing", "due", "clone", "reader", "basis")
+_r132(("B20", "D17", "TR-12"), "news")
 
 if __name__ == "__main__" and "--md" in sys.argv:
     print(md_table(main(write=False))); sys.exit(0)

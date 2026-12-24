@@ -87,7 +87,14 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
     if profile == "OPT_IN_SIX_V1":      # R116 (item 13): on the strict native six the independent due history is MANDATORY for every stream, never optional
         if coverage_window is None or set(coverage_window) != set(ivs): _hold("PROFILE_COVERAGE_WINDOW_REQUIRED_HELD", profile)
         if due_schedule is None or set(due_schedule) != set(ivs): _hold("PROFILE_DUE_SCHEDULE_REQUIRED_HELD", profile)
-    cov = {}; basis = {}
+    cov = {}; basis = {}; dues = {}
+    def _due(n):      # R132 item 2: the independent schedule is MATERIALISED ONCE per stream and validated ONCE; the coverage window and every feature lookback read the SAME tuple (a stateful or re-asking schedule can no longer pass one check and fail the other)
+        if n not in dues:
+            try: want = tuple(due_schedule[n](cutoff))
+            except Exception: _hold("DUE_SCHEDULE_RAISED_HELD", n)
+            if any(type(c) is not int or isinstance(c, bool) for c in want) or any(b <= a for a, b in zip(want, want[1:])) or any(c > cutoff for c in want): _hold("DUE_SCHEDULE_MALFORMED_HELD", n)
+            dues[n] = want
+        return dues[n]
     if coverage_window is not None:      # R113 (2): the REQUIRED coverage window is validated per stream INDEPENDENTLY of any feature length (a missing fifth bar of twelve is never hidden behind a lookback-one LAST)
         if type(coverage_window) is not dict or set(coverage_window) - set(ivs) or any(type(v) is not int or isinstance(v, bool) or not 1 <= v <= 10**4 for v in coverage_window.values()): _hold("COVERAGE_WINDOW_MALFORMED_HELD")
         for n, w in coverage_window.items():
@@ -98,9 +105,7 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
             if any(c not in have for c in cal): _hold("COVERAGE_WINDOW_INCOMPLETE_HELD", n)
             basis[n] = "STREAM_SUPPLIED_CALENDAR"
             if due_schedule is not None and n in due_schedule:      # R115 (item 5): the expected closes are read from an INDEPENDENT due schedule (a source that is not the stream), so deleting or shifting a bar AND its matching calendar entry in the stream cannot make a shorter or moved history look complete
-                try: want = tuple(due_schedule[n](cutoff))
-                except Exception: _hold("DUE_SCHEDULE_RAISED_HELD", n)
-                if any(type(c) is not int or isinstance(c, bool) for c in want) or any(b <= a for a, b in zip(want, want[1:])) or any(c > cutoff for c in want): _hold("DUE_SCHEDULE_MALFORMED_HELD", n)
+                want = _due(n)
                 if len(want) < w: _hold("COVERAGE_WINDOW_DUE_SCHEDULE_TOO_SHORT_HELD", n)
                 if tuple(full[-w:]) != want[-w:]: _hold("COVERAGE_WINDOW_DUE_SCHEDULE_DIFFERS_HELD", n)
                 basis[n] = "INDEPENDENT_DUE_SCHEDULE"
@@ -116,8 +121,12 @@ def build(streams: dict, features, cutoff: int, *, demand=None, previous=None, m
         if f.interval not in ivs: _hold("INTERVAL_NOT_SUPPORTED_HELD", f.interval)
         if f.formula not in FORMULAS: _hold("FORMULA_UNKNOWN_HELD", f.fid)
         s = streams[f.interval]; el = _eligible(f.interval, s, cutoff); cal = [c for c in s.calendar if c <= cutoff][-f.n:]; have = [b for b in el if b[0] in set(cal)]
-        reason = None
-        if len(cal) < f.n: reason = "CALENDAR_HAS_FEWER_THAN_LOOKBACK_CLOSES"
+        reason = None; dw = _due(f.interval) if due_schedule is not None and f.interval in due_schedule else None
+        if dw is not None and len(dw) < f.n: reason = "DUE_SCHEDULE_SHORTER_THAN_LOOKBACK"      # R132 item 2: the lookback may be LONGER than the validated coverage window (window 6, mean 7 or 12): the older bars were never compared with the independent schedule
+        elif dw is not None and tuple(cal) != tuple(dw[-f.n:]): reason = "STREAM_CALENDAR_DIFFERS_FROM_DUE_SCHEDULE_FOR_LOOKBACK"
+        elif len(cal) < f.n: reason = "CALENDAR_HAS_FEWER_THAN_LOOKBACK_CLOSES"
+        elif dw is not None and [b[0] for b in have] == list(dw[-f.n:]) and len(have) == f.n: pass      # the ACTUAL ordered parents equal the independent suffix of the required lookback: only now may the formula run
+        elif dw is not None and len(have) == f.n: reason = "PARENTS_DIFFER_FROM_DUE_SCHEDULE_FOR_LOOKBACK"
         elif len(have) < f.n:
             if not _coverage_complete(s, cutoff): _hold("RAW_COVERAGE_NOT_INDEPENDENTLY_COMPLETE_PACKAGE_HELD", f.fid)
             reason = "INPUT_CLOSES_MISSING:%d_OF_%d" % (len(have), f.n)

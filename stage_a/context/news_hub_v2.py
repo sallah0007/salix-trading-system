@@ -46,7 +46,7 @@ def check_dimensions(req, src, cov, pres, coverage_basis=None, optional_degraded
             raise Refusal(str(v), code="BAD_CONTEXT_DIMENSION")
     if pres == "NO_EVENT_RECORDED" and cov != "COMPLETE":
         raise Refusal("NO_EVENT_RECORDED requires COMPLETE", code="NO_EVENT_WITHOUT_COMPLETE")
-    if cov == "COMPLETE" and coverage_basis is None:
+    if cov == "COMPLETE" and (coverage_basis is None or (type(coverage_basis) is str and not coverage_basis.strip())):      # R132 item 6: a whitespace-only basis is no basis
         raise Refusal("COMPLETE requires exact COVERAGE_BASIS", code="COMPLETE_WITHOUT_BASIS")
     if src == "UNAVAILABLE" and cov == "COMPLETE":
         ok = prior_coverage_contains_window is True and prior_coverage_issued_at is not None and decision_cutoff is not None \
@@ -276,7 +276,7 @@ def resolve_context(requirement: str, daily_record, event_records, decision_cuto
             "events": used, "withheld": withheld, "multiple_candidates": multi, "selection_rule": governed_revision_rule, "selection_rule_verified": False,
             "admission": ADMISSION_STATE}
 
-def resolve_context_from_store(store, requirement: str, daily_ident, event_idents, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None, *, scope=None, window=None) -> dict:
+def resolve_context_from_store(store, requirement: str, daily_ident, event_idents, decision_cutoff: int, governed_revision_rule: Optional[str] = None, cutoff_kind=None, *, scope=None, window=None, source_policy=None, coverage_members=None) -> dict:
     """R55 (integrated caller): the OWNING route from stored Event/Context facts to the resolver. Every fact is read ONLY through `EventContextStore.get_for_semantic_use` (pinned raw bytes, detached validation, exact-None success): there is NO raw `get` fallback here.
     Fail-closed: store not an EventContextStore -> CONTEXT_STORE_NOT_SUPPLIED; semantic port unbound -> EVENT_CONTEXT_SEMANTIC_USE_HELD_NO_VALIDATION_PORT (checked BEFORE any read, so an unbound port cannot be bypassed by naming no fact); a NAMED fact that is absent/hidden-pending -> CONTEXT_NAMED_FACT_ABSENT (not 'no daily record'); a non-dict decoded fact -> CONTEXT_FACT_NOT_A_RECORD.
     NOT_REQUESTED touches the store not at all (the independent context route is preserved). Raw/history/forensic reads (`get`, `corrections_of`, `source`) are unchanged. Declared-edge / cutoff / currentness / late-actual / coverage rules are `resolve_context`'s, unchanged.
@@ -294,6 +294,12 @@ def resolve_context_from_store(store, requirement: str, daily_ident, event_ident
     daily = None if daily_ident is None else one(daily_ident)
     if scope is not None and daily is not None and daily.get("GOVERNED_SCOPE") != scope: raise Refusal("%s!=%s" % (daily.get("GOVERNED_SCOPE"), scope), code="CONTEXT_DAILY_SCOPE_DIFFERS_FROM_REQUEST_HELD")      # R129: the daily record's scope is judged before the inventory, so a swapped scope is named as such
     ss = daily.get("SOURCE_SET") if daily is not None and type(daily.get("SOURCE_SET")) is list else None
+    if ss is not None and (not ss or any(type(x) is not str or not x.strip() or x != x.strip() for x in ss)): raise Refusal(str(ss), code="CONTEXT_SOURCE_SET_EMPTY_OR_BLANK_HELD")      # R132 item 6: an empty or blank list excludes EVERY event and so could prove a quiet day
+    pol = None
+    if source_policy is not None:
+        if daily is None: raise Refusal("daily", code="CONTEXT_SOURCE_SET_UNRESOLVED_HELD")
+        pol = resolve_source_set(daily.get("SOURCE_SET"), source_policy); ss = pol[0]
+        if daily.get("EVENT_PRESENCE_STATE") == "NO_EVENT_RECORDED" and (coverage_members is None or frozenset(tuple(x) for x in coverage_members) != ss): raise Refusal("members %s covered %s" % (sorted(ss), None if coverage_members is None else sorted(tuple(x) for x in coverage_members)), code="CONTEXT_QUIET_DAY_WITHOUT_MEMBER_COVERAGE_HELD")
     got = {}
     def one_ev(i):
         f = one(i); got[id(f)] = i
@@ -314,6 +320,7 @@ def resolve_context_from_store(store, requirement: str, daily_ident, event_ident
     r = resolve_context(requirement, daily, facts, decision_cutoff, governed_revision_rule, cutoff_kind, scope=scope)
     if inv is not None: r["inventory"] = inv      # without a requested window no key is added (the result stays equal to the direct resolver's); the binder types the missing basis
     r["stored_fact_identities"] = {"daily": daily_ident, "events": list(event_idents)}
+    if pol is not None: r["source_set_resolution"] = {"members": sorted(pol[0]), "event_class": pol[1], "map_version": pol[2], "policy_version": pol[3]}
     r["daily_context"] = None if daily is None else {k: daily.get(k) for k in ("CONTEXT_REQUIREMENT_CLASS", "SOURCE_AVAILABILITY_STATE", "COVERAGE_STATE", "EVENT_PRESENCE_STATE", "COVERAGE_BASIS", "APPLICABILITY_MAP_ID", "APPLICABILITY_MAP_VERSION", "OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF")}
     r["used_event_refs"] = sorted(str(e.get("EVENT_ID") or e.get("EVENT_RECORD_ID")) for e in r["events"])
     if window is not None: r["used_event_refs"] = sorted(got[id(e)] for e in r["events"])      # R129: with an inventory the pin names the EXACT stored revision selected (its identity), never the logical event id that two revisions share
@@ -322,7 +329,21 @@ def resolve_context_from_store(store, requirement: str, daily_ident, event_ident
 def contributor(f): return (f.get("SOURCE_PROVIDER_ID") or f.get("PROVIDER_ID"), f.get("SOURCE_ID"), f.get("DATASET_ID"))      # R131: the dataset is part of the contributor (two datasets of one source are two stored claims)
 def in_source_set(f, source_set):
     """R130 (SIM assumption, source-owned): a daily record whose SOURCE_SET is a LIST admits an event whose provider id, or provider/source-id pair, is a member; any other SOURCE_SET value is not judged here."""
+    if type(source_set) is frozenset: return contributor(f) in source_set      # R132: a POLICY-resolved set is EXACT (provider, source, dataset) triples: never a provider wildcard, never a substring
     p, sid = contributor(f)[:2]; return p in source_set or ("%s/%s" % (p, sid)) in source_set
+def resolve_source_set(value, policy):
+    """R132 item 6 (SIM; NOT an appointed source policy; real enrolment stays source-owned): the daily SOURCE_SET is resolved through an INDEPENDENT, versioned SIM policy {"version", "sets": {id: {"event_class", "map_version", "members": [{"provider","source","dataset"}]}}} into EXACT members. Returns (frozenset of triples, event_class, map_version, policy_version). An unknown id, a non-string value, an empty or blank or wildcard member, or a duplicate member is a typed hold: a value that is not understood is never 'not judged'."""
+    def bad(w): raise Refusal(str(w), code="CONTEXT_SOURCE_SET_UNRESOLVED_HELD")
+    if type(policy) is not dict or set(policy) != {"version", "sets"} or type(policy["version"]) is not str or not policy["version"].strip() or type(policy["sets"]) is not dict: bad("policy")
+    if type(value) is not str or value not in policy["sets"]: bad(value)
+    e = policy["sets"][value]
+    if type(e) is not dict or set(e) != {"event_class", "map_version", "members"} or not all(type(e[k]) is str and e[k].strip() for k in ("event_class", "map_version")) or type(e["members"]) not in (list, tuple) or not e["members"]: bad(value)
+    out = []
+    for m in e["members"]:
+        if type(m) is not dict or set(m) != {"provider", "source", "dataset"} or any(type(v) is not str or not v.strip() or v != v.strip() or "*" in v for v in m.values()): bad(m)
+        out.append((m["provider"], m["source"], m["dataset"]))
+    if len(set(out)) != len(out): bad("duplicate member")
+    return frozenset(out), e["event_class"], e["map_version"], policy["version"]
 def window_inventory(store, scope, window, cutoff, cutoff_kind, source_set=None):
     """R129: the INDEPENDENT window inventory, enumerated from the store itself (never from the caller's names): every visible event fact in `scope` whose scheduled time lies in [window[0], window[1]]. An in-scope event with an unreadable scheduled time is a hold (it cannot be placed in or out of the window). An original is dropped from the inventory only when a visible correction in scope is consumable at the cutoff; a correction not yet consumable (e.g. at the fence) leaves the original in and is itself listed with its reason. Source, class, map, version and governed-day selection stay with the governed inventory source: this is the SIM derivation from what the store holds."""
     ids, why = [], {}; evs = {}

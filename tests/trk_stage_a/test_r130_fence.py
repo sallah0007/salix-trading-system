@@ -8,9 +8,13 @@ CHILD = "import sys; from stage_a.candidate_s3a.sim_tick_journal import TickJour
 def child(j, ins, seq, bid):
     env = dict(os.environ, PYTHONPATH=ROOT); p = subprocess.Popen([sys.executable, "-B", "-c", CHILD, j.path, ins, str(seq), str(bid)], cwd=ROOT, env=env, stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline().strip() == "READY"; return p
-def done(p, timeout): 
-    try: return p.communicate(timeout=timeout)[0].strip()
+def done(p, timeout):
+    """R132 item 7: ONE bounded reader. `child` has already consumed READY through the buffered text wrapper, and `communicate` reads the raw descriptor, so output the wrapper had already buffered (a child that finished before the parent read READY) was LOST and the row came back empty. Here the remaining output is read through the SAME wrapper in one thread, the wait is bounded by `timeout`, and a non-zero exit status is part of the returned text (never an empty string)."""
+    box = []; t = threading.Thread(target=lambda: box.append(p.stdout.read()), daemon=True); t.start(); t.join(timeout)
+    if t.is_alive(): return None
+    try: rc = p.wait(timeout=10)
     except subprocess.TimeoutExpired: return None
+    out = (box[0] if box else "").strip(); return out if rc == 0 else ("EXIT%d %s" % (rc, out)).strip()
 class Race(unittest.TestCase):
     def test_1_a_conflict_offered_by_another_process_while_the_fence_is_held_waits_and_lands_after_the_effect_on_both_routes(self):
         for k, mode in (("fw", "gate"), ("ml", "gate"), ("ml", "standalone")):

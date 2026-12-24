@@ -455,6 +455,22 @@ CASES += [
  ('R130 S4: one event id from two contributors is an ambiguity hold', NH, 'if amb: raise Refusal(amb[0], code="CONTEXT_EVENT_CONTRIBUTORS_AMBIGUOUS_HELD")', 'if False: raise Refusal(amb[0], code="CONTEXT_EVENT_CONTRIBUTORS_AMBIGUOUS_HELD")', 'tests/trk_stage_a/test_r130_news.py', 1),
  ('R130 S4: a named event outside the daily source set holds', NH, 'if ss is not None and not in_source_set(f, ss): raise Refusal(', 'if False: raise Refusal(', 'tests/trk_stage_a/test_r130_news.py', 1),
  ('R130 S4: a strict caller can require the scope', 'stage_a/gateway/context_delivery.py', 'if scope_required is True and requirement != "NOT_REQUESTED" and scope is None: raise', 'if False: raise', 'tests/trk_stage_a/test_r130_news.py', 1),
+ ('R132 T1: the fact UTC must equal the rule result for the wall label', 'stage_a/candidate_s3a/sim_timing_rules.py', 'cands2 = [c for c in cands if c[0] == cu]', 'cands2 = [c for c in cands if c[0] == cu] or [(cu, "TR-X", 0)]', 'tests/trk_stage_a/test_r132_timing.py', 1),
+ ('R132 T2: the fact rule version must be the revision that produced it', 'stage_a/candidate_s3a/sim_timing_rules.py', 'if f["broker_utc_rule"] != p["rev_id"]: _hold(', 'if False: _hold(', 'tests/trk_stage_a/test_r132_timing.py', 1),
+ ('R132 T3: a repeated local hour is ambiguous', 'stage_a/candidate_s3a/sim_timing_rules.py', 'if len(cands) > 1: _hold("LOCAL_TIME_REPEATED_AMBIGUOUS_HELD"', 'if False: _hold("LOCAL_TIME_REPEATED_AMBIGUOUS_HELD"', 'tests/trk_stage_a/test_r132_timing.py', 1),
+ ('R132 T4: overlapping entries are held', 'stage_a/candidate_s3a/sim_timing_rules.py', 'if b["start"] < a["end"]: _hold("ENTRIES_OVERLAP_HELD"', 'if False: _hold("ENTRIES_OVERLAP_HELD"', 'tests/trk_stage_a/test_r132_timing.py', 1),
+ ('R132 T5: the feed binds the facts to the registry', 'stage_a/candidate_s3a/sim_feed.py', 'tp = _T.verify_facts_timing(timing, timing_scope, {b: dict(d) for b, d in table.items()}, as_known_at)', 'tp = None', 'tests/trk_stage_a/test_r132_timing.py', 1),
+ ('R132 D1: the lookback suffix is compared with the independent schedule', 'stage_a/candidate_s3a/sim_daily_package.py', 'elif dw is not None and tuple(cal) != tuple(dw[-f.n:]): reason', 'elif False: reason', 'tests/trk_stage_a/test_r132_due.py', 1),
+ ('R132 D2: a schedule shorter than the lookback holds the feature (second guard also catches)', 'stage_a/candidate_s3a/sim_daily_package.py', 'if dw is not None and len(dw) < f.n: reason', 'if False: reason', 'tests/trk_stage_a/test_r132_due.py', 1),
+ ('R132 D3: the schedule is materialised once', 'stage_a/candidate_s3a/sim_daily_package.py', '        if n not in dues:\n', '        if True:\n', 'tests/trk_stage_a/test_r132_due.py', 1),
+ ('R132 C1: only the successor of the current parent may publish', 'stage_a/candidate_s3a/sim_tick_journal.py', 'if self._parent() != (hg, hm.get("digest")) or g <= hg: _hold(', 'if False: _hold(', 'tests/trk_stage_a/test_r132_clone.py', 1),
+ ('R132 C2: a writer clone records its exact parent', 'stage_a/candidate_s3a/sim_tick_journal.py', 'cls._put_parent(target, g, anchor["digest"])', 'pass', 'tests/trk_stage_a/test_r132_clone.py', 1),
+ ('R132 C3: the publisher records itself as the new parent', 'stage_a/candidate_s3a/sim_tick_journal.py', 'self._set_parent(g, m["digest"]); return', 'return', 'tests/trk_stage_a/test_r132_clone.py', 1),
+ ('R132 N1: a policy-resolved set is exact triples', 'stage_a/context/news_hub_v2.py', 'if type(source_set) is frozenset: return contributor(f) in source_set', 'if type(source_set) is frozenset: return True', 'tests/trk_stage_a/test_r132_news.py', 1),
+ ('R132 N2: an empty or blank SOURCE_SET list holds', 'stage_a/context/news_hub_v2.py', 'if ss is not None and (not ss or any(', 'if False and (not ss or any(', 'tests/trk_stage_a/test_r132_news.py', 1),
+ ('R132 N3: a quiet day needs member coverage', 'stage_a/context/news_hub_v2.py', 'and (coverage_members is None or frozenset(tuple(x) for x in coverage_members) != ss): raise', 'and False: raise', 'tests/trk_stage_a/test_r132_news.py', 1),
+ ('R132 N4: a whitespace basis is no basis', 'stage_a/context/news_hub_v2.py', 'or (type(coverage_basis) is str and not coverage_basis.strip())', '', 'tests/trk_stage_a/test_r132_news.py', 1),
+ ('R132 B1: a degenerate empty basis is not evidence', 'stage_a/candidate_s3a/sim_feed.py', 'len(set(ev.get("basis"))) < 8 or ', '', 'tests/trk_stage_a/test_r132_basis.py', 1),
 ]
 
 def _main(only=None):

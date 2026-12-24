@@ -391,16 +391,29 @@ class TickJournal:
             c = sqlite3.connect(tmp); c.execute("INSERT OR REPLACE INTO counters(k, v) VALUES('sealed', 1)"); c.commit(); c.close()
             g = m["generation"]; db, side = os.path.join(directory, "gen-%d.db" % g), os.path.join(directory, "gen-%d.json" % g)
             if os.path.exists(side): _hold("GENERATION_ALREADY_PUBLISHED", g)
+            committed = self.committed_generations(directory)
+            if committed:      # R132 item 5: ONLY the successor of the exact CURRENT committed parent may become current. The writer's recorded parent (set by a CURRENT_WRITER recovery or by its own last publication) must equal the directory head's generation AND manifest digest, compared here under the directory lock: a clone that was recovered from an older generation, or whose parent was replaced by another publisher, is refused even when its own generation counter has moved past the head
+                hg = max(committed); hm = json.load(open(os.path.join(directory, "gen-%d.json" % hg)))
+                if self._parent() != (hg, hm.get("digest")) or g <= hg: _hold("PUBLISH_NOT_A_SUCCESSOR_OF_THE_CURRENT_PARENT", "parent=%r head=%d new=%d" % (self._parent(), hg, g))
             if os.path.exists(db): os.remove(db)      # a database WITHOUT its sidecar is an incomplete publication (a cut before the commit marker); the committed generations are untouched
             body = json.dumps(m, sort_keys=True); open(tmp + ".side", "w").write(body)
             try: os.link(tmp, db)
             except FileExistsError: _hold("GENERATION_ALREADY_PUBLISHED", g)
             try: os.link(tmp + ".side", side)
             except FileExistsError: _hold("GENERATION_ALREADY_PUBLISHED", g)
-            return {"generation": g, "manifest_sha": hashlib.sha256(body.encode()).hexdigest(), "digest": m["digest"]}
+            self._set_parent(g, m["digest"]); return {"generation": g, "manifest_sha": hashlib.sha256(body.encode()).hexdigest(), "digest": m["digest"]}
         finally:
             for x in (tmp, tmp + ".side"):
                 if os.path.exists(x): os.remove(x)
+    @staticmethod
+    def _parent_of(path):      # the parent record is a SIDECAR next to the journal file (the journal's own schema is closed: an extra table is an unsupported schema); a missing or unreadable sidecar is "no parent", which can never publish into a directory that already has a generation
+        try: r = json.load(open(path + ".lineage")); return (int(r["parent_gen"]), str(r["parent_digest"]))
+        except (OSError, ValueError, KeyError, TypeError): return None
+    def _parent(self): return self._parent_of(self.path)
+    @staticmethod
+    def _put_parent(path, g, digest):
+        t = path + ".lineage.tmp"; open(t, "w").write(json.dumps({"parent_gen": g, "parent_digest": digest}, sort_keys=True)); os.replace(t, path + ".lineage")
+    def _set_parent(self, g, digest): self._put_parent(self.path, g, digest)
     @staticmethod
     def committed_generations(directory):
         return sorted(int(f[4:-5]) for f in os.listdir(directory) if f.startswith("gen-") and f.endswith(".json") and os.path.exists(os.path.join(directory, f[:-5] + ".db")))
@@ -428,7 +441,7 @@ class TickJournal:
         try: src.backup(dst)
         finally: dst.close(); src.close()
         if purpose == "CURRENT_WRITER":
-            c = sqlite3.connect(tmp); c.execute("DELETE FROM counters WHERE k='sealed'"); c.commit(); c.close()
+            c = sqlite3.connect(tmp); c.execute("DELETE FROM counters WHERE k='sealed'"); c.commit(); c.close(); cls._put_parent(target, g, anchor["digest"])      # R132 item 5: a writer clone records the EXACT parent it was recovered from
         os.replace(tmp, target); return cls(target, capacity, create=False)
     def backup(self, dest):
         """legacy single-file backup: never overwrites an existing destination and never reads from a missing source; returns the copy's digest."""

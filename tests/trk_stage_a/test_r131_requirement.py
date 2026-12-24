@@ -6,7 +6,7 @@ from .test_r122_consumer_evidence import legit
 from .test_r107_source import code, run, make, reopen, resume, REC, Stop
 from stage_a.candidate_s3a import sim_consumer_evidence as CE
 from .test_r129_intake import TICKS, KW, J, VAL
-BOTH = ("fw", "ml"); H64 = "a" * 64
+BOTH = ("fw", "ml"); H64 = "08d528033113acf65c67d6460bc787706715aa67b6bbd751538b502eec05715a"      # R132: a real-looking digest; a degenerate basis is held
 def trial(k, j, ticks=TICKS, dep=("XAUUSD",), bkw=None, hook=None, label=None):
     out = {}
     with legacy_off():
