@@ -8,6 +8,7 @@ import json, threading, pytest
 from stage_a.errors import Refusal, IntegrityFailure
 from stage_a.gateway import contracts as G, v038 as V, durable_final_store as D
 from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, Clock, Flaky, cc, F, S, LAG, T, CONS
+from ._strict_default import strict_governed_default  # noqa: F401
 
 REV = G.RULESET_REVISION
 def _gw(w, s_=S, lag=LAG, hist=None, recover=True):

@@ -422,13 +422,13 @@ class SimulatedGateway:
         sel = self._select_policy(entry)
         return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, health, require_current, data_vintage_mode, observed_at, self._store, target_instrument, consumer_id, resolver_policy_ref=sel)
 
-    def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument):
+    def _check_request_authority(self, request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument, fence=None):
         """Contract V0.38 H1: CONSUMER_ID = FW | ML | 'other authorized consumer'. No governed grant for any other consumer is supplied to, or checkable by, this issuer (a registered request manifest names a requester; it is NOT a grant),
         so a consumer other than FW/ML is refused BEFORE any outcome lookup, pin, evaluation or binding, whether or not its request is registered. FW, ML and the unlabelled legacy path (consumer_id None) are unchanged."""
         if consumer_id is not None and consumer_id not in ("FW", "ML"):
             raise Refusal(repr(consumer_id), code="CONSUMER_NOT_AUTHORIZED_NO_GOVERNED_GRANT")
         if self.request_manifests is not None:
-            try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument)
+            try: return self.request_manifests.check(request_id, consumer_id, entry, instrument_id, timeframe_id, target_instrument, **({} if fence is None else {"fence": fence}))
             except (Refusal, IntegrityFailure): raise      # (review 8 Dec L2: corruption is definitive, never 'retry later') a DEFINITIVE answer of the governed registry (rejected / missing manifest where one is required): refused before any pin, outcome or binding
             except Exception as _le: raise Refusal(request_id, code="CONSUMER_REQUEST_MANIFEST_LOOKUP_UNAVAILABLE_HELD") from _le      # O-24 (Manager 8 Dec): a registry that could not ANSWER is a TECHNICAL hold (typed, retryable, nothing committed); it is never a rejection, an absence or a purpose      # the governed request manifest (None where the registry holds none for this request): the owning source of the target consumer on routes without an H1
 
@@ -638,16 +638,17 @@ class SimulatedGateway:
         except Refusal: return ("CONTEXT_NOT_THE_RESOLVED_ONES",)
     def resolve_window(self, request_id: str, identity, entry: DependencyEntry, instrument_id: bytes, timeframe_id: bytes, step_index: int, fence: int, health,
                        require_current: bool = True, data_vintage_mode: Optional[str] = None, observed_at: Optional[int] = None, target_instrument: Optional[bytes] = None,
-                       consumer_h1=None, context_h2=None, alias_of_request_id=None, request_basis=None, second_mode=None):
+                       consumer_h1=None, context_h2=None, alias_of_request_id=None, request_basis=None, second_mode=None, intent=None):
         """Window-level resolution (Contract V0.38 FINAL RESOLUTION IDENTITY, current 52-56): a NEW REQUEST_ID for the SAME final resolution identity reuses the stored outcome and is never re-evaluated. REQUEST_ID alone is not the identity.
         The identity (consumer_id, binding id, scope, window/fence id) is SUPPLIED and its string encoding is not defined by any source read, so it is not derived here; instead the FIRST evaluation pins the exact evaluation parameters to the identity
         and a later call that names the same identity with DIFFERENT parameters (dependency, version, instrument, timeframe, step, fence, vintage mode, observation time) is refused rather than silently answered with another window's outcome.
         Candidate/simulation only: the store is the single-process FinalResolutionStore (D10); `resolve` (request-id keyed) is unchanged and does NOT use the final store."""
         if self.final_store is None: raise Refusal("no final store", code="GATEWAY_FINAL_RESOLUTION_STORE_NOT_CONFIGURED")
         if not isinstance(request_id, str) or not request_id: raise Refusal("request_id", code="GATEWAY_REQUEST_ID_INVALID")
+        if intent is not None: intent.before_effect(request_id, identity, entry, instrument_id, timeframe_id, step_index, fence)      # R85 OPT-IN operation intent (duck-typed, default None = unchanged): the frozen intent is compared with THIS request BEFORE any admission, pin or decision write; a mismatch refuses with nothing durable
         from . import v038 as V
         if consumer_h1 is not None: consumer_h1 = self._snap_h1(request_id, consumer_h1)      # R58: snapshot ONCE, before any admission/pin/effect; every later read in this call is of the snapshot (the H2 record is read exactly once, by `_context_pin`, which snapshots it)
-        _mf = self._check_request_authority(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument)
+        _mf = self._check_request_authority(request_id, getattr(identity, "consumer_id", None), entry, instrument_id, timeframe_id, target_instrument, fence)
         cid = getattr(identity, "consumer_id", None)
         from . import request_basis as RB
         _bm = None
@@ -689,6 +690,7 @@ class SimulatedGateway:
         def _replay_check(pin):
             if not _pin_ok(pin): raise Refusal(request_id, code="RESOLUTION_IDENTITY_PARAMETERS_DIFFER")
         def evaluate():
+            if intent is not None: intent.live(request_id)      # R85: the supplied live-validity fence immediately before the first durable write of this attempt (admission/pin)
             if self.settlement is None and self.legacy_fixture_scope is None: raise Refusal(request_id, code="SETTLEMENT_NOT_WIRED_HELD")      # BATCH 103 item 1 (decision 3): a FRESH governed identity never silently takes the earlier route because a port is missing; stored final decisions are replayed before this runs, and only an explicitly scoped legacy fixture may decide without settlement
             _unp = self._first_basis_unproven(identity, prior, basis)      # item 2: a basis that cannot be tied to the FIRST durable receipt of this identity is never attached to it
             try: settle = self._admit(identity, fence) if self.settlement is not None else None
@@ -728,10 +730,12 @@ class SimulatedGateway:
                     except Exception as _e: raise Refusal(type(_e).__name__, code="HEALTH_SOURCE_PORT_RAISED_HELD") from _e
             if prior is None: self.final_store.set_pin(identity, gov, dict({"observed_at": obs, "watermark": self.watermark}, **({"basis_unproven": True} if _unp else {})))   # facts of the FIRST evaluation: immutable, never compared
             sem = self._request_semantics(beff, entry, identity) if beff is not None else None      # G1: pinned/verified at THIS decision (registry reads only: no dependency or Health work, so a late request is unchanged)
-            return self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, h, require_current, _mode_eval, obs, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel, settle=settle, sem=sem, basis=beff, as_known_only=(_mp == "AS_KNOWN_REPLAY"))   # provisional: published nowhere
+            _res = self._compute(request_id, entry, instrument_id, timeframe_id, step_index, fence, h, require_current, _mode_eval, obs, lambda rid, o: o, target_instrument, cid, _wctx, resolver_policy_ref=sel, settle=settle, sem=sem, basis=beff, as_known_only=(_mp == "AS_KNOWN_REPLAY"))
+            if intent is not None: intent.before_commit(request_id, _res)      # R85: the DECIDED outcome (its delivered published entry) is compared with the intent, and the live fence is asked again, INSIDE the writer and BEFORE `final_store.resolve` commits it; a refusal here commits nothing
+            return _res   # provisional: published nowhere
         reg = getattr(self, "binding_registry", None) if consumer_h1 is not None else None
         if reg is not None: reg.check(consumer_h1)                                       # E09-M1 ORDER: a conflicting final CBID object refuses BEFORE any pin/evaluation; nothing is written here
-        out = self.final_store.resolve(request_id, identity, evaluate, _replay_check)                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
+        out = (self.final_store.resolve(request_id, identity, evaluate, _replay_check) if intent is None else self.final_store.resolve(request_id, identity, evaluate, _replay_check, commit_gate=intent.commit_gate))                    # COMMIT POINT: raises, with nothing published, unless the store durably holds this outcome
         if reg is not None and isinstance(out, Binding): reg.register(consumer_h1)        # R56 Root237: ONLY an actual issued delivery lands a final H1; a committed non-delivery keeps its H1/H2 correlation and pin but mints no CBID object. The final binding object lands only AFTER the window outcome is durably resolved (a request rejected earlier mints nothing); a retry reconciles idempotently
         canon = self._window_outcome.get(identity)
         if canon is None: canon = self._window_outcome[identity] = out                  # first confirmation (or restart: adopt the STORED outcome, the store is the authority)

@@ -134,18 +134,24 @@ class B0Producer:
         try: ans = self._pr(copy.deepcopy(env))
         except Refusal as e: raise Refusal(i, code="B0_PROFILE_NOT_PINNED_ADMITTED:" + str(e.code))
         except Exception: raise Refusal(i, code="B0_PROFILE_RESOLVER_RAISED")
-        ok = isinstance(ans, tuple) and len(ans) == 2 and isinstance(ans[0], dict) and type(ans[1]) is str and len(ans[1]) == 64 and all(c in "0123456789abcdef" for c in ans[1])
-        if not ok or ans[0].get("HEALTH_PROFILE_ID") != i or ans[0].get("HEALTH_PROFILE_VERSION") != v: raise Refusal(i, code="B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
-        try: cand = domain_hash(PR_DOMAIN, PR_shape(ans[0]))                      # the registry's OWN canonical body/hash rule (no new codec)
+        # R66 (Health): bind the answer ONCE as an exact plain (body, digest) pair. A tuple subclass (which can answer differently on each index read) is not an answer; the body is detached and must be exact JSON; every later check (id/version, canonical digest, the independent pin) reads ONLY this one bound pair.
+        ok = type(ans) is tuple and len(ans) == 2 and type(ans[0]) is dict and type(ans[1]) is str
+        if not ok: raise Refusal(i, code="B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
+        body, dig = ans[0], ans[1]
+        if not (len(dig) == 64 and all(c in "0123456789abcdef" for c in dig) and EN.exact_json(body)): raise Refusal(i, code="B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
+        body = copy.deepcopy(body)
+        bi, bv = body.get("HEALTH_PROFILE_ID"), body.get("HEALTH_PROFILE_VERSION")
+        if not (type(bi) is str and type(bv) is str and bi == i and bv == v): raise Refusal(i, code="B0_PROFILE_RESOLVER_ANSWER_NOT_THE_ENVELOPE_PROFILE")
+        try: cand = domain_hash(PR_DOMAIN, PR_shape(body))                      # the registry's OWN canonical body/hash rule (no new codec), over the SAME detached body that was id/version-checked
         except Refusal: raise Refusal(i, code="B0_PROFILE_BODY_NOT_CANONICAL_RECORD")
-        if cand != ans[1]: raise Refusal(i, code="B0_PROFILE_BODY_DIGEST_MISMATCH")      # body drifted from the pin it is returned with
+        if type(cand) is not str or cand != dig: raise Refusal(i, code="B0_PROFILE_BODY_DIGEST_MISMATCH")      # body drifted from the pin it is returned with
         pr = self._pr
         own = getattr(pr, "__self__", None) is not None and type(pr.__self__) is HealthProfileRegistry and getattr(pr, "__func__", None) is HealthProfileRegistry.resolve_for_envelope
         if self._pin_of is not None:
             try: want = self._pin_of(i, v)
             except Exception: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_RAISED")
             if type(want) is not str or len(want) != 64: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_ANSWER_MALFORMED")
-            if want != ans[1]: raise Refusal(i, code="B0_PROFILE_NOT_THE_ADMITTED_PIN")      # self-consistent replacement body+digest is not admission
+            if str.__ne__(want, dig): raise Refusal(i, code="B0_PROFILE_NOT_THE_ADMITTED_PIN")      # self-consistent replacement body+digest is not admission
         elif not own: raise Refusal(i, code="B0_PROFILE_PIN_AUTHORITY_NOT_BOUND_HELD")      # arbitrary resolver can supply BOTH body and digest: no admission without a bound pin
         return "PROFILE_PINNED_BODY_VERIFIED"
     def _commit(self, env):

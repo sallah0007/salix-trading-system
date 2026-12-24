@@ -1,0 +1,13 @@
+E       AssertionError: [] is not true : no table holds the held offer: it was dropped (stats dropped=0)
+E       AssertionError: 40.0 != 0 : {'tick_count': 2, 'volume': 40.0}
+E       AssertionError: 'RESULT' != 'REFUSED'
+E           AssertionError: [] is not true : ('conflicts', ('RESULT', []))
+E       AssertionError: 'RESULT' != 'REFUSED'
+E       AssertionError: 'RESULT' != 'REFUSED'
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldJournal::test_3_a_capacity_held_offer_is_retained_somewhere_a_fresh_reader_can_find
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldJournal::test_4_two_bid_only_updates_carrying_a_stale_volume_are_not_summed_as_trade_volume
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldJournal::test_5_negative_zero_is_not_stored_silently
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldJournal::test_6_deleting_the_conflict_rows_or_one_eid_alone_is_detected_against_the_trusted_manifest
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldJournal::test_7_a_time_moved_outside_the_query_window_does_not_skip_verification
+FAILED tests/trk_stage_a/test_r128_old_controls.py::OldJournal::test_8_reusing_a_backup_destination_after_moving_the_source_aside_creates_no_empty_source_and_keeps_the_good_copy
+6 failed, 2 passed in 1.84s

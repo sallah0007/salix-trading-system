@@ -2,6 +2,7 @@
 the numeric spec from the written definition; shares no code with the composer evaluator."""
 import math, operator, struct
 from functools import reduce
+from .independent_sqrt import sqrt_binary64 as _sqrt_ref
 
 # arity, windowed, capability  (re-declared, not imported)
 _OPS = {
@@ -186,7 +187,7 @@ def _one(op, row):
     if op == "abs": return _fin(math.fabs(row[0]))
     if op == "sqrt":
         if row[0] < 0.0: raise RefEvalError("DOMAIN_FAILURE")
-        return _fin(math.sqrt(row[0]))
+        return _fin(_sqrt_ref(row[0]))     # R97: integer-only verifier-side reference; no math.sqrt, no composer code
     raise RefEvalError("UNKNOWN_OPCODE")
 
 def reference_evaluate(p, series):

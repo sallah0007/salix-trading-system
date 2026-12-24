@@ -107,6 +107,51 @@ def _epoch_of(journal):
         return None
 
 
+def _coherent(p, order_constraints):
+    """R118 (item 2): an association is used only when its OUTER requester_id / requester_type / target_consumer, its recorded constraints (PURPOSE_STATEMENT, SCOPE vs the order's) and its NESTED intent agree, typed and exactly. Present fields only: a valid minimal legacy entry (no constraints key) is unchanged."""
+    it = p.get("intent"); cs = p.get("constraints")
+    if type(it) is not dict: return False
+    for outer, key in (("requester_id", "REQUESTER_ID"), ("requester_type", "REQUESTER_TYPE"), ("target_consumer", "TARGET_CONSUMER")):
+        if outer in p and (key not in it or type(p[outer]) is not type(it[key]) or p[outer] != it[key]): return False
+    if cs is not None:
+        if type(cs) is not dict: return False
+        for key in ("REQUESTER_ID", "REQUESTER_TYPE", "TARGET_CONSUMER", "PURPOSE_STATEMENT"):
+            if key in cs and key in it and (type(cs[key]) is not type(it[key]) or cs[key] != it[key]): return False
+        if order_constraints is not None and "SCOPE" in cs and "SCOPE" in order_constraints and (type(cs["SCOPE"]) is not type(order_constraints["SCOPE"]) or cs["SCOPE"] != order_constraints["SCOPE"]): return False
+    return True
+
+_ASSOC_REQUIRED = ("intent", "authority")
+_ASSOC_OUTER = ("requester_id", "requester_type", "target_consumer")
+
+def _teq(a, b) -> bool:
+    """typed recursive equality (1 != 1.0 != True; exact container types; dict key sets equal); never raises"""
+    if type(a) is not type(b): return False
+    if type(a) is dict: return set(a) == set(b) and all(_teq(a[k], b[k]) for k in a)
+    if type(a) in (list, tuple): return len(a) == len(b) and all(_teq(x, y) for x, y in zip(a, b))
+    return a == b
+
+def association_exact(p, ctx) -> bool:
+    """R119 (item 2): a stored association is the EXACT retry of `ctx` when every field it carries equals ctx's (typed, canonical bytes) and it carries the required `intent` and `authority`. The OPTIONAL legacy fields (the outer requester keys and `constraints`) may be absent without being a mismatch; an extra key, a differing value or a missing required field is."""
+    if type(p) is not dict: return False
+    q = {k: v for k, v in p.items() if k not in ("seq", "order_id")}
+    if any(k not in q for k in _ASSOC_REQUIRED) or any(k not in ctx for k in q): return False
+    try: return all(_teq(q[k], ctx[k]) for k in q)
+    except Exception: return False
+
+def association_state(entries, ctx) -> str:
+    """R119 (item 2): 'NEW' (no stored entry concerns this request), 'EXACT' (every entry that does is an exact retry) or 'CONFLICT' (some entry carries this request's nested intent or outer requester but is NOT an exact association: absent/other authority, another outer field, ...). Entries about other intents and requesters are unrelated and never block. A conflict is reviewed, never answered idempotently and never overwritten by appending a clean record."""
+    mine = False; bad = False
+    for p in entries:
+        if type(p) is not dict: continue
+        try:
+            same_intent = type(p.get("intent")) is dict and _teq(p["intent"], ctx["intent"])
+            same_req = "requester_id" in p and _teq(p["requester_id"], ctx["requester_id"]) and not _coherent(p, None)      # R120: a requester's OTHER, self-coherent intents are not this request's history; only an entry that names this requester on the outside while contradicting itself is
+        except Exception: same_intent = same_req = True      # an entry that cannot be compared is not provably unrelated: reviewed
+        if not (same_intent or same_req): continue
+        mine = True
+        if not association_exact(p, ctx): bad = True
+    return "CONFLICT" if bad else ("EXACT" if mine else "NEW")
+
 class ClaimService:
     """Authority = journal records verified immediately before each commit
     (compare-and-append on the journal head). No caller-supplied authority."""
@@ -185,7 +230,7 @@ class ClaimService:
         st, _ = self._order_state_at(order_id, head.seq)
         if st != "OPEN":
             raise Refusal("ORDER_NOT_OPEN", st)
-        return order
+        return self._with_associations(order)
 
     def _order_audit_only(self, order_id):
         return self._order_terminal(order_id) or self._order_final(order_id)
@@ -221,6 +266,16 @@ class ClaimService:
                 return head
         raise Refusal("FENCE_RACE_EXHAUSTED", "projection never matched HEAD")
 
+    @property
+    def _tl(self):
+        t = self.__dict__.get('_tl_obj')
+        if t is None:
+            import threading; t = self.__dict__.setdefault('_tl_obj', threading.local())
+        return t
+    @_serial
+    def commit_authorship(self):
+        """'WON' | 'OBSERVED' | 'INDETERMINATE' for the LAST commit made by THIS thread through this service (set fresh by every commit); None if this thread has committed nothing."""
+        return getattr(self._tl, 'authorship', None)
     def _commit(self, build):
         """build(head) verifies against self._p AT that exact head and returns (kind, body); retried on head race. Every builder re-checks its own state/idempotency on each retry."""
         for _ in range(self._max):
@@ -229,10 +284,13 @@ class ClaimService:
             if kind is None:
                 return None
             try:
-                rec = self._j.append(head, kind, body)
+                _ap = getattr(self._j, "append_status", None)
+                if callable(_ap): rec, st = _ap(head, kind, body)
+                else: rec, st = self._j.append(head, kind, body), "INDETERMINATE"      # R107: a journal that cannot say who won is INDETERMINATE, never assumed to be the winner
             except HeadMismatch:
                 continue
             self._p.apply(rec); self._writes += 1
+            self._tl.authorship = st      # R107: per-thread, re-set by EVERY commit, operation-bound (no mutable service attribute)
             return rec
         raise Refusal("FENCE_RACE_EXHAUSTED")
 
@@ -248,12 +306,20 @@ class ClaimService:
         return self._commit(build)
 
     @_recorded("ATTACH_PROVENANCE")
-    def attach_provenance(self, order_id: str, entry: dict):
-        """Appends ORDER_PROVENANCE: another requester/consumer asked for the same candidate. Never changes the order or its constraints."""
+    def attach_provenance(self, order_id: str, entry: dict, *, guard: bool = False):
+        """Appends ORDER_PROVENANCE: another requester/consumer asked for the same candidate. Never changes the order or its constraints. R119: with `guard` the stored history for this request is classified AT THIS HEAD inside the append decision (an exact retry writes nothing, a conflicting same-intent/requester entry raises ORDER_ASSOCIATION_HISTORY_CONFLICT before any append), so a conflicting entry landing between the caller's read and this append is seen here."""
         def build(head):
             if order_id not in self._p.orders:
                 raise Refusal("NO_ORDER", order_id)
-            return ORDER_PROVENANCE, dict(entry, order_id=order_id)
+            self._verify_order(order_id, None, head.seq)
+            if guard:
+                st = association_state(self._p.order_prov.get(order_id, []), entry)
+                if st == "CONFLICT": raise Refusal("ORDER_ASSOCIATION_HISTORY_CONFLICT", order_id)
+                if st == "EXACT": return None, None      # R106: the ACTIVE check happens inside the append decision at THIS head (revoked, expired or un-anchored: no new association); a revoke landing between the caller's read and this append is seen here, and on a head race the retry re-evaluates it
+            body = dict(entry, order_id=order_id)
+            for p in self._p.order_prov.get(order_id, []):
+                if {k: v for k, v in p.items() if k != "seq"} == body: return None, None      # R106: the EXACT retry decision is atomic with the append: an identical association already at this head is never written twice (two instances racing append one)
+            return ORDER_PROVENANCE, body
         return self._commit(build)
 
     @_serial
@@ -271,7 +337,24 @@ class ClaimService:
     @_serial
     def verified_order(self, order_id: str):
         """The order if it verifies NOW on the synced journal (anchored issuer, anchored source binding, not revoked, not expired); raises Refusal otherwise. Subject is not checked: the content subject is not yet known at build start."""
-        return self._verify_order(order_id, None, self._basis().seq)
+        return self._with_associations(self._verify_order(order_id, None, self._basis().seq))
+
+    def _with_associations(self, order):
+        """R106: a DETACHED view of the verified order whose `constraints` also carry `ORDER_ASSOCIATIONS` (the declared intent of every attached provenance entry). Nothing is stored under that key; internal verification paths do not use this view."""
+        import dataclasses
+        if order.constraints is None: return order
+        auth = {"issued_by": order.issued_by, "source_binding_hash": order.source_binding_hash, "valid_until_seq": order.valid_until_seq}
+        entries = self._p.order_prov.get(order.order_id, [])
+        def valid(p): return type(p) is dict and type(p.get("intent")) is dict and p.get("authority") == auth and type(p["authority"].get("valid_until_seq")) is type(auth["valid_until_seq"]) and _coherent(p, order.constraints)
+        def contested(p):      # R120 (item 2): ALL stored history for this intent is read at this ONE head; a stored entry that concerns the intent but is not itself a valid association (another authority, a contradicting outer field or constraints) makes the intent UNUSABLE, never silently usable through an older matching row
+            for r in entries:
+                if r is p or type(r) is not dict or valid(r): continue
+                try:
+                    if (type(r.get("intent")) is dict and _teq(r["intent"], p["intent"])) or ("requester_id" in r and not _coherent(r, order.constraints) and _teq(r["requester_id"], p["intent"].get("REQUESTER_ID"))): return True
+                except Exception: return True
+            return False
+        ints = [copy.deepcopy(p["intent"]) for p in entries if valid(p) and not contested(p)]      # R115 (02a/b): an association is AUTHORISED for use only when it was attached under EXACTLY this order's authority (issuer, source binding, validity bound); an entry without an authority record, or under another one, is audit-only history and never authorises a package
+        return dataclasses.replace(order, constraints=dict(order.constraints, ORDER_ASSOCIATIONS=ints))
 
     @_recorded("REVOKE_ORDER")
     def revoke_order(self, order_id: str, reason: str):

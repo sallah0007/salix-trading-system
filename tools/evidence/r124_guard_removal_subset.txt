@@ -1,0 +1,16 @@
+R124 S1-1: Stream B is not requested by ML	ASSERTION_BROKEN		restored=True
+R124 S1-1: Stream B target is Forward Walk	ASSERTION_BROKEN		restored=True
+R124 S1-2: the owning result identity equals the frozen request identity	ASSERTION_BROKEN		restored=True
+R124 S1-2: a frozen request without an entry identity is held	ASSERTION_BROKEN		restored=True
+R124 S1-2: standalone observation needs an issued request	ASSERTION_BROKEN		restored=True
+R124 S1-3: the recipient derives stages only from the route's committed leg (idempotent replay call)	ASSERTION_BROKEN		restored=True
+R124 S1-3: the recipient commit follows the committed leg (fresh call)	ASSERTION_BROKEN		restored=True
+R124 S1-4: demand is the effective manifest	ASSERTION_BROKEN		restored=True
+R124 S1-4: required is the effective manifest	ASSERTION_BROKEN		restored=True
+R124 S1-4: optional HELD_FEATURE needs an approved exclusion	ASSERTION_BROKEN		restored=True
+R124 S1-4: a request never omits a required obligation	ASSERTION_BROKEN		restored=True
+R124 S3: the delivered row must carry and match Route	ASSERTION_BROKEN		restored=True
+R124 S3: the delivered row must carry and match Status and Sample value	ASSERTION_BROKEN		restored=True
+R124 S3: one receipt is not current proof for several checks	ASSERTION_BROKEN		restored=True
+R124 S3: Stream B settings are Forward Walk only	ASSERTION_BROKEN		restored=True
+R124 S3: a demand time is an int	ASSERTION_BROKEN		restored=True

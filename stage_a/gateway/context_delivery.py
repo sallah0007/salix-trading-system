@@ -6,7 +6,8 @@ from ..errors import Refusal
 from . import v038 as V
 def _ts(x): return isinstance(x, int) and not isinstance(x, bool) and x >= 0
 FENCE_KIND = "SNAPSHOT_FENCE"      # the Gateway uses ONLY the frozen half-open snapshot fence (D14); the inclusive decision-cutoff comparator never feeds Gateway inclusion, so it is not a parameter here
-def bind_event_context(resolver, h1: dict, *, requirement: str, daily_ident, event_idents, window_start: int, window_end: int, decision_cutoff=None, governed_revision_rule=None) -> dict:
+def bind_event_context(resolver, h1: dict, *, requirement: str, daily_ident, event_idents, window_start: int, window_end: int, decision_cutoff=None, governed_revision_rule=None, scope=None, scope_required=False) -> dict:
+    if scope_required is True and requirement != "NOT_REQUESTED" and scope is None: raise Refusal("scope", code="CONTEXT_SCOPE_AUTHORITY_MISSING_HELD")      # R130: a strict caller never receives an unscoped, unproven inventory
     if not callable(resolver): raise Refusal("resolver", code="H2_CONTEXT_RESOLVER_PORT_UNBOUND_HELD")
     V.check_h1(h1)
     if requirement == "NOT_REQUESTED":
@@ -17,7 +18,7 @@ def bind_event_context(resolver, h1: dict, *, requirement: str, daily_ident, eve
     if not _ts(cutoff): raise Refusal(str(cutoff), code="H2_H1_ELIGIBILITY_AS_OF_T_NOT_A_TIMESTAMP")
     if decision_cutoff is not None and decision_cutoff != cutoff: raise Refusal("%r!=%r" % (decision_cutoff, cutoff), code="H2_CUTOFF_DIFFERS_FROM_H1_ELIGIBILITY_AS_OF_T")
     if not (_ts(window_start) and _ts(window_end) and window_start <= window_end): raise Refusal("window", code="H2_WINDOW_INVALID")
-    r = resolver(requirement, daily_ident, event_idents, cutoff, governed_revision_rule, FENCE_KIND)
+    r = resolver(requirement, daily_ident, event_idents, cutoff, governed_revision_rule, FENCE_KIND) if scope is None else resolver(requirement, daily_ident, event_idents, cutoff, governed_revision_rule, FENCE_KIND, scope=scope, window=(window_start, window_end))      # R129: a REQUESTED scope (the instrument) and the requested window travel to the resolver, which compares the daily record and every event with the scope and the named events with an independently enumerated window inventory
     if not isinstance(r, dict) or any(k not in r for k in ("verdict", "daily_context", "used_event_refs", "withheld")) or r["daily_context"] is None: raise Refusal("resolver result", code="H2_CONTEXT_RESOLVER_RESULT_INVALID")
     if r["verdict"] != "USABLE": raise Refusal(r["verdict"], code="H2_CONTEXT_NOT_USABLE")                                 # MULTIPLE_CANDIDATES / NON_AUTHORITATIVE_SELECTION never reach a consumer as delivered fact
     d = r["daily_context"]
@@ -29,4 +30,4 @@ def bind_event_context(resolver, h1: dict, *, requirement: str, daily_ident, eve
     for k in ("OPTIONAL_DEGRADED_POLICY_REF", "PRIOR_COVERAGE_OBJECT_REF"):                # source-named conditional refs carried from the stored record verbatim (neither invented nor accepted as qualification proof)
         if d.get(k) is not None: h2[k] = d[k]
     V.check_h1_h2_agree(h1, h2)
-    return {"h2": h2, "state": "BOUND", "held_slots": V.H2_HELD_SLASH_ITEMS, "withheld": list(r["withheld"])}
+    return {"h2": h2, "state": "BOUND", "held_slots": V.H2_HELD_SLASH_ITEMS, "withheld": list(r["withheld"]), "inventory_basis": (r.get("inventory") or {}).get("basis", "CALLER_NAMED_IDENTS_UNPROVEN")}      # R129: a reader sees whether completeness was proven from an independent inventory or only claimed by the caller's names

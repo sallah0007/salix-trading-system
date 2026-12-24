@@ -1,0 +1,352 @@
+{
+ "runs": [
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B",
+    "C"
+   ],
+   "barrier": {
+    "B": "OK",
+    "C": "OK"
+   },
+   "cut_after_write": 1,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "B",
+   "gate": "decision",
+   "results": {
+    "B": "(993.0, 20)",
+    "C": "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B",
+    "C"
+   ],
+   "barrier": {
+    "B": "OK",
+    "C": "OK"
+   },
+   "cut_after_write": 1,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "C",
+   "gate": "decision",
+   "results": {
+    "B": "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "C": "(113.0, 20)"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B",
+    "C"
+   ],
+   "barrier": {
+    "B": "OK",
+    "C": "OK"
+   },
+   "cut_after_write": 2,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "B",
+   "gate": "decision",
+   "results": {
+    "B": "(993.0, 20)",
+    "C": "'SIM_RECORDING_DERIVED_CONFLICT_HELD'"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B",
+    "C"
+   ],
+   "barrier": {
+    "B": "OK",
+    "C": "OK"
+   },
+   "cut_after_write": 2,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "C",
+   "gate": "decision",
+   "results": {
+    "B": "'SIM_RECORDING_DERIVED_CONFLICT_HELD'",
+    "C": "(113.0, 20)"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B"
+   ],
+   "barrier": {
+    "B": "BrokenBarrierError"
+   },
+   "cut_after_write": 1,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "B",
+   "gate": "audit",
+   "results": {
+    "B": "(993.0, 20)",
+    "C": "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "C"
+   ],
+   "barrier": {
+    "C": "BrokenBarrierError"
+   },
+   "cut_after_write": 1,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "C",
+   "gate": "audit",
+   "results": {
+    "B": "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "C": "(113.0, 20)"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "C"
+   ],
+   "barrier": {
+    "C": "BrokenBarrierError"
+   },
+   "cut_after_write": 2,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "B",
+   "gate": "audit",
+   "results": {
+    "B": "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "C": "(113.0, 20)"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B"
+   ],
+   "barrier": {
+    "B": "BrokenBarrierError"
+   },
+   "cut_after_write": 2,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "C",
+   "gate": "audit",
+   "results": {
+    "B": "(993.0, 20)",
+    "C": "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "B"
+   ],
+   "barrier": {
+    "B": "BrokenBarrierError"
+   },
+   "cut_after_write": 3,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "B",
+   "gate": "audit",
+   "results": {
+    "B": "(993.0, 20)",
+    "C": "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'"
+   }
+  },
+  {
+   "A_exit": {
+    "A": 7
+   },
+   "arrived": [
+    "C"
+   ],
+   "barrier": {
+    "C": "BrokenBarrierError"
+   },
+   "cut_after_write": 3,
+   "exit": {
+    "B": 0,
+    "C": 0
+   },
+   "first": "C",
+   "gate": "audit",
+   "results": {
+    "B": "'SIM_RECORDING_APPROVAL_CONTENDED_HELD'",
+    "C": "(113.0, 20)"
+   }
+  }
+ ],
+ "scenario": "three-writer barrier: A cut after write n, then B (own ids) and C (A's exact ids) gated at one key",
+ "single_cut": [
+  {
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "before"
+   ],
+   "durable": false,
+   "effective": null,
+   "exit": 7,
+   "last_returned": null,
+   "mode": "before",
+   "n": 1
+  },
+  {
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "after"
+   ],
+   "durable": true,
+   "effective": 1,
+   "exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 1
+  },
+  {
+   "calls": 1,
+   "cut_hit": [
+    1,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 1,
+   "exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 1
+  },
+  {
+   "calls": 5,
+   "cut_hit": [
+    5,
+    "before"
+   ],
+   "durable": false,
+   "effective": 4,
+   "exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 5
+  },
+  {
+   "calls": 5,
+   "cut_hit": [
+    5,
+    "after"
+   ],
+   "durable": true,
+   "effective": 5,
+   "exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 5
+  },
+  {
+   "calls": 7,
+   "cut_hit": [
+    5,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 7,
+   "exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 5
+  },
+  {
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "before"
+   ],
+   "durable": false,
+   "effective": 10,
+   "exit": 7,
+   "last_returned": true,
+   "mode": "before",
+   "n": 12
+  },
+  {
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "after"
+   ],
+   "durable": true,
+   "effective": 11,
+   "exit": 7,
+   "last_returned": true,
+   "mode": "after",
+   "n": 12
+  },
+  {
+   "calls": 12,
+   "cut_hit": [
+    12,
+    "lost"
+   ],
+   "durable": true,
+   "effective": 11,
+   "exit": 0,
+   "last_returned": true,
+   "mode": "lost",
+   "n": 12
+  }
+ ]
+}

@@ -1,0 +1,17 @@
+R130 S1: an operation with a tick requirement is never run or resumed without the journal	CRASH_NOT_AN_ASSERTION	failing test raised AttributeError	restored=True
+R130 S1: a re-bind with another map, scope or journal identity differs from the persisted record	ASSERTION_BROKEN		restored=True
+R130 S1: the offers are private immutable copies	ASSERTION_BROKEN		restored=True
+R130 S1: a depended-on instrument with no offer is not proven empty	ASSERTION_BROKEN		restored=True
+R130 S1: no offers and no declared dependency is unknown	ASSERTION_BROKEN		restored=True
+R130 S2: the leg writer takes the cross-process fence	ASSERTION_BROKEN		restored=True
+R130 S2: the in-writer live check re-verifies the offers	ASSERTION_BROKEN		restored=True
+R130 S2: the standalone put re-verifies the offers inside the fence	ASSERTION_BROKEN		restored=True
+R130 S2: the appender of a depended-on instrument waits for the fence	ASSERTION_BROKEN		restored=True
+R130 S3: the stored row capture provenance is compared with the offer	ASSERTION_BROKEN		restored=True
+R130 S3: a foreign stream row or retry inside the operation range holds	ASSERTION_BROKEN		restored=True
+R130 S3: two streams for one instrument in one operation are never merged	ASSERTION_BROKEN		restored=True
+R130 S4: the daily source set limits the window inventory	ASSERTION_BROKEN		restored=True
+R130 S4: one event id from two contributors is an ambiguity hold	ASSERTION_BROKEN		restored=True
+R130 S4: a named event outside the daily source set holds	STILL_PASSES		restored=True
+R130 S4: a strict caller can require the scope	ASSERTION_BROKEN		restored=True
+R130 S5: the journal identity row is not an incident and not in the content digest	ASSERTION_BROKEN		restored=True

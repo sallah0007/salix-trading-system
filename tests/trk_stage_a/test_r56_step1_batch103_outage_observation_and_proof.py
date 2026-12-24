@@ -6,6 +6,7 @@ import dataclasses, pytest
 from stage_a.errors import Refusal
 from stage_a.gateway import contracts as G, v038 as V
 from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, HSrc, Esc, Clock, core, cc, F, S, LAG, T, CONS, _ow
+from ._strict_default import strict_governed_default  # noqa: F401
 
 class MovingSrc(HSrc):
     """FIXTURE Health source whose unavailability report happens at `report_at` on the governed clock (the clock moves DURING the call)."""

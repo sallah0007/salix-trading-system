@@ -1,0 +1,33 @@
+R108 per-test baseline (R107 tree 3464b24 with the R108 test files copied in, each file run on its own) vs after (current tree). CODER_AUTHORED_EXECUTION. MISSING_API/IMPORT = the test could not run because an R108 function/module/attribute is absent (a collection failure marks every test of the file); ASSERTION_FAIL = it ran and an assertion failed; OTHER_FAIL = an untyped exception (named).
+test	before	after
+test_r108_adopted::Adopted::test_1_a_reader_that_lost_the_adopted_bar_is_a_typed_hold_before_any_store_changes_on_both_feeds	OTHER_FAIL:ValueError: not enough values to unpack (expected 1, got 0)self = <trk	PASS
+test_r108_adopted::Adopted::test_2_the_adopted_branch_is_the_one_that_holds	OTHER_FAIL:ValueError: not enough values to unpack (expected 1, got 0)self = <trk	PASS
+test_r108_adopted::Adopted::test_3_the_clean_resume_still_completes_and_p4_is_auxiliary	PASS	PASS
+test_r108_adopted::Adopted::test_4_a_second_stored_observation_for_the_adopted_bar_is_held_too	OTHER_FAIL:ValueError: too many values to unpack (expected 1)self = <trk_stage_a.	PASS
+test_r108_adopted::Adopted::test_5_published1_is_asserted_separately_and_the_clean_resume_completes	OTHER_FAIL:ValueError: not enough values to unpack (expected 1, got 0)self = <trk	PASS
+test_r108_composition::Strict::test_1_the_genuine_request_publishes_through_the_strict_composition_and_replays	MISSING_API/IMPORT:collection failure	PASS
+test_r108_composition::Strict::test_2_a_callback_changing_the_purpose_cannot_reach_the_live_package_through_the_strict_composition_and_the_bare_composition_still_shows_the_defect	MISSING_API/IMPORT:collection failure	PASS
+test_r108_composition::Strict::test_3_only_a_strict_return_is_accepted_and_a_supplied_outcome_is_refused	MISSING_API/IMPORT:collection failure	PASS
+test_r108_composition::Strict::test_4_a_callback_touching_the_callers_original_by_closure_is_held_and_the_duty_hook_is_restored	MISSING_API/IMPORT:collection failure	PASS
+test_r108_daily::Evidence::test_4_the_package_never_claims_use_and_demand_11_vs_10_are_separate_requests_over_one_snapshot_ref	ASSERTION_FAIL	PASS
+test_r108_daily::Evidence::test_5_evidence_is_ordered_bound_to_the_issued_request_and_never_inferred	MISSING_API/IMPORT:AttributeError	PASS
+test_r108_daily::Evidence::test_6_a_held_variable_is_excluded_with_its_reason_and_cannot_be_given_evidence	MISSING_API/IMPORT:AttributeError	PASS
+test_r108_daily::Evidence::test_7_required_missing_holds_the_package_unknown_demand_differs_from_none_and_unknown_ids_hold	OTHER_FAIL:TypeError: build() got an unexpected keyword argument 'required'self =	PASS
+test_r108_daily::Typed::test_1_nan_inf_bool_and_other_non_exact_closes_are_held_not_issued	ASSERTION_FAIL	PASS
+test_r108_daily::Typed::test_2_non_integer_or_bool_instants_are_held	ASSERTION_FAIL	PASS
+test_r108_daily::Typed::test_3_invalid_lookback_duplicate_feature_overflow_and_unknown_formula_hold	ASSERTION_FAIL	PASS
+test_r108_profile::Persisted::test_1_the_plan_records_the_profile_and_a_clean_profile_reopen_completes	OTHER_FAIL:KeyError: 'profile'self = <trk_stage_a.test_r108_profile.Persisted tes	PASS
+test_r108_profile::Persisted::test_2_an_ordinary_reopen_without_the_profile_is_held_before_any_effect_even_with_a_foreign_broker_time_at_P2	ASSERTION_FAIL	PASS
+test_r108_profile::Persisted::test_3_entering_with_an_unrelated_table_or_delivery_holds_both_through_the_profile	PASS	PASS
+test_r108_profile::Persisted::test_4_a_historical_plan_is_isolated_never_upgraded_in_place_and_still_completes_on_its_own_path	ASSERTION_FAIL	PASS
+test_r108_profile::Persisted::test_5_a_plan_that_records_the_profile_cannot_run_without_entering_it_and_the_label_is_closed	OTHER_FAIL:stage_a.errors.Refusal: SIM_FEED_CONFIG_MALFORMED_HELD configself = <t	PASS
+test_r108_profile::Persisted::test_6_a_mid_run_cut_after_the_first_publication_keeps_the_fence	ASSERTION_FAIL	PASS
+test_r108_receipts::Receipts::test_1_a_clean_v2_run_completes_and_the_plan_records_v2_both_feeds	OTHER_FAIL:TypeError: enter() got an unexpected keyword argument 'receipts'self =	PASS
+test_r108_receipts::Receipts::test_2_zero_match_is_held_before_any_dependent_effect_on_both_feeds	OTHER_FAIL:TypeError: enter() got an unexpected keyword argument 'receipts'self =	PASS
+test_r108_receipts::Receipts::test_3_a_wrong_receipt_digest_or_contract_or_a_missing_receipt_is_held	OTHER_FAIL:TypeError: enter() got an unexpected keyword argument 'receipts'self =	PASS
+test_r108_receipts::Receipts::test_4_a_second_matching_contract_after_the_seal_is_MULTI_MATCH_on_reopen_for_the_adopted_prefix_and_preserves_the_raw	OTHER_FAIL:TypeError: enter() got an unexpected keyword argument 'receipts'self =	PASS
+test_r108_receipts::Receipts::test_5_the_clean_reopen_completes_and_p1_p2_unrelated_receipts_do_not_leak	OTHER_FAIL:TypeError: enter() got an unexpected keyword argument 'receipts'self =	PASS
+test_r108_receipts::Receipts::test_6_v1_and_v2_are_isolated_in_both_directions	OTHER_FAIL:TypeError: enter() got an unexpected keyword argument 'receipts'self =	PASS
+test_r108_receipts::Receipts::test_7_receipt_binding_is_typed_and_cannot_be_rebound	MISSING_API/IMPORT:AttributeError	PASS
+test_r108_receipts::Receipts::test_8_a_v2_plan_without_the_receipts_port_is_held_as_a_missing_required_port	MISSING_API/IMPORT:AttributeError	PASS
+SUMMARY: ASSERTION_FAIL->PASS: 7; MISSING_API/IMPORT->PASS: 8; OTHER_FAIL->PASS: 13; PASS->PASS: 2

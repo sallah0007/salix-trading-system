@@ -1,0 +1,60 @@
+=== r102_repro_c1.py @ a3a1d27
+c1_ior (True, 'OK')
+=== r102_repro_effect.py @ a3a1d27
+aug direct None (1, 1) False
+solo direct None 1 VERIFIED HELD:SIM_MLSA_HEALTH_BLOCK_PROVEN_DEPENDENCY_AT_THE_EFFECT_HELD
+aug indirect None (1, 1) False
+solo indirect None 1 VERIFIED HELD:SIM_MLSA_HEALTH_BLOCK_PROVEN_DEPENDENCY_AT_THE_EFFECT_HELD
+aug unreadable None (1, 1) False
+solo unreadable None 1 VERIFIED HELD:SIM_MLSA_HEALTH_REFUSE_HEALTH_UNREADABLE_AT_THE_EFFECT_HELD
+aug unrelated None (1, 1) True
+solo unrelated None 1 VERIFIED ELIGIBLE
+audit_loss SIM_COMPOSITE_NOT_SEALABLE_HELD (1, 1) VERIFIED SIM_COMPOSITE_NOT_SEALABLE_HELD
+=== r102_repro_journal.py @ a3a1d27
+one cold reopen ('COMPLETE_VERIFIED', [])
+second cold reopen ('COMPLETE_VERIFIED', [])
+chain [(31, 'SNAPSHOT_RESOLVED'), (32, 'SNAPSHOT_ISSUED'), (33, 'SNAPSHOT_RESOLVED'), (34, 'SNAPSHOT_RESOLVED')] []
+=== r102_repro_ledger.py @ a3a1d27
+keys_prefix read_ledger= (None, 15) derive_problems= [] ('SEALED', (1, 1), 'COMPLETE_VERIFIED', True)
+other_key read_ledger= (None, 15) derive_problems= [] ('SEALED', (1, 1), 'COMPLETE_VERIFIED', True)
+trailing_lf read_ledger= (None, 15) derive_problems= [] ('SEALED', (1, 1), 'COMPLETE_VERIFIED', True)
+utf16 read_ledger= (None, 15) derive_problems= [] ('SEALED', (1, 1), 'COMPLETE_VERIFIED', True)
+late before_adopt keys_false ('SEALED', (1, 1))
+late before_adopt keys_prefix ('SEALED', (1, 1))
+late before_adopt other_key ('SEALED', (1, 1))
+late before_adopt trailing_lf ('SEALED', (1, 1))
+late before_adopt utf16 ('SEALED', (1, 1))
+late after_consume keys_false ('SEALED', (1, 1))
+late after_consume keys_prefix ('SEALED', (1, 1))
+late after_consume other_key ('SEALED', (1, 1))
+late after_consume trailing_lf ('SEALED', (1, 1))
+late after_consume utf16 ('SEALED', (1, 1))
+=== r102_repro_numeric.py @ a3a1d27
+check_with_tamper NUMERIC_VERIFIED_SIM_BOUNDED None None None [['INPUT_NOT_FINITE_BINARY64', 0]]
+dict
+=== r102_repro_publication.py @ a3a1d27
+reader_only aug SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD (0, 0)
+reader_only solo SIM_ANCESTRY_FENCED_SOURCE_WITHOUT_EXCLUSION_HELD 0 ABSENT
+reader_publication aug None (1, 1)
+reader_publication solo None 1 VERIFIED
+reader_publication_putphase aug None (1, 1)
+reader_publication_putphase solo None 1 VERIFIED
+native aug SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD (0, 0)
+native solo SIM_ANCESTRY_WITHDRAWAL_DURING_THE_PUT_HELD 0 ABSENT
+=== r102_repro_range.py @ a3a1d27
+2**62 extras_n  feed COMPLETE_VERIFIED ml COMPLETE_VERIFIED
+2**62 p4        feed HELD:SIM_FEED_CONFIG_MALFORMED_HELD ml HELD:SIM_MLFEED_CONFIG_MALFORMED_HELD
+2**62 steps     feed HELD:SIM_STRICT_FRESH_EFFECT_HELD:SIM_SNAPSHOT_SCOPE_BEFORE_DERIVATION ml HELD:SIM_RECORDING_ORIGINAL_BEFORE_INPUTS_AVAILABLE_HELD
+1e5000 extras_n  feed RAW:ValueError ml RAW:ValueError
+1e5000 p4        feed HELD:SIM_FEED_CONFIG_MALFORMED_HELD ml HELD:SIM_MLFEED_CONFIG_MALFORMED_HELD
+1e5000 steps     feed RAW:ValueError ml RAW:ValueError
+=== r102_repro_receipts.py @ a3a1d27
+delete junit_schema -> []
+R99 date altered -> []
+=== r102_repro_recovery.py @ a3a1d27
+A false_no_store OK(993.0, 10) None INCONSISTENT
+B insert_empty_false OK(993.0, 10) {} INCONSISTENT
+C revoke_before_put OK(993.0, 10) legacy INCOMPLETE
+D delete_after_finish OK(993.0, 10) fmt2 COMPLETE_VERIFIED
+E pre_revoked HELD:SIM_RECORDING_HISTORICAL_DECISION_NOT_VERIFIED_HELD:DECISION_HISTORICAL_WITNESS_REVOKED None
+E clean_valid OK(993.0, 10) legacy COMPLETE_VERIFIED

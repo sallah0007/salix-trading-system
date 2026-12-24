@@ -87,8 +87,47 @@ def _subtests_supported(pytest_version, plugins=()):
     try: major = int(str(pytest_version).split(".")[0])
     except ValueError: return False
     return major >= 9 or any(str(p).startswith("pytest-subtests") for p in plugins)
-def build(xml_path, collect_path, head, junit_rel, root=ROOT, date="2026-12-14", pytest_version=None):
+JUNIT_SCHEMA = "pytest-junit-xml-v1"      # R101 item 35: the explicit schema the raw suite must conform to: root `testsuites` or `testsuite`; every `testsuite` ELEMENT (any depth) carries ONE shared ISO-8601 `timestamp` with its UTC offset
+HISTORICAL_RECEIPT_DATES = {"49108ece589dc5f29f9e68bb8548e228873fbb9af47beebb32e7d1c0b50e78aa": "2026-12-14", "a500bee2854a690a5605ea4138da8f0922a292877c86bbfb58ea7159f69f1280": "2026-12-16"}      # R102 item 35 (S3): the ORIGINAL historical (raw-suite sha256 -> receipt date) tuples of R99 and R100, preserved; only these may omit `junit_schema` (R100) or the timestamp (R99), and ONLY with their original date: an altered receipt over old raw XML is not a historical receipt
+HISTORICAL_NO_TIMESTAMP_JUNIT_SHA256 = {"49108ece589dc5f29f9e68bb8548e228873fbb9af47beebb32e7d1c0b50e78aa": "R99 row receipt (tools/evidence/r99_row_receipt_historical.*): dated by the old build() default 2026-12-14, preserved byte for byte, its date discrepancy NAMED by date_findings and never rewritten"}      # R101 item 35: the ONLY receipts allowed to carry no `junit_timestamp`, pinned by the sha256 of their ORIGINAL raw report (a receipt that merely drops the field, or a fixture that has none, is not one of them)
+def junit_suites(xml_path):
+    """R101 item 35: -> the list of the ACTUAL `testsuite` elements' timestamps of the raw report, read with a real XML parser (comments, CDATA and text are never elements, so `<!-- <testsuite timestamp=...> -->` is invisible; R100 used a regex over the first 20000 bytes and a comment before the first `<testsuite` spoofed the timestamp and the date check). Raises Invalid: JUNIT_XML_MALFORMED, JUNIT_SCHEMA_UNKNOWN_ROOT, JUNIT_TIMESTAMP_ABSENT (no suite element, or none carries one), JUNIT_TIMESTAMP_CONFLICT (a suite without it next to one with it, or two different ones)."""
+    import xml.etree.ElementTree as ET
+    try: root = ET.parse(str(xml_path)).getroot()
+    except (ET.ParseError, OSError) as e: raise Invalid("JUNIT_XML_MALFORMED:" + type(e).__name__)
+    if root.tag not in ("testsuites", "testsuite"): raise Invalid("JUNIT_SCHEMA_UNKNOWN_ROOT:" + str(root.tag)[:30])
+    suites = [e for e in root.iter() if e.tag == "testsuite"]
+    if not suites: raise Invalid("JUNIT_TIMESTAMP_ABSENT")
+    ts = [e.get("timestamp") for e in suites]
+    if all(t is None for t in ts): raise Invalid("JUNIT_TIMESTAMP_ABSENT")
+    if any(t is None for t in ts) or len(set(ts)) != 1: raise Invalid("JUNIT_TIMESTAMP_CONFLICT")
+    return ts
+def junit_timestamp(xml_path):
+    """R100 item 16 / R101 item 35: the raw suite's own execution timestamp (the `timestamp` attribute of the ACTUAL `testsuite` element(s), one shared value; ISO-8601 with its UTC offset). -> (timestamp string, local date `YYYY-MM-DD` as written, UTC date). Raises Invalid when absent, conflicting or malformed: never invented."""
+    import datetime
+    ts = junit_suites(xml_path)[0]
+    try: dt = datetime.datetime.fromisoformat(ts)
+    except ValueError: raise Invalid("JUNIT_TIMESTAMP_MALFORMED:" + ts[:40])
+    if dt.tzinfo is None: raise Invalid("JUNIT_TIMESTAMP_WITHOUT_OFFSET:" + ts[:40])
+    return ts, ts[:10], dt.astimezone(datetime.timezone.utc).date().isoformat()
+def date_findings(rc, xml_path):
+    """R100 item 16: [] when the receipt's `date` is the raw suite's execution date (local date as written or its UTC date); otherwise the named discrepancy. A HISTORICAL receipt (no `junit_timestamp` field: dated by the old `build()` default) is reported `DATE_NOT_BOUND_TO_THE_RAW_SUITE` and, when the dates differ, `DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:<recorded>!=<raw>`; it still verifies (verify() is unchanged for it) and is never rewritten."""
+    out = []
+    try: ts, local, utc = junit_timestamp(xml_path)
+    except Invalid as e: return ["DATE_UNVERIFIABLE:%s" % e]
+    if "junit_timestamp" not in rc: out.append("DATE_NOT_BOUND_TO_THE_RAW_SUITE")
+    elif rc["junit_timestamp"] != ts: out.append("JUNIT_TIMESTAMP_DIFFERS_FROM_THE_RAW_SUITE")
+    if rc.get("date") not in (local, utc): out.append("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:%s!=%s" % (rc.get("date"), local))
+    return out
+def build(xml_path, collect_path, head, junit_rel, root=ROOT, date=None, pytest_version=None):
     root = pathlib.Path(root); collected = parse_collected(collect_path); files = load(xml_path, root, collected); raw = pathlib.Path(xml_path).read_bytes()
+    try: jts, jlocal, jutc = junit_timestamp(xml_path)      # R100 item 16: the date is DERIVED from the raw suite (the R99 default `2026-12-14` was never the execution date); an explicit date must agree with it
+    except Invalid as e:
+        if date is None or str(e) != "JUNIT_TIMESTAMP_ABSENT": raise      # no timestamp and no explicit date: fail closed. A suite WITHOUT a timestamp (a synthetic control fixture) takes only an EXPLICIT date, and the receipt then carries no `junit_timestamp` (an unbound, historical-style receipt: `date_findings` names it)
+        jts = None
+    else:
+        if date is None: date = jlocal
+        elif date not in (jlocal, jutc): raise Invalid("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP:%s!=%s" % (date, jlocal))
     if pytest_version is None:
         try: import pytest; pytest_version = pytest.__version__
         except Exception: pytest_version = "unknown"
@@ -97,7 +136,7 @@ def build(xml_path, collect_path, head, junit_rel, root=ROOT, date="2026-12-14",
     for f, v in sorted(files.items()):
         ids = sorted(v["ids"]); out[f] = {"passed": v["passed"], "skipped": v["skipped"], "failed": v["failed"], "skipped_ids": sorted(v["skipped_ids"]), "ids_sha256": hashlib.sha256("\n".join(ids).encode()).hexdigest(), "blob": _git_blob(root, head, f)}
     argv = expected_argv(list(out), junit_rel)
-    return {"runtime_head": head, "date": date, "argv": argv, "command": " ".join(argv), "collect_argv": expected_collect_argv(list(out)), "junit_path": junit_rel, "python": platform.python_version(), "pytest": pytest_version, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
+    return {"runtime_head": head, "date": date, **({"junit_timestamp": jts, "junit_schema": JUNIT_SCHEMA} if jts is not None else {}), "argv": argv, "command": " ".join(argv), "collect_argv": expected_collect_argv(list(out)), "junit_path": junit_rel, "python": platform.python_version(), "pytest": pytest_version, "platform": platform.platform(), "junit_sha256": hashlib.sha256(raw).hexdigest(),
             "collect_sha256": hashlib.sha256(pathlib.Path(collect_path).read_bytes()).hexdigest(), "collected": len(collected), "code_digest": code_digest_at(head, root),
             "totals": {k: sum(v[k] for v in out.values()) for k in ("passed", "skipped", "failed")}, "unlisted_passed_subtests": files.unlisted_subtests, "unlisted_passed_subtests_status": "REPORTED_BY_SUITE_TOTAL_NOT_ATTRIBUTABLE_TO_A_FILE_AND_NOT_COUNTED_IN_TOTALS", "files": out}
 def _git_blob(root, head, f): return _git(root, "rev-parse", "%s:%s" % (head, f)).decode().strip()
@@ -107,6 +146,18 @@ def verify(rc, xml_path, collect_path, root=ROOT, git=True):
     for k in ("runtime_head", "argv", "command", "collect_argv", "junit_path", "junit_sha256", "collect_sha256", "files", "totals", "code_digest", "pytest"):
         if k not in rc: return ["RECEIPT_FIELD_MISSING:" + k]
     if hashlib.sha256(pathlib.Path(xml_path).read_bytes()).hexdigest() != rc.get("junit_sha256"): bad.append("JUNIT_SHA256_DIFFERS")
+    if "junit_timestamp" not in rc and rc.get("junit_sha256") not in HISTORICAL_NO_TIMESTAMP_JUNIT_SHA256: bad.append("JUNIT_TIMESTAMP_FIELD_MISSING_AND_NOT_A_PINNED_HISTORICAL_RECEIPT")      # R101 item 35: deleting the field (with a wrong date) no longer bypasses the check
+    hist = rc.get("junit_sha256") in HISTORICAL_RECEIPT_DATES
+    if hist and rc.get("date") != HISTORICAL_RECEIPT_DATES[rc["junit_sha256"]]: bad.append("HISTORICAL_RECEIPT_DATE_ALTERED")      # R102: the original tuple only
+    if "junit_schema" not in rc:
+        if not hist: bad.append("JUNIT_SCHEMA_MISSING_AND_NOT_A_PINNED_HISTORICAL_RECEIPT")      # R102 (found on R101: deleting `junit_schema` from the R101 row JSON still verified [])
+    elif rc["junit_schema"] != JUNIT_SCHEMA: bad.append("JUNIT_SCHEMA_DIFFERS")
+    if "junit_timestamp" in rc:      # R100: a receipt that binds its date is validated against the raw suite; a historical receipt without the field is not failed (see date_findings)
+        try:
+            ts, local, utc = junit_timestamp(xml_path)
+            if rc["junit_timestamp"] != ts: bad.append("JUNIT_TIMESTAMP_DIFFERS")
+            if rc.get("date") not in (local, utc): bad.append("DATE_DIFFERS_FROM_THE_JUNIT_TIMESTAMP")
+        except Invalid as e: bad.append("JUNIT_TIMESTAMP_INVALID:%s" % e)
     if hashlib.sha256(pathlib.Path(collect_path).read_bytes()).hexdigest() != rc.get("collect_sha256"): bad.append("COLLECT_SHA256_DIFFERS")
     try: files = load(xml_path, root, parse_collected(collect_path))
     except Invalid as e: return bad + ["RAW_REPORT_INVALID:%s" % e]
@@ -142,6 +193,6 @@ def staleness(rc, root=ROOT):
     if code_digest(root) != rc.get("code_digest"): why.append("CODE_DIGEST_DIFFERS")
     return why
 if __name__ == "__main__":
-    if sys.argv[1] == "build": json.dump(build(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]), sys.stdout, indent=1, sort_keys=True); print()
+    if sys.argv[1] == "build": json.dump(build(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], date=(sys.argv[6] if len(sys.argv) > 6 else None)), sys.stdout, indent=1, sort_keys=True); print()
     elif sys.argv[1] == "verify":
         bad = verify(json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4]); print(json.dumps(bad)); sys.exit(1 if bad else 0)

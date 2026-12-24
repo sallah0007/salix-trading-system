@@ -11,7 +11,7 @@ from ..schema.encoding import Ref
 def key(h): return "typed-manifest/%s" % _hex(h)
 def sidecar_key(h): return "typed-manifest-fields/%s" % _hex(h)
 def _hex(h):
-    if not (isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)): raise Refusal(repr(h), code="BAD_TYPED_MANIFEST_HASH")
+    if not (type(h) is str and len(h) == 64 and all(c in "0123456789abcdef" for c in h)): raise Refusal(repr(h), code="BAD_TYPED_MANIFEST_HASH")          # R66: EXACT str (a str subclass can lie about len/iteration/format)
     return h
 def _xr(t, r): return (t.ref_types[r.ref_type], r.target_id, r.target_version, r.target_hash)
 def independent_dict(t, m):
@@ -37,6 +37,32 @@ def _from_json(raw):
     kw.update({k: tuple((n, _ro(r)) for n, r in d[k]) for k in _KEYED}); kw["program_capability_declarations"] = tuple(O.ProgramCapability(_ro(a), b, tuple(c), _ro(e)) for a, b, c, e in d["caps"])
     return O.QuantManifest(**kw)
 
+def _plain(cond, what): 
+    if not cond: raise Refusal(what, code="TYPED_MANIFEST_INPUT_NOT_PLAIN")
+def _snap_ref(r, name, optional=False):
+    if r is None and optional: return None
+    _plain(type(r) is Ref and type(r.ref_type) is str and type(r.target_id) is bytes and type(r.target_version) is bytes and (r.target_hash is None or type(r.target_hash) is bytes), name)
+    return Ref(r.ref_type, r.target_id, r.target_version, r.target_hash)
+def _snap_keyed(v, name):
+    _plain(type(v) in (tuple, list), name); out = []
+    for e in v:
+        _plain(type(e) is tuple and len(e) == 2 and type(e[0]) is str, name); out.append((e[0], _snap_ref(e[1], name)))
+    return tuple(out)
+def snapshot_manifest(m):
+    """R66 (TR-04): ONE exact, detached, plain copy of a caller-supplied typed manifest, taken ONCE before any encoding, hashing or storage. Every nested container must be an EXACT tuple or list (no subclass that can yield different items on a second read), every leaf an exact str / bytes / int / None, every Ref an exact Ref. Nothing later in `put` reads the caller's object again, so a callback or a second iteration cannot make the bytes, the hash and the sidecar describe different manifests."""
+    _plain(type(m) is O.QuantManifest, "manifest")
+    kw = {}
+    for k in _STR: _plain(type(getattr(m, k)) is str, k); kw[k] = getattr(m, k)
+    _plain(type(m.feature_id) is bytes, "feature_id"); kw["feature_id"] = m.feature_id
+    for k in _REFS: kw[k] = _snap_ref(getattr(m, k), k, optional=k in ("refit_rule_ref", "parameter_generation_source_ref"))
+    for k in _KEYED: kw[k] = _snap_keyed(getattr(m, k), k)
+    caps = m.program_capability_declarations; _plain(type(caps) in (tuple, list), "program_capability_declarations"); out = []
+    for c in caps:
+        _plain(type(c) is O.ProgramCapability and type(c.capability_class) is str and type(c.opcode_set_used) in (tuple, list) and all(type(x) is int for x in c.opcode_set_used), "program_capability_declarations")
+        out.append(O.ProgramCapability(_snap_ref(c.program_ref, "program_ref"), c.capability_class, tuple(c.opcode_set_used), _snap_ref(c.resource_ceiling_ref, "resource_ceiling_ref")))
+    kw["program_capability_declarations"] = tuple(out)
+    return O.QuantManifest(**kw)
+
 @dataclass(frozen=True)
 class TypedManifestReceipt:
     manifest_hash: str; key: str; byte_length: int; independent_hash_equal: bool
@@ -51,17 +77,25 @@ class TypedManifestStore:
             try: self._st.put_if_absent(k, data)
             except UnknownCommit: pass
             got = self._st.get(k)
-            if got is not None: return got[0]
+            if got is not None:
+                if type(got) is not tuple or not got or type(got[0]) is not bytes: raise Refusal(k, code="TYPED_MANIFEST_READBACK_DIFFERS")          # R66: a persisted value must be exact bytes
+                return got[0]
         raise Refusal(k, code="TYPED_MANIFEST_WRITE_NOT_LANDED")
     def put(self, m):
-        """Persist ONE typed manifest content-addressed by its Annex hash. Both encoders must agree BEFORE anything is written; a re-put is idempotent; a different manifest cannot land on the same key (it would have a different hash)."""
-        raw = O.manifest_bytes(self._t, m); h = O.manifest_hash(self._t, m)
-        try: xh = X.manifest_hash(independent_dict(self._t, m), self._t.enums)
+        """Persist ONE typed manifest content-addressed by its Annex hash. R66: the caller's manifest is read ONCE (`snapshot_manifest`); the raw bytes, the hash, the independent hash and the matching sidecar are all derived from that detached copy and cross-checked BEFORE anything is written; nothing is written for a manifest that does not agree with itself. A re-put is idempotent; a different manifest cannot land on the same key (it would have a different hash); existing conflicting bytes are never overwritten."""
+        s = snapshot_manifest(m)
+        raw = O.manifest_bytes(self._t, s); h = O.manifest_hash(self._t, s)
+        if type(raw) is not bytes or type(h) is not bytes or O.sha256(raw) != h: raise Refusal("manifest", code="TYPED_MANIFEST_BYTES_HASH_MISMATCH")          # the hash is the hash of the EXACT raw bytes that will be stored
+        try: xh = X.manifest_hash(independent_dict(self._t, s), self._t.enums)
         except (ValueError, KeyError, TypeError) as e: raise Refusal(str(e), code="TYPED_MANIFEST_INDEPENDENT_ENCODING_REFUSED")
         if xh != h: raise Refusal(h.hex(), code="TYPED_MANIFEST_INDEPENDENT_HASH_DIFFERS")
+        side = _to_json(s)
+        try: ok = O.manifest_bytes(self._t, _from_json(side)) == raw          # the sidecar is prepared and validated against the bytes BEFORE any write
+        except (ValueError, KeyError, TypeError, IndexError): ok = False
+        if not ok: raise Refusal(h.hex(), code="TYPED_MANIFEST_SIDECAR_DISAGREES_WITH_BYTES")
         k = key(h.hex())
         if self._ensure(k, raw) != raw: raise Refusal(h.hex(), code="TYPED_MANIFEST_KEY_CONFLICT")                 # existing bytes are never overwritten
-        self._ensure(sidecar_key(h.hex()), _to_json(m))                                                          # an existing sidecar is judged by the exact readback below, never replaced to hide corruption
+        self._ensure(sidecar_key(h.hex()), side)                                                                    # an existing sidecar is judged by the exact readback below, never replaced to hide corruption
         back = self.load(h.hex())                                                                                  # exact persisted readback BEFORE any success claim (conflicting/unreadable sidecar => no receipt)
         if O.manifest_bytes(self._t, back) != raw: raise Refusal(h.hex(), code="TYPED_MANIFEST_READBACK_DIFFERS")
         return TypedManifestReceipt(h.hex(), k, len(raw), True)

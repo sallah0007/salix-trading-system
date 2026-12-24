@@ -1,0 +1,10 @@
+1 standalone Manager sequence current_eligible	False
+2 witness revoked: (result, effects, seals) per point	{'before_run': ('SIM_COMPOSITE_CONNECTED_RECOVERY_NOT_CURRENT_HELD', (0, 0), 0), 'after_consume': ('SIM_ML_CONSUME_CONNECTED_RECOVERY_NOT_CURRENT_AT_THE_EFFECT_', (0, 0), 0)}
+3a joint_expected mutable in place	False
+3b del connected then reset joint_strict/prereq	SIM_CONNECTED_JOINT_MODE_IS_LOCKED_HELD
+4a identity integer 1 on update	SIM_DURABLE_INPUT_MALFORMED_HELD
+4b identity True on update	SIM_DURABLE_INPUT_MALFORMED_HELD
+4c scope integer 1 on update	SIM_DURABLE_INPUT_MALFORMED_HELD
+5 blocked COMMIT: (first call, _tx/in_transaction after, next insert, withdrawal, k1/k2 after reopen)	('SIM_DURABLE_COMMIT_FAILED_NOT_APPLIED_HELD', (False, False), True, None, False, True)
+6 EMPTY series, positive omitted (required gate bound)	['PROBE_ONLY_HEALTH_HELD']
+6b a caller gate returning None over an EMPTY series (required gate bound)	['PROBE_ONLY_HEALTH_HELD']

@@ -10,6 +10,22 @@ from tracker_component.canonical import canonical_json
 
 TIME_KEY = "canonical_accepted_at"     # candidate name (schema/objects.canonical_accepted_at); a candidate, versioned by whoever wires it
 
+import contextlib, contextvars
+_LEGACY_CTX = contextvars.ContextVar("salix_legacy_split_proof_scope", default=None)      # R123: CONTEXT-local (thread and task), never process-wide
+class LegacyScope:
+    """one entered legacy scope; `active` is true only between its entry and its exit (set false in `finally`, also on an exception)"""
+    __slots__ = ("active",)
+    def __init__(self): self.active = True
+@contextlib.contextmanager
+def legacy_split_proof_scope():
+    """R123 (replaces the R122 process-wide counter, which let an unrelated worker thread of the same process accept through a split source while another thread held the scope). An EXPLICIT permission for the OLD, non-atomic durable time source. It is held in a ContextVar (a new thread starts with an empty context and never inherits it) and CAPTURED by a legacy source at construction (`legacy_split_scope_now()` -> `DurableAttemptTime.legacy_scope`). The strict acceptor allows a split source only while ITS OWN captured scope is still active: a source built outside any scope, in another thread or task, or after the scope exited is HELD. No ambient state is read at acceptance. SIM only; it clears no gate."""
+    sc = LegacyScope(); tok = _LEGACY_CTX.set(sc)
+    try: yield sc
+    finally:
+        sc.active = False; _LEGACY_CTX.reset(tok)
+def legacy_split_scope_now(): return _LEGACY_CTX.get()
+def legacy_scope_active(scope): return type(scope) is LegacyScope and scope.active is True
+
 def port_ok(port):
     if port is None: raise Refusal("attempt-time port", code="ATTEMPT_TIME_PORT_UNBOUND_HELD")
     if isinstance(port, Clock): raise Refusal(type(port).__name__, code="ATTEMPT_TIME_PORT_IS_IDENTITY_CLOCK")

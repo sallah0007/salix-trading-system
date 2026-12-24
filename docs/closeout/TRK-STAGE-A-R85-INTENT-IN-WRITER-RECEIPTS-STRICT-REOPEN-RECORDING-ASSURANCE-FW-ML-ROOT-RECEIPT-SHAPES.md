@@ -1,0 +1,35 @@
+# TRK-STAGE-A R85 — operation intent inside the Gateway writer, definitive receipts/replay, strict reopen, recording identity, calculation assurance, FW→ML ownership, SIM state root, C1 recompute model, receipt shapes
+
+Scope: draft #413 over `bd395b36` (R84), stacked on #409/#408; #407 Step 1 scope; #412 excluded. SIMULATION only. DERIVATION_CLASS = CODER_AUTHORED_EXECUTION (runs) / CODER_AUTHORED_READING (reads). CODER FINDING != SALIX DECISION. No merge, closure, ready, force, policy/default change, grant, migration, live service/trading, Drive write, archive or R06 search. Batch 1 isolated; Batch 2/D-B/C/SPENT held; A07/P12/QC34 open; Parent, D4/TR-09 and independent QC reserved. No new governed key; no certificate/wire byte changed.
+
+## 0. Read limits
+- Reconciled first: local = origin = `bd395b36`, #413 draft open, clean tree, #412 excluded.
+- **No Drive source (line 15 locators) was opened in R85.** Statements about governing text are the Manager's brief, not read; no private text/IDs are committed. The brief was read through "Start R85 now."
+- Engineering owners for THIS SIM only (no real principal appointed): Composition assembler/wiring = Coder (opt-in, non-test); synthetic FW result issuer = `SimPredictiveIssuer`; ML = generation class and exclusion; Gateway = final decisions and rebind; checkpoint authority = supplied (witness/empty proof/latest hash from outside the image); recording policy = supplied.
+
+## 1. Items 1–2 — wrong-step, exact intent in the writer
+Reproduced on the R84 baseline (FW and ML): `go_route` with the step-0 world factory wrote 5 records and refused `ENTRY_DIFFERS` only afterwards. Now `Gateway.resolve_window(..., intent=)` / `Composition.deliver(_ml)(..., intent=)` call `before_effect` (before any admission/pin), `live` (start of `evaluate()`, before the first durable write) and `before_commit` (after `_compute`, before the final store commits). `sim_intent.SimIntent` freezes kind/step/published/selectors (request, consumer, scope, binding, fence …). Linearization point = the Gateway final store put; no cross-authority transaction exists (disclosed). A committed row is registered to its derivation (`SIM_ROW_NOT_RECORDED_FOR_THIS_DERIVATION_HELD`); the projection bits are bound separately from the formula value. Tests: `test_r85_route_intent.py` (mutation after `_leg_checks`, ABA, revocation during commit/accept/publish, cross-row accept/publish, new operation reusing an old final, crash between final and receipt).
+
+## 2. Items 3–4 — definitive receipts, denials, replay
+Terminal receipts carry type/reason/identity/evidence/stored-outcome digest (`_receipt_id`); a bare `Refusal(code='NON_DELIVERY')` is held (`SIM_NON_DELIVERY_WITHOUT_STORED_RESOLUTION_HELD`); exact multiplicity (one FW Binding; ML `included` row with exactly one Binding; a second ML binding with step 444 refuses); `delivered_entry_problems` needs the exact entry type. Replay re-reads the stored outcome read-only and compares to the saved receipt; the old `replay` port is ignored (`SIM_REPLAY_RECEIPT_MISSING_OR_DIFFERENT_HELD`); pre-existing finals report `REPLAY_CURRENT`; status is per invocation. `test_r85_receipts_replay.py`.
+
+## 3. Item 5 — strict reopen
+`head_problem` verifies journal heads from journal contents (only an epoch rise on open; growth only with prior bytes and present unforked records); no arbitrary `/head/` exemption; exact externally supplied role set at capture, open and fresh bootstrap; typed op/pin transitions (`complete` iff all legs terminal, 64-hex receipts). `test_r85_strict_open.py`.
+
+## 4. Item 6 — recording
+`route_identity` derives formula/version/source view from the actual route; scope/instrument/timeframe/purpose/bounds/rights/approvals are checked before calculation; exact numeric domain; durable-first persist (cache/audit published only after durable success; the winner is recovered on retry; typed store failures); the approval-id digest is now durable in an optional audit store. `test_r85_recording_race.py`, `test_r85_root.py` (fresh service refuses id reuse).
+
+## 5. Items 7–8 — calculation evidence, VEC
+`sim_golden.assurance` freezes the corpus once, counts only semantic mismatch as a kill, holds errors/malformed, re-identifies the corpus at the end and binds the evaluator pair; `typed_certification` re-checks the implementation binding at every call (`IMPLEMENTATION_BINDING_CHANGED_DURING_CALLS`). Seven independent-literal cases were added (in `test_r85_calc_evidence.py`; no governed corpus adopted); all 21 Manager mutants (7 × A/B/both) survive the old seven-case VEC and are killed by the new cases; each survives again when its case is removed. `test_r85_calc_evidence.py`.
+
+## 6. Items 9–10 — FW→ML ownership
+`AugmentedDesk.return_record` (public read-only owning lookup) replaces `desk._ret`. `sim_fw_ml.SimAugmentedAdapter` requires: BOUND + verified; the ACTUALLY ISSUED H1 (Gateway pin) class `ML_FW_AUGMENTED` (`ML_STANDALONE` refuses); CBID/manifest-binding ids equal to the issued H1; the exact Gateway-issued rebind object AND its content digest equal to the digest persisted at issuance (an in-place step edit to 444 refuses and is undone); a `SimPredictiveIssuer` issuance persisted in a durable store (immutable; fresh adapters/issuers/restart see the first; a second model refuses; two matching unissued strings never pass the adapter); output bytes/hash, model/generation, lineage, upstream feature/window and six evidence refs; causal eligibility against a supplied `as_of`. The consume path stays the real `MLConsumerPath.consume` (`expected_upstream` from the persisted issuance, refused before effects). LABEL: `SimPredictiveIssuer` is a synthetic stand-in; no real predictive owner exists. The legacy shortcut (both sides made up) is reproduced and labelled.
+
+## 7. Item 8 — SIM state root and C1
+`sim_root.SimRoot` (non-test) owns four durable stores (ledger = pins+operations, audit, derived, issuer), witnesses ALL of them, reopens from the detached verified image with new store objects, no retained service. It does NOT assemble a Composition/feed (real owner missing). `test_r85_c1_recompute.py` (design/test only): a forged proof at the current head passed the R84 fence; the model takes ONE durable snapshot, requires verifier provenance and recomputes subject/coverage/L1/L2/order.
+
+## 8. Item 14 — evidence
+`verify_strict` types every input shape (receipt/expectation/JUnit/collection) and returns FAILED (exit 1) instead of raising (`test_r85_receipt_shapes.py`); OFFLINE stays INCOMPLETE. The R84 transient combined failure was NOT reproduced in five controlled repeats (3 forward, 1 reversed order, 1 `-x` of r83+r84): cause UNKNOWN.
+
+## 9. Limits and surviving mutations (disclosed)
+Redundant defences (mutants survive because another check refuses first): route `if old["complete"]`; FW "delivery issued" check; structure sub-manifest branch; head-forked / head-names-absent-record / capture-needs-prior-bytes; adapter CBID/manifest-id check (association already BOUND from the same H1). In-process registry/attacker edits are out of model. No Tracker readiness claim.

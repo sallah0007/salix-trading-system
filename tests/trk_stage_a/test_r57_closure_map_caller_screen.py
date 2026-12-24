@@ -68,8 +68,10 @@ class Semantics(unittest.TestCase):
         for r in ROWS.values(): self.assertTrue(r["symbol_trace_13dec"] and r["named_symbols_13dec"], r["row"])
     def test_a_module_that_is_merely_referenced_is_not_labelled_disconnected_and_firm_negatives_come_from_named_symbols(self):
         self.assertNotIn("DISCONNECTED", {r["caller_class_13dec"] for r in ROWS.values() if r["inspection_basis_13dec"] != "HAND_INSPECTED_13DEC"})
-        for k in ("B01", "B22"):                                      # core.admit_observation / accept_finding: no call of either name in any non-test file
-            self.assertEqual(ROWS[k]["caller_class_13dec"], "NAMED_SYMBOLS_NO_NON_TEST_CALLER", k); self.assertIn("0 non-test caller file(s)", ROWS[k]["named_symbols_13dec"])
+        # core.accept_finding: no call of the name in any non-test file.  core.admit_observation: since R86 the ONLY non-test callers are the opt-in
+        # isolated SIM candidate modules (sim_assembly + its vendored synthetic fixtures); never a production caller (partition proved in the construction-site test)
+        self.assertEqual(ROWS["B22"]["caller_class_13dec"], "NAMED_SYMBOLS_NO_NON_TEST_CALLER"); self.assertIn("0 non-test caller file(s)", ROWS["B22"]["named_symbols_13dec"])
+        self.assertEqual(ROWS["B01"]["caller_class_13dec"], "RUNTIME_ENTRY_CALL_SITE_PARTIAL"); self.assertIn("3 non-test caller file(s) (sim_assembly.py,fx_r24_core.py,fx_r80_s0_observation_composition.py)", ROWS["B01"]["named_symbols_13dec"])
         self.assertEqual(ROWS["B01"]["inspection_basis_13dec"], "AST_SCREEN_PLUS_SYMBOL_TRACE_13DEC")
     def test_no_row_says_untyped_and_the_A07_2_wiring_is_typed(self):
         for k, r in ROWS.items(): self.assertNotIn("untyped", r["remaining_work_13dec"].lower(), k); self.assertNotIn("MIXED_OR_UNTYPED", r["remaining_work_13dec"], k)
@@ -111,8 +113,11 @@ class ProductionBinding(unittest.TestCase):
         return out, dyn
     def test_composition_is_never_constructed_and_the_pipeline_once_with_exactly_the_stated_keywords(self):
         out, dyn = self.sites()
-        self.assertEqual(out["Composition"], []); self.assertEqual(dyn, [])
-        self.assertEqual(out["TrackerPipeline"], [("stage_a/ops/separated_handlers.py", ["claims", "clock", "events", "journals", "simulation", "store"], 0, True)])
+        cand = lambda rows: [r for r in rows if r[0].startswith("stage_a/candidate_s3a/")]; prod = lambda rows: [r for r in rows if not r[0].startswith("stage_a/candidate_s3a/")]
+        self.assertEqual(prod(out["Composition"]), []); self.assertEqual(dyn, [])                                                                          # PRODUCTION code (every module outside the isolated candidate package) never constructs a Composition
+        self.assertEqual(prod(out["TrackerPipeline"]), [("stage_a/ops/separated_handlers.py", ["claims", "clock", "events", "journals", "simulation", "store"], 0, True)])
+        self.assertEqual([r[0] for r in cand(out["Composition"])], ["stage_a/candidate_s3a/sim_assembly.py", "stage_a/candidate_s3a/sim_feed.py", "stage_a/candidate_s3a/sim_ml_feed.py"])        # R95 (2026-12-16): the separate opt-in ML-only SIM Feed is a third construction site of the same kind (isolated candidate package, synthetic, imported by no default module). R86: the other construction sites are the two opt-in SIM assemblies (isolated candidate package; no default module imports them; synthetic)
+        self.assertEqual([r[0] for r in cand(out["TrackerPipeline"])], ["stage_a/candidate_s3a/sim_fixtures/fx_fixtures.py"])                              # the vendored SYNTHETIC rig
     def test_the_constructed_pipeline_is_only_driven_through_accept(self):
         t = ast.parse(open(ROOT / "stage_a/ops/separated_handlers.py").read()); fn = next(n for n in ast.walk(t) if isinstance(n, ast.FunctionDef) and any(isinstance(c, ast.Call) and getattr(c.func, "id", "") == "TrackerPipeline" for c in ast.walk(n)))
         var = next(a.targets[0].id for a in ast.walk(fn) if isinstance(a, ast.Assign) and isinstance(a.value, ast.Call) and getattr(a.value.func, "id", "") == "TrackerPipeline")

@@ -1,0 +1,55 @@
+# TRK-STAGE-A R118 — consolidated S0–S3 engineering return (SIM; CODER_AUTHORED_EXECUTION; `qualified` False; Step 2 OPEN)
+
+Authority: CODER FINDING != SALIX DECISION. A merge, a passing test or the §2A delegation clears no gate. Drive untouched (READ-ONLY). No private governing-source text is committed; sources cited by ID only. Nothing was merged, force-pushed or rewritten; no workflow, dependency pin, migration or live action.
+
+## Start (S0)
+Start head `76d120969758cfcf669a55c1d3db566b607d198c` (tree `eeaff85dcdb2c54fe33d975219fce8f88a9b0f5b`), equal to origin (draft PR #413); status clean, `git diff --check` clean, merge-base with main `20ef05f73b7fd2af52c4d8357db7ad78de0f8064`; `stage_a/tracker/pipeline.py` blob `48327c9c74945f7489ed211a93fd5d82ae36f3d8` and `tracker_identity` tree `f7a639d7670b177531e48b13bc55ec9ee5769f3b` unchanged. #407 scope, #408 (`118ebaa1`) and #409 (`e463037b`) preserved; #411 left separate; #412 excluded.
+
+## What R118 changed (cause, why previous tests missed it, exact old failure, repair, removal control)
+| # | defect (brief item) | cause | why previous tests missed it | exact old failure (on 76d12096) | repair | new test file | removal control |
+|---|---|---|---|---|---|---|---|
+| 1 | durable time source not re-proven before an effect (item 1) | `accept` and `mint` relied on the construction-time proof; removing CREATED or raising the fence by 1 after open was never re-read | R117 damaged the witness MINTS, never the creation marker, and only checked a mint | published0/published1, paired and solo, `remove_created` / `fence_plus1`: minted 22 and COMPLETE_VERIFIED | `DurableAttemptTime.verify()` run at `mint()` and at the start of `RowAcceptor.accept` (before any effect, with or without a mint) | `test_r118_time_marker` (8 child-process cases plus a direct mint) | `R118 item 1` x2 |
+| 2 | rendezvous accepted two BrokenBarrierError (item 1) | `verify_rendezvous` counted a broken barrier as a pass when an early code existed | one tolerant verifier for strict and race modes | an early refusal masked a broken wait | per-participant accounting FULL / EARLY_REFUSED / WAIT_BROKEN / UNACCOUNTED, cancelled mode distinct | `test_r118_rendezvous` | synthetic accounting controls (no removal case) |
+| 3 | guard registry needed hashable forwarders (item 2) | `orig not in _OWN` hashed the callback | R117 controls used hashable forwarders | `__hash__ = None` forwarder raised TypeError | id to weakref registry `_own` / `_add_own` | `test_r118_guard_identity` | `R118 item 2: unhashable guard forwarder` |
+| 4 | consumer H1 pin compared by Python equality (item 3) | `dict(consumer_h1) != dict(self.h1ml)` | pins tested with changed values, never the equal float | 60.0 accepted for 60 | typed `_tsame` | `test_r118_typed_pin` | `R118 item 3: typed consumer H1 pin` |
+| 5 | idempotent association retry ignored authority (item 2) | any stored association with the same nested intent answered ATTACHED_EXISTING_IDEMPOTENT | R117 covered 16 clean / 48 conflicting only for the ORIGINAL | 32 seeded-history retries (absent authority, OTHER issuer, WRONG source, expiry 0) false ATTACHED_EXISTING_IDEMPOTENT with an empty verified view | `_same_association` (complete typed context incl. authority); `_coherent` filters contradicted entries from the verified view | `test_r118_assoc_authority` (4 tests, 52+ cases) | `R118 item 2: exact typed association retry`, `R118 item 2: contradicted association` |
+| 6 | IDEA_ORIGIN / IDEA_BASIS editable after issue (item 2) | `intent_check` compared `INTENT_KEYS` only | R117 mutated values inside a run, never the saved package | 8/8 (FW, ML x change/omit x both fields) accepted, claim CONSUMED | order-pinned fields outside the intent are exact (presence for the package record, typed value); adapter-pinned fields keep their own codes; legacy orders never upgraded | `test_r118_idea_origin` | `R118 item 2: IDEA_ORIGIN / IDEA_BASIS` x2 |
+| 7 | stored identity compared with `==` (item 3) | `rec["identity"] != want_body` (FW+ML), `rec.get("identity") == body` (standalone) | R92 tamper cases changed values, not the equal float of every integer leaf | `identity.event[0]` 60 to 60.0: VERIFIED, exact retry accepted | typed comparison of identity and desk | `test_r118_typed_record` | `R118 item 3: typed stored identity` x2 |
+| 8 | stored plan shape not validated before membership (item 5) | `{tuple(e[:-1]): e[-1] for e in sub_ids}` | R116 edits kept every pair well formed | empty / null / non-list members: IndexError / TypeError | typed hold `SIM_SETTLED_PARENT_STORED_PLAN_SHAPE_HELD` before membership | `test_r118_plan_shape` (18 cases) | `R118 item 5` |
+| 9 | ledger order/conflict after verifier callbacks; missing predecessor read as empty (item 7) | `self._ev.get((rid, prev), ())` | R117 recorded the predecessor first | 12 empty-`ids` jumps accepted; non-empty jumps held only after the callbacks ran | missing predecessor out of order; order and conflict decided before any callback | `test_r118_ledger_order` | `R118 item 7` |
+| 10 | replay compared outer cutoff with `!=` (item 7) | `b.get("cutoff") != probe.pkg["cutoff"]` | resealed exports changed digests, not types | resealed cutoff int to equal float survived | `_exact` for cutoff, downstream_ref, value_ids | `test_r118_ledger_order` | `R118 item 7: typed replay of cutoff` |
+| 11 | allow set changed inside the delivery callback accepted (item 7) | identity checked before, not after, the callback | 30 use-change controls changed settings between calls | add and remove during the callback accepted | identity (code + declared settings) re-checked after the callback | `test_r118_ledger_order` | `R118 item 7: verifier identity` |
+| 12 | write-once declared record (item 10 case 37) | direct write-time comparison shadowed by `_check_declared` | R115 drove only the shadowed path | STILL_PASSES when removed | new direct test calling `_record_declared` over a different stored record | `test_r118_record_declared` | `R118 direct` |
+
+Dated deliberate edits to earlier tests: `test_r115_attempt_time` (child failures are reported as assertions; reopen asserted), `test_r115_acceptance_race.test_0`, `r115_proc`, `r115_restart_child`. `tools/evidence/r103_connected_trace.tsv` was regenerated: the diff only ADDS the new `_tsame` call edges.
+
+## Removal controls (item 10)
+The 10 TARGET_NOT_FOUND cases are re-anchored; the CRASH case (file lock) is an assertion; "never reset" fails by assertion; the two R117 item 4 cases drifted by `_own` are re-anchored. STILL_PASSES: the pair `R118 pair` proves the two existence checks together; `R118 direct` proves the write-once comparison; four cases are labelled REDUNDANT_NO_CREDIT with the covering guard named in the harness (`NO_CREDIT`). The raw run is `tools/evidence/r115_guard_removal.txt`. R65 order control: 143 passed in the brief's order with `--setup-show` and with `--junitxml`; pytest 9.2.0 NOT RUN (only 9.1.1 installed).
+
+## Disagreements and limits raised (not decisions)
+- Item 5 `_bind_check` "stored bars outside the plan": the rule as I read it produced a false positive on a CLEAN run (bar P4 is stored outside the plan), so the repair was reverted. INSUFFICIENT_EVIDENCE for the intended rule. Owner: Manager.
+- The file witness / time source remain SIM records; production acceptance-time source stays UNAPPOINTED.
+- The brief's expected counts for item 2 (original 80, extra 48, 40 contradiction cases) are exercised in part (52+ association cases, 20 contradiction cases, 8 IDEA cases); the exact 80 / 48 / 40 matrices are NOT built as such.
+
+## NOT BUILT / INSUFFICIENT_EVIDENCE (owners)
+- Item 2: original 80 order matrix, concurrent append/revoke, original and attached expired/revoked, unanchored, wrong source, one-journal-head reconciliation across issue/build_gate/quant_intake_adapter/StrictReturn, 48 inactive-retry labels, reverse corrected reuse. Owner: Coder (next round).
+- Item 3: `publish-aug --joint` / `publish-conn --profile` worker-level typed identity pins beyond the stored-record comparison fixed here.
+- Item 4: 04/13 joint validity (v1/withdrawn v2/true v3), takeover epochs 2/3/4, publisher replay, publication serialisation, ambiguous contract after receipt True, Health ownership and events, `sim_recording.py` decision table: NOT BUILT.
+- Item 5 rest: lost evidence before/after reopening, `_bind_check`, Connected v0.38 identity, CLI `expected.json`: NOT BUILT.
+- Item 6: OPT_IN_SIX_V1 wiring: NOT BUILT.
+- Item 7 rest: ConsumerLedger connected to the actual caller, immutable approved snapshot at use: NOT BUILT.
+- Item 8 (MR09/MR10 local evidence, read-only MR13 interface, 67-column export, 24 Composer comparison strings): NOT BUILT; INSUFFICIENT_EVIDENCE (governing MR text not available as a readable input here).
+- Item 9: the 62-row reconcile is regenerated mechanically (`python tools/r115_row_reconcile.py --md`) with the R118 hooks; semantic dispositions of the supplied groups are not re-decided by the Coder. TR-10 `gateway/dependency_resolution.py` still does not exist; `resolve_window` lives in `stage_a/gateway/contracts.py` (no pointer fabricated).
+
+## Receipts
+Execution head (row AND candidate receipts executed at): `a765e26396ce781f45b2b280b751de4a769e1196` (tree `bbd73666bd16c923e8e58f5c558b6f30c359249a`). DERIVATION_CLASS CODER_AUTHORED_EXECUTION; REPRODUCIBLE_BY_MANAGER YES.
+- Row receipt `tools/r57_row_receipts_13dec.json` sha256 `d0882b7083576516938d598ddd6e64ee190c71a1810e87f96ba6d0b164204950`: 373 files, 3943 passed, 1 skipped, 0 failed. The R117 row triplet is preserved as `tools/evidence/r117_row_receipt_historical.*`.
+- Candidate receipt `tools/evidence/r118_candidate_receipt.json` sha256 `8313a4c5f3c083a848924a2a2bf49a75295237e2e762c4cda811469d216f8792`: 341 covered files, 1930 tests. The two counts are never added.
+- R116 historical triplet check (item 9): `tools/evidence/r116_row_receipt_historical.json` sha256 `8a126b7af334cc30b202e77edb595d1f6d106c24826795c574ee182b6de7e01c`, junit sha256 `a148cac2d74bf2f3d8fd121afe3a3ebc5760cb46e7db50364529d31f5be635c9`, collect sha256 `3da31ebbe3a60bc6982661fc8b23983699f0abf3f18ec7f4eb914ee02b60518b`; the real verifier returns no finding; runtime head is the R116 EXECUTION commit `07dbc6177185dd0c186e0e40786935fb120fbc92` (a commit object present in this checkout; the R116 final head `8fb50586` is also present), 359 files, 3894 passed, 1 skipped, 0 failed. The stale labels in `test_r117_records` (header said R114, one test name said R107) are corrected to R116 in the rolled history form.
+- Removal controls: see `tools/evidence/r115_guard_removal.txt` (one raw run on the final files).
+
+## Dated amendment (R119, 21 December 2026; the text above is kept unchanged)
+- "one raw run" (removal controls): it was a stitched run of four retries, not one raw run.
+- "four no-credit guards": it was six.
+- The ledger transient allowance still escaped; see R119 item 7.
+- The no-regression assessment of `issue_order` is withdrawn (R119 item 2).

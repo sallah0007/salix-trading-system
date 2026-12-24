@@ -1,0 +1,17 @@
+V6 needs the settlement port (no raw Boolean gate)	ASSERTION_BROKEN		restored=True
+declaration is owned (edit after start held)	ASSERTION_BROKEN		restored=True
+registry membership	ASSERTION_BROKEN		restored=True
+registry manifest context	ASSERTION_BROKEN		restored=True
+feed holds a removed settlement port	ASSERTION_BROKEN		restored=True
+daily: required type contract	ASSERTION_BROKEN		restored=True
+daily: demand type contract	ASSERTION_BROKEN		restored=True
+daily: claimed vs verified basis	ASSERTION_BROKEN		restored=True
+daily: independent coverage window	ASSERTION_BROKEN		restored=True
+daily: interval is part of the value identity (value id AND parents digest)	ASSERTION_BROKEN		restored=True
+daily: approved definitions	ASSERTION_BROKEN		restored=True
+gate: padded close id	ASSERTION_BROKEN		restored=True
+recall: requester and authority	ASSERTION_BROKEN		restored=True
+recall: supersession authority	ASSERTION_BROKEN		restored=True
+recall: out-of-order evidence	ASSERTION_BROKEN		restored=True
+recall: incomplete legacy record is not ENDED	ASSERTION_BROKEN		restored=True
+JOINT: V6 port requirement + owned declaration + registry membership	ASSERTION_BROKEN		restored=True

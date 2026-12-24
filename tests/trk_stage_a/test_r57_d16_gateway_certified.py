@@ -7,6 +7,7 @@ from stage_a.gateway import contracts as G
 from stage_a.gateway.settlement_certification import SettlementCertification as C
 from tests.trk_stage_a.test_r56_step1_rev1_five_decisions import W, cc, F, S, LAG, T, CONS
 from tests.trk_stage_a.test_r56_step1_batch104_receipt_across_certification_gap import _gap, Hist, REV
+from ._strict_default import strict_governed_default  # noqa: F401
 U, CK = "FIXTURE_UNIT", "FIXTURE_CLOCK"
 def cert(s=S, lag=LAG, **o): return C(s, lag, **{**dict(unit=U, clock_domain=CK, certifier_ref="fixture-certifier", evidence_ref="fixture-evidence"), **o})
 _D = object()

@@ -1,0 +1,17 @@
+stable double read of the joint decision	ASSERTION_BROKEN	1 failed in 0.99s
+recovery gate inside the insertion condition	ASSERTION_BROKEN	1 failed, 4 passed in 4.68s
+recovery gate at the effect guard (REDUNDANT LAYER: the insertion condition re-checks inside the same put, so a single removal passes)	STILL_PASSES	9 passed in 5.23s
+recovery gate before Composite.run (REDUNDANT LAYER: the consume guard also holds, so a single removal passes)	STILL_PASSES	9 passed in 5.21s
+recovery gate before the seal	ASSERTION_BROKEN	1 failed, 3 passed in 3.71s
+DOUBLE removal: effect guard AND insertion condition gates	ASSERTION_BROKEN	1 failed, 2 passed in 3.23s
+DOUBLE removal: Composite.run gate AND the consume effect gates	ASSERTION_BROKEN	1 failed, 1 passed in 2.46s
+read-only expectation mapping	ASSERTION_BROKEN	1 failed, 5 passed in 4.56s
+delattr lock on connected names	ASSERTION_BROKEN	1 failed, 5 passed in 5.29s
+typed identity/scope before SQLite conversion	ASSERTION_BROKEN	1 failed, 7 passed in 4.85s
+failed commit is a typed not-applied hold	ASSERTION_BROKEN	1 failed in 0.89s
+BEGIN IMMEDIATE (entry exclusion)	ASSERTION_BROKEN	1 failed, 5 passed in 1.99s
+required positive gate on the scheduled/pinned path	ASSERTION_BROKEN	1 failed in 0.76s
+required positive gate on the accepted path	ASSERTION_BROKEN	1 failed, 8 passed in 0.96s
+required gate binds the raw series digest	ASSERTION_BROKEN	1 failed, 3 passed in 1.00s
+order-sensitive challenge	ASSERTION_BROKEN	1 failed, 11 passed in 1.00s
+issuer store through compose_connected	ASSERTION_BROKEN	1 failed in 1.55s

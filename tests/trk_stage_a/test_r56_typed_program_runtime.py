@@ -111,3 +111,16 @@ def test_a_resolver_that_changes_after_the_step_is_built_is_refused_and_restorat
     class Gone: pass
     state["h"] = None
     with pytest.raises(Refusal): step(None, {"x": 1.0})
+
+
+def test_only_plain_vector_snapshots_reach_the_implementations():
+    class EmptyAfterValidation(list):
+        calls = 0
+
+        def __iter__(self):
+            self.calls += 1
+            return super().__iter__() if self.calls == 1 else iter(())
+
+    assert P.golden_vector_gate(EmptyAfterValidation(VEC), impl_a, impl_b)[0] != P.PASS
+    assert P.golden_vector_gate([dict(VEC[0], category=[])] + VEC[1:], impl_a, impl_b)[0] == P.FAIL
+    assert P.golden_vector_gate([dict(VEC[0], inputs=object())] + VEC[1:], impl_a, impl_b)[0] == P.FAIL

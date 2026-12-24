@@ -1,4 +1,4 @@
-"""E-05: explicit rebuildable read-model projections. NON-CANONICAL: no row grants authority by presence; every projected row carries the canonical object/transition REF + hash it was rebuilt from; `rebuild` drops and recreates the projections EXCLUSIVELY from supplied canonical artifacts.
+"""E-05: explicit rebuildable read-model projections. NON-CANONICAL (R74: a NON-AUTHORITATIVE projection; "caught up" is a proof about the last successful rebuild only, any later state-changing write voids it, and snapshot/get return detached copies): no row grants authority by presence; every projected row carries the canonical object/transition REF + hash it was rebuilt from; `rebuild` drops and recreates the projections EXCLUSIVELY from supplied canonical artifacts.
 `TABLES` is the logical table list of Build Plan E-05 (PK + index columns). `ddl()` renders PostgreSQL DDL TEXT only - nothing here connects to or deploys a database. An in-memory backend is provided for rebuild/refusal tests."""
 from ..errors import Refusal
 TABLES = {
@@ -31,17 +31,19 @@ class ReadModel:
     def built_from_head(self): return self._built_from_head
     def require_caught_up(self, accepted_head_hash: str):
         """E01-H1: publication/Gateway eligibility derives from the accepted journal, or from a projection PROVEN caught up to that exact accepted HEAD; missing/stale/inconsistent -> fail closed (repair idempotently from the journal, then retry)."""
-        if not isinstance(accepted_head_hash, str) or not accepted_head_hash or self._built_from_head != accepted_head_hash: raise Refusal("projection", code="READ_MODEL_NOT_CAUGHT_UP")
+        built = self._built_from_head                                                                   # R67: exact str on both sides and the comparison is str.__ne__ itself, so a str subclass with a permissive __ne__/__eq__ cannot report a stale projection as caught up
+        if type(accepted_head_hash) is not str or not accepted_head_hash or type(built) is not str or str.__ne__(built, accepted_head_hash): raise Refusal("projection", code="READ_MODEL_NOT_CAUGHT_UP")
     def upsert(self, table: str, row: dict):
-        if table not in TABLES: raise Refusal(table, code="READ_MODEL_TABLE_UNKNOWN")
+        if type(table) is not str or table not in TABLES: raise Refusal(str(table), code="READ_MODEL_TABLE_UNKNOWN")      # R67: exact str table name
         pk, ix = TABLES[table]; need = set(pk) | set(ix) | set(PROVENANCE)
-        if not isinstance(row, dict) or set(row) != need or not all(isinstance(v, str) and v for v in row.values()): raise Refusal(table, code="READ_MODEL_ROW_MALFORMED")      # a row without canonical ref+hash is refused
+        if type(row) is not dict or type(table) is not str or set(row) != need or not all(type(k) is str and type(v) is str and v for k, v in row.items()): raise Refusal(table, code="READ_MODEL_ROW_MALFORMED")      # R67: exact types; a str/dict subclass is not stored as a projection value      # a row without canonical ref+hash is refused
         k = tuple(row[c] for c in pk); old = self._t[table].get(k)
         if old is not None and old != row and (old["canonical_ref"], old["canonical_hash"]) != (row["canonical_ref"], row["canonical_hash"]): raise Refusal(str(k), code="READ_MODEL_ROW_PROVENANCE_CONFLICT")
-        self._t[table][k] = dict(row)
+        if old is not None and old == row: return                                                       # R74: an exact idempotent replay changes nothing and keeps the caught-up proof
+        self._t[table][k] = dict(row); self._built_from_head = None                                      # R74: ANY state-changing write (fresh key, or same key with the same provenance but different content such as a stale status) voids the proof of catch-up until a successful rebuild
     def get(self, table: str, *key):
         r = self._t[table].get(tuple(key)); return None if r is None else ProjectedRow(r)
-    def snapshot(self): return {t: dict(sorted(rows.items())) for t, rows in self._t.items()}
+    def snapshot(self): return {t: {k: dict(r) for k, r in sorted(rows.items())} for t, rows in self._t.items()}      # R74: nested rows are detached copies; mutating a snapshot can never change a stored projection row
     def rebuild(self, canonical_rows, built_from_head=None):
         """canonical_rows: iterable of (table, row) DERIVED FROM canonical artifacts/journal by the caller. Drops every projection first; a failure part-way leaves the model EMPTY (fail closed), never half-old."""
         self._t = {t: {} for t in TABLES}; self._built_from_head = None
@@ -49,5 +51,7 @@ class ReadModel:
             for table, row in canonical_rows: self.upsert(table, row)
         except BaseException:
             self._t = {t: {} for t in TABLES}; self._built_from_head = None; raise
+        if built_from_head is not None and type(built_from_head) is not str:
+            self._t = {t: {} for t in TABLES}; self._built_from_head = None; raise Refusal("built_from_head", code="READ_MODEL_ROW_MALFORMED")      # R67: fail closed (empty), never a non-str head marker
         self._built_from_head = built_from_head
         return sum(len(v) for v in self._t.values())

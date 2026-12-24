@@ -1,0 +1,17 @@
+R116 time: binding compared with the witness	ASSERTION_BROKEN		restored=True
+R116 time: creation refuses when the witness remembers	ASSERTION_BROKEN		restored=True
+R116 time: independent chain floor	ASSERTION_BROKEN		restored=True
+R116 time: journal high-water at accept	ASSERTION_BROKEN		restored=True
+R116 time: recovery needs the state and the witness	ASSERTION_BROKEN		restored=True
+R116 time: reopened chain floor FW	ASSERTION_BROKEN		restored=True
+R116 time: reopened chain floor ML	ASSERTION_BROKEN		restored=True
+R116 time: state behind the witness high-water	ASSERTION_BROKEN		restored=True
+R116 time: strict reopen needs the durable source	ASSERTION_BROKEN		restored=True
+R116 time: strict run needs the durable source	ASSERTION_BROKEN		restored=True
+R116 time: the shipped default is no source	ASSERTION_BROKEN		restored=True
+R116 time: typed state validation	ASSERTION_BROKEN		restored=True
+R116 time: witness required	ASSERTION_BROKEN		restored=True
+R122 L11: a proof must be for this delivery	ASSERTION_BROKEN		restored=True
+R122 L8: FW use is withheld, never inferred from the receive	ASSERTION_BROKEN		restored=True
+R122 L8: the receipt verifier compares the recipient record	ASSERTION_BROKEN		restored=True
+R122 L8: the recipient observes only the stored outcome	ASSERTION_BROKEN		restored=True

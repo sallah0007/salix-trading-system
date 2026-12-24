@@ -1,0 +1,72 @@
+### r101_repro_item19 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+19a widen alone -> (False, 'CHANGED_BETWEEN_EVIDENCE_READS_AND_PROMOTION')
+19b clear issuance alone -> (False, 'CHANGED_BETWEEN_EVIDENCE_READS_AND_PROMOTION')
+19c widen then mandatory=None -> (True, 'OK')
+19d clear then restore identical issuance -> (True, 'OK')
+19e widen+clear/restore+None -> (True, 'OK')
+### r101_repro_item21 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+AUG ('before_consume', 'direct', {'run': 'OK'}, (0, 0), False)
+AUG ('before_adopt', 'direct', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume', 'direct', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume_raise', 'direct', {'run': 'RuntimeError', 'retry': 'OK'}, (1, 1), True)
+SOLO ('before_consume', 'direct', {'run': 'OK'}, 0, 'ABSENT')
+SOLO ('before_write', 'direct', {'run': 'OK'}, 1, 'VERIFIED')
+AUG ('before_consume', 'unreadable', {'run': 'OK'}, (0, 0), False)
+AUG ('before_adopt', 'unreadable', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume', 'unreadable', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume_raise', 'unreadable', {'run': 'RuntimeError', 'retry': 'OK'}, (1, 1), True)
+SOLO ('before_consume', 'unreadable', {'run': 'OK'}, 0, 'ABSENT')
+SOLO ('before_write', 'unreadable', {'run': 'OK'}, 1, 'VERIFIED')
+AUG ('before_consume', 'indirect', {'run': 'OK'}, (0, 0), False)
+AUG ('before_adopt', 'indirect', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume', 'indirect', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume_raise', 'indirect', {'run': 'RuntimeError', 'retry': 'OK'}, (1, 1), True)
+SOLO ('before_consume', 'indirect', {'run': 'OK'}, 0, 'ABSENT')
+SOLO ('before_write', 'indirect', {'run': 'OK'}, 1, 'VERIFIED')
+AUG ('before_consume', 'unrelated', {'run': 'OK'}, (1, 1), True)
+AUG ('before_adopt', 'unrelated', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume', 'unrelated', {'run': 'OK'}, (1, 1), True)
+AUG ('after_consume_raise', 'unrelated', {'run': 'RuntimeError', 'retry': 'OK'}, (1, 1), True)
+SOLO ('before_consume', 'unrelated', {'run': 'OK'}, 1, 'VERIFIED')
+SOLO ('before_write', 'unrelated', {'run': 'OK'}, 1, 'VERIFIED')
+### r101_repro_item24 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+planned plan= None warm COMPLETE_VERIFIED cold ('INCONSISTENT', '')
+admitted0 plan= None warm COMPLETE_VERIFIED cold ('INCONSISTENT', '')
+legFW_done plan= None warm COMPLETE_VERIFIED cold ('INCONSISTENT', '')
+legML_done plan= None warm COMPLETE_VERIFIED cold ('INCONSISTENT', '')
+pre plan= None warm COMPLETE_VERIFIED cold ('COMPLETE_VERIFIED', '')
+alias learned True issued True approval_ids False
+### r101_repro_item25 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+AUG p4_nan effects (1, 1)
+SOLO p4_nan ran, status COMPLETE_VERIFIED
+AUG p4_inf effects (1, 1)
+SOLO p4_inf ran, status COMPLETE_VERIFIED
+AUG required_p4_nan effects (1, 1)
+SOLO required_p4_nan ran, status COMPLETE_VERIFIED
+AUG extras_inf effects (1, 1)
+SOLO extras_inf ran, status COMPLETE_VERIFIED
+AUG p4_overflow effects (1, 1)
+SOLO p4_overflow ran, status COMPLETE_VERIFIED
+AUG required_missing effects (1, 1)
+SOLO required_missing ran, status COMPLETE_VERIFIED
+### r101_repro_item27 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+default close series: [100.0, 100.5, 101.0, 101.5, 102.0, 102.5, 103.0, 103.5] n= 30 uniform? False
+connected with mutant HELD SIM_COMPOSITE_STORED_VALUES_NOT_VERIFIED_HELD (0, 0)
+### r101_repro_item32 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+aug_reader drop RAISED TypeError Composite.read() missing 1 required positional argument: 'anchor'
+('SOLO reader', 'drop', 'RAN', 1, 'VERIFIED', ['withdraw_done', 'worker_finished_without_blocking', 'put_done:dee18716596372b1858d5abdceefac01730c084d9dc6a35a3c1582825f14d8de'])
+aug_reader aba RAISED TypeError Composite.read() missing 1 required positional argument: 'anchor'
+('SOLO reader', 'aba', 'RAN', 1, 'VERIFIED', ['withdraw_done', 'worker_finished_without_blocking', 'put_done:dee18716596372b1858d5abdceefac01730c084d9dc6a35a3c1582825f14d8de'])
+('AUG sync', 'drop', 'RAN', (1, 1))
+('SOLO sync', 'drop', 'RAN', 1, 'VERIFIED')
+('AUG sync', 'aba', 'RAN', (1, 1))
+('SOLO sync', 'aba', 'RAN', 1, 'VERIFIED')
+### r101_repro_item34 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+clear_evidence current_use eligible: True | run: SIM_COMPOSITE_EVIDENCE_DIFFERS_FROM_THE_ORIGINAL_PIN_HELD
+pin_digest current_use eligible: True | run: SIM_COMPOSITE_EVIDENCE_DIFFERS_FROM_THE_ORIGINAL_PIN_HELD
+forged_successor current_use eligible: True | run: SIM_COMPOSITE_JOURNAL_NOT_THE_RECORDED_PREFIX_HELD
+['SIMULATION/head/rv', 'SIMULATION/journal/rv/00000000000000000001/d54487a1dd0720fbeb8f19472aeba60072af41924269166437b5a4ec73847ed3', 'SIMULATION/journal/rv/00000000000000000002/31c5b0f7ab3c558803334561b09817bedae1433b3364d1530478d263c3b438d5'] 33
+### r101_repro_item35 (unmodified tip 8ef8c14e360164c9dcbde0f8ca053003566679cc)
+real timestamp 2026-12-16T18:24:20.769077+11:00
+verify: [] date_findings: [] parsed ts: 2000-01-01T00:00:00+00:00
+deleted ts + wrong date -> verify: []

@@ -1,0 +1,36 @@
+=== tools/evidence/r103_repro_atomic.py
+solo none ('SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0, 'ABSENT', 0)
+solo withdraw ('SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0, 'ABSENT', 0)
+solo aba ('SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0, 'ABSENT', 0)
+solo health ('SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0, 'ABSENT', 0)
+aug none ('SETUP_REFUSED', 'SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0)
+aug withdraw ('SETUP_REFUSED', 'SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0)
+aug aba ('SETUP_REFUSED', 'SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0)
+aug health ('SETUP_REFUSED', 'SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD', 0)
+=== tools/evidence/r103_repro_c1.py
+init_reinit (True, 'OK')
+r103_model_init_reinit (False, 'CHANGED_BETWEEN_EVIDENCE_READS_AND_PROMOTION')
+=== tools/evidence/r103_repro_feeds.py
+feed EXC Refusal SIM_ASSEMBLY_BUILD_UNEXPECTED_HELD ('A', 'NOT_ACCEPTED')
+ml_feed EXC Refusal SIM_ASSEMBLY_BUILD_UNEXPECTED_HELD ('A', 'NOT_ACCEPTED')
+=== tools/evidence/r103_repro_late.py
+('accept', ('CANONICAL_ACCEPTANCE', 'QUANT_FEATURE', '1'), 'CONSUMED')
+('consume', ('CANONICAL_ACCEPTANCE', 'QUANT_FEATURE', '1'), 'CONSUMED')
+handoff ('accept', ('EXC', 'IntegrityFailure', 'INTEGRITY_FAILURE the materialization record handed to acceptance is n'), 'BOUND')
+=== tools/evidence/r103_repro_mat.py
+feature_version_int (None, 'MATERIALIZATION', None, 'RELEASED')
+feature_key_short (None, 'MATERIALIZATION', None, 'RELEASED')
+feature_key_none (None, 'MATERIALIZATION', None, 'RELEASED')
+manifest_hash_none (None, 'MATERIALIZATION', None, 'RELEASED')
+=== tools/evidence/r103_repro_numeric.py
+uniform_prefix_only NO_POSITIVE_ORACLE_HELD None None 2 None
+uniform_prefix_then_5 NO_POSITIVE_ORACLE_HELD None None 3 None
+linear window 29 NUMERIC_VERIFIED_SIM_BOUNDED NUMERIC_VERIFIED_SIM_BOUNDED 64
+linear window 30 NUMERIC_VERIFIED_SIM_BOUNDED NUMERIC_VERIFIED_SIM_BOUNDED 64
+linear window 31 NUMERIC_VERIFIED_SIM_BOUNDED NUMERIC_VERIFIED_SIM_BOUNDED 64
+linear window 32 NUMERIC_VERIFIED_SIM_BOUNDED NUMERIC_VERIFIED_SIM_BOUNDED 64
+linear window 40 NUMERIC_VERIFIED_SIM_BOUNDED NUMERIC_VERIFIED_SIM_BOUNDED 64
+domain_suffix NO_POSITIVE_ORACLE_HELD None None 2 (2, 'DOMAIN_FAILURE')
+=== tools/evidence/r103_repro_strict.py
+revoked_at_put_no_layer SIM_PREREQ_STORE_INSERTION_NOT_NATIVE_HELD None INCONSISTENT
+cold_default_after_revoke OK 463 same_as_original=False COMPLETE_VERIFIED

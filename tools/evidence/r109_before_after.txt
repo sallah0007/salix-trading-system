@@ -1,0 +1,11 @@
+R109 before/after: the five new R109 test files run on the R108 tree e4ce2897 (sources unchanged, new tests copied in). Classification: late 2 ASSERTION failures; failed 7 MISSING_API (TypeError/AttributeError); ledger 6 failed 1 passed; recovery 2 failed 2 passed (legacy edge accepts the replacement = the finding); schedule is a collection error (module absent on R108). After: all pass on the R109 tree.
+== test_r109_late on the R108 tree (e4ce289)
+2 failed, 3 passed in 6.98s
+== test_r109_failed on the R108 tree (e4ce289)
+7 failed in 3.26s
+== test_r109_ledger on the R108 tree (e4ce289)
+6 failed, 1 passed in 0.12s
+== test_r109_recovery on the R108 tree (e4ce289)
+2 failed, 2 passed in 0.87s
+== test_r109_schedule on the R108 tree (e4ce289)
+1 error in 0.16s

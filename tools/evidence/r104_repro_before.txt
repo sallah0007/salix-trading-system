@@ -1,0 +1,3 @@
+legacy_default_cold_recovery OK original_len=453 sha=d58960bb64cfde35 recovered_len=463 sha=e08724a7e2572bcc same_as_original=False COMPLETE_VERIFIED
+connected_cold_recovery NOT_AVAILABLE (no Feed.new_connected on this tree)
+maintenance_positive_gate_param False

@@ -216,3 +216,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# R123: generated SQLite scratch files (never tracked)
+/accept

@@ -1,0 +1,17 @@
+R116 item 12: typed binding compare (strict)	ASSERTION_BROKEN		restored=True
+R116 item 12: replayed entry carries the delivery digest	ASSERTION_BROKEN		restored=True
+R116 item 12: replay entry shape	ASSERTION_BROKEN		restored=True
+R116 item 12: digest present exactly when a delivery verifier proved it	ASSERTION_BROKEN		restored=True
+R116 item 12: approval at the original use (construction)	ASSERTION_BROKEN		restored=True
+R116 item 12: verifier code fixed at construction	ASSERTION_BROKEN		restored=True
+R116 item 12: approval re-checked before each verification	STILL_PASSES		restored=True
+R116 item 12: export equals the live state	ASSERTION_BROKEN		restored=True
+R116 item 12: claimed vs verified counted separately	ASSERTION_BROKEN		restored=True
+R119 item 1: the durable source is re-proven immediately before the acceptance commit (after the mint)	ASSERTION_BROKEN		restored=True
+R120 S3: typed flags (a string such as 'False' is malformed)	ASSERTION_BROKEN		restored=True
+R121 item 6: unresolvable arithmetic is a problem	ASSERTION_BROKEN		restored=True
+R121 item 6: the destination must be the expected delivery	ASSERTION_BROKEN		restored=True
+R121 item 6: only current proven-use proof verifies	ASSERTION_BROKEN		restored=True
+R121 item 6: MR10 evidence must resolve to an independent record for the link and value	ASSERTION_BROKEN		restored=True
+R121 item 3: a store without a transaction holds the atomic append	ASSERTION_BROKEN		restored=True
+R121 item 3: the time-proof state is compared inside the transaction	ASSERTION_BROKEN		restored=True

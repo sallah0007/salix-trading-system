@@ -27,6 +27,9 @@ def check_request_record(rec: dict, stage: str) -> str:
     _text(rec, "REQUESTER_ID", "REQUEST_FIELD_MISSING")                    # free text is not an identity; resolution is NOT performed here
     if rec["REQUEST_CLASS"] == "STREAM_B_EXPLORATION_REQUEST" and rec.get("REQUEST_ORIGIN") != "FORWARD_WALK":
         raise Refusal(str(rec.get("REQUEST_ORIGIN")), code="STREAM_B_ORIGIN_NOT_FORWARD_WALK")
+    if rec["REQUEST_CLASS"] == "STREAM_B_EXPLORATION_REQUEST":      # R124: Stream B is owned by FORWARD_WALK (A scheduled, B on demand); an ML (or any other) requester or target never borrows it by stating a FORWARD_WALK origin. ML regular work uses its own Consumer Gateway, ML research the governed intake.
+        if rec["REQUESTER_TYPE"] == "MACHINE_LEARNING": raise Refusal("REQUESTER_TYPE=%r" % (rec["REQUESTER_TYPE"],), code="STREAM_B_REQUESTER_NOT_FORWARD_WALK")      # the source-derived R10/R56 pins keep an OWNER / MANAGER requester with a FORWARD_WALK origin valid; only the ML requester is not an owner of Stream B
+        if rec["TARGET_CONSUMER"] != "FORWARD_WALK": raise Refusal("TARGET_CONSUMER=%r" % (rec["TARGET_CONSUMER"],), code="STREAM_B_TARGET_NOT_FORWARD_WALK")
     if rec["REQUEST_CONTEXT"] == "OTHER" or rec["REQUESTER_TYPE"] == "OTHER_GOVERNED_PROCESS":
         _text(rec, "GOVERNED_REASON", "REQUEST_OTHER_WITHOUT_GOVERNED_REASON")
     if rec["REQUEST_CONTEXT"] == "CORRECTION":

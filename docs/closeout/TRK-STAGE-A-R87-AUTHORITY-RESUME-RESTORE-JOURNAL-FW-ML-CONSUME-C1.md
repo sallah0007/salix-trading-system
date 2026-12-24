@@ -1,0 +1,33 @@
+# TRK-STAGE-A R87 — durable authority at restart, pure read vs recovery, checked restore factory, journal chain validation, connected FW→ML consume, C1 four-route controls
+
+Scope: draft #413 over `6c1eb15b` (R86), stacked on #409/#408; #407 Step 1 scope; #412 excluded. SIMULATION only; strict opt-in; synthetic inputs. DERIVATION_CLASS = CODER_AUTHORED_EXECUTION (runs) / CODER_AUTHORED_READING (reads). CODER FINDING != SALIX DECISION; NO_STEP_AUTO_AUTHORIZES_THE_NEXT. No merge, closure, force, new PR, deployment, real feed, orders, migration, grant, Drive write, archive/R06 search, live trading, gate or policy change. Labels: SYNTHETICALLY_INTEGRATED / OPERATIONALLY_UNQUALIFIED. Registry Batch 1 isolated; Batch 2 / D-B / C / SPENT held; A07/P12/QC34 open; D4/TR09, Parent, independent QC and qualification reserved; SALIX AI separate.
+
+## 0. Read limits
+- Reconciled first: local = origin = `6c1eb15b`, #413 open draft over #409 over #408.
+- **No Drive source was opened in R87.** The Manager-cited ranges (Build Plan §§12–13, Connected V0.38, Registry ADD-1, ML V1.16, FW Core, Parent V1.2, Typed Annex, Composer mutant) are constraints from the brief, MANAGER_CLAIM, not read by me. No private text is committed.
+- Every number is a synthetic SIM parameter; nothing is adopted. R86 is preserved whole (R68 §4.1-R86).
+
+## 1. Baselines reproduced BEFORE any fix
+- Item 8: after a restart a stale ML receipt overwrote a DONE leg (`before restart {'FW':'DONE','ML':'PENDING'}`) — reproduced.
+- Item 9: capture accepted a corrupt journal growth; a valid chain (1,3) with a lost-ack orphan was refused as "missing or forked" — reproduced.
+- Item 4: revocation between a captured cut and the reopen was not seen by the restart (authority was re-minted in memory) — reproduced; after the fix the authority epoch is part of the cut image and resume refuses `CAND_BOUND_ARTIFACT_REVOKED` with outcomes still 5, issuer 0, derived 0.
+
+## 2. Part 1 — authority at restart; serialization of fresh effects
+`sim_authority.py`: a separately pinned, versioned SYNTHETIC authority source (`DurableAuthority`, its own role `authority`, hash-linked non-repeating epochs, lost-ack reconcile, `AuthorityEvidence(epoch,digest)`). Resume needs fresh evidence supplied from OUTSIDE the image (`require_current`: not supplied / malformed / older than the image / image not current are each typed holds). Same-thread mutation inside the irrevocable commit section is rejected (`SIM_AUTHORITY_MUTATION_DURING_IRREVOCABLE_COMMIT_HELD`), covering recording and row effects. Revoke→restore ABA inside an in-flight operation is held by the route's own rule (a new operation is needed). R86 write-interval tests 3/7 were rewritten from re-entrant to rejection semantics (stated change).
+
+## 3. Parts 2–3 — pure read, resume, restore factory, journal chain
+`Feed.read()` is pure (no writes/evaluate/snapshot; COMPLETE_VERIFIED / INCOMPLETE with `missing` / CORRUPT with `problems`). `Feed.resume(current_authority)` completes only what is not durable, by exact identity, at all 17 durable cut labels plus final, twice with a zero-write second resume; CLI `resume DIR OUT EPOCH DIGEST` in a fresh process. `sim_restore.restore_store` is ONE checked factory (fresh monotonic generations, distinct etags). `chain_walk/chain_problems` validate the journal accepted chain on capture, growth and open (orphans returned as evidence, never failures).
+Disclosed: resumed receipts/issuance id equal the uninterrupted run only where the resumed process performs no new accept/publish (cuts accepted0, published0, admitted1, derived1, committed1 differ legitimately); re-deriving not-yet-consumed steps adds Core records. The journal "prior head on the new chain" defence is redundant with the immutable-key continuity rule (a mutation removing it survives; stated).
+
+## 4. Part 4 — actual FW evidence to the augmented ML consume path
+`Composition.deliver` / `deliver_ml` take an OPTIONAL `consumer_h1`, forwarded to `resolve_window` only when supplied (omitted: the former call). `sim_fw_ml.h1_carrier` builds SYNTHETIC H1 carriers from the actual request/identity/entry/fence (ML with `GENERATION_AUTHORITY_CLASS='ML_FW_AUGMENTED'`). On the SAME Gateway the FW outcome is typed by the `OutcomeSeriesDesk`, the return is rebound by the `AugmentedDesk`, an eligible synthetic predictive result is issued, and `SimAugmentedAdapter` hands the relation to the REAL `MLConsumerPath.consume` (success: no blockers, effects exist, `qualified=False`). The two surviving R86 derivation mutants (window omits step; feature omits version) are now killed by independent literal expectations.
+**First missing connection (not hidden):** the R56 consume world owns its own Gateway/registries, so the relation crosses to it as `upstream_forecast_relation` (as in R84 test_11); desk/association/issuer identities live in the test's store, not in the Feed's persisted roles, and the default Feed still reports `SIM_FEED_ML_LEG_HAS_NO_H1_HELD` (the H1 mapping is opt-in). Not exercised: direct/transitive unknown FW ancestry in standalone and replay.
+
+## 5. Part 5 — feed matrix (PARTIAL)
+Covered: alternates (100,13),(989,4) equal-valued 113/993 with distinct provenance after a cold open; (10,1),(20,1) → 11, 21 and FW 32. **Not done** (dependency: an explicit-input refactor of `Assembly.admit`/`Feed.run` — hardwired P4, fixed op/return ids, approvals): missing required H4 vs H1-only, incomplete parent, half-open, late correction, frozen historical/authorised view, duplicate/conflict, rights at original and wall time, automatic persistence over multiple rows/restarts, pause/expiry/backfill, approval corruption/two-claims. R86 recording fixes retained.
+
+## 6. Part 6 — C1 (design/test only)
+CORRECTION of my R86 claim: "a real PASS/PASS stays HELD COVERAGE_INCOMPLETE because covers has no real source" is WRONG — `TrackerCore.record_verification` snapshots and persists `covers` when supplied (tracker_core.py 476–485). `test_r87_c1_four_routes.py` runs the four R82 routes (legacy/typed × historical/twin) over real cores: exactly three divergences S0/S2/S7 on every route (the model refuses COVERAGE_INCOMPLETE, FW/ML are delivered; real coverage there is SEGMENTS only); S5/S6 carry ROWS and SEGMENTS; historical routes fail L2 after maintenance; twins pass with `CALLER_ASSERTED` and the model allows. Coverage and independence are separate. No trigger/exemption/adoption/Health change.
+
+## 7. Limits
+SIM, synthetic, opt-in; authority is descriptor-limited (program/ceiling/rights); no independent rights provider; part 5 partially open; no real policy/§27 key; no Tracker readiness claim; no self-approval; all holds preserved.

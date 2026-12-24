@@ -121,7 +121,7 @@ class ColdParent(MV.ViewInPath):
         self.tamper(d, rk, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
         # 5. corrupt committed ROW_ACCEPTED transition journal record of the view's row namespace
         d = self.copy_of("trans"); tk = sorted(k2 for k2 in self.keys(d, "SIMULATION/journal/rowtx/") if "/6d726f77/" in k2)[0]; orig = self.tamper(d, tk, self.flip); w = child(d)
-        self.assertEqual(w["exact_window"], "Binding"); self.assertEqual(w["exact"]["exc"], "JSONDecodeError", w)                                                                  # unparseable committed ROW_ACCEPTED record: the bridge read fails closed (no delivery)
+        self.assertEqual(w["exact_window"], "Binding"); self.assertEqual(w["exact"]["exc"], "IntegrityFailure", w); self.assertIn("malformed persisted record", w["exact"]["msg"])          # unparseable committed ROW_ACCEPTED record: the bridge read fails closed (no delivery); R82: now a TYPED IntegrityFailure (was an untyped JSONDecodeError)
         d2 = self.copy_of("trans2"); self.tamper(d2, tk, lambda b: b.replace(b"e", b"f", 1)); w2 = child(d2); self.assertEqual(w2["exact"]["exc"], "IntegrityFailure", w2); self.assertIn("record hash mismatch", w2["exact"]["msg"])   # content-preserving change: the OWNING journal hash check refuses
         self.tamper(d, tk, lambda b: orig); self.assertEqual(child(d)["exact"], par["exact"])
         # 5b. corrupt SNAPSHOT-Core journal record -> the composition does not re-resolve as the same snapshot
